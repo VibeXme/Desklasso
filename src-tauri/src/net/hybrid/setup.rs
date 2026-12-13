@@ -132,7 +132,8 @@ pub(super) async fn negotiate(
 ) -> Result<Transport> {
     let bind = || -> std::io::Result<UdpSocket> {
         let bound = if config.bind_addr.ip().is_unspecified() {
-            crate::wan_transport::bind_dual_stack(0)
+            crate::wan_transport::bind_dual_stack(crate::wan_transport::DIRECT_PORT)
+                .or_else(|_| crate::wan_transport::bind_dual_stack(0))
                 .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))?
         } else {
             std::net::UdpSocket::bind(config.bind_addr)?

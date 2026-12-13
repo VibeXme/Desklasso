@@ -14,11 +14,12 @@ const STUN_MAGIC_COOKIE: u32 = 0x2112_A442;
 const ATTR_MAPPED_ADDRESS: u16 = 0x0001;
 const ATTR_XOR_MAPPED_ADDRESS: u16 = 0x0020;
 
+/// Every server must use port 3478, see [`crate::wan_transport::DIRECT_PORT`].
 /// Cloudflare Anycast STUN first for lowest latency in India, followed by Google & Twilio STUN
 pub const DEFAULT_STUN_SERVERS: &[&str] = &[
     "stun.cloudflare.com:3478",
-    "stun.l.google.com:19302",
-    "stun1.l.google.com:19302",
+    "stun.l.google.com:3478",
+    "stun1.l.google.com:3478",
     "global.stun.twilio.com:3478",
 ];
 

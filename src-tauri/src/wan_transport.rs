@@ -129,12 +129,16 @@ pub fn canonical(addr: SocketAddr) -> SocketAddr {
     }
 }
 
+/// Local media port, the same as the STUN servers' port. Some routers pick the external port
+/// from the destination port, so the port STUN reports is only right for peers that are
+/// also on 3478. Binding here makes that true wherever the peer's router keeps the port.
+pub(crate) const DIRECT_PORT: u16 = 3478;
+
 /// Open the single dual-stack socket used for the whole session.  `port` is 0
 /// for the initiating side and the advertised port for the answering side.
 pub fn bind_dual_stack(port: u16) -> io::Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_only_v6(false)?;
-    socket.set_reuse_address(true)?;
     socket.set_nonblocking(true)?;
     socket.bind(&SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0)).into())?;
     tune_wan_socket(&socket)?;
@@ -778,6 +782,14 @@ mod tests {
         // Buffers are advisory on some hosts; the call itself must succeed.
         let sref = socket2::SockRef::from(&socket);
         assert!(sref.send_buffer_size().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn a_port_in_use_is_refused_so_callers_can_fall_back() {
+        let first = bind_dual_stack(0).expect("first");
+        assert!(bind_dual_stack(first.local_addr().expect("addr").port()).is_err());
+        assert!(crate::stun::DEFAULT_STUN_SERVERS.iter().all(|server| server.ends_with(&format!(":{DIRECT_PORT}"))));
+        assert!(crate::network::NetworkConfig::default().stun_servers.iter().all(|server| server.ends_with(&format!(":{DIRECT_PORT}"))));
     }
 
     #[test]

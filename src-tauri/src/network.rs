@@ -127,13 +127,14 @@ fn is_local_candidate(address: SocketAddr) -> bool {
 
 fn bind_media_socket(address: SocketAddr, public_signaling: bool) -> io::Result<StdUdpSocket> {
     let socket = if public_signaling && address.is_ipv4() && address.ip().is_unspecified() {
-        let dual_stack = || -> io::Result<StdUdpSocket> {
+        let dual_stack = |port: u16| -> io::Result<StdUdpSocket> {
             let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
             socket.set_only_v6(false)?;
-            socket.bind(&SocketAddr::from(([0; 8], address.port())).into())?;
+            socket.bind(&SocketAddr::from(([0; 8], port)).into())?;
             Ok(socket.into())
         };
-        match dual_stack() {
+        let preferred = if address.port() == 0 { crate::wan_transport::DIRECT_PORT } else { address.port() };
+        match dual_stack(preferred).or_else(|_| dual_stack(address.port())) {
             Ok(socket) => socket,
             Err(_) => StdUdpSocket::bind(address)?,
         }
@@ -314,7 +315,7 @@ impl Default for NetworkConfig {
             // Cloudflare's anycast STUN is nearest for most users; Google is the fallback.
             stun_servers: vec![
                 "stun.cloudflare.com:3478".to_string(),
-                "stun.l.google.com:19302".to_string(),
+                "stun.l.google.com:3478".to_string(),
             ],
             enable_stun: true,
             relay_only: false,

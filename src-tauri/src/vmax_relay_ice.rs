@@ -28,7 +28,7 @@ pub fn default_free_ice_endpoints() -> Vec<IceEndpoint> {
         },
         IceEndpoint {
             path: ConnectionPath::DirectInternetPunch,
-            url: "stun:stun.l.google.com:19302",
+            url: "stun:stun.l.google.com:3478",
             free_tier_notes: "Unlimited free STUN (Google)",
         },
         IceEndpoint {

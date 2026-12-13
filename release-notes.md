@@ -1,3 +1,14 @@
+## VmaX 6.2.7
+
+Focus: more sessions connect directly instead of through the relay.
+
+- **Direct connections through more routers.** Some routers use a different outside port for each destination port, so the address VmaX shared was wrong and the session went to the relay even with the right settings. VmaX now uses UDP port 3478 on both sides, which keeps the shared address right on many of these networks. If that port is busy, it picks another one as before.
+- **Update both devices.** The host and the viewer both need 6.2.7 for this to help.
+- **You can forward one fixed port.** On a difficult network, forward UDP port 3478 on your router to the hosting PC.
+- **Some networks still need the relay.** Many mobile carriers change the port as well. Turning on IPv6 at both ends can help there.
+
+The cause was measured on a real home network. The fix has not been tested between two real internet connections yet.
+
 ## VmaX 6.2.6
 
 Focus: VmaX keeps itself up to date.
