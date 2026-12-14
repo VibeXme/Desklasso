@@ -1,6 +1,6 @@
 # VmaX Terms of Use
 
-Last updated: 12 December 2026
+Last updated: 14 December 2026
 
 These terms are an agreement between you and VibeXme ("we", "us") about VmaX: the apps, the website and the optional account service. By using VmaX, you accept them. If you don't agree, don't use VmaX.
 
@@ -10,7 +10,7 @@ You must be at least 18, or have a parent or guardian's permission. You must be 
 
 ## What VmaX does
 
-VmaX lets someone see and control a Windows PC from another device. On Windows it asks to run as administrator by default. If you allow that, people you let in can also control administrator apps.
+VmaX lets someone see and control a Windows or Linux PC from another device. On Windows it asks to run as administrator by default. If you allow that, people you let in can also control administrator apps.
 
 ## Only connect with permission
 
@@ -45,7 +45,7 @@ VmaX relies on services we don't control, such as Google Firebase, relay provide
 
 ## Availability and changes
 
-We may change, limit or stop any part of VmaX, including accounts. On Windows, VmaX downloads and installs updates by itself. We may suspend an account that breaks these terms or puts others at risk.
+We may change, limit or stop any part of VmaX, including accounts. VmaX downloads and installs updates by itself, and asks you first where your system requires it. You can turn automatic updates off in Settings. We may suspend an account that breaks these terms or puts others at risk.
 
 ## No warranty
 

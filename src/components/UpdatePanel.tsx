@@ -2,29 +2,52 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 
 export const RELEASES_URL = "https://github.com/VibeXme/VmaX/releases/latest";
 
-/** A newer release. `ready`: already in place (Windows), it starts after a restart. */
-export interface AppUpdate { version: string; ready: boolean }
+/**
+ * A newer release. `ready`: already in place, it starts after a restart.
+ * `installable`: VmaX can install it, but the system asks first (Android, .deb, .rpm).
+ */
+export interface AppUpdate { version: string; ready: boolean; installable: boolean }
 
 export interface UpdateState {
   update: AppUpdate | null;
   checking: boolean;
+  installing: boolean;
   checkedAt: Date | null;
   error: string | null;
   automatic: boolean;
   sessionActive: boolean;
   onCheck: () => void;
   onAutomatic: (on: boolean) => void;
+  onInstall: () => void;
   onRestart: () => void;
+}
+
+const isAndroid = /Android/i.test(navigator.userAgent);
+const isWindows = /Windows/i.test(navigator.userAgent);
+
+/** What happens after "Update now", for copies that need the system's approval. */
+export const INSTALL_NOTE = isAndroid
+  ? "Android may ask you to allow it. VmaX closes when the update is installed, then open it again."
+  : "Your system asks for your password to install it.";
+
+/** The one button that gets this update running. */
+export function UpdateButton({ update, installing, sessionActive, onInstall, onRestart }:
+  Pick<UpdateState, "installing" | "sessionActive" | "onInstall" | "onRestart"> & { update: AppUpdate }) {
+  if (update.ready) return <button type="button" className="vmax-primary" disabled={sessionActive} onClick={onRestart}>Restart now</button>;
+  if (update.installable) {
+    return <button type="button" className="vmax-primary" disabled={installing || sessionActive} onClick={onInstall}>{installing ? "Updating…" : "Update now"}</button>;
+  }
+  return <button type="button" className="vmax-primary" onClick={() => void openUrl(RELEASES_URL).catch(() => {})}>Download</button>;
 }
 
 /** Settings → General: the installed version, the latest one, and how updates arrive. */
 export function UpdatePanel({ version, state }: { version: string | null; state: UpdateState }) {
-  const { update, checking, checkedAt, error, automatic, sessionActive } = state;
-  const windows = /Windows/i.test(navigator.userAgent);
-  const status = checking ? (windows ? "Checking, and downloading if there is a new version…" : "Checking for a new version…")
-    : error ? `Couldn’t check for updates: ${error}`
+  const { update, checking, installing, checkedAt, error, automatic, sessionActive } = state;
+  const status = checking ? (isAndroid ? "Checking for a new version…" : "Checking, and downloading if there is a new version…")
+    : installing ? `Downloading and installing ${update?.version}. ${INSTALL_NOTE}`
+    : error ? (update ? error : `Couldn’t check for updates: ${error}`)
       : update?.ready ? `Version ${update.version} is ready. It starts the next time you open VmaX.`
-        : update ? `Version ${update.version} is available.`
+        : update ? `Version ${update.version} is available.${update.installable ? ` ${INSTALL_NOTE}` : ""}`
           : checkedAt ? `You have the latest version. Checked at ${checkedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`
             : "Not checked yet since VmaX started.";
   return (
@@ -32,15 +55,14 @@ export function UpdatePanel({ version, state }: { version: string | null; state:
       <div className="vmax-row">
         <span><strong>VmaX {version ?? ""}</strong><small role="status">{status}</small></span>
         <div className="vmax-chip-row">
-          {update?.ready ? <button type="button" className="vmax-primary" disabled={sessionActive} onClick={state.onRestart}>Restart now</button>
-            : update ? <button type="button" className="vmax-primary" onClick={() => void openUrl(RELEASES_URL).catch(() => {})}>Download</button>
-              : <button type="button" className="vmax-secondary" disabled={checking || sessionActive} onClick={state.onCheck}>{checking ? "Checking…" : "Check for updates"}</button>}
-          <button type="button" className="vmax-secondary" onClick={() => void openUrl(RELEASES_URL).catch(() => {})}>What’s new</button>
+          {update ? <UpdateButton {...state} update={update} />
+            : <button type="button" className="vmax-secondary" disabled={checking || sessionActive} onClick={state.onCheck}>{checking ? "Checking…" : "Check for updates"}</button>}
+          <button type="button" className="vmax-secondary" onClick={() => void openUrl(RELEASES_URL).catch(() => {})}>{error && update ? "Open download page" : "What’s new"}</button>
         </div>
       </div>
       <label className="vmax-row">
-        <span><strong>{windows ? "Update automatically" : "Check automatically"}</strong>
-          <small>{windows ? "Checks at start and every 6 hours, never during a session" : "Tells you about new versions. You download and install them."}</small></span>
+        <span><strong>Update automatically</strong>
+          <small>Checks at start and every 6 hours, never during a session.{isWindows ? "" : isAndroid ? " You confirm each update." : " The .deb and .rpm versions ask before they install."}</small></span>
         <input type="checkbox" checked={automatic} onChange={(event) => state.onAutomatic(event.target.checked)} />
       </label>
     </section>

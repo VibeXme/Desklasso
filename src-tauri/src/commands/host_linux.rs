@@ -1,0 +1,977 @@
+//! Screen hosting on Linux.
+//!
+//! Capture and encode are two GStreamer pipelines with this loop between them, so it decides
+//! which picture is encoded and when, like the Windows host does:
+//!   screen -> appsink -> [loop] -> appsrc -> scale/convert -> encoder -> appsink
+//! Wayland shares the screen through the desktop portal (the system asks the person at the PC),
+//! X11 reads it directly.
+use super::*;
+use crate::bitrate::{CaptureCadence, CaptureResolution};
+use crate::encoder::is_keyframe;
+use crate::input::DesktopArea;
+use gstreamer as gst;
+use gstreamer::glib;
+use gstreamer::prelude::*;
+use gstreamer_app::{AppSink, AppSinkCallbacks, AppSrc};
+use gstreamer_video::UpstreamForceKeyUnitEvent;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::sync::Condvar;
+
+const INSTALL_HELP: &str =
+    "Install your distribution's GStreamer \"good\", \"bad\" and \"ugly\" plugin packages.";
+
+pub(super) fn is_wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
+}
+
+/// A monitor the host can pick. Wayland has none: the system's own dialog asks there.
+#[derive(Serialize)]
+pub(super) struct Display {
+    id: String,
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+}
+
+pub(super) fn list_displays(app: &AppHandle) -> Result<Vec<Display>, String> {
+    if is_wayland() {
+        return Ok(Vec::new());
+    }
+    Ok(app
+        .available_monitors()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter_map(|monitor| {
+            Some(Display {
+                id: monitor.name()?.clone(),
+                width: monitor.size().width,
+                height: monitor.size().height,
+                x: monitor.position().x,
+                y: monitor.position().y,
+            })
+        })
+        .collect())
+}
+
+type Rect = (f64, f64, f64, f64);
+
+/// Where `part` sits in the box around all `monitors`, as fractions.
+fn desktop_area(part: Rect, monitors: &[Rect]) -> DesktopArea {
+    let left = monitors.iter().map(|m| m.0).fold(f64::INFINITY, f64::min);
+    let top = monitors.iter().map(|m| m.1).fold(f64::INFINITY, f64::min);
+    let width = monitors.iter().map(|m| m.0 + m.2).fold(f64::NEG_INFINITY, f64::max) - left;
+    let height = monitors.iter().map(|m| m.1 + m.3).fold(f64::NEG_INFINITY, f64::max) - top;
+    if monitors.is_empty() || width <= 0.0 || height <= 0.0 {
+        return DesktopArea::default();
+    }
+    DesktopArea {
+        x: ((part.0 - left) / width) as f32,
+        y: ((part.1 - top) / height) as f32,
+        width: (part.2 / width) as f32,
+        height: (part.3 / height) as f32,
+    }
+}
+
+type CastSession = ashpd::desktop::Session<ashpd::desktop::screencast::Screencast>;
+
+/// What to capture. Dropping it ends the portal's screen share.
+struct Screen {
+    source: Source,
+    area: DesktopArea,
+}
+
+enum Source {
+    Portal { session: CastSession, fd: OwnedFd, node: u32 },
+    X11 { x: i32, y: i32, width: u32, height: u32 },
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        if let Source::Portal { session, .. } = &self.source {
+            let _ = tauri::async_runtime::block_on(session.close());
+        }
+    }
+}
+
+impl Screen {
+    async fn open(app: &AppHandle, display: Option<&str>, pointer: bool) -> Result<Self, String> {
+        let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+        // The portal reports logical coordinates, X11 needs pixels.
+        let wayland = is_wayland();
+        let rect = |m: &tauri::Monitor| -> Rect {
+            let scale = if wayland { m.scale_factor() } else { 1.0 };
+            (
+                f64::from(m.position().x) / scale,
+                f64::from(m.position().y) / scale,
+                f64::from(m.size().width) / scale,
+                f64::from(m.size().height) / scale,
+            )
+        };
+        let layout: Vec<Rect> = monitors.iter().map(rect).collect();
+        if wayland {
+            return Self::open_portal(&layout, pointer).await.map_err(|error| match error {
+                ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => {
+                    "Screen sharing was not allowed. Start hosting again and choose a screen in the system's dialog.".to_string()
+                }
+                error => format!("Your desktop could not share the screen ({error}). It needs PipeWire and xdg-desktop-portal."),
+            });
+        }
+        let monitor = monitors
+            .iter()
+            .find(|m| display.is_some() && m.name().map(String::as_str) == display)
+            .cloned()
+            .or(app.primary_monitor().map_err(|e| e.to_string())?)
+            .or_else(|| monitors.first().cloned())
+            .ok_or("No screen found to share.")?;
+        Ok(Self {
+            area: desktop_area(rect(&monitor), &layout),
+            source: Source::X11 {
+                x: monitor.position().x,
+                y: monitor.position().y,
+                width: monitor.size().width,
+                height: monitor.size().height,
+            },
+        })
+    }
+
+    async fn open_portal(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
+        use ashpd::desktop::PersistMode;
+        use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
+        // Asks once per app start, so restarting VmaX lets a person pick another screen.
+        static TOKEN: StdMutex<Option<String>> = StdMutex::new(None);
+
+        let proxy = Screencast::new().await?;
+        let wanted = if pointer { CursorMode::EMBEDDED } else { CursorMode::HIDDEN };
+        let cursor = proxy
+            .available_cursor_modes()
+            .await
+            .is_ok_and(|modes| modes.contains(wanted))
+            .then_some(wanted);
+        let session = proxy.create_session(Default::default()).await?;
+        let token = TOKEN.lock().ok().and_then(|token| token.clone());
+        let opened: ashpd::Result<(OwnedFd, u32, DesktopArea)> = async {
+            proxy
+                .select_sources(
+                    &session,
+                    SelectSourcesOptions::default()
+                        .set_cursor_mode(cursor)
+                        .set_sources(SourceType::MONITOR)
+                        .set_multiple(false)
+                        .set_persist_mode(PersistMode::Application)
+                        .set_restore_token(token.as_deref()),
+                )
+                .await?
+                .response()?;
+            let streams = proxy.start(&session, None, Default::default()).await?.response()?;
+            if let Ok(mut token) = TOKEN.lock() {
+                *token = streams.restore_token().map(str::to_owned);
+            }
+            let stream = streams.streams().first().ok_or(ashpd::Error::NoResponse)?;
+            let area = match (stream.position(), stream.size()) {
+                (Some((x, y)), Some((w, h))) if monitors.len() > 1 => {
+                    desktop_area((x.into(), y.into(), w.into(), h.into()), monitors)
+                }
+                _ => DesktopArea::default(),
+            };
+            let fd = proxy.open_pipe_wire_remote(&session, Default::default()).await?;
+            Ok((fd, stream.pipe_wire_node_id(), area))
+        }
+        .await;
+        match opened {
+            Ok((fd, node, area)) => Ok(Self { source: Source::Portal { session, fd, node }, area }),
+            Err(error) => {
+                let _ = session.close().await;
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Sets a property from text when this GStreamer version has it and accepts the value.
+fn set(element: &gst::Element, name: &str, value: &str) {
+    if let Some(spec) = element.find_property(name)
+        && let Ok(value) = glib::Value::deserialize(value, spec.value_type())
+    {
+        element.set_property_from_value(name, &value);
+    }
+}
+
+fn bus_error(pipeline: &gst::Pipeline) -> Option<String> {
+    let message = pipeline
+        .bus()?
+        .pop_filtered(&[gst::MessageType::Error, gst::MessageType::Eos])?;
+    Some(match message.view() {
+        gst::MessageView::Error(error) => error.error().to_string(),
+        _ => "the stream ended".into(),
+    })
+}
+
+fn play(pipeline: &gst::Pipeline) -> Result<(), String> {
+    pipeline.set_state(gst::State::Playing).map(|_| ()).map_err(|error| {
+        let reason = bus_error(pipeline).unwrap_or_else(|| error.to_string());
+        let _ = pipeline.set_state(gst::State::Null);
+        reason
+    })
+}
+
+fn launch(description: &str) -> Result<gst::Pipeline, String> {
+    gst::parse_launch(description)
+        .map_err(|e| format!("{e}. {INSTALL_HELP}"))?
+        .downcast::<gst::Pipeline>()
+        .map_err(|_| "Unexpected GStreamer pipeline".to_string())
+}
+
+#[derive(Default)]
+struct Mailbox {
+    sample: Option<gst::Sample>,
+    count: u32,
+}
+
+/// The newest screen picture, delivered by the capture pipeline's own thread.
+struct Capture {
+    pipeline: gst::Pipeline,
+    mailbox: Arc<(StdMutex<Mailbox>, Condvar)>,
+}
+
+impl Capture {
+    fn start(source: &Source, fps: u16, pointer: bool) -> Result<Self, String> {
+        let head = match source {
+            // Copies give PipeWire its few buffers back at once; a still screen keeps one here.
+            Source::Portal { fd, node, .. } => format!(
+                "pipewiresrc name=src fd={} path={node} always-copy=true do-timestamp=true",
+                fd.as_raw_fd()
+            ),
+            Source::X11 { x, y, width, height } => format!(
+                "ximagesrc name=src use-damage=false show-pointer={pointer} startx={x} starty={y} endx={} endy={} ! video/x-raw,framerate={fps}/1",
+                x + *width as i32 - 1,
+                y + *height as i32 - 1,
+            ),
+        };
+        let pipeline = launch(&format!(
+            "{head} ! appsink name=out sync=false max-buffers=1 drop=true caps=video/x-raw"
+        ))?;
+        let sink = pipeline
+            .by_name("out")
+            .and_then(|e| e.downcast::<AppSink>().ok())
+            .ok_or("Screen capture has no output")?;
+        let mailbox: Arc<(StdMutex<Mailbox>, Condvar)> = Arc::default();
+        let publish = mailbox.clone();
+        sink.set_callbacks(
+            AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    let mut slot = publish.0.lock().unwrap_or_else(|e| e.into_inner());
+                    slot.sample = Some(sample);
+                    slot.count += 1;
+                    publish.1.notify_one();
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+        play(&pipeline).map_err(|e| format!("Screen capture could not start: {e}"))?;
+        Ok(Self { pipeline, mailbox })
+    }
+
+    /// Takes the newest picture, waiting for one until `deadline`.
+    fn wait(&self, deadline: Instant) -> Option<gst::Sample> {
+        let slot = self.mailbox.0.lock().unwrap_or_else(|e| e.into_inner());
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        self.mailbox
+            .1
+            .wait_timeout_while(slot, timeout, |slot| slot.sample.is_none())
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+            .sample
+            .take()
+    }
+
+    fn take_count(&self) -> u32 {
+        std::mem::take(&mut self.mailbox.0.lock().unwrap_or_else(|e| e.into_inner()).count)
+    }
+
+    /// Only X11 can change this while running.
+    fn set_pointer(&self, visible: bool) {
+        if let Some(source) = self.pipeline.by_name("src") {
+            set(&source, "show-pointer", if visible { "true" } else { "false" });
+        }
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+type Options = &'static [(&'static str, &'static str)];
+
+struct EncoderKind {
+    element: &'static str,
+    label: &'static str,
+    codec: VideoCodec,
+    hardware: bool,
+    /// Applied where the installed version knows them.
+    options: Options,
+}
+
+const fn kind(
+    element: &'static str,
+    label: &'static str,
+    codec: VideoCodec,
+    hardware: bool,
+    options: Options,
+) -> EncoderKind {
+    EncoderKind { element, label, codec, hardware, options }
+}
+
+const NVIDIA: Options = &[
+    ("preset", "low-latency-hq"),
+    ("preset", "p4"),
+    ("tune", "ultra-low-latency"),
+    ("zerolatency", "true"),
+    ("rc-mode", "cbr"),
+    ("bframes", "0"),
+    ("b-adapt", "false"),
+    ("rc-lookahead", "0"),
+    ("gop-size", "-1"),
+];
+const VA: Options =
+    &[("rate-control", "cbr"), ("b-frames", "0"), ("ref-frames", "1"), ("key-int-max", "1024")];
+const VAAPI: Options =
+    &[("rate-control", "cbr"), ("max-bframes", "0"), ("refs", "1"), ("keyframe-period", "1024")];
+const X264: Options = &[
+    ("tune", "zerolatency"),
+    ("speed-preset", "superfast"),
+    ("key-int-max", "100000"),
+    ("vbv-buf-capacity", "100"),
+];
+const OPENH264: Options = &[
+    ("rate-control", "bitrate"),
+    ("complexity", "low"),
+    ("gop-size", "100000"),
+    ("multi-thread", "0"),
+];
+
+/// Best first. Most elements only exist when the hardware does; the rest are tried.
+const ENCODERS: &[EncoderKind] = &[
+    kind("nvh265enc", "NVIDIA HEVC", VideoCodec::Hevc, true, NVIDIA),
+    kind("vah265enc", "VA-API HEVC", VideoCodec::Hevc, true, VA),
+    kind("vaapih265enc", "VA-API HEVC", VideoCodec::Hevc, true, VAAPI),
+    kind("nvh264enc", "NVIDIA H.264", VideoCodec::H264, true, NVIDIA),
+    kind("vah264enc", "VA-API H.264", VideoCodec::H264, true, VA),
+    kind("vaapih264enc", "VA-API H.264", VideoCodec::H264, true, VAAPI),
+    kind("x264enc", "Software H.264", VideoCodec::H264, false, X264),
+    kind("openh264enc", "Software H.264", VideoCodec::H264, false, OPENH264),
+];
+
+struct AccessUnit {
+    timestamp_us: u64,
+    keyframe: bool,
+    payload: Vec<u8>,
+}
+
+struct Encoder {
+    pipeline: gst::Pipeline,
+    source: AppSrc,
+    sink: AppSink,
+    element: gst::Element,
+    kind: &'static EncoderKind,
+    input: gst::Caps,
+    size: (u32, u32),
+    ceiling: (u32, u32),
+    fps: u16,
+    mode: EncoderModePreference,
+}
+
+impl Encoder {
+    /// First encoder that really produces a key frame from `sample`, in the viewer's codec order.
+    fn start(
+        sample: &gst::Sample,
+        ceiling: (u32, u32),
+        codecs: &[VideoCodec],
+        mode: EncoderModePreference,
+        fps: u16,
+        bitrate: u32,
+    ) -> Result<Self, String> {
+        let mut reason = String::from("no H.264 or HEVC encoder is installed");
+        // Software stays the last resort when hardware is preferred.
+        let hardware = codecs
+            .iter()
+            .flat_map(|&codec| ENCODERS.iter().filter(move |k| k.codec == codec && k.hardware))
+            .filter(|_| mode == EncoderModePreference::Hardware);
+        let software = ENCODERS.iter().filter(|k| !k.hardware && codecs.contains(&k.codec));
+        for kind in hardware.chain(software) {
+            if gst::ElementFactory::find(kind.element).is_none() {
+                continue;
+            }
+            match Self::try_kind(kind, sample, ceiling, mode, fps, bitrate) {
+                Ok(encoder) => return Ok(encoder),
+                Err(error) => {
+                    tracing::info!(encoder = kind.element, %error, "encoder not usable");
+                    reason = format!("{}: {error}", kind.element);
+                }
+            }
+        }
+        Err(format!("This PC cannot encode video ({reason}). {INSTALL_HELP}"))
+    }
+
+    fn try_kind(
+        kind: &'static EncoderKind,
+        sample: &gst::Sample,
+        ceiling: (u32, u32),
+        mode: EncoderModePreference,
+        fps: u16,
+        bitrate: u32,
+    ) -> Result<Self, String> {
+        let input = sample.caps_owned().ok_or("picture without a format")?;
+        let info = gstreamer_video::VideoInfo::from_caps(&input).map_err(|e| e.to_string())?;
+        let size = fit_resolution(info.width(), info.height(), ceiling.0, ceiling.1);
+        let (media, parser) = match kind.codec {
+            VideoCodec::Hevc => ("video/x-h265", "h265parse"),
+            _ => ("video/x-h264", "h264parse"),
+        };
+        // Ordinary (limited) BT.709 is what decoders assume when nothing tells them otherwise.
+        let pipeline = launch(&format!(
+            "appsrc name=in is-live=true format=time \
+             ! videoscale add-borders=false ! videoconvert n-threads=4 \
+             ! video/x-raw,format={},width={},height={},pixel-aspect-ratio=1/1,colorimetry=bt709 \
+             ! {} name=enc ! {parser} config-interval=-1 \
+             ! {media},stream-format=byte-stream,alignment=au ! appsink name=out sync=false",
+            if kind.element == "openh264enc" { "I420" } else { "NV12" },
+            size.0,
+            size.1,
+            kind.element,
+        ))?;
+        let source = pipeline
+            .by_name("in")
+            .and_then(|e| e.downcast::<AppSrc>().ok())
+            .ok_or("no input")?;
+        let sink = pipeline
+            .by_name("out")
+            .and_then(|e| e.downcast::<AppSink>().ok())
+            .ok_or("no output")?;
+        let element = pipeline.by_name("enc").ok_or("no encoder")?;
+        for (name, value) in kind.options {
+            set(&element, name, value);
+        }
+        // A portal stream has no frame rate of its own, and rate control needs one.
+        let mut caps = input.clone();
+        caps.make_mut().set("framerate", gst::Fraction::new(i32::from(fps), 1));
+        source.set_caps(Some(&caps));
+        let encoder =
+            Self { pipeline, source, sink, element, kind, input, size, ceiling, fps, mode };
+        encoder.set_bitrate(bitrate);
+        play(&encoder.pipeline)?;
+        encoder.push(sample, 0)?;
+        let first = encoder
+            .sink
+            .try_pull_sample(gst::ClockTime::from_seconds(3))
+            .and_then(|sample| encoder.unit(&sample));
+        match first {
+            Some(unit) if unit.keyframe => Ok(encoder),
+            Some(_) => Err("the first picture is not a key frame".into()),
+            None => {
+                Err(bus_error(&encoder.pipeline).unwrap_or_else(|| "no picture came out".into()))
+            }
+        }
+    }
+
+    fn set_bitrate(&self, bps: u32) {
+        // openh264enc counts bits per second, all others kilobits.
+        let value = if self.kind.element == "openh264enc" { bps } else { bps / 1000 };
+        set(&self.element, "bitrate", &value.max(1).to_string());
+    }
+
+    fn force_keyframe(&self) {
+        self.sink
+            .send_event(UpstreamForceKeyUnitEvent::builder().all_headers(true).build());
+    }
+
+    fn push(&self, sample: &gst::Sample, timestamp_us: u64) -> Result<(), String> {
+        // A shallow copy: the pixels are shared, only the time is new.
+        let mut buffer = sample.buffer_owned().ok_or("picture without pixels")?;
+        {
+            let buffer = buffer.make_mut();
+            buffer.set_pts(gst::ClockTime::from_useconds(timestamp_us));
+            buffer.set_dts(gst::ClockTime::NONE);
+            buffer.set_duration(gst::ClockTime::from_nseconds(
+                1_000_000_000 / u64::from(self.fps.max(1)),
+            ));
+        }
+        self.source
+            .push_buffer(buffer)
+            .map(|_| ())
+            .map_err(|error| bus_error(&self.pipeline).unwrap_or_else(|| error.to_string()))
+    }
+
+    fn unit(&self, sample: &gst::Sample) -> Option<AccessUnit> {
+        let buffer = sample.buffer()?;
+        let payload = buffer.map_readable().ok()?.as_slice().to_vec();
+        Some(AccessUnit {
+            timestamp_us: buffer.pts().map_or(0, |pts| pts.useconds()),
+            keyframe: is_keyframe(self.kind.codec, &payload),
+            payload,
+        })
+    }
+
+    /// Encodes one picture and returns everything finished by then, normally just that one.
+    fn encode(&self, sample: &gst::Sample, timestamp_us: u64) -> Result<Vec<AccessUnit>, String> {
+        self.push(sample, timestamp_us)?;
+        let mut units = Vec::new();
+        let mut wait = gst::ClockTime::from_mseconds(100);
+        while let Some(sample) = self.sink.try_pull_sample(wait) {
+            units.extend(self.unit(&sample));
+            wait = gst::ClockTime::ZERO;
+        }
+        match bus_error(&self.pipeline) {
+            Some(error) if units.is_empty() => Err(error),
+            _ => Ok(units),
+        }
+    }
+
+    fn label(&self) -> String {
+        format!("{} ({})", self.kind.label, self.kind.element)
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+/// Codecs a Linux host can send to this viewer, the preferred one first.
+fn codec_order(viewer: &[VideoCodec], preferred: &str) -> Vec<VideoCodec> {
+    let mut codecs: Vec<_> = viewer
+        .iter()
+        .copied()
+        .filter(|codec| matches!(codec, VideoCodec::Hevc | VideoCodec::H264))
+        .collect();
+    if codecs.is_empty() {
+        codecs.push(VideoCodec::H264);
+    }
+    codecs.sort_by_key(|codec| (*codec == VideoCodec::H264) != (preferred == "h264"));
+    codecs
+}
+
+pub(super) async fn spawn(
+    app: AppHandle,
+    params: StartSessionParams,
+    video_tx: crate::network::VideoSender,
+    controls: HostRuntimeControls,
+    stop_flag: Arc<AtomicBool>,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    // Its bundled GStreamer core does not match the system's plugins.
+    if std::env::var_os("APPIMAGE").is_some() {
+        return Err(
+            "The AppImage can only view. Install the .deb or .rpm package to host this PC.".into(),
+        );
+    }
+    gst::init().map_err(|e| format!("GStreamer could not start: {e}. {INSTALL_HELP}"))?;
+    if let Err(error) = crate::input::host_linux::prepare() {
+        emit_packet_log(&app, "INPUT", "WARN", error);
+    }
+    let pointer = controls.hardware_cursor.load(Ordering::Relaxed);
+    let screen = Screen::open(&app, params.capture_display.as_deref(), pointer).await?;
+    if let Ok(mut bounds) = controls.desktop_bounds.lock() {
+        *bounds = Some(screen.area);
+    }
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let log = app.clone();
+    let thread = std::thread::Builder::new()
+        .name("vmax-host-encoder".into())
+        .spawn(move || {
+            let mut ready = Some(ready);
+            let result = run(&app, &params, &video_tx, &controls, &stop_flag, &screen, &mut ready);
+            drop(screen);
+            let Err(error) = result else { return };
+            if let Some(ready) = ready {
+                let _ = ready.send(Err(error));
+            } else if !stop_flag.load(Ordering::Relaxed) {
+                // For example "Stop sharing" in the system's own menu: the picture will not return.
+                let message = format!("Screen sharing stopped: {error}");
+                emit_packet_log(&app, "CAPTURE", "ERR", message);
+                tauri::async_runtime::spawn(async move {
+                    let _ = stop_session(app.clone(), app.state()).await;
+                });
+            }
+        })
+        .map_err(|e| format!("failed to spawn host capture thread: {e}"))?;
+    match started.await {
+        Ok(Ok(label)) => {
+            emit_packet_log(&log, "CAPTURE", "INIT", format!("Initialized {label}"));
+            Ok(thread)
+        }
+        other => {
+            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            Err(match other {
+                Ok(Err(error)) => error,
+                _ => "Screen hosting stopped before it started".into(),
+            })
+        }
+    }
+}
+
+type Ready = Option<tokio::sync::oneshot::Sender<Result<String, String>>>;
+
+fn run(
+    app: &AppHandle,
+    params: &StartSessionParams,
+    video_tx: &crate::network::VideoSender,
+    controls: &HostRuntimeControls,
+    stop_flag: &AtomicBool,
+    screen: &Screen,
+    ready: &mut Ready,
+) -> Result<(), String> {
+    let size = || {
+        (
+            controls.desired_max_w.load(Ordering::Relaxed),
+            controls.desired_max_h.load(Ordering::Relaxed),
+        )
+    };
+    let mode = || encoder_mode_from_u8(controls.desired_encoder_mode.load(Ordering::Relaxed));
+    // More pictures than the viewer's screen can show are dropped there unevenly.
+    let stream_fps = || {
+        let (w, h) = size();
+        let fps = controls.desired_fps.load(Ordering::Relaxed).clamp(30, 144);
+        let display = controls.client_display.lock().ok().and_then(|display| *display);
+        display.map_or(fps, |display| display.constrain(w, h, fps).2)
+    };
+
+    let mut codecs = codec_order(&[VideoCodec::Hevc, VideoCodec::H264], &params.codec);
+    let mut fps = stream_fps();
+    let mut capture_fps = fps;
+    let mut pointer = controls.hardware_cursor.load(Ordering::Relaxed);
+    let mut capture = Capture::start(&screen.source, capture_fps, pointer)?;
+    let Some(mut picture) = capture.wait(Instant::now() + Duration::from_secs(5)) else {
+        return Err(
+            bus_error(&capture.pipeline).unwrap_or_else(|| "the screen sent no picture".into())
+        );
+    };
+    let mut bitrate = controls.target_bitrate_bps.load(Ordering::Relaxed);
+    let mut encoder = Encoder::start(&picture, size(), &codecs, mode(), fps, bitrate)?;
+    if let Some(ready) = ready.take() {
+        let _ = ready.send(Ok(encoder.label()));
+    }
+
+    let started = Instant::now();
+    let mut frame_id = 1u32;
+    let mut pacing = crate::pacing::FrameCadence::new(started, fps);
+    let mut cadence = CaptureCadence::default();
+    let mut resolution = CaptureResolution::default();
+    let mut fps_limit = EncodeFpsLimit::default();
+    let mut telemetry = crate::telemetry::TelemetryCore::new();
+    let mut encode_ms = 0.0f32;
+    let mut next_due = started;
+    let mut last_sent: Option<Instant> = None;
+    let mut last_idr: Option<(Instant, Duration)> = None;
+    let mut fresh = true;
+    let mut encode_errors = 0;
+    let mut cpu = None;
+    let (mut second, mut tick) = (started, started);
+    let (mut encoded, mut shown) = (0u32, 0u32);
+
+    while !stop_flag.load(Ordering::Relaxed) {
+        if let Some(error) = bus_error(&capture.pipeline) {
+            return Err(error);
+        }
+        let live = controls.connected.load(Ordering::Relaxed);
+        if second.elapsed() >= Duration::from_secs(1) {
+            let seconds = second.elapsed().as_secs_f64();
+            let cap_fps = (f64::from(capture.take_count()) / seconds).round() as u32;
+            let enc_fps = (f64::from(std::mem::take(&mut encoded)) / seconds).round() as u32;
+            second = Instant::now();
+            tracing::info!(
+                cap_fps,
+                enc_fps,
+                encode_ms,
+                bitrate,
+                late_total = pacing.late_slots(),
+                "HOST"
+            );
+            if live {
+                let (app, micros) = (app.clone(), (encode_ms * 1000.0) as u32);
+                tauri::async_runtime::spawn(async move {
+                    if let Some(tx) = app.state::<AppState>().active_tx.lock().await.as_ref() {
+                        let _ = tx.control_tx.try_send(ControlMessage::EncoderLatency {
+                            micros,
+                            capture_fps: Some(cap_fps),
+                        });
+                    }
+                });
+            }
+        }
+        if tick.elapsed() >= Duration::from_millis(200) {
+            let fps_now =
+                (std::mem::take(&mut shown) as f32 / tick.elapsed().as_secs_f32()).round() as u32;
+            tick = Instant::now();
+            let label = encoder.label();
+            let decode_ms = latest_decode_latency_ms();
+            let _ = app.emit(
+                "vmax://hardware-telemetry",
+                HardwareTelemetryPayload {
+                    cpu_load_pct: sample_cpu_load_pct(&mut cpu),
+                    encode_latency_ms: round_2dp(encode_ms),
+                    decode_latency_ms: round_2dp(decode_ms),
+                    fps: fps_now,
+                    pipeline_label: label.clone(),
+                    ..Default::default()
+                },
+            );
+            if live {
+                telemetry.bitrate.add(0, Instant::now());
+                let network_ms = crate::capture::latest_network_latency_ms();
+                let _ = app.emit(
+                    "vmax://parsec-telemetry",
+                    ParsecTelemetryPayload {
+                        decode_ms: round_2dp(decode_ms),
+                        encode_ms: round_2dp(encode_ms),
+                        network_ms: round_2dp(network_ms),
+                        bitrate_mbps: round_2dp(telemetry.bitrate.mbps()),
+                        pipeline_label: label,
+                    },
+                );
+                telemetry.on_decode((decode_ms * 1000.0) as u32);
+                telemetry.on_rtt(network_ms * 2.0);
+                telemetry.idle = fps_now == 0;
+                let _ = app.emit("vmax://telemetry-tick", telemetry.tick());
+            }
+        }
+        if !live {
+            // A new viewer never saw the last key frame, so its request must not be merged.
+            last_idr = None;
+            std::thread::sleep(Duration::from_millis(50));
+            if let Some(sample) = capture.wait(Instant::now()) {
+                picture = sample;
+                fresh = true;
+            }
+            pacing.resync(Instant::now());
+            continue;
+        }
+
+        let now = Instant::now();
+        fps = stream_fps();
+        let target_bps = controls.target_bitrate_bps.load(Ordering::Relaxed);
+        let constant = crate::capture::is_constant_fps();
+        let pace_fps =
+            if constant { fps } else { cadence.fps(now, target_bps, fps, params.frame_pacing) };
+        let pace_fps = fps_limit.fps(now, encode_ms, pace_fps);
+        let (max_w, max_h) = size();
+        let ceiling = if crate::capture::is_lock_resolution() {
+            (max_w, max_h)
+        } else {
+            resolution.ceiling(now, target_bps, pace_fps, max_w, max_h, params.frame_pacing)
+        };
+        let mut codecs_changed = false;
+        if let Ok(mut pending) = controls.pending_codecs.lock()
+            && let Some(viewer) = pending.take()
+        {
+            let next = codec_order(&viewer, &params.codec);
+            codecs_changed = next != codecs;
+            codecs = next;
+        }
+        let wanted = controls.hardware_cursor.load(Ordering::Relaxed);
+        if wanted != pointer {
+            pointer = wanted;
+            capture.set_pointer(pointer);
+        }
+        // X11 is polled at a fixed rate.
+        if matches!(screen.source, Source::X11 { .. }) && fps != capture_fps {
+            capture = Capture::start(&screen.source, fps, pointer)?;
+            capture_fps = fps;
+        }
+        if picture.caps().is_none_or(|caps| caps != encoder.input.as_ref())
+            || ceiling != encoder.ceiling
+            || fps != encoder.fps
+            || mode() != encoder.mode
+            || codecs_changed
+            || encode_errors >= 3
+        {
+            // Graphics cards allow few encoders at once, so the old one goes first.
+            let _ = encoder.pipeline.set_state(gst::State::Null);
+            encoder = Encoder::start(&picture, ceiling, &codecs, mode(), fps, target_bps)?;
+            encode_errors = 0;
+            bitrate = target_bps;
+            last_idr = None;
+            controls.force_idr.store(true, Ordering::Release);
+            let (w, h) = encoder.size;
+            let message = format!("{} ({w}x{h} @ {fps} FPS)", encoder.label());
+            emit_packet_log(app, "VIDEO", "RECONF", message);
+        }
+        if target_bps != bitrate {
+            encoder.set_bitrate(target_bps);
+            bitrate = target_bps;
+        }
+
+        pacing.set_fps(pace_fps);
+        // When the network cannot take another picture, skip before encoding: that keeps the
+        // encoder's reference chain intact.
+        let saturated = controls.send_backlog.saturated();
+        // These encoders have no partial repair, so every recovery request becomes a key frame.
+        let idr = (controls.force_idr.load(Ordering::Acquire)
+            || controls.force_intra_refresh.load(Ordering::Acquire) > 0)
+            && !last_idr.is_some_and(|(at, window)| at.elapsed() < window);
+        // A still screen is repeated once a second, which also sharpens it.
+        let repeat =
+            constant || last_sent.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        if !saturated && (fresh || idr || repeat) {
+            if idr {
+                controls.force_idr.store(false, Ordering::Release);
+                controls.force_intra_refresh.store(0, Ordering::Release);
+                controls.invalidate_after_frame_id.store(u32::MAX, Ordering::Release);
+                encoder.force_keyframe();
+            }
+            let begin = Instant::now();
+            // One millisecond past the trial picture, so time always moves forward.
+            let timestamp_us = started.elapsed().as_micros() as u64 + 1000;
+            let result = encoder.encode(&picture, timestamp_us);
+            let took = begin.elapsed();
+            pacing.note_encode(took);
+            let units = result.unwrap_or_else(|error| {
+                emit_packet_log(app, "VIDEO", "WARN", format!("Encode drop: {error}"));
+                Vec::new()
+            });
+            if units.is_empty() {
+                encode_errors += 1;
+            } else {
+                encode_errors = 0;
+                let took_ms = took.as_secs_f32() * 1000.0;
+                encode_ms =
+                    if encode_ms == 0.0 { took_ms } else { encode_ms * 0.85 + took_ms * 0.15 };
+            }
+            for unit in units {
+                let mut meta = crate::telemetry::FrameTelemetry::full_range_hardware(
+                    crate::nvenc::CodecId::for_codec(encoder.kind.codec).wire_id(),
+                    encoder.size.0 as u16,
+                    encoder.size.1 as u16,
+                );
+                meta.chroma_and_range &= !crate::telemetry::FLAG_FULL_RANGE;
+                if !encoder.kind.hardware {
+                    meta.chroma_and_range &= !crate::telemetry::FLAG_HARDWARE;
+                }
+                meta.host_encode_us = took.as_micros() as u32;
+                meta.capture_to_send_us = meta.host_encode_us;
+                telemetry.on_frame_meta(meta);
+                telemetry.bitrate.add(unit.payload.len(), Instant::now());
+                if unit.keyframe {
+                    let rtt_ms = crate::capture::latest_network_latency_ms() * 2.0;
+                    let window = idr_arrival_window(rtt_ms, unit.payload.len(), target_bps);
+                    last_idr = Some((Instant::now(), window));
+                }
+                encoded += 1;
+                shown += 1;
+                let frame = OutboundVideoFrame {
+                    meta,
+                    frame_id,
+                    timestamp_us: unit.timestamp_us,
+                    captured_at: Instant::now(),
+                    fps: pace_fps,
+                    codec: encoder.kind.codec,
+                    is_keyframe: unit.keyframe,
+                    payload: Bytes::from(unit.payload),
+                };
+                frame_id = frame_id.wrapping_add(1);
+                if video_tx.publish(frame).is_err() {
+                    controls.force_intra_refresh.store(5, Ordering::Release);
+                }
+            }
+            fresh = false;
+            last_sent = Some(begin);
+            next_due = next_frame_due(next_due, begin, pacing.interval());
+        }
+
+        // Encode when the desktop draws, at most at the stream's rate; see the Windows loop.
+        let interval = pacing.interval();
+        crate::transport::spin_sleep_until(
+            next_due.checked_sub(interval / 8).unwrap_or(next_due),
+        );
+        let grid = (pacing.next_deadline() + interval / 8)
+            .min(Instant::now() + Duration::from_millis(32));
+        if let Some(sample) = capture.wait(grid) {
+            picture = sample;
+            fresh = true;
+            pacing.resync(Instant::now());
+        } else {
+            pacing.wait_next_frame();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shared_monitor_is_placed_on_the_desktop() {
+        let left = (0.0, 0.0, 1920.0, 1080.0);
+        let right = (1920.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(desktop_area(left, &[left]), DesktopArea::default());
+        assert_eq!(
+            desktop_area(right, &[left, right]),
+            DesktopArea { x: 0.5, y: 0.0, width: 0.5, height: 1.0 }
+        );
+        assert_eq!(desktop_area(left, &[]), DesktopArea::default());
+    }
+
+    #[test]
+    fn viewers_only_get_codecs_linux_can_make() {
+        use VideoCodec::*;
+        assert_eq!(codec_order(&[Av1, H264, Hevc], "hevc"), [Hevc, H264]);
+        assert_eq!(codec_order(&[Hevc, H264], "h264"), [H264, Hevc]);
+        assert_eq!(codec_order(&[H264], "hevc"), [H264]);
+        assert_eq!(codec_order(&[Av1], "av1"), [H264]);
+    }
+
+    /// Needs GStreamer with an encoder, so it runs where those are installed (`--ignored`).
+    #[test]
+    #[ignore]
+    fn one_picture_in_gives_one_decodable_picture_out() {
+        gst::init().unwrap();
+        let pipeline = launch(
+            "videotestsrc is-live=true ! video/x-raw,format=BGRx,width=1280,height=720,framerate=60/1 \
+             ! appsink name=out sync=false max-buffers=1 drop=true",
+        )
+        .unwrap();
+        let sink = pipeline.by_name("out").unwrap().downcast::<AppSink>().unwrap();
+        play(&pipeline).unwrap();
+        let sample = sink.pull_sample().unwrap();
+        for mode in [EncoderModePreference::Hardware, EncoderModePreference::Software] {
+            let codecs = [VideoCodec::Hevc, VideoCodec::H264];
+            let encoder =
+                Encoder::start(&sample, (640, 360), &codecs, mode, 60, 4_000_000).unwrap();
+            assert_eq!(encoder.size, (640, 360));
+            let (mut units, mut slowest) = (0, Duration::ZERO);
+            for frame in 1..=120u64 {
+                let sample = sink.pull_sample().unwrap();
+                if frame == 60 {
+                    encoder.force_keyframe();
+                    encoder.set_bitrate(2_000_000);
+                }
+                let begin = Instant::now();
+                let out = encoder.encode(&sample, frame * 16_667).unwrap();
+                slowest = slowest.max(begin.elapsed());
+                if frame == 60 {
+                    assert!(out.iter().any(|unit| unit.keyframe), "a key frame must come at once");
+                }
+                units += out.len();
+            }
+            println!("{}: {units} pictures, slowest {slowest:?}", encoder.label());
+            assert_eq!(units, 120, "a held-back picture is added delay");
+        }
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    /// Needs an X server, for example Xvfb (`--ignored`).
+    #[test]
+    #[ignore]
+    fn x11_screen_is_captured() {
+        gst::init().unwrap();
+        let source = Source::X11 { x: 0, y: 0, width: 640, height: 480 };
+        let capture = Capture::start(&source, 30, true).unwrap();
+        let sample = capture.wait(Instant::now() + Duration::from_secs(5)).expect("a picture");
+        let info = gstreamer_video::VideoInfo::from_caps(sample.caps().unwrap()).unwrap();
+        assert_eq!((info.width(), info.height()), (640, 480));
+    }
+}

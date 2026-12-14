@@ -1,8 +1,8 @@
 //! Keeps VmaX up to date from its own GitHub releases.
 //!
-//! Windows downloads the new VmaX.exe, checks it against the SHA-256 GitHub publishes for
-//! the file, and swaps it in for the next start. Android and Linux cannot replace
-//! themselves, so there the UI links to the download page.
+//! Every download is checked against the SHA-256 GitHub publishes for the file. Windows and
+//! the AppImage are one file, so they swap it themselves for the next start. Android and the
+//! deb and rpm packages belong to the system, which installs the update once the person agrees.
 // shortcut: trusts HTTPS and the GitHub account, like a manual download; add a release
 // signature (or Authenticode) to survive a stolen GitHub account.
 
@@ -23,6 +23,8 @@ pub struct Update {
     version: String,
     /// The new version is in place and starts after a restart.
     ready: bool,
+    /// `install_update` can install it; the system asks the person first.
+    installable: bool,
 }
 
 #[derive(Deserialize)]
@@ -61,11 +63,117 @@ fn verify(asset: &Asset, bytes: &[u8]) -> Result<(), String> {
 fn swap_in(program: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let (new, old) = (program.with_extension("vmax-new"), program.with_extension("vmax-old"));
     std::fs::write(&new, bytes)?;
+    // Keeps an AppImage executable.
+    #[cfg(unix)]
+    std::fs::set_permissions(&new, std::fs::metadata(program)?.permissions())?;
     let _ = std::fs::remove_file(&old);
     std::fs::rename(program, &old)?;
     std::fs::rename(&new, program).inspect_err(|_| {
         let _ = std::fs::rename(&old, program);
     })
+}
+
+/// The release file this copy of VmaX came from, and the program to swap when that is enough.
+fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
+    let _ = app;
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    #[cfg(windows)]
+    return Some(("VmaX.exe", Some(std::env::current_exe().ok()?)));
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    return Some(("VmaX-Android-arm64.apk", None));
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use tauri::{Manager, utils::{config::BundleType, platform::bundle_type}};
+        match bundle_type()? {
+            BundleType::AppImage => Some(("VmaX-Linux-x86_64.AppImage", Some(app.env().appimage?.into()))),
+            BundleType::Deb => Some(("VmaX-Linux-amd64.deb", None)),
+            BundleType::Rpm => Some(("VmaX-Linux-x86_64.rpm", None)),
+            _ => None,
+        }
+    }
+    #[cfg(not(any(
+        windows,
+        all(target_os = "android", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    )))]
+    None
+}
+
+/// Installs a deb or rpm as administrator, after the system's password prompt.
+#[cfg(target_os = "linux")]
+async fn install_package(_: &tauri::WebviewWindow, file: &Path) -> Result<(), String> {
+    // apt and dnf also fetch libraries a new version needs; plain rpm refuses when one is missing.
+    let installer: &[&str] = if file.extension().is_some_and(|kind| kind == "deb") {
+        &["apt-get", "install", "-y"]
+    } else if Path::new("/usr/bin/dnf").exists() {
+        &["dnf", "install", "-y"]
+    } else {
+        &["rpm", "-U"]
+    };
+    let output = tokio::process::Command::new("pkexec").args(installer).arg(file).output().await
+        .map_err(|error| format!("Could not ask for permission (pkexec): {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    // pkexec's own codes: dismissed, or not allowed.
+    if matches!(output.status.code(), Some(126 | 127)) {
+        return Err("The update was not installed. Approve the system's password prompt and try again.".into());
+    }
+    let log = String::from_utf8_lossy(&output.stderr);
+    let reason = log.lines().rfind(|line| !line.trim().is_empty()).unwrap_or("no reason given");
+    Err(format!("The system could not install the update: {reason}"))
+}
+
+/// Hands the APK to Android's installer and waits for its answer. Android closes VmaX on success.
+#[cfg(target_os = "android")]
+async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(), String> {
+    use jni::objects::{JString, JValue};
+    let (reply, handles) = tokio::sync::oneshot::channel();
+    window.with_webview(move |webview| {
+        webview.jni_handle().exec(move |env, activity, _webview| {
+            let found = (|| {
+                let name = env.new_string("com.vmax.app.VmaxUpdater")?;
+                let class = env
+                    .call_method(activity, "getAppClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+                    .l()?;
+                Ok::<_, jni::errors::Error>((env.get_java_vm()?, env.new_global_ref(activity)?, env.new_global_ref(class)?))
+            })();
+            if found.is_err() {
+                let _ = env.exception_clear();
+            }
+            let _ = reply.send(found.map_err(|error| error.to_string()));
+        });
+    }).map_err(|error| error.to_string())?;
+    let (vm, activity, class) = handles.await.map_err(|error| error.to_string())??;
+    let file = file.to_string_lossy().into_owned();
+    // Waits for the person, so it must stay off Android's main thread and the async workers.
+    let answer = tokio::task::spawn_blocking(move || {
+        let mut env = vm.attach_current_thread()?;
+        let result = (|| {
+            let file = env.new_string(file)?;
+            let answer = env
+                .call_static_method(
+                    &class,
+                    "install",
+                    "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;",
+                    &[JValue::Object(activity.as_obj()), JValue::Object(&file)],
+                )?
+                .l()?;
+            Ok::<String, jni::errors::Error>(env.get_string(&JString::from(answer))?.into())
+        })();
+        if result.is_err() {
+            let _ = env.exception_clear();
+        }
+        result
+    }).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+    if answer.is_empty() { Ok(()) } else { Err(answer) }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+async fn install_package(_: &tauri::WebviewWindow, _: &Path) -> Result<(), String> {
+    Err("VmaX updates itself here.".into())
 }
 
 async fn latest(client: &reqwest::Client) -> Result<Release, String> {
@@ -104,16 +212,16 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Looks for a newer release and, on Windows, puts it in place. None when up to date.
+/// Looks for a newer release and puts it in place where that needs no one's approval.
+/// None when up to date.
 #[tauri::command]
 pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Update>, String> {
     let mut installed = INSTALLED.lock().await;
     if let Some((update, _)) = installed.as_ref() {
         return Ok(Some(update.clone()));
     }
-    let program = std::env::current_exe().map_err(|error| error.to_string())?;
-    let replaceable = cfg!(windows) && !cfg!(debug_assertions);
-    if replaceable {
+    let package = package(&app);
+    if let Some((_, Some(program))) = &package {
         let _ = std::fs::remove_file(program.with_extension("vmax-old"));
     }
     let client = client()?;
@@ -121,8 +229,14 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
     let Some(version) = newer(&release.tag_name, &app.package_info().version) else {
         return Ok(None);
     };
-    let mut update = Update { version: version.to_string(), ready: false };
-    if replaceable && let Some(asset) = release.assets.iter().find(|asset| asset.name == "VmaX.exe") {
+    let mut update = Update { version: version.to_string(), ready: false, installable: false };
+    if let Some((name, program)) = package
+        && let Some(asset) = release.assets.iter().find(|asset| asset.name == name)
+    {
+        let Some(program) = program else {
+            update.installable = true;
+            return Ok(Some(update));
+        };
         let bytes = download(&client, asset, &state.active_tx).await?;
         match swap_in(&program, &bytes) {
             Ok(()) => {
@@ -136,7 +250,43 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
     Ok(Some(update))
 }
 
-/// Starts the version `check_for_update` put in place and closes this one.
+/// Downloads the newest package and lets the system install it (Android, deb, rpm).
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Update, String> {
+    use tauri::Manager;
+    let mut installed = INSTALLED.lock().await;
+    if let Some((update, _)) = installed.as_ref() {
+        return Ok(update.clone());
+    }
+    let Some((name, None)) = package(&app) else {
+        return Err("Download this update from the VmaX website.".into());
+    };
+    // Read before installing: afterwards Linux calls the replaced file "(deleted)".
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let client = client()?;
+    let release = latest(&client).await?;
+    let version = newer(&release.tag_name, &app.package_info().version).ok_or("VmaX is already up to date.")?;
+    let asset = release.assets.iter().find(|asset| asset.name == name).ok_or("This release has no file for this device yet.")?;
+    let bytes = download(&client, asset, &state.active_tx).await?;
+
+    let folder = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("update");
+    let file = folder.join(name);
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&file, bytes))
+        .map_err(|error| format!("Could not save the update: {error}"))?;
+    let result = install_package(&window, &file).await;
+    let _ = std::fs::remove_dir_all(&folder);
+    result?;
+    let update = Update { version: version.to_string(), ready: true, installable: false };
+    *installed = Some((update.clone(), program));
+    Ok(update)
+}
+
+/// Starts the installed update and closes this version.
 #[tauri::command]
 pub async fn restart_to_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _lifecycle = state.session_lifecycle.lock().await;
@@ -146,10 +296,13 @@ pub async fn restart_to_update(app: AppHandle, state: State<'_, AppState>) -> Re
     let installed = INSTALLED.lock().await;
     let (_, program) = installed.as_ref().ok_or("No update is ready.")?;
     // main.rs waits for this process to exit; an administrator VmaX stays one without a new prompt.
-    std::process::Command::new(program)
-        .arg(format!("--wait-for-vmax={}", std::process::id()))
-        .spawn()
-        .map_err(|error| format!("Could not start the new version: {error}"))?;
+    // Android closes VmaX itself when it installs an update.
+    if !cfg!(target_os = "android") {
+        std::process::Command::new(program)
+            .arg(format!("--wait-for-vmax={}", std::process::id()))
+            .spawn()
+            .map_err(|error| format!("Could not start the new version: {error}"))?;
+    }
     app.exit(0);
     Ok(())
 }
@@ -180,6 +333,21 @@ mod tests {
         assert!(verify(&asset(Some(abc)), b"abd").is_err());
         assert!(verify(&asset(Some(abc)), b"abcd").is_err());
         assert!(verify(&asset(None), b"abc").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_swapped_appimage_stays_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("vmax-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("VmaX-Linux-x86_64.AppImage");
+        std::fs::write(&program, "old").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        swap_in(&program, b"new").unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&program).unwrap().permissions().mode() & 0o777, 0o755);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The real thing: downloads the published VmaX.exe and swaps it in for a running program.

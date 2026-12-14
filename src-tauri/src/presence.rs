@@ -298,7 +298,7 @@ pub fn take_deep_link(state: tauri::State<'_, PresenceState>) -> Option<String> 
 
 #[tauri::command]
 pub fn identity_summary(app: AppHandle) -> Result<crate::identity::IdentitySummary, String> {
-    Ok(device(&app)?.summary(cfg!(windows)))
+    Ok(device(&app)?.summary(cfg!(any(windows, target_os = "linux"))))
 }
 
 async fn session(app: &AppHandle, cloud: &Cloud) -> Result<Session, String> {
@@ -620,11 +620,11 @@ pub async fn cloud_host_available(
     let cloud = Cloud::configured(&app)?;
     let session = session(&app, &cloud).await?;
     if let Some(params) = &params
-        && (!cfg!(windows)
+        && (!cfg!(any(windows, target_os = "linux"))
             || crate::signaling::is_lan_signaling_url(&params.signaling_url)
             || !params.signaling_url.starts_with("wss://"))
     {
-        return Err("Background hosting needs a Windows PC and a public wss:// VmaX relay".into());
+        return Err("Background hosting needs a Windows or Linux PC and a public wss:// VmaX relay".into());
     }
     let state = app.state::<PresenceState>();
     let _operation = state.operation.lock().await;

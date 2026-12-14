@@ -11,6 +11,9 @@ const permissions = [
   ["uses-feature", "android.hardware.camera.autofocus", ' android:required="false"'],
   // Wi-Fi low-latency lock while streaming (VmaxLowLatencyDecoder.holdWifi).
   ["uses-permission", "android.permission.WAKE_LOCK", ""],
+  // Installing VmaX's own updates (VmaxUpdater).
+  ["uses-permission", "android.permission.REQUEST_INSTALL_PACKAGES", ""],
+  ["uses-permission", "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION", ""],
 ];
 
 const missing = permissions
@@ -40,6 +43,7 @@ if (activitySource.includes("// VmaX native video")) {
   writeFileSync(activity, updated);
 }
 copyFileSync(new URL("./VmaxLowLatencyDecoder.kt", import.meta.url), decoder);
+copyFileSync(new URL("./VmaxUpdater.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxUpdater.kt", manifest));
 
 const proguard = new URL("../../proguard-rules.pro", manifest);
 const decoderRule = `
@@ -52,6 +56,13 @@ const decoderRule = `
     public static int maxRefreshHz(android.app.Activity);
 }
 `;
+const updaterRule = `
+# Rust starts updates by this name.
+-keep class com.vmax.app.VmaxUpdater {
+    public static java.lang.String install(android.app.Activity, java.lang.String);
+}
+`;
+if (!readFileSync(proguard, "utf8").includes(updaterRule)) appendFileSync(proguard, updaterRule);
 const existingRules = readFileSync(proguard, "utf8");
 const priorRule = /\n# Rust resolves these static callbacks by their JVM names and descriptors\.\r?\n-keep class com\.vmax\.app\.VmaxLowLatencyDecoder \{[^}]*\}\r?\n/;
 if (!existingRules.includes(decoderRule)) {

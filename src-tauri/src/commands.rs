@@ -11,9 +11,9 @@ use crate::connections::{
     SavedConnections, SavedDevice, normalize_endpoint, normalize_name, read_json, write_json,
 };
 use crate::encoder::EncoderModePreference;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::input::HeldRemoteInputs;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::input::gamepad::HostGamepad;
 use crate::input::gamepad_client::ClientGamepad;
 use crate::input::touch_gamepad::{TouchGamepad, TouchGamepadInput};
@@ -47,6 +47,9 @@ use url::Url;
 
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
+
+#[cfg(target_os = "linux")]
+mod host_linux;
 
 fn default_protocol() -> String {
     "auto".to_string()
@@ -433,8 +436,8 @@ struct HostRuntimeControls {
     /// Saved or invited viewers were already approved, so they skip the prompt.
     viewer_trusted: bool,
     viewer_live: Arc<AtomicBool>,
-    #[cfg(target_os = "windows")]
-    desktop_bounds: Arc<StdMutex<Option<windows::Win32::Foundation::RECT>>>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    desktop_bounds: Arc<StdMutex<Option<crate::input::DesktopBounds>>>,
     connected: Arc<AtomicBool>,
     force_idr: Arc<AtomicBool>,
     force_intra_refresh: Arc<AtomicU32>,
@@ -1841,7 +1844,19 @@ async fn spawn_host_capture_thread(
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+async fn spawn_host_capture_thread(
+    app: AppHandle,
+    params: StartSessionParams,
+    video_tx: crate::network::VideoSender,
+    controls: HostRuntimeControls,
+    stop_flag: Arc<AtomicBool>,
+    _wake_display: bool,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    host_linux::spawn(app, params, video_tx, controls, stop_flag).await
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 async fn spawn_host_capture_thread(
     _app: AppHandle,
     _params: StartSessionParams,
@@ -1850,7 +1865,7 @@ async fn spawn_host_capture_thread(
     _stop_flag: Arc<AtomicBool>,
     _wake_display: bool,
 ) -> Result<std::thread::JoinHandle<()>, String> {
-    Err("Host screen hosting is only supported on Windows (DXGI + NVENC/MFT)".to_string())
+    Err("Hosting needs a Windows or Linux PC".to_string())
 }
 
 struct EventForwarderContext {
@@ -1939,22 +1954,22 @@ fn register_session<'a>(
             let mut video_rx_count: u64 = 0;
             let mut audio_rx_count: u64 = 0;
             let mut input_rx_count: u64 = 0;
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut gamepad: Option<HostGamepad> = None;
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut player_pads: [Option<HostGamepad>; crate::net::host::MAX_PLAYERS] = Default::default();
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut player_ports = [None; crate::net::host::MAX_PLAYERS];
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut player_rumble = [crate::haptics::Rumble::default(); crate::net::host::MAX_PLAYERS];
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut reported_port = None;
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut last_pad_reconnect: Option<Instant> = None;
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut held_inputs = HeldRemoteInputs::default();
             let mut seats = [false; crate::net::host::MAX_PLAYERS];
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut last_input_rejection: Option<Instant> = None;
             #[cfg(target_os = "windows")]
             let mut elevation_check: Option<(Instant, bool)> = None;
@@ -1997,7 +2012,7 @@ fn register_session<'a>(
             let mut rumble_tick = tokio::time::interval(haptics::REFRESH);
             rumble_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut rumble_at: Option<Instant> = None;
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut last_host_rumble = Rumble::default();
 
             loop {
@@ -2008,7 +2023,7 @@ fn register_session<'a>(
                     },
                     _ = rumble_tick.tick() => {
                         let settings = haptics.get();
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if let Some(host) = ctx.host_controls.as_ref() {
                             if let Some(group) = session_tx.hybrid.as_ref() {
                                 for (slot, pad) in player_pads.iter().enumerate() {
@@ -2060,7 +2075,7 @@ fn register_session<'a>(
                         // Record one-way Network latency (RTT / 2) in microseconds for Parsec overlay
                         record_network_rtt_us((snapshot.rtt_ms.max(0.0) * 1000.0) as u32);
 
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if let Some(host) = ctx.host_controls.as_ref() {
                             let allowed = host.effective_guest_input();
                             if let Some(group) = session_tx.hybrid.as_ref() {
@@ -2103,7 +2118,7 @@ fn register_session<'a>(
                                 let _ = pad.neutralize();
                             }
                         }
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if let Some(gamepad) = gamepad.as_mut()
                             && let Err(err) = gamepad.expire()
                         {
@@ -2269,29 +2284,32 @@ fn register_session<'a>(
                     }
                     NetworkEvent::PlayerPresence(presence) => {
                         let _ = ctx.app.emit(crate::net::host::PLAYER_PRESENCE_EVENT, presence);
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         let owned_desktop = desktop_seat(&seats) == Some(presence.slot);
                         seats[presence.slot] = presence.joined;
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if !presence.joined {
                             player_pads[presence.slot] = None;
                             player_ports[presence.slot] = None;
                             player_rumble[presence.slot] = Rumble::default();
                             if owned_desktop {
                                 held_inputs = HeldRemoteInputs::default();
-                                cursor_was_hidden = false;
+                                #[cfg(target_os = "windows")]
+                                {
+                                    cursor_was_hidden = false;
+                                }
                             }
                         }
                     }
                     NetworkEvent::PlayerControl { slot, message } => {
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if matches!(message, ControlMessage::ReconnectGamepad)
                             && let Some(pad) = player_pads.get_mut(slot).and_then(Option::as_mut)
                         {
                             pad.reconnect();
                             player_ports[slot] = None;
                         }
-                        #[cfg(not(target_os = "windows"))]
+                        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
                         let _ = (slot, message);
                     }
                     NetworkEvent::PhaseChanged(phase) => {
@@ -2309,13 +2327,14 @@ fn register_session<'a>(
                                 serde_json::json!({ "slot": 0, "joined": is_live }),
                             );
                         }
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if ctx.role == SessionRole::Host && session_tx.hybrid.is_none() {
                             gamepad = is_live.then(HostGamepad::default);
                             reported_port = None;
                             last_pad_reconnect = None;
                             if !is_live {
                                 held_inputs = HeldRemoteInputs::default();
+                                #[cfg(target_os = "windows")]
                                 if let Some(ref taps) = remote_taps {
                                     taps.send_replace(None);
                                 }
@@ -2639,7 +2658,25 @@ fn register_session<'a>(
                                     taps.send_replace(Some((tap_id, point)));
                                 }
                             }
-                            #[cfg(target_os = "windows")]
+                            #[cfg(target_os = "linux")]
+                            {
+                                let bounds = ctx.host_controls.as_ref().and_then(|host| {
+                                    host.desktop_bounds.lock().ok().and_then(|bounds| *bounds)
+                                });
+                                let accepted = if slot.is_some() && matches!(pkt.event, InputEvent::MouseMoveRel { .. }) {
+                                    held_inputs.inject_ordered_relative_motion(&pkt.event, bounds)
+                                } else {
+                                    held_inputs.inject(&pkt, bounds)
+                                };
+                                if !accepted
+                                    && last_input_rejection
+                                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+                                {
+                                    last_input_rejection = Some(Instant::now());
+                                    emit_packet_log(&ctx.app, "INPUT", "WARN", crate::input::host_linux::PERMISSION_HELP.into());
+                                }
+                            }
+                            #[cfg(any(target_os = "windows", target_os = "linux"))]
                             if matches!(pkt.event, InputEvent::GamepadState { .. }) {
                                 let pad = if let Some(slot) = slot {
                                     player_pads[slot].get_or_insert_with(HostGamepad::default)
@@ -2721,7 +2758,7 @@ fn register_session<'a>(
                     }
                     NetworkEvent::CongestionFeedback(_) | NetworkEvent::VideoFramePending(_) => {}
                     NetworkEvent::ControlReceived(msg) => {
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if matches!(&msg, ControlMessage::ReconnectGamepad)
                             && let Some(host) = ctx.host_controls.as_ref()
                             && host.effective_guest_input() & GUEST_CONTROLLER != 0
@@ -2886,13 +2923,19 @@ fn register_session<'a>(
 }
 
 #[tauri::command]
-pub fn list_host_displays() -> Result<serde_json::Value, String> {
+pub fn list_host_displays(app: AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "linux")]
+    return serde_json::to_value(host_linux::list_displays(&app)?).map_err(|e| e.to_string());
     #[cfg(target_os = "windows")]
     {
+        let _ = app;
         serde_json::to_value(crate::capture::win::list_displays()?).map_err(|e| e.to_string())
     }
-    #[cfg(not(target_os = "windows"))]
-    Ok(serde_json::json!([]))
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = app;
+        Ok(serde_json::json!([]))
+    }
 }
 
 #[tauri::command]
@@ -2930,10 +2973,21 @@ pub async fn prepare_internet(
         *tunnel = Some(started);
         Ok(url)
     }
-    #[cfg(not(target_os = "windows"))]
+    // shortcut: no Cloudflare tunnel on Linux (its helper is Windows only), so a relay must answer.
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (app, state);
+        crate::internet::preferred_public_relay(
+            preferred_relay.as_deref(),
+            additional_relays.as_deref().unwrap_or_default(),
+        )
+        .await
+        .ok_or_else(|| "No internet relay answered. Add a wss:// relay in Settings → Relay, or host on your own network.".into())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (app, state, preferred_relay, additional_relays);
-        Err("Set up internet hosting on the Windows host, then use its full invite.".into())
+        Err("Set up internet hosting on the host PC, then use its full invite.".into())
     }
 }
 
@@ -2949,9 +3003,15 @@ pub async fn controller_driver_status() -> Result<String, String> {
         .await
         .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
-        Ok("The controller driver is needed only on the Windows host.".into())
+        crate::input::gamepad::driver_ready()
+            .map(|()| "Viewers can control this PC with a keyboard, mouse or controller.".into())
+            .map_err(|error| format!("{} ({error})", crate::input::host_linux::PERMISSION_HELP))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Ok("The controller driver is needed only on the host PC.".into())
     }
 }
 
@@ -3026,10 +3086,31 @@ pub async fn install_controller_driver(app: AppHandle) -> Result<String, String>
         }
         controller_driver_status().await
     }
-    #[cfg(not(target_os = "windows"))]
+    // The packages install this rule too; this repairs a missing one after the system's password prompt.
+    #[cfg(target_os = "linux")]
     {
         let _ = app;
-        Err("Install the driver on the Windows host.".into())
+        let script = format!(
+            "cat > /etc/udev/rules.d/60-vmax-uinput.rules <<'RULE'\n{}RULE\n{}",
+            include_str!("../linux/60-vmax-uinput.rules"),
+            include_str!("../linux/postinstall.sh"),
+        );
+        let status = tokio::process::Command::new("pkexec")
+            .args(["/bin/sh", "-c", &script])
+            .status()
+            .await
+            .map_err(|e| format!("Could not ask for permission (pkexec): {e}"))?;
+        if !status.success() {
+            return Err("Setup did not finish. Approve the system's password prompt and try again.".into());
+        }
+        // udev applies the rule in the background.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        controller_driver_status().await
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = app;
+        Err("Install the driver on the host PC.".into())
     }
 }
 
@@ -3097,8 +3178,8 @@ async fn start_host_session_internal(
     rehost_room: Option<Option<String>>,
     invited_client: Option<String>,
 ) -> Result<NetworkTelemetry, String> {
-    if !cfg!(target_os = "windows") {
-        return Err("Hosting requires a Windows PC.".to_string());
+    if !cfg!(any(target_os = "windows", target_os = "linux")) {
+        return Err("Hosting requires a Windows or Linux PC.".to_string());
     }
     let _lifecycle = state.session_lifecycle.lock().await;
     if invited_client.is_some()
@@ -3220,7 +3301,7 @@ async fn start_host_session_internal(
         viewer_allowed: Arc::new(AtomicBool::new(viewer_trusted)),
         viewer_trusted,
         viewer_live: Arc::default(),
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         desktop_bounds: Arc::default(),
         connected: Arc::new(AtomicBool::new(false)),
         force_idr: Arc::new(AtomicBool::new(true)),
@@ -3760,8 +3841,8 @@ pub async fn update_saved_connections(
                 .retain(|peer| peer.role != role || peer.fingerprint != fingerprint);
         }
         SavedConnectionUpdate::AcceptFriendRequest { fingerprint } => {
-            if !cfg!(target_os = "windows") {
-                return Err("Hosting requires a Windows PC.".into());
+            if !cfg!(any(target_os = "windows", target_os = "linux")) {
+                return Err("Hosting requires a Windows or Linux PC.".into());
             }
             let endpoint = saved
                 .devices
@@ -3774,8 +3855,8 @@ pub async fn update_saved_connections(
         }
         SavedConnectionUpdate::SetAutoHost { endpoint } => {
             if let Some(endpoint) = endpoint {
-                if !cfg!(target_os = "windows") {
-                    return Err("Automatic hosting requires Windows.".into());
+                if !cfg!(any(target_os = "windows", target_os = "linux")) {
+                    return Err("Automatic hosting requires a Windows or Linux PC.".into());
                 }
                 let endpoint = normalize_endpoint(&endpoint)?;
                 if saved.allowed_clients(&endpoint).is_empty() {
@@ -4730,7 +4811,7 @@ fn unapproved_viewer_gets_no_input() {
 
 /// Earliest time for the picture after the one encoded at `started`. The 0.2% slack
 /// keeps a 60.02 Hz desktop from slowly beating against a 60 FPS limit.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn next_frame_due(due: Instant, started: Instant, interval: Duration) -> Instant {
     due.max(started) + interval.mul_f64(0.998)
 }

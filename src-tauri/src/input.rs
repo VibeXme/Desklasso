@@ -4,6 +4,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "windows")]
 pub mod gamepad;
+#[cfg(target_os = "linux")]
+#[path = "input/gamepad_host_linux.rs"]
+pub mod gamepad;
+#[cfg(target_os = "linux")]
+#[path = "input/host_linux.rs"]
+pub mod host_linux;
 pub mod gamepad_client;
 #[cfg(target_os = "linux")]
 mod gamepad_linux;
@@ -106,7 +112,35 @@ pub fn build_input_packet(seq: u64, payload: FrontendInputPayload) -> InputPacke
     }
 }
 
+/// The shared monitor: a pixel rectangle on Windows, fractions of the desktop on Linux.
 #[cfg(target_os = "windows")]
+pub type DesktopBounds = windows::Win32::Foundation::RECT;
+#[cfg(target_os = "linux")]
+pub type DesktopBounds = DesktopArea;
+
+/// Part of the whole desktop, as fractions of its size.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DesktopArea {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[cfg(target_os = "linux")]
+impl Default for DesktopArea {
+    fn default() -> Self {
+        Self { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }
+    }
+}
+
+#[cfg(target_os = "windows")]
+use win32::inject_win32_input as inject_native;
+#[cfg(target_os = "linux")]
+use host_linux::inject as inject_native;
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Default)]
 pub struct HeldRemoteInputs {
     keys: std::collections::HashSet<u32>,
@@ -115,6 +149,7 @@ pub struct HeldRemoteInputs {
     last_input_seq: Option<u64>,
     last_position_seq: Option<u64>,
     /// Last absolute viewer position, in desktop pixels.
+    #[cfg(target_os = "windows")]
     last_absolute: Option<(i32, i32)>,
 }
 
@@ -223,20 +258,20 @@ pub fn desktop_point(
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 impl HeldRemoteInputs {
     pub(crate) fn inject_ordered_relative_motion(
         &self,
         event: &InputEvent,
-        bounds: Option<windows::Win32::Foundation::RECT>,
+        bounds: Option<DesktopBounds>,
     ) -> bool {
         // The hybrid link has already de-duplicated its separate motion lane.
-        win32::inject_win32_input(event, bounds)
+        inject_native(event, bounds)
     }
 
     pub fn release_keyboard(&mut self) {
         for scan_code in self.keys.drain() {
-            win32::inject_win32_input(
+            inject_native(
                 &InputEvent::Key {
                     scan_code,
                     pressed: false,
@@ -249,7 +284,7 @@ impl HeldRemoteInputs {
 
     pub fn release_mouse(&mut self) {
         for button in self.buttons.drain() {
-            win32::inject_win32_input(
+            inject_native(
                 &InputEvent::MouseButton {
                     button,
                     pressed: false,
@@ -262,7 +297,7 @@ impl HeldRemoteInputs {
     pub fn inject(
         &mut self,
         packet: &InputPacket,
-        bounds: Option<windows::Win32::Foundation::RECT>,
+        bounds: Option<DesktopBounds>,
     ) -> bool {
         let event = &packet.event;
         // Only the unordered datagram lane needs this; stream transitions must never lose to a newer datagram seq.
@@ -332,6 +367,7 @@ impl HeldRemoteInputs {
             _ => {}
         }
         // Games that lock the mouse ignore absolute positions: send movement instead.
+        #[cfg(target_os = "windows")]
         if let InputEvent::MouseMoveAbs { x_norm, y_norm } = *event {
             let area = bounds.unwrap_or_else(win32::virtual_desktop);
             let point = desktop_point(x_norm, y_norm, Some(area));
@@ -339,15 +375,15 @@ impl HeldRemoteInputs {
             if cursor_hidden() {
                 let size = (area.right - area.left, area.bottom - area.top);
                 return viewer_delta(previous, (point.x, point.y), size).is_none_or(|(dx, dy)| {
-                    win32::inject_win32_input(&InputEvent::MouseMoveRel { dx, dy }, bounds)
+                    inject_native(&InputEvent::MouseMoveRel { dx, dy }, bounds)
                 });
             }
         }
-        win32::inject_win32_input(event, bounds)
+        inject_native(event, bounds)
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 impl Drop for HeldRemoteInputs {
     fn drop(&mut self) {
         self.release_keyboard();

@@ -488,8 +488,20 @@ pub fn start_host_audio_capture(
                 }
                 return;
             }
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(target_os = "linux")]
+            {
+                let _ = (process_id, exclude_discord, output_id);
+                let channels = if audio_bitrate_kbps >= 96 { 2 } else { 1 };
+                if let Err(err) = capture_monitor(channels, &audio_tx, &stop_worker, &rnnoise_worker, &init_tx) {
+                    warn!(%err, "computer sound capture stopped");
+                    let _ = init_tx.send(Err(err));
+                }
+                return;
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
             let _ = (process_id, exclude_discord);
+            #[cfg(not(target_os = "linux"))]
+            {
             let host = cpal::default_host();
 
             let mut candidates: Vec<(cpal::Device, cpal::SupportedStreamConfig, bool)> = Vec::new();
@@ -629,6 +641,7 @@ pub fn start_host_audio_capture(
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
             drop(stream);
+            }
         })
         .map_err(|e| format!("failed to spawn audio capture thread: {e}"))?;
 
@@ -649,6 +662,61 @@ pub fn start_host_audio_capture(
             Err("audio capture thread exited unexpectedly".to_string())
         }
     }
+}
+
+/// Records what the default output plays, and follows it when the user switches outputs.
+#[cfg(target_os = "linux")]
+fn capture_monitor(
+    channels: usize,
+    tx: &mpsc::Sender<AudioPacket>,
+    stop: &AtomicBool,
+    denoise: &AtomicBool,
+    ready: &std::sync::mpsc::Sender<Result<(), String>>,
+) -> Result<(), String> {
+    use gstreamer as gst;
+    use gstreamer::prelude::*;
+    gst::init().map_err(|e| e.to_string())?;
+    let pipeline = gst::parse_launch(&format!(
+        "pulsesrc device=@DEFAULT_MONITOR@ buffer-time=40000 latency-time=10000 ! audioconvert ! audioresample \
+         ! audio/x-raw,format=F32LE,layout=interleaved,rate={RNNOISE_SAMPLE_RATE},channels=2 \
+         ! appsink name=out sync=false max-buffers=8 drop=true"
+    ))
+    .map_err(|e| format!("{e}. Install the GStreamer \"good\" plugins."))?
+    .downcast::<gst::Pipeline>()
+    .map_err(|_| "unexpected audio pipeline")?;
+    let sink = pipeline
+        .by_name("out")
+        .and_then(|e| e.downcast::<gstreamer_app::AppSink>().ok())
+        .ok_or("no audio output")?;
+    let bus = pipeline.bus().ok_or("no audio bus")?;
+    let failure = || {
+        bus.pop_filtered(&[gst::MessageType::Error]).and_then(|message| match message.view() {
+            gst::MessageView::Error(error) => Some(error.error().to_string()),
+            _ => None,
+        })
+    };
+    let result = (|| {
+        pipeline
+            .set_state(gst::State::Playing)
+            .map_err(|e| failure().unwrap_or_else(|| e.to_string()))?;
+        let _ = ready.send(Ok(()));
+        info!(channels, "computer sound capture active");
+        let mut processor = HostAudioProcessor::new(RNNOISE_SAMPLE_RATE, 2, channels, true);
+        let sequence = AtomicU32::new(1);
+        while !stop.load(Ordering::Relaxed) {
+            if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(25)) {
+                if let Some(data) = sample.buffer().and_then(|buffer| buffer.map_readable().ok()) {
+                    let samples = bytes_to_f32_vec(data.as_slice());
+                    processor.push_and_emit(&samples, denoise.load(Ordering::Relaxed), &sequence, tx);
+                }
+            } else if let Some(error) = failure() {
+                return Err(error);
+            }
+        }
+        Ok(())
+    })();
+    let _ = pipeline.set_state(gst::State::Null);
+    result
 }
 
 #[cfg(target_os = "windows")]
@@ -1098,4 +1166,20 @@ mod tests {
                 .collect::<Vec<_>>()
         );
     }
+}
+
+/// Needs a running PulseAudio or PipeWire (`--ignored`).
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore]
+fn real_linux_sound_is_captured() {
+    let (tx, mut rx) = mpsc::channel(64);
+    let capture = start_host_audio_capture(tx, 128, false, None, None, false).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    capture.stop();
+    let mut packets = 0;
+    while rx.try_recv().is_ok() {
+        packets += 1;
+    }
+    assert!(packets > 10, "{packets} audio packets in 2 s");
 }

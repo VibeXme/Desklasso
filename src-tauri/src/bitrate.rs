@@ -14,21 +14,21 @@ pub enum FramePacing {
     Detail,
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 #[derive(Default)]
 pub struct CaptureCadence {
     tier: usize,
     pending: Option<(usize, Instant)>,
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 #[derive(Default)]
 pub struct CaptureResolution {
     limited: bool,
     pending: Option<Instant>,
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 impl CaptureResolution {
     /// The capture resolution is fixed by the host's configured stream size.
     ///
@@ -76,7 +76,7 @@ fn capture_resolution_keeps_the_host_size_under_any_bitrate() {
     assert_eq!((w, h), (3840, 2160));
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 impl CaptureCadence {
     pub fn fps(&mut self, now: Instant, bitrate: u32, target: u16, mode: FramePacing) -> u16 {
         let thresholds = match mode {

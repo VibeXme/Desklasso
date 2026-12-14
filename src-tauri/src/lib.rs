@@ -607,6 +607,7 @@ pub fn run() {
             net::wake::wake_listen,
             net::wake::wake_device,
             updater::check_for_update,
+            updater::install_update,
             updater::restart_to_update,
             commands::account_save_settings,
             commands::account_load_settings,

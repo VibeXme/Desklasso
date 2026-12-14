@@ -161,6 +161,7 @@ jobs:
           if [[ -n "$VMAX_ANDROID_KEYSTORE_BASE64" ]]; then
             printf '%s' "$VMAX_ANDROID_KEYSTORE_BASE64" | base64 --decode >"$keystore"
           else
+            echo "::warning title=Android updates will fail::No VMAX_ANDROID_* secrets, so this APK gets a new key and phones cannot update to it."
             rm -f "$keystore"
             export VMAX_ANDROID_KEYSTORE_PASSWORD=android VMAX_ANDROID_KEY_PASSWORD=android VMAX_ANDROID_KEY_ALIAS=androiddebugkey
             keytool -genkeypair -keystore "$keystore" -storepass:env VMAX_ANDROID_KEYSTORE_PASSWORD -keypass:env VMAX_ANDROID_KEY_PASSWORD -alias "$VMAX_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=VmaX Android Development'
@@ -190,7 +191,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
-            libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev cmake file rpm
+            libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev cmake file rpm
           rustup update stable
           npm ci
       - name: Build AppImage, deb and rpm

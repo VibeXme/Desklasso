@@ -16,10 +16,23 @@
 | --- | --- | --- |
 | **Windows 10 or 11** | [VmaX.exe](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX.exe) | Host or view. One file, no installer |
 | **Android 8 or later** | [VmaX-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Android-arm64.apk) | View and control, with a touch mouse and controller |
-| **Linux, 64-bit** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage), [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb) or [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.rpm) | View and control |
+| **Linux, 64-bit** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage), [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb) or [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.rpm) | Host or view with the .deb or .rpm. The AppImage only views |
 
 > [!NOTE]
 > VmaX isn't code-signed, so Windows shows "Unknown publisher". It also asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
+
+VmaX keeps itself up to date. Windows and the AppImage update on their own. Android, .deb and .rpm show **Update now** and ask you to confirm. You can turn this off in Settings.
+
+<details>
+<summary><b>Host from Linux</b></summary>
+
+1. Install the .deb or .rpm package. It also sets up the virtual keyboard, mouse and controller.
+2. Open **Host** and press **Start Hosting**. On Wayland, your desktop asks which screen to share.
+3. If viewers can watch but not control the PC, press **Install controller driver** on the Host page, then sign out and back in.
+
+Linux hosting is new. Controllers don't rumble yet, text typed on a phone needs a US keyboard layout on the PC, and hosting over the internet needs a direct connection or a relay from Settings.
+
+</details>
 
 ## Start in a minute
 
@@ -160,7 +173,7 @@ Output: `VmaX-Android-arm64.apk`
 For a regional **Auto** endpoint with room codes and authenticated TURN over UDP and TLS, use the [regional VPS deployment guide](deploy/server/README.md).
 
 VmaX prefers a direct QUIC path when the peers can establish one. For internet
-hosting, the Windows app can automatically select from configured VmaX
+hosting, the host app can automatically select from configured VmaX
 WebSocket relays. It verifies bidirectional packet forwarding and ranks the
 working relays by the median of three packet round trips measured from the
 host. This is a host-side comparison, so it does not predict the viewer's
@@ -210,7 +223,7 @@ relay.example.com {
 ```
 
 Run one instance per region and add the resulting `wss://` URLs in Network
-options or as a comma-separated `VMAX_PUBLIC_RELAY_URLS` value on the Windows
+options or as a comma-separated `VMAX_PUBLIC_RELAY_URLS` value on the
 host. Use a regional DNS name for each instance so both peers reach the same
 relay when using an invite. The relay software has no usage fee. Infrastructure
 and bandwidth depend on your hosting provider.

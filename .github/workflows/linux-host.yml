@@ -1,0 +1,65 @@
+name: Linux hosting tests
+
+on:
+  push:
+    branches: [linux-host]
+  pull_request:
+    paths: ['src-tauri/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # GStreamer 1.20 (what the packages are built on) and 1.24.
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install libraries, encoders and a virtual screen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev cmake file rpm xvfb \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-pulseaudio pulseaudio evtest
+          npm ci
+          npm run build
+      - name: Unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+      - name: Capture a virtual screen and encode it
+        run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
+      - name: Virtual keyboard, mouse, controller and computer sound
+        run: |
+          sudo modprobe uinput || sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe uinput
+          sudo chmod 666 /dev/uinput
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=vmax_test
+          pactl set-default-sink vmax_test
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
+      - name: Build and inspect the packages
+        if: matrix.os == 'ubuntu-22.04'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          NO_STRIP: true
+        run: |
+          npm run tauri -- build --ci --bundles appimage,deb,rpm -- --locked
+          cd src-tauri/target/release/bundle
+          # The updater picks its download by this mark.
+          dpkg-deb --fsys-tarfile deb/*.deb | grep -aq __TAURI_BUNDLE_TYPE_VAR_DEB
+          rpm2cpio rpm/*.rpm | grep -aq __TAURI_BUNDLE_TYPE_VAR_RPM
+          (cd "$(mktemp -d)" && "$OLDPWD"/appimage/*.AppImage --appimage-extract >/dev/null && grep -aq __TAURI_BUNDLE_TYPE_VAR_APP squashfs-root/usr/bin/vmax)
+          dpkg-deb -I deb/*.deb | grep -i recommends
+          dpkg-deb -c deb/*.deb | grep 60-vmax-uinput.rules
+          rpm -qlp rpm/*.rpm | grep 60-vmax-uinput.rules
+          sudo apt-get install -y ./deb/*.deb
+          ls -l /dev/uinput

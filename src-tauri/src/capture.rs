@@ -227,6 +227,7 @@ pub fn sample_cpu_load_pct(prev: &mut Option<CpuTimeSample>) -> f32 {
         *prev = Some(cur);
         load
     }
+    // shortcut: the stats bar shows 0% CPU on Linux hosts, read /proc/stat when it matters.
     #[cfg(not(target_os = "windows"))]
     {
         let _ = prev;

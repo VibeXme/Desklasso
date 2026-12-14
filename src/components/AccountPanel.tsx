@@ -149,7 +149,7 @@ export function AccountPanel({
           <button type="button" className="vmax-secondary" aria-label="Refresh devices" onClick={onRefreshDevices}><RefreshCw size={15} /></button>
         </div>
         {devicesError ? <p role="alert" className="text-xs text-red-400">{devicesError}</p>
-          : devices.length === 0 ? <p className="vmax-status">No PCs yet. Sign in on a Windows PC and it appears here.</p>
+          : devices.length === 0 ? <p className="vmax-status">No PCs yet. Sign in on a Windows or Linux PC and it appears here.</p>
             : (
               <div className="vmax-list">{devices.map((device) => (
                 <div className="vmax-row" key={device.id}>

@@ -156,7 +156,7 @@ mod desktop {
 pub use desktop::InternetTunnel;
 
 /// Select a configured relay that can carry media before creating a temporary tunnel.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub async fn preferred_public_relay(
     preferred: Option<&str>,
     additional: &[String],

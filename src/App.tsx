@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowRight,
   ChevronDown,
@@ -23,7 +22,7 @@ import "./App.css";
 import { HostingDashboard, type GuestPermissions } from "./components/HostingDashboard";
 import { HostSetup } from "./components/HostSetup";
 import { AccountPanel } from "./components/AccountPanel";
-import { RELEASES_URL, UpdatePanel, type AppUpdate } from "./components/UpdatePanel";
+import { INSTALL_NOTE, UpdateButton, UpdatePanel, type AppUpdate } from "./components/UpdatePanel";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { SavedConnectionsPanel } from "./components/SavedConnectionsPanel";
 import { QrScanner } from "./components/QrScanner";
@@ -141,7 +140,7 @@ function hasTauriRuntime(): boolean {
 
 export function App() {
   const isAndroid = /Android/i.test(navigator.userAgent);
-  const canHost = /Windows/i.test(navigator.userAgent);
+  const canHost = /Windows|Linux x86_64/i.test(navigator.userAgent) && !isAndroid;
   const defaultMode = canHost ? "host" : "join";
   const canChangeStreamWindow = !isAndroid && hasTauriRuntime();
   const {
@@ -356,6 +355,20 @@ export function App() {
       if (!automatic) setUpdateError(String(error));
     } finally {
       setUpdateChecking(false);
+    }
+  }
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  async function installUpdate() {
+    setUpdateInstalling(true);
+    setUpdateError(null);
+    try {
+      setUpdate(await invoke<AppUpdate>("install_update"));
+    } catch (error) {
+      // The panel shows the reason and links to the download page.
+      setUpdateError(String(error));
+      openSettings("general");
+    } finally {
+      setUpdateInstalling(false);
     }
   }
   const restartToUpdate = () => void invoke("restart_to_update").catch((error) => setUiError(String(error)));
@@ -1155,11 +1168,10 @@ export function App() {
       {update && !updateDismissed && !isSessionActive && !busy && !settingsOpen && (
         <aside role="status" className="fixed z-[60] bottom-4 left-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">VmaX {update.version} is {update.ready ? "ready" : "available"}</h2>
-          {update.ready && <p>It starts the next time you open VmaX.</p>}
+          {update.ready ? <p>It starts the next time you open VmaX.</p> : update.installable && <p>{INSTALL_NOTE}</p>}
           <div className="vmax-chip-row">
-            {update.ready
-              ? <button type="button" className="vmax-primary" onClick={restartToUpdate}>Restart now</button>
-              : <button type="button" className="vmax-primary" onClick={() => void openUrl(RELEASES_URL).catch((error) => setUiError(String(error)))}>Download</button>}
+            <UpdateButton update={update} installing={updateInstalling} sessionActive={isSessionActive}
+              onInstall={() => void installUpdate()} onRestart={restartToUpdate} />
             <button type="button" className="vmax-secondary" onClick={() => setUpdateDismissed(true)}>Later</button>
           </div>
         </aside>
@@ -1562,12 +1574,14 @@ export function App() {
           <UpdatePanel version={buildVersion} state={{
             update,
             checking: updateChecking,
+            installing: updateInstalling,
             checkedAt: updateCheckedAt,
             error: updateError,
             automatic: autoUpdate,
             sessionActive: isSessionActive,
             onCheck: () => void checkForUpdate(),
             onAutomatic: (on) => { setAutoUpdate(on); storeFlag("vmax.autoUpdateOff", !on); },
+            onInstall: () => void installUpdate(),
             onRestart: restartToUpdate,
           }} />
         }
