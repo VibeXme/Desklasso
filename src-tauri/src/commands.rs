@@ -1177,7 +1177,8 @@ async fn spawn_host_capture_thread(
                             let height = controls.desired_max_h.load(Ordering::Relaxed);
                             let fps = controls.desired_fps.load(Ordering::Relaxed);
                             let (_, _, hz) = display.constrain(width, height, fps);
-                            (width, height, u32::from(hz))
+                            let viewer = (u32::from(display.screen_width), u32::from(display.screen_height));
+                            ((width, height, u32::from(hz)), viewer)
                         });
                     if requested != attempted_mode {
                         attempted_mode = requested;
@@ -1185,7 +1186,12 @@ async fn spawn_host_capture_thread(
                             drop(encoder.take());
                             drop(capturer.take());
                             drop(matched_mode.take());
-                            if let Some(target) = requested {
+                            if let Some(((width, height, hz), viewer)) = requested {
+                                // A tablet or phone that is not 16:9 gets the monitor mode
+                                // closest to its own screen shape, so the picture fills it.
+                                let modes = crate::capture::win::DisplayMode::modes(monitor);
+                                let target = crate::handshake::pick_display_mode(&modes, viewer, (width, height), hz)
+                                    .unwrap_or((width, height, hz));
                                 match crate::capture::win::DisplayMode::apply(monitor, target) {
                                     Ok(guard) => matched_mode = guard,
                                     Err(error) => emit_packet_log(&app_thread, "CAPTURE", "WARN", error),
