@@ -114,14 +114,14 @@ footer span{margin-right:auto}
 <header class="band hero"><div class="ring" aria-hidden="true"></div><div class="in">
  <nav aria-label="Main">
   <a class="brand" href="#top" id="top"><img src="img/vmax-icon.png" width="46" height="46" alt="">VmaX</a>
-  <a class="opt" href="#join">Ways to join</a><a class="opt" href="#wifi">On bad Wi-Fi</a><a href="#download">Download</a><a href="https://github.com/VibeXme/VmaX">GitHub</a>
+  <a class="opt" href="#join">Ways to join</a><a class="opt" href="#wifi">On bad Wi-Fi</a><a class="opt" href="#stutter">Fix stutter</a><a href="#download">Download</a><a href="https://github.com/VibeXme/VmaX">GitHub</a>
  </nav>
  <div class="cols">
   <div>
    <h1>Play your PC from your phone</h1>
    <p>VmaX is a free remote desktop and game streaming app. It streams your Windows PC to another PC, an Android phone or Linux. Share an invite link, and whoever opens it sees your screen and can use your mouse, keyboard and controller.</p>
    <div class="row"><a class="btn" id="get" href="#download">Download VmaX</a><a class="btn line" href="#join">See how to join</a></div>
-   <p class="small"><span id="ver">Version 6.2.5</span>, free to download. No account needed.</p>
+   <p class="small"><span id="ver">Version 6.2.7</span>, free to download. No account needed.</p>
   </div>
   <div>
    <div class="stage" id="demo">
@@ -156,6 +156,14 @@ footer span{margin-right:auto}
  <h3>Visible hitches in 30 seconds of 2.4 GHz Wi-Fi</h3>
  <div class="bars" id="bars"></div>
  <p class="note">Measured in VmaX's own network simulator, not on a real network. Hiding the hitches adds about 20 to 40 ms of delay on links this bad, and none on a clean one.</p>
+</div></section>
+
+<section class="band white" id="stutter"><div class="in">
+ <h2>Why does it stutter?</h2>
+ <p>Look at the stats bar at the top of the stream, then pick what you see.</p>
+ <div class="seg" id="seen" role="group" aria-label="What the stats bar shows"></div>
+ <div class="need" aria-live="polite"><h3 id="why"></h3><p id="do" style="margin:0"></p></div>
+ <p class="small">VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.</p>
 </div></section>
 
 <section class="band orange" id="download"><div class="in">
@@ -195,6 +203,21 @@ function way(i){
 $("seg").innerHTML=ways.map((w,i)=>`<button type="button" data-i="${i}">${w[0]}</button>`).join("");
 $("seg").onclick=e=>{const b=e.target.closest("button");if(b)way(+b.dataset.i)};
 way(0);
+
+/* ---- Why it stutters ---- */
+const signs=[
+ ["Loss above 2%","Packets are getting lost on the way","This is usually weak or crowded Wi-Fi, or mobile data. Use 5 GHz Wi-Fi or a cable, or move closer to the router."],
+ ["Ping keeps jumping","The connection is full or unstable","Lower the bitrate in VmaX, and pause downloads and uploads on both networks."],
+ ["Encode above 16 ms","The host PC is busy","If FPS is low too, the game is using most of the graphics card. Limit the game's FPS, or lower the resolution in VmaX."],
+ ["Decode above 16 ms","The viewing device is too slow","Lower the resolution or the frame rate, and close other apps on that device."],
+ ["It says Relay","There is no direct path between the devices","Turn on UPnP on the host's router, or add a free relay account. The setup guide, linked at the bottom of this page, shows how."]];
+function sign(i){
+ [...$("seen").children].forEach((b,n)=>b.setAttribute("aria-pressed",n===i));
+ $("why").textContent=signs[i][1];$("do").textContent=signs[i][2];
+}
+$("seen").innerHTML=signs.map((w,i)=>`<button type="button" data-i="${i}">${w[0]}</button>`).join("");
+$("seen").onclick=e=>{const b=e.target.closest("button");if(b)sign(+b.dataset.i)};
+sign(0);
 
 /* ---- Bars ---- */
 $("bars").innerHTML=[["Busy network",52,10],["Weak signal",81,17]].map(([n,a,b])=>
