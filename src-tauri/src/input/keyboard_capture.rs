@@ -1,5 +1,9 @@
 use super::FrontendInputPayload;
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc;
 use windows::{
     Win32::{
@@ -13,6 +17,10 @@ use windows::{
     core::PCWSTR,
 };
 
+const ESCAPE: u32 = 0x01;
+/// A second Esc press within this time gives mouse and keyboard back to this PC.
+const DOUBLE_ESCAPE: Duration = Duration::from_millis(400);
+
 pub enum CaptureEvent {
     Key(FrontendInputPayload),
     ToggleOverlay,
@@ -24,6 +32,7 @@ struct Capture {
     hook: HHOOK,
     hwnd: HWND,
     shortcut: (u32, u8),
+    last_escape: Option<Instant>,
     held: HashSet<u32>,
     sender: mpsc::UnboundedSender<CaptureEvent>,
 }
@@ -49,13 +58,23 @@ enum Action {
 }
 
 impl Capture {
-    fn key(&mut self, code: u32, pressed: bool) -> Action {
+    fn key(&mut self, code: u32, pressed: bool, now: Instant) -> Action {
         let modifiers = self
             .held
             .iter()
             .fold(0, |mask, &scan| mask | modifier(scan));
         if pressed && (code, modifiers) == self.shortcut {
             return Action::Release;
+        }
+        // A single Esc belongs to the game. Auto-repeat of a held Esc is not a second press.
+        if pressed && !self.held.contains(&code) {
+            let previous = self.last_escape.take();
+            if code == ESCAPE && modifiers == 0 {
+                if previous.is_some_and(|at| now.duration_since(at) <= DOUBLE_ESCAPE) {
+                    return Action::Release;
+                }
+                self.last_escape = Some(now);
+            }
         }
         // Ctrl+Shift+M opens the stream overlay even while keys go to the host.
         if pressed && code == 0x32 && modifiers == 3 {
@@ -136,6 +155,7 @@ pub fn start(
             hook,
             hwnd,
             shortcut,
+            last_escape: None,
             held: HashSet::new(),
             sender,
         });
@@ -163,6 +183,7 @@ unsafe extern "system" fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPAR
                 match capture.key(
                     prefix | (event.scanCode & 0xff),
                     !event.flags.contains(LLKHF_UP),
+                    Instant::now(),
                 ) {
                     Action::Forward => true,
                     Action::PassThrough => false,
@@ -189,22 +210,54 @@ fn keys_held_before_capture_are_released_by_the_page() {
         hook: HHOOK::default(),
         hwnd: HWND::default(),
         shortcut: (0x58, 6),
+        last_escape: None,
         held: HashSet::new(),
         sender,
     };
-    assert!(matches!(capture.key(0x11, false), Action::PassThrough));
-    assert!(matches!(capture.key(0x11, true), Action::Forward));
-    assert!(matches!(capture.key(0x11, false), Action::Forward));
-    assert!(matches!(capture.key(0x1d, true), Action::Forward));
-    assert!(matches!(capture.key(0x38, true), Action::Forward));
-    assert!(matches!(capture.key(0x58, true), Action::Release));
+    let now = Instant::now();
+    assert!(matches!(capture.key(0x11, false, now), Action::PassThrough));
+    assert!(matches!(capture.key(0x11, true, now), Action::Forward));
+    assert!(matches!(capture.key(0x11, false, now), Action::Forward));
+    assert!(matches!(capture.key(0x1d, true, now), Action::Forward));
+    assert!(matches!(capture.key(0x38, true, now), Action::Forward));
+    assert!(matches!(capture.key(0x58, true, now), Action::Release));
     assert!(matches!(events.try_recv(), Ok(CaptureEvent::Key(_))));
     capture.held.clear();
-    assert!(matches!(capture.key(0x1d, true), Action::Forward));
-    assert!(matches!(capture.key(0x2a, true), Action::Forward));
-    assert!(matches!(capture.key(0x32, true), Action::Forward));
+    assert!(matches!(capture.key(0x1d, true, now), Action::Forward));
+    assert!(matches!(capture.key(0x2a, true, now), Action::Forward));
+    assert!(matches!(capture.key(0x32, true, now), Action::Forward));
     while let Ok(event) = events.try_recv() {
         if matches!(event, CaptureEvent::ToggleOverlay) { return; }
     }
     panic!("Ctrl+Shift+M did not toggle the overlay");
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_quick_second_escape_releases_capture() {
+    let (sender, _events) = mpsc::unbounded_channel();
+    let mut capture = Capture {
+        id: 1,
+        hook: HHOOK::default(),
+        hwnd: HWND::default(),
+        shortcut: (0x58, 6),
+        last_escape: None,
+        held: HashSet::new(),
+        sender,
+    };
+    let start = Instant::now();
+    let mut press = |code, pressed, ms| capture.key(code, pressed, start + Duration::from_millis(ms));
+    // Held down with auto-repeat, then a slow second press: both go to the game.
+    for ms in [0, 250, 280, 310] {
+        assert!(matches!(press(ESCAPE, true, ms), Action::Forward));
+    }
+    press(ESCAPE, false, 320);
+    assert!(matches!(press(ESCAPE, true, 800), Action::Forward));
+    press(ESCAPE, false, 820);
+    // Another key in between is not a double press.
+    press(0x11, true, 850);
+    press(0x11, false, 860);
+    assert!(matches!(press(ESCAPE, true, 900), Action::Forward));
+    press(ESCAPE, false, 920);
+    assert!(matches!(press(ESCAPE, true, 1100), Action::Release));
 }

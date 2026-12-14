@@ -19,6 +19,7 @@ import {
   Crosshair,
   Gamepad2,
   Gauge,
+  Command,
   Keyboard,
   LogOut,
   Maximize,
@@ -30,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  characterToCode,
   extractModifierMask,
   keyboardCodeToAtScancode,
 } from "../config/scancodes";
@@ -49,6 +51,7 @@ import { measureRefreshHz } from "../lib/displayRefresh";
 import { MAX_STREAM_BITRATE_MBPS } from "../config/defaults";
 import { TouchGamepad } from "./TouchGamepad";
 import { ControllerEditor } from "./ControllerEditor";
+import { ShortcutKeys } from "./ShortcutKeys";
 import {
   CONTROLLER_LAYOUT_KEY,
   loadControllerLayout,
@@ -255,6 +258,8 @@ function isLocalSystemKey(event: KeyboardEvent) {
   );
 }
 
+// Games poll the keyboard once a frame and miss a press and release sent together.
+const KEY_PRESS_MS = 40;
 const RELEASE_KEYS = { KeyQ: "Q", KeyX: "X", F10: "F10", F11: "F11", F12: "F12" };
 type ReleaseKey = keyof typeof RELEASE_KEYS;
 
@@ -426,6 +431,9 @@ export function StreamViewer({
   const touchControllerAvailable = touchAvailable && hasTauriRuntime();
   const [mouseMode, setMouseMode] = useState<"trackpad" | "direct">("trackpad");
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [shortcutKeysOpen, setShortcutKeysOpen] = useState(false);
+  const [heldModifiers, setHeldModifiers] = useState<readonly string[]>([]);
+  const heldModifiersRef = useRef<readonly string[]>([]);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [pointerLockError, setPointerLockError] = useState("");
   const windowsClient = /Windows/.test(navigator.userAgent) && hasTauriRuntime();
@@ -451,6 +459,26 @@ export function StreamViewer({
     }
     pressedMouse.current.clear();
   }, []);
+
+  const sendKey = useCallback((code: string, pressed: boolean) => {
+    const scanCode = keyboardCodeToAtScancode(code);
+    if (scanCode !== null) void dispatchRemoteInput({ kind: "key", scanCode, pressed, modifiers: 0 });
+  }, []);
+  const holdModifiers = useCallback((codes: readonly string[]) => {
+    const held = heldModifiersRef.current;
+    for (const code of held) if (!codes.includes(code)) sendKey(code, false);
+    for (const code of codes) if (!held.includes(code)) sendKey(code, true);
+    heldModifiersRef.current = codes;
+    setHeldModifiers(codes);
+  }, [sendKey]);
+  /** Presses the keys in order and lets them go in reverse; modifiers already held stay down. */
+  const pressKeys = useCallback((codes: readonly string[]) => {
+    const keys = codes.filter((code) => !heldModifiersRef.current.includes(code));
+    for (const code of keys) sendKey(code, true);
+    window.setTimeout(() => {
+      for (const code of [...keys].reverse()) sendKey(code, false);
+    }, KEY_PRESS_MS);
+  }, [sendKey]);
 
   const releaseKeyboardCapture = useCallback(() => {
     const captureId = captureRequest.current;
@@ -773,7 +801,8 @@ export function StreamViewer({
       if (document.activeElement === keyboardRef.current) changeKeyboard(false);
     }
     if (!connected) setGaming(false);
-  }, [desktopTouchEnabled, connected, cancelFocus, changeKeyboard]);
+    if (!desktopTouchEnabled) holdModifiers([]);
+  }, [desktopTouchEnabled, connected, cancelFocus, changeKeyboard, holdModifiers]);
 
   useEffect(() => {
     if (!desktopTouchEnabled || !hardwareCursor || !canvasRef.current) {
@@ -811,6 +840,12 @@ export function StreamViewer({
 
   const forwardText = (text: string) => {
     if (text && desktopTouchRef.current && hasTauriRuntime()) {
+      // Typed text arrives as characters, which shortcuts ignore: send real keys while Ctrl, Alt or Win is held.
+      const code = heldModifiersRef.current.length && text.length === 1 ? characterToCode(text) : null;
+      if (code) {
+        pressKeys([code]);
+        return;
+      }
       textQueue.current = textQueue.current.then(() =>
         invoke<void>("send_remote_text", { text }).catch(() => {}),
       );
@@ -1635,7 +1670,7 @@ export function StreamViewer({
     [inputBlocked],
   );
 
-  const handleTogglePointerLock = useCallback(async () => {
+  const handleTogglePointerLock = async () => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
@@ -1650,9 +1685,12 @@ export function StreamViewer({
         await canvas.requestPointerLock();
       } catch {
         setPointerLockError("Mouse lock failed. Click the stream and try again.");
+        return;
       }
+      // Without capture the browser takes the first Esc to end the lock and the game never sees it.
+      await captureShortcuts();
     }
-  }, []);
+  };
 
   const handleContextMenu = useCallback((event: ReactMouseEvent<HTMLCanvasElement>) => {
     event.preventDefault();
@@ -1867,6 +1905,19 @@ export function StreamViewer({
         />
       )}
 
+      {desktopTouchEnabled && (shortcutKeysOpen || keyboardOpen || heldModifiers.length > 0) && (
+        <ShortcutKeys
+          held={heldModifiers}
+          onHold={(code) => holdModifiers(heldModifiers.includes(code) ? heldModifiers.filter((held) => held !== code) : [...heldModifiers, code])}
+          onKeys={pressKeys}
+          onClose={() => {
+            holdModifiers([]);
+            setShortcutKeysOpen(false);
+            if (keyboardOpen) changeKeyboard(false);
+          }}
+        />
+      )}
+
       {connected && !inputBlocked && touchControllerAvailable && gaming && (
         <TouchGamepad
           layout={controllerLayout}
@@ -2005,6 +2056,20 @@ export function StreamViewer({
                 }}
               >
                 <Keyboard size={20} />
+              </button>
+              <button
+                type="button"
+                aria-label="Shortcut keys"
+                title="Shortcut keys (Alt+Tab, Esc, F1–F12)"
+                aria-pressed={shortcutKeysOpen}
+                disabled={!desktopTouchEnabled}
+                onClick={() => {
+                  if (shortcutKeysOpen) holdModifiers([]);
+                  setShortcutKeysOpen(!shortcutKeysOpen);
+                  closeOverlay();
+                }}
+              >
+                <Command size={19} />
               </button>
               <button
                 type="button"
@@ -2284,6 +2349,9 @@ export function StreamViewer({
                         ))}
                       </select>
                     </label>
+                    <p className="text-xs text-zinc-400">
+                      Click the stream to send every key to the host, Alt+Tab and Win too. Esc goes to the game. Press Esc twice quickly to get your mouse and keyboard back.
+                    </p>
                     {captureError && (
                       <div role="alert" className="text-xs text-red-300">
                         {captureError}

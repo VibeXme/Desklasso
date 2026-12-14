@@ -304,3 +304,37 @@
 @media (max-width: 760px) {
   .stream-stat-extra { display: none; }
 }
+
+/* Along the top, so the phone keyboard never covers it. */
+.shortcut-keys {
+  position: absolute;
+  z-index: 30;
+  top: calc(env(safe-area-inset-top) + 50px);
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  overflow-x: auto;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  border-radius: 10px;
+  background: rgb(16 17 20 / 91%);
+  color: #f5f6f8;
+}
+.shortcut-keys button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 44px;
+  height: 40px;
+  padding-inline: 10px;
+  border: 1px solid #ffffff2e;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.shortcut-keys button:active { background: #ffffff2e; }
+.shortcut-keys .shortcut-combo { background: #ffffff14; }
+.shortcut-keys button[aria-pressed="true"] { border-color: #1688ff; color: #4ba6ff; background: #081f39; }

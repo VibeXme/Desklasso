@@ -337,19 +337,47 @@ use tauri::{
 };
 
 #[tauri::command]
-async fn set_remote_keyboard(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
-    // The optional Android keyboard plugin is not bundled with the app. Keep
-    // this command harmless so startup does not depend on a missing Java class.
-    let _ = (app, visible);
+async fn set_remote_keyboard(window: tauri::WebviewWindow, visible: bool) -> Result<(), String> {
+    call_android_screen(&window, "setKeyboard", visible)
+}
+
+/// Runs a `VmaxScreen` method (tools/VmaxScreen.kt) on Android's main thread.
+#[cfg(target_os = "android")]
+fn call_android_screen(window: &tauri::WebviewWindow, method: &'static str, on: bool) -> Result<(), String> {
+    use jni::objects::{JClass, JValue};
+    window
+        .with_webview(move |webview| {
+            webview.jni_handle().exec(move |env, activity, webview| {
+                let result = (|| {
+                    let name = env.new_string("com.vmax.app.VmaxScreen")?;
+                    let class = env
+                        .call_method(activity, "getAppClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+                        .l()?;
+                    env.call_static_method(
+                        JClass::from(class),
+                        method,
+                        "(Landroid/app/Activity;Landroid/webkit/WebView;Z)V",
+                        &[JValue::Object(activity), JValue::Object(webview), JValue::Bool(on.into())],
+                    )?;
+                    Ok::<_, jni::errors::Error>(())
+                })();
+                if let Err(error) = result {
+                    let _ = env.exception_clear();
+                    tracing::warn!(%error, method, "Android screen control failed");
+                }
+            });
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+fn call_android_screen(_: &tauri::WebviewWindow, _: &'static str, _: bool) -> Result<(), String> {
     Ok(())
 }
 
 #[tauri::command]
-async fn set_stream_immersive(app: tauri::AppHandle, active: bool) -> Result<(), String> {
-    // Immersive mode is best-effort; the WebView remains usable without the
-    // optional native plugin, including on Android builds without that class.
-    let _ = (app, active);
-    Ok(())
+async fn set_stream_immersive(window: tauri::WebviewWindow, active: bool) -> Result<(), String> {
+    call_android_screen(&window, "setStreaming", active)
 }
 
 #[tauri::command]

@@ -288,9 +288,9 @@ export function App() {
 
   useEffect(() => {
     if (isAndroid && hasTauriRuntime()) {
-      void invoke("set_stream_immersive", { active: view === "streaming" && isConnected && !settingsOpen }).catch(() => {});
+      void invoke("set_stream_immersive", { active: view === "streaming" && isConnected }).catch(() => {});
     }
-  }, [isAndroid, view, isConnected, settingsOpen]);
+  }, [isAndroid, view, isConnected]);
 
   // During Android playback MediaCodec renders into a SurfaceView composited
   // below the WebView. The page must stay transparent or the opaque lobby /

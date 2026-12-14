@@ -112,6 +112,18 @@ export function keyboardCodeToAtScancode(code: string): number | null {
   return CODE_TO_AT_SCANCODE[code] ?? null;
 }
 
+const SYMBOL_CODES: Record<string, string> = {
+  " ": "Space", "-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight", ";": "Semicolon",
+  "'": "Quote", "`": "Backquote", "\\": "Backslash", ",": "Comma", ".": "Period", "/": "Slash",
+};
+
+/** The US-layout key that types `character`, for shortcuts such as Ctrl+C from a phone keyboard. */
+export function characterToCode(character: string): string | null {
+  if (/^[a-z]$/i.test(character)) return `Key${character.toUpperCase()}`;
+  if (/^[0-9]$/.test(character)) return `Digit${character}`;
+  return SYMBOL_CODES[character] ?? null;
+}
+
 export function extractModifierMask(event: KeyboardEvent): number {
   let mask = 0;
   if (event.shiftKey) mask |= 0x01;

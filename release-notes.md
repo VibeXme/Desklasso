@@ -1,3 +1,15 @@
+## VmaX 6.3.2
+
+Focus: full screen and shortcut keys on phones, and an Esc key that belongs to the game.
+
+- **Full screen on Android.** The notification and navigation bars hide while you stream, and the screen turns to landscape. Swipe from the edge to see the bars for a moment.
+- **Shortcut keys on phones.** A new bar has Ctrl, Alt, Shift, Win, Esc, Tab, arrows and F1–F12, plus one-tap Alt+Tab, Alt+F4, Copy, Paste and Task Manager. Ctrl, Alt, Shift and Win stay held until you tap them again, so you can combine them with any key.
+- **The phone keyboard opens more reliably** when you tap a text box on a Windows host.
+- **Esc goes to the game on Windows.** Press Esc twice quickly to get your mouse and keyboard back. Ctrl+Alt+F12 still works too.
+- **FPS Lock also sends Alt+Tab and Win to the host,** like clicking the stream does.
+
+The shortcut bar is hidden while the touch controller is on screen. These changes passed automated tests, but full screen and rotation have not been tried on a real phone yet.
+
 ## VmaX 6.3.1
 
 Focus: keys and controllers that let go when you do, and less stutter while you play.

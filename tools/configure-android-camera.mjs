@@ -43,6 +43,7 @@ if (activitySource.includes("// VmaX native video")) {
   writeFileSync(activity, updated);
 }
 copyFileSync(new URL("./VmaxLowLatencyDecoder.kt", import.meta.url), decoder);
+copyFileSync(new URL("./VmaxScreen.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxScreen.kt", manifest));
 copyFileSync(new URL("./VmaxUpdater.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxUpdater.kt", manifest));
 
 const proguard = new URL("../../proguard-rules.pro", manifest);
@@ -63,6 +64,14 @@ const updaterRule = `
 }
 `;
 if (!readFileSync(proguard, "utf8").includes(updaterRule)) appendFileSync(proguard, updaterRule);
+const screenRule = `
+# Rust controls full screen and the keyboard by these names.
+-keep class com.vmax.app.VmaxScreen {
+    public static void setStreaming(android.app.Activity, android.webkit.WebView, boolean);
+    public static void setKeyboard(android.app.Activity, android.webkit.WebView, boolean);
+}
+`;
+if (!readFileSync(proguard, "utf8").includes(screenRule)) appendFileSync(proguard, screenRule);
 const existingRules = readFileSync(proguard, "utf8");
 const priorRule = /\n# Rust resolves these static callbacks by their JVM names and descriptors\.\r?\n-keep class com\.vmax\.app\.VmaxLowLatencyDecoder \{[^}]*\}\r?\n/;
 if (!existingRules.includes(decoderRule)) {

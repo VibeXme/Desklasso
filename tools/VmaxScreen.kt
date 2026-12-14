@@ -1,0 +1,59 @@
+package com.vmax.app
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.os.Build
+import android.view.ViewTreeObserver
+import android.view.WindowManager
+import android.webkit.WebView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+
+/** Full screen, landscape and the on-screen keyboard while a stream plays. Main thread only. */
+object VmaxScreen {
+    private var restoreBars: ViewTreeObserver.OnWindowFocusChangeListener? = null
+
+    @JvmStatic
+    fun setStreaming(activity: Activity, webView: WebView, active: Boolean) {
+        val window = activity.window ?: return
+        val controller = WindowCompat.getInsetsController(window, webView)
+        val observer = window.decorView.viewTreeObserver
+        restoreBars?.let(observer::removeOnWindowFocusChangeListener)
+        restoreBars = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = when {
+                    !active -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+        if (active) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            // Older Android versions bring the bars back after a dialog, another app or the keyboard.
+            restoreBars = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+                if (focused) controller.hide(WindowInsetsCompat.Type.systemBars())
+            }.also(observer::addOnWindowFocusChangeListener)
+        } else {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    /** The page has focused its text field; a WebView does not always open the keyboard for that. */
+    @JvmStatic
+    fun setKeyboard(activity: Activity, webView: WebView, visible: Boolean) {
+        val window = activity.window ?: return
+        val controller = WindowCompat.getInsetsController(window, webView)
+        if (visible) {
+            webView.requestFocus()
+            controller.show(WindowInsetsCompat.Type.ime())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.ime())
+            if (restoreBars != null) controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
