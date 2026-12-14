@@ -21,7 +21,7 @@
 > [!NOTE]
 > VmaX isn't code-signed, so Windows shows "Unknown publisher". It also asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
 
-VmaX keeps itself up to date. Windows and the AppImage update on their own. Android, .deb and .rpm show **Update now** and ask you to confirm. You can turn this off in Settings.
+VmaX keeps itself up to date. Windows and the AppImage update on their own. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version. You can turn this off in Settings.
 
 <details>
 <summary><b>Host from Linux</b></summary>

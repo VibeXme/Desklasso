@@ -2,13 +2,13 @@
 
 Focus: host from Linux, and updates on every device.
 
-- **Host from a Linux PC.** Install the .deb or .rpm and press Start Hosting. Viewers get the screen, sound, keyboard, mouse and controllers. It works on Wayland and X11, and uses your graphics card to encode when it can.
+- **Host from a Linux PC.** Install the .deb or .rpm and press Start Hosting. Viewers get the screen, sound, keyboard, mouse and controllers. It supports Wayland and X11, and tries your graphics card before encoding in software.
 - **Updates on Linux.** The AppImage updates itself like the Windows version. The .deb and .rpm show Update now and ask for your password.
-- **Updates on Android.** Press Update now and VmaX downloads, checks and installs the new version. The first time, Android asks you to allow VmaX to install apps.
-- **Get this version yourself once** on Android and Linux. Later versions arrive through VmaX. If Android refuses, uninstall the old VmaX first.
+- **Updates on Android.** VmaX can now download, check and install a new version when you press Update now. Android refuses when the new version is signed with a different key, and VmaX then tells you to uninstall and install again. That can still happen with the next version.
+- **Get this version yourself once** on Android and Linux. On Android, uninstall the old VmaX first.
 - **Android phones still only view.** Hosting needs a Windows or Linux PC.
 
-Linux hosting is new. The AppImage can only view, controllers don't rumble yet, and text typed on a phone needs a US keyboard layout on the PC.
+Linux hosting is new. It passed automated tests on Ubuntu with X11 and software encoding. Wayland and graphics card encoding have not been tested on real PCs yet. The AppImage can only view, controllers don't rumble yet, and text typed on a phone needs a US keyboard layout on the PC.
 
 ## VmaX 6.2.8
 
