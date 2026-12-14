@@ -552,6 +552,12 @@ impl InputPacket {
         })
     }
 
+    /// Superseded by the next sample, so a late copy is worthless: send it without
+    /// ordering or resends. Everything else is a transition that must arrive.
+    pub fn is_realtime(&self) -> bool {
+        self.is_high_frequency_motion() || matches!(self.event, InputEvent::GamepadState { .. })
+    }
+
     pub fn is_high_frequency_motion(&self) -> bool {
         matches!(
             self.event,

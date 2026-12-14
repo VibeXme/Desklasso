@@ -18,7 +18,7 @@ use tokio::{
     sync::{Notify, oneshot},
 };
 
-use super::{Incoming, Path, StreamTransport};
+use super::{INPUT_COPIES, Incoming, Path, StreamTransport};
 use crate::{
     network::{ConnectionPath, OutboundVideoFrame},
     protocol::{ChannelId, InputPacket, ReassembledFrame},
@@ -135,6 +135,8 @@ pub(super) struct RawLink {
     peer: Option<PeerID>,
     cipher: Cipher,
     input: VecDeque<Incoming>,
+    /// Copies of sent ENet datagrams; ENet drops the ones that were not needed.
+    copies: Vec<(Instant, Bytes)>,
     video: VecDeque<Pending>,
     next_video_slot: Instant,
     assembly: BTreeMap<u32, Assembly>,
@@ -199,6 +201,7 @@ impl RawLink {
             peer: None,
             cipher: Cipher::new(send_key, recv_key)?,
             input: VecDeque::new(),
+            copies: Vec::new(),
             video: VecDeque::new(),
             next_video_slot: Instant::now(),
             assembly: BTreeMap::new(),
@@ -320,13 +323,35 @@ impl RawLink {
         }
     }
 
-    async fn flush_enet(&mut self) -> Result<()> {
+    async fn send_due_copies(&mut self) -> Result<()> {
+        let now = Instant::now();
+        while let Some(index) = self.copies.iter().position(|(due, _)| *due <= now) {
+            let (_, packet) = self.copies.swap_remove(index);
+            self.packet(&packet).await?;
+        }
+        Ok(())
+    }
+
+    async fn flush_enet(&mut self, copy: bool) -> Result<()> {
         self.enet.flush();
         while let Some(data) = self.enet.socket_mut().outgoing.pop_front() {
             let mut packet = BytesMut::with_capacity(data.len() + 1);
             packet.put_u8(ENET);
             packet.extend_from_slice(&data);
             self.packet(&packet).await?;
+            if copy {
+                let now = Instant::now();
+                for delay in INPUT_COPIES {
+                    let mut packet = packet.clone();
+                    // ENet measures RTT from the echoed send time: move it to the copy's own.
+                    if packet.len() >= 5 && packet[1] & 0x80 != 0 {
+                        let sent = u16::from_be_bytes([packet[3], packet[4]]);
+                        let sent = sent.wrapping_add(delay.as_millis() as u16);
+                        packet[3..5].copy_from_slice(&sent.to_be_bytes());
+                    }
+                    self.copies.push((now + delay, packet.freeze()));
+                }
+            }
         }
         Ok(())
     }
@@ -349,7 +374,8 @@ impl RawLink {
                 None => break,
             }
         }
-        self.flush_enet().await?;
+        self.flush_enet(false).await?;
+        self.send_due_copies().await?;
         if !self.input.is_empty() {
             return Ok(());
         }
@@ -568,7 +594,7 @@ impl StreamTransport for RawLink {
         if matches!(tag, ChannelId::Input | ChannelId::Control) {
             let peer = self.peer.context("ENet is not connected")?;
             let fast = tag == ChannelId::Input
-                && InputPacket::decode(&packet).is_ok_and(|input| input.is_high_frequency_motion());
+                && InputPacket::decode(&packet).is_ok_and(|input| input.is_realtime());
             let control = if fast {
                 Packet::unreliable(packet.as_ref())
             } else {
@@ -578,7 +604,7 @@ impl StreamTransport for RawLink {
                 .peer_mut(peer)
                 .send(u8::from(fast), &control)
                 .map_err(|e| anyhow::anyhow!("ENet send: {e:?}"))?;
-            self.flush_enet().await
+            self.flush_enet(tag == ChannelId::Input && !fast).await
         } else {
             self.packet(&packet).await
         }
@@ -951,6 +977,79 @@ mod tests {
             Ok::<_, anyhow::Error>(())
         }).await??;
         assert!(host.video.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_lost_key_release_does_not_wait_for_a_resend_timeout() -> Result<()> {
+        use crate::protocol::InputEvent;
+        use std::sync::atomic::AtomicBool;
+
+        #[cfg(target_os = "windows")]
+        let _timer = crate::capture::WindowsTimerPeriod::new();
+        let host = UdpSocket::bind("127.0.0.1:0").await?;
+        let viewer = UdpSocket::bind("127.0.0.1:0").await?;
+        let to_host = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
+        let to_viewer = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
+        let (host_addr, viewer_addr) = (host.local_addr()?, viewer.local_addr()?);
+        let (host_side, viewer_side) = (to_host.local_addr()?, to_viewer.local_addr()?);
+        let lose_next = Arc::new(AtomicBool::new(false));
+        // A 50 ms link that loses the first viewer datagram after `lose_next` is set.
+        for (from, to, addr, lossy) in [
+            (Arc::clone(&to_viewer), Arc::clone(&to_host), host_addr, true),
+            (to_host, to_viewer, viewer_addr, false),
+        ] {
+            let lose_next = Arc::clone(&lose_next);
+            tokio::spawn(async move {
+                let mut bytes = [0; 1500];
+                while let Ok(len) = from.recv(&mut bytes).await {
+                    if lossy && lose_next.swap(false, Ordering::AcqRel) {
+                        continue;
+                    }
+                    let (to, data) = (Arc::clone(&to), bytes[..len].to_vec());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                        let _ = to.send_to(&data, addr).await;
+                    });
+                }
+            });
+        }
+        let (mut host, mut viewer) = tokio::try_join!(
+            RawLink::new(host, host_side, [1; 32], [2; 32], true),
+            RawLink::new(viewer, viewer_side, [2; 32], [1; 32], false),
+        )?;
+        let (arrived, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok(message) = host.next().await {
+                if let Incoming::Packet(bytes) = message
+                    && let Ok(packet) = InputPacket::decode(&bytes)
+                {
+                    let _ = arrived.send((packet.seq, Instant::now()));
+                }
+            }
+        });
+        let mut worst = Duration::ZERO;
+        for seq in 0..60u64 {
+            let pressed = seq % 2 == 0;
+            let lose = !pressed && seq >= 40;
+            lose_next.store(lose, Ordering::Release);
+            let sent = Instant::now();
+            let event = InputEvent::Key { scan_code: 0x11, pressed, modifiers: 0 };
+            viewer.send(InputPacket { seq, client_ts_us: 0, event }.encode()).await?;
+            let _ = tokio::time::timeout(Duration::from_millis(150), viewer.next()).await;
+            let (got, at) = loop {
+                tokio::select! {
+                    arrival = arrivals.recv() => break arrival.context("host stopped")?,
+                    _ = viewer.next() => {}
+                }
+            };
+            ensure!(got == seq, "transition {got} arrived instead of {seq}");
+            if lose {
+                worst = worst.max(at - sent);
+            }
+        }
+        println!("worst lost release: {worst:?}");
+        ensure!(worst < Duration::from_millis(60), "a lost release held the key for {worst:?}");
         Ok(())
     }
 

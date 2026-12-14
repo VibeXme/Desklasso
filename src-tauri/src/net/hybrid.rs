@@ -18,7 +18,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc, Mutex as SyncMutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -67,6 +67,10 @@ enum Incoming {
 
 /// Both transports consume the same access unit and return the same decoded
 /// wire messages. A transport owns its packetization, pacing and feedback.
+/// When a key or button packet is sent again. Without copies, one lost packet holds the
+/// key until the transport's resend timer fires: at least 1 s in SCTP.
+const INPUT_COPIES: [Duration; 2] = [Duration::from_millis(8), Duration::from_millis(24)];
+
 trait StreamTransport: Send {
     fn path(&self) -> Path;
     fn supports_main10(&self) -> bool {
@@ -107,6 +111,8 @@ struct HostState {
     last_idr: SyncMutex<Option<Instant>>,
     strict: AtomicBool,
     codec: AtomicU32,
+    /// Video bits handed to all viewers since the last bitrate decision.
+    sent_bits: AtomicU64,
     backlog: VideoBacklog,
     /// A viewer that joined with the bare room code waits here for the host's answer.
     pending_join: SyncMutex<Option<oneshot::Sender<bool>>>,
@@ -165,6 +171,7 @@ impl HostControl {
             last_idr: SyncMutex::new(None),
             strict: AtomicBool::new(config.strict_upload_bps.is_some()),
             codec: AtomicU32::new(config.host_codec.unwrap_or(VideoCodec::Hevc) as u32),
+            sent_bits: AtomicU64::new(0),
             backlog: VideoBacklog::new(),
             pending_join: SyncMutex::default(),
         }))
@@ -450,8 +457,10 @@ impl Room {
                             }
                         } else {
                             let id = frame.frame_id;
+                            let bits = frame.payload.len() as u64 * 8;
                             waiting_for_keyframe = !link.video(frame, self.rate()).await?;
                             if !waiting_for_keyframe {
+                                self.state.0.sent_bits.fetch_add(bits, Ordering::Relaxed);
                                 last_frame = Some(id);
                             }
                         }
@@ -754,9 +763,10 @@ pub(crate) async fn run_host(
                     (count, path, codecs, ceiling, congested, display)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
+                let sent_bits = room.state.0.sent_bits.swap(0, Ordering::Relaxed) / count.max(1) as u64;
                 let fixed = room.state.0.fixed.load(Ordering::Relaxed);
                 let rate = if count == 0 || !crate::network::fixed_yields(fixed, congested, previous_rate, ceiling) { ceiling } else {
-                    abr.update(Instant::now(), previous_rate, ceiling, room.state.codec(), congested)
+                    abr.update(Instant::now(), previous_rate, ceiling, sent_bits, congested)
                 };
                 room.state.0.current_rate.store(rate, Ordering::Relaxed);
                 {
@@ -1005,11 +1015,12 @@ async fn client_stream<T: StreamTransport>(
                 }
             },
             Some(packet) = input.recv() => {
-                let relative = motion::relative(&packet);
+                let replay = motion::relative(&packet)
+                    || matches!(packet.event, crate::protocol::InputEvent::GamepadState { .. });
                 let bytes = relative_motion.encode(packet);
-                if relative {
-                    // At the end of a mouse movement there may be no next sample
-                    // to carry the history. Send one trailing repair copy.
+                if replay {
+                    // At the end of a mouse movement or a stick release there may be no
+                    // next sample soon. Send one trailing repair copy.
                     motion_replay = Some((Instant::now() + Duration::from_millis(6), bytes.clone()));
                 }
                 link.send(bytes).await?;

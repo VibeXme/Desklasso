@@ -1036,9 +1036,38 @@ async fn spawn_host_capture_thread(
                 mf: unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).is_ok() },
             };
 
+            // A sleeping display cannot be captured, so wake it first.
+            if wake_display {
+                use windows::Win32::System::Power::{
+                    ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+                };
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+                };
+                let wake = INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dwFlags: MOUSEEVENTF_MOVE,
+                            ..Default::default()
+                        },
+                    },
+                };
+                unsafe {
+                    SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+                    SendInput(&[wake], std::mem::size_of::<INPUT>() as i32);
+                }
+            }
             let selected_display = params.capture_display.as_deref();
+            let open_capture = || CaptureWorker::new(active_max_w, active_max_h, selected_display, controls.desired_fps.clone(), controls.connected.clone(), controls.hardware_cursor.clone());
+            let mut first_capture = open_capture();
+            let wake_started = Instant::now();
+            while wake_display && first_capture.is_err() && wake_started.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(250));
+                first_capture = open_capture();
+            }
             let mut capturer = Some(
-                match CaptureWorker::new(active_max_w, active_max_h, selected_display, controls.desired_fps.clone(), controls.connected.clone(), controls.hardware_cursor.clone()) {
+                match first_capture {
                     Ok(c) => c,
                     Err(err) => {
                         if let Some(tx) = init_tx.take() {
@@ -1096,27 +1125,6 @@ async fn spawn_host_capture_thread(
                 }
             }
 
-            if wake_display {
-                use windows::Win32::System::Power::{
-                    ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
-                };
-                use windows::Win32::UI::Input::KeyboardAndMouse::{
-                    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
-                };
-                let wake = INPUT {
-                    r#type: INPUT_MOUSE,
-                    Anonymous: INPUT_0 {
-                        mi: MOUSEINPUT {
-                            dwFlags: MOUSEEVENTF_MOVE,
-                            ..Default::default()
-                        },
-                    },
-                };
-                unsafe {
-                    SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-                    SendInput(&[wake], std::mem::size_of::<INPUT>() as i32);
-                }
-            }
             let start_time = Instant::now();
             let mut frame_id: u32 = 1;
             let mut cpu_sample = None;

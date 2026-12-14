@@ -301,7 +301,7 @@ impl HeldRemoteInputs {
     ) -> bool {
         let event = &packet.event;
         // Only the unordered datagram lane needs this; stream transitions must never lose to a newer datagram seq.
-        if packet.is_high_frequency_motion() || matches!(event, InputEvent::GamepadState { .. }) {
+        if packet.is_realtime() {
             if self.last_input_seq.is_some_and(|last| packet.seq <= last) {
                 return true;
             }

@@ -19,7 +19,7 @@ use str0m::{
 };
 use tokio::net::UdpSocket;
 
-use super::{Incoming, Path, StreamTransport, setup};
+use super::{INPUT_COPIES, Incoming, Path, StreamTransport, setup};
 use crate::{
     network::{ConnectionPath, NetworkConfig, OutboundVideoFrame},
     protocol::{
@@ -68,6 +68,10 @@ pub(super) struct RtcLink {
     video_needs_sync: bool,
     video_payload_types: [bool; 128],
     traffic_class: Option<u32>,
+    /// Keep a copy of the data channel packets that `drain` sends.
+    copy_input: bool,
+    /// Copies of sent packets; DTLS and SCTP drop the ones that were not needed.
+    copies: Vec<(Instant, SocketAddr, SocketAddr, Vec<u8>)>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -183,6 +187,8 @@ impl RtcLink {
             video_needs_sync: true,
             video_payload_types: [false; 128],
             traffic_class: None,
+            copy_input: false,
+            copies: Vec::new(),
         };
         link.drain().await?;
         if !relay_only {
@@ -276,46 +282,61 @@ impl RtcLink {
                 Output::Transmit(packet) => {
                     let source = canonical_addr(packet.source);
                     let target = canonical_addr(packet.destination);
-                    if source == self.virtual_local {
-                        if target == self.virtual_remote {
-                            let _ = self
-                                .carrier
-                                .send_datagram(Bytes::copy_from_slice(&packet.contents));
-                        }
-                    } else if target != self.virtual_remote {
-                        if let Some(allocation) = self
-                            .turn
-                            .as_ref()
-                            .filter(|turn| turn.local_addr() == Some(source))
-                        {
-                            if crate::turn_relay::is_public_peer(target) {
-                                let _ = allocation.conn().send_to(&packet.contents, target).await;
-                            }
-                        } else {
-                            let bytes = &packet.contents;
-                            let video = bytes.len() >= 12
-                                && bytes[0] >> 6 == 2
-                                && !(192..=223).contains(&bytes[1])
-                                && self.video_payload_types[usize::from(bytes[1] & 0x7f)];
-                            let class = if video { DSCP_AF41 } else { DSCP_EF };
-                            if self.traffic_class != Some(class) {
-                                let socket = socket2::SockRef::from(&self.udp);
-                                mark_traffic_class(&socket, class);
-                                self.traffic_class = Some(class);
-                            }
-                            let _ = self.udp.try_send_to(
-                                &packet.contents,
-                                socket_target(target, self.udp.local_addr()?.is_ipv6()),
-                            );
+                    // First byte 20..=63 is DTLS (RFC 7983), which carries the data channels.
+                    if self.copy_input && packet.contents.first().is_some_and(|b| (20..=63).contains(b)) {
+                        let now = Instant::now();
+                        for delay in INPUT_COPIES {
+                            self.copies.push((now + delay, source, target, packet.contents.to_vec()));
                         }
                     }
+                    self.transmit(source, target, &packet.contents).await?;
                 }
             }
         }
     }
 
+    async fn transmit(&mut self, source: SocketAddr, target: SocketAddr, bytes: &[u8]) -> Result<()> {
+        if source == self.virtual_local {
+            if target == self.virtual_remote {
+                let _ = self.carrier.send_datagram(Bytes::copy_from_slice(bytes));
+            }
+        } else if target != self.virtual_remote {
+            if let Some(allocation) = self
+                .turn
+                .as_ref()
+                .filter(|turn| turn.local_addr() == Some(source))
+            {
+                if crate::turn_relay::is_public_peer(target) {
+                    let _ = allocation.conn().send_to(bytes, target).await;
+                }
+            } else {
+                let video = bytes.len() >= 12
+                    && bytes[0] >> 6 == 2
+                    && !(192..=223).contains(&bytes[1])
+                    && self.video_payload_types[usize::from(bytes[1] & 0x7f)];
+                let class = if video { DSCP_AF41 } else { DSCP_EF };
+                if self.traffic_class != Some(class) {
+                    let socket = socket2::SockRef::from(&self.udp);
+                    mark_traffic_class(&socket, class);
+                    self.traffic_class = Some(class);
+                }
+                let _ = self.udp.try_send_to(
+                    bytes,
+                    socket_target(target, self.udp.local_addr()?.is_ipv6()),
+                );
+            }
+        }
+        Ok(())
+    }
+
     async fn pump(&mut self) -> Result<()> {
+        let now = Instant::now();
+        while let Some(index) = self.copies.iter().position(|copy| copy.0 <= now) {
+            let (_, source, target, bytes) = self.copies.swap_remove(index);
+            self.transmit(source, target, &bytes).await?;
+        }
         let deadline = self.drain().await?;
+        let copy_due = self.copies.iter().map(|copy| copy.0).min();
         let mut udp = [0; 2048];
         let mut relay = [0; 2048];
         let allocation = self.turn.as_ref().map(TurnRelay::conn);
@@ -323,6 +344,7 @@ impl RtcLink {
         let tick = tokio::time::sleep_until(deadline.into());
         let input = tokio::select! {
             _ = tick => Input::Timeout(Instant::now()),
+            _ = tokio::time::sleep_until(copy_due.unwrap_or(deadline).into()), if copy_due.is_some() => return Ok(()),
             packet = self.carrier.read_datagram() => {
                 let packet = packet?;
                 self.handle_datagram(self.virtual_remote, self.virtual_local, &packet).await?;
@@ -625,7 +647,7 @@ impl StreamTransport for RtcLink {
             .and_then(|tag| ChannelId::try_from(*tag).ok())
         {
             Some(ChannelId::Input) => {
-                InputPacket::decode(&packet).is_ok_and(|input| input.is_high_frequency_motion())
+                InputPacket::decode(&packet).is_ok_and(|input| input.is_realtime())
             }
             Some(ChannelId::Control) => false,
             _ => true,
@@ -635,7 +657,10 @@ impl StreamTransport for RtcLink {
             && let Some(mut channel) = self.rtc.channel(id)
         {
             let sent = channel.write(true, &packet)?;
-            self.drain().await?;
+            self.copy_input = !fast && packet.first() == Some(&(ChannelId::Input as u8));
+            let drained = self.drain().await;
+            self.copy_input = false;
+            drained?;
             ensure!(
                 sent || fast,
                 "The WebRTC control channel exceeded its send limit"
@@ -757,5 +782,92 @@ impl ExtensionSerializer for MetaExtension {
     }
     fn requires_two_byte_form(&self, _: &ExtensionValues) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Moves packets between two peers on a simulated clock with no delay. Datagrams for
+    /// which `lose` is true are returned instead of delivered.
+    fn exchange(peers: &mut [Rtc; 2], addrs: [SocketAddr; 2], now: Instant, lose: bool) -> (Vec<Vec<u8>>, Vec<Event>) {
+        let (mut lost, mut events) = (Vec::new(), Vec::new());
+        for rtc in peers.iter_mut() {
+            rtc.handle_input(Input::Timeout(now)).unwrap();
+        }
+        loop {
+            let mut idle = true;
+            for from in 0..2 {
+                loop {
+                    match peers[from].poll_output().unwrap() {
+                        Output::Timeout(_) => break,
+                        Output::Event(event) => events.push(event),
+                        Output::Transmit(packet) => {
+                            idle = false;
+                            let bytes = packet.contents.to_vec();
+                            if lose && from == 0 && (20..=63).contains(&bytes[0]) {
+                                lost.push(bytes);
+                            } else {
+                                deliver(&mut peers[1 - from], addrs[from], addrs[1 - from], now, &bytes);
+                            }
+                        }
+                    }
+                }
+            }
+            if idle {
+                return (lost, events);
+            }
+        }
+    }
+
+    fn deliver(rtc: &mut Rtc, source: SocketAddr, destination: SocketAddr, now: Instant, bytes: &[u8]) {
+        let contents = bytes.try_into().unwrap();
+        rtc.handle_input(Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents })).unwrap();
+    }
+
+    fn data(events: &[Event]) -> usize {
+        events.iter().filter(|event| matches!(event, Event::ChannelData(_))).count()
+    }
+
+    #[test]
+    fn a_copied_datagram_replaces_a_lost_key_release_once() {
+        let mut now = Instant::now();
+        let addrs: [SocketAddr; 2] = ["10.0.0.1:1000".parse().unwrap(), "10.0.0.2:2000".parse().unwrap()];
+        let mut peers = addrs.map(|addr| {
+            let mut rtc = Rtc::new(now);
+            rtc.add_local_candidate(Candidate::host(addr, "udp").unwrap());
+            rtc
+        });
+        let mut change = peers[0].sdp_api();
+        let id = change.add_channel(CONTROL.into());
+        let (offer, pending) = change.apply().unwrap();
+        let answer = peers[1].sdp_api().accept_offer(offer).unwrap();
+        peers[0].sdp_api().accept_answer(pending, answer).unwrap();
+        for _ in 0..1000 {
+            now += Duration::from_millis(5);
+            exchange(&mut peers, addrs, now, false);
+        }
+        for copied in [false, true] {
+            assert!(peers[0].channel(id).unwrap().write(true, b"release").unwrap());
+            let sent = now;
+            let (lost, events) = exchange(&mut peers, addrs, now, true);
+            assert!(!lost.is_empty() && data(&events) == 0);
+            let mut arrivals = Vec::new();
+            for step in 1..=1000 {
+                now += Duration::from_millis(4);
+                if copied && INPUT_COPIES.contains(&Duration::from_millis(step * 4)) {
+                    for bytes in &lost {
+                        deliver(&mut peers[1], addrs[0], addrs[1], now, bytes);
+                    }
+                }
+                for _ in 0..data(&exchange(&mut peers, addrs, now, false).1) {
+                    arrivals.push(now - sent);
+                }
+            }
+            println!("copied={copied}: arrived after {arrivals:?}");
+            assert_eq!(arrivals.len(), 1);
+            assert_eq!(arrivals[0] == INPUT_COPIES[0], copied);
+        }
     }
 }

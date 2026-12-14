@@ -826,6 +826,8 @@ pub fn codec_floor(codec: crate::protocol::VideoCodec) -> u32 {
 pub struct StreamRate {
     /// Congestion verdicts of the last second.
     recent: std::collections::VecDeque<(Instant, bool)>,
+    /// Video bits sent per update over the last second.
+    sent: std::collections::VecDeque<(Instant, u64)>,
     last_step: Option<Instant>,
     last_congested: Option<Instant>,
 }
@@ -836,7 +838,7 @@ impl StreamRate {
         now: Instant,
         current: u32,
         ceiling: u32,
-        _codec: crate::protocol::VideoCodec,
+        sent_bits: u64,
         congested: bool,
     ) -> u32 {
         // codec_floor is an admission budget; as a rate floor it kept the encoder above what a weak uplink carries.
@@ -849,6 +851,12 @@ impl StreamRate {
         if congested {
             self.last_congested = Some(now);
         }
+        self.sent
+            .retain(|(at, _)| now.saturating_duration_since(*at) < Duration::from_secs(1));
+        self.sent.push_back((now, sent_bits));
+        // A still screen sends almost nothing, so a clean link proves nothing about a higher
+        // rate. Climbing anyway floods the upload as soon as input makes the picture move.
+        let used = self.sent.iter().map(|(_, bits)| bits).sum::<u64>() >= u64::from(current) / 2;
         // Majority over the last second: a flickering signal still steps down, one jitter spike does not.
         let bad = self.recent.iter().filter(|(_, c)| *c).count();
         let step_down = congested
@@ -856,6 +864,7 @@ impl StreamRate {
             && bad * 2 > self.recent.len()
             && now.saturating_duration_since(last_step) >= Duration::from_millis(500);
         let step_up = !congested
+            && used
             && self
                 .last_congested
                 .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(2))
@@ -887,7 +896,7 @@ fn soft_floor_and_sustained_feedback() {
             start + Duration::from_millis(ms),
             current,
             ceiling,
-            Hevc,
+            u64::from(current),
             bad,
         )
     };
@@ -902,24 +911,40 @@ fn soft_floor_and_sustained_feedback() {
 #[cfg(test)]
 #[test]
 fn flickering_congestion_steps_down_but_a_lone_spike_does_not() {
-    use crate::protocol::VideoCodec::H264;
     let start = Instant::now();
     let mut rate = StreamRate::default();
     let mut current = 20_000_000;
     // C, C, clean on 200 ms ticks: the old timer reset on every clean tick and never stepped.
     for tick in 0..6u64 {
-        current = rate.update(start + Duration::from_millis(tick * 200), current, 24_000_000, H264, tick % 3 != 2);
+        current = rate.update(start + Duration::from_millis(tick * 200), current, 24_000_000, u64::from(current), tick % 3 != 2);
     }
     assert_eq!(current, 17_000_000);
     // Below the old 12 Mbps H.264 floor when the link needs it.
     for tick in 6..40u64 {
-        current = rate.update(start + Duration::from_millis(tick * 200), current, 24_000_000, H264, true);
+        current = rate.update(start + Duration::from_millis(tick * 200), current, 24_000_000, u64::from(current), true);
     }
     assert!(current < 5_000_000, "got {current}");
 
     let mut rate = StreamRate::default();
     for tick in 0..20u64 {
         let spike = tick == 15;
-        assert_eq!(rate.update(start + Duration::from_millis(tick * 200), 20_000_000, 20_000_000, H264, spike), 20_000_000);
+        assert_eq!(rate.update(start + Duration::from_millis(tick * 200), 20_000_000, 20_000_000, 20_000_000, spike), 20_000_000);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_still_screen_does_not_raise_the_rate() {
+    let start = Instant::now();
+    let mut rate = StreamRate::default();
+    let mut run = |from: u64, mut current: u32, share: u64| {
+        for tick in from..from + 150 {
+            // Per 200 ms update, `share` percent of what the rate allows.
+            let sent = u64::from(current) / 5 * share / 100;
+            current = rate.update(start + Duration::from_millis(tick * 200), current, 24_000_000, sent, false);
+        }
+        current
+    };
+    assert_eq!(run(0, 10_000_000, 5), 10_000_000);
+    assert_eq!(run(150, 10_000_000, 90), 24_000_000);
 }

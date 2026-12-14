@@ -1,3 +1,15 @@
+## VmaX 6.3.1
+
+Focus: keys and controllers that let go when you do, and less stutter while you play.
+
+- **No more walking on after you release W.** One lost packet could keep a key, mouse button or stick held on the host: about 0.1 seconds on a direct connection, and a second or more through the relay. VmaX now sends each key press and release again right away, and a late controller report no longer holds back the newer ones.
+- **Moving the mouse no longer floods the stream.** With a visible pointer, every remote mouse move was treated as a new picture and pushed real frames aside.
+- **Less stutter when a still screen starts moving.** The bitrate used to climb while nothing was happening, then overload the upload as soon as someone gave input. It now climbs only while the stream really uses it.
+- **Hosting wakes a sleeping display first,** and a failed screen capture now says which graphics card failed and what to try.
+- **Update both devices.** The key and controller fix is in the viewer. The stutter fixes are in the host.
+
+These fixes passed automated tests with simulated packet loss. They have not been measured in a long game session over the internet yet.
+
 ## VmaX 6.3.0
 
 Focus: host from Linux, and updates on every device.

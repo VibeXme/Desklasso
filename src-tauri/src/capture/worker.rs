@@ -162,6 +162,11 @@ impl CaptureWorker {
                                 last_published = None;
                                 signal.notify_one();
                             }
+                            // A pointer move is not a picture: remote mouse input arrives far faster
+                            // than the desktop presents and would take the next real frame's slot.
+                            slot.pointer = source.pointer_shape.clone();
+                            slot.position = source.pointer_position;
+                            slot.visible = source.pointer_visible;
                             match result {
                                 Ok(true) => {
                                     let now = Instant::now();
@@ -185,9 +190,6 @@ impl CaptureWorker {
                                     }
                                     slot.ready = true;
                                     slot.static_screen = source.static_screen;
-                                    slot.pointer = source.pointer_shape.clone();
-                                    slot.position = source.pointer_position;
-                                    slot.visible = source.pointer_visible;
                                     slot.capture_count += 1;
                                     slot.capture_time += capture_time;
                                     signal.notify_one();
@@ -239,7 +241,14 @@ impl CaptureWorker {
             self.view.capture_discontinuity = true;
         }
         if !std::mem::take(&mut slot.ready) {
-            return Ok(self.view.has_valid_frame && (force || is_constant_fps()));
+            let repeat = self.view.has_valid_frame && (force || is_constant_fps());
+            let same_pointer = slot.position == self.view.pointer_position
+                && slot.visible == self.view.pointer_visible
+                && slot.pointer.as_ref().map(Arc::as_ptr)
+                    == self.view.pointer_shape.as_ref().map(Arc::as_ptr);
+            if !repeat || same_pointer {
+                return Ok(repeat);
+            }
         }
         if std::mem::take(&mut slot.texture_changed) || self.pointer_drawn {
             unsafe {
@@ -304,5 +313,55 @@ mod tests {
         assert!(wait_published(&mailbox, started + Duration::from_secs(5)));
         assert!(started.elapsed() < Duration::from_secs(1));
         thread.join().unwrap();
+    }
+
+    /// Real desktop: remote mouse input must not add pictures on top of the desktop's own.
+    #[test]
+    #[ignore = "needs a display and wiggles the mouse; run with --ignored --nocapture"]
+    fn live_mouse_input_moves_the_pointer_without_adding_pictures() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+        let _timer = super::super::super::WindowsTimerPeriod::new();
+        let was_constant = is_constant_fps();
+        super::super::super::set_constant_fps(true);
+        let on = || Arc::new(AtomicBool::new(true));
+        let mut worker =
+            CaptureWorker::new(1920, 1080, None, Arc::new(AtomicU16::new(60)), on(), on()).unwrap();
+        // The pointer only counts on the captured display.
+        let (area, mut home) = (worker.desktop_bounds, Default::default());
+        unsafe {
+            GetCursorPos(&mut home).unwrap();
+            SetCursorPos((area.left + area.right) / 2, (area.top + area.bottom) / 2).unwrap();
+        }
+        thread::sleep(Duration::from_millis(500));
+        let (mut published, mut seen) = ([0; 2], 0);
+        for (moving, published) in [false, true].into_iter().zip(&mut published) {
+            worker.take_capture_sample();
+            let (start, mut slowest) = (Instant::now(), Duration::ZERO);
+            let mut positions = std::collections::HashSet::new();
+            while start.elapsed() < Duration::from_secs(2) {
+                if moving {
+                    // Sweep: a move undone within one refresh is invisible to the capture.
+                    let dx = if start.elapsed().as_millis() / 250 % 2 == 0 { 2 } else { -2 };
+                    let mi = MOUSEINPUT { dx, dwFlags: MOUSEEVENTF_MOVE, ..Default::default() };
+                    let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } };
+                    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+                }
+                thread::sleep(Duration::from_millis(2));
+                let read = Instant::now();
+                worker.latest_frame(true).unwrap();
+                slowest = slowest.max(read.elapsed());
+                positions.insert(worker.pointer_position);
+            }
+            seen = positions.len();
+            *published = worker.take_capture_sample().0 / 2;
+            println!("pointer visible: {}, positions: {}, mouse moving: {moving}, pictures/s: {published}, slowest read: {slowest:?}", worker.pointer_visible, seen);
+        }
+        super::super::super::set_constant_fps(was_constant);
+        unsafe { SetCursorPos(home.x, home.y).unwrap() };
+        assert!(published[1] <= published[0] + 15, "{published:?}");
+        assert!(seen > 50, "the pointer stopped following the mouse: {seen}");
     }
 }

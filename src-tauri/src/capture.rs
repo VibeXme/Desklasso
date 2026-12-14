@@ -303,6 +303,7 @@ pub mod win {
     };
     use windows::Win32::Graphics::Dxgi::{
         CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL,
+        DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, DXGI_ERROR_SESSION_DISCONNECTED, DXGI_ERROR_UNSUPPORTED,
         DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
         DXGI_OUTPUT_DESC, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIOutput1,
         IDXGIOutputDuplication, IDXGIResource,
@@ -775,6 +776,26 @@ pub mod win {
         Ok(displays)
     }
 
+    /// What the person at the host can do about a refused screen capture.
+    fn duplication_help(code: windows_core::HRESULT) -> &'static str {
+        use windows::Win32::Foundation::{E_ACCESSDENIED, E_INVALIDARG};
+        match code {
+            DXGI_ERROR_UNSUPPORTED => "This PC runs VmaX on a different GPU than the screen. Open Windows Settings > System > Display > Graphics, add VmaX, choose Power saving (or High performance if that is already set), then restart VmaX.",
+            DXGI_ERROR_NOT_CURRENTLY_AVAILABLE => "Too many programs are capturing the screen. Close other recording or remote desktop programs and try again.",
+            DXGI_ERROR_SESSION_DISCONNECTED => "This Windows session is not on the PC's own screen. Close Remote Desktop and sign in at the PC.",
+            E_ACCESSDENIED => "The lock screen or a Windows permission prompt is open. Close it and try again.",
+            E_INVALIDARG => "VmaX is already capturing this screen. Restart VmaX and try again.",
+            _ => "Restart VmaX, then update the graphics driver if it still fails.",
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_wrong_gpu_error_points_at_the_graphics_setting() {
+        assert!(duplication_help(DXGI_ERROR_UNSUPPORTED).contains("Display > Graphics"));
+        assert!(duplication_help(windows_core::HRESULT(-1)).contains("Restart VmaX"));
+    }
+
     impl DxgiCapturer {
         pub fn new(max_width: u32, max_height: u32, display: Option<&str>) -> Result<Self, String> {
             unsafe {
@@ -785,6 +806,7 @@ pub mod win {
                 .map_err(|e| format!("CreateDXGIFactory1 failed: {e}"))?;
 
             let mut best_vram_bytes: usize = 0;
+            let mut refused: Option<String> = None;
             let mut chosen: Option<(
                 ID3D11Device,
                 ID3D11DeviceContext,
@@ -828,8 +850,15 @@ pub mod win {
                     let Ok(output1) = output.cast::<IDXGIOutput1>() else {
                         continue;
                     };
-                    let Ok((device, context)) = create_d3d11_for_adapter(&adapter) else {
-                        continue;
+                    let name = String::from_utf16_lossy(&adapter_desc.Description);
+                    let name = name.trim_end_matches('\0');
+                    let (device, context) = match create_d3d11_for_adapter(&adapter) {
+                        Ok(pair) => pair,
+                        Err(error) => {
+                            tracing::warn!(gpu = name, %error, "No DirectX 11 device");
+                            refused = Some(format!("{name} cannot share the screen: hosting needs a DirectX 11 graphics card with a working driver. If this PC also has built-in Intel or AMD graphics, connect the monitor to the motherboard instead. ({error})"));
+                            continue;
+                        }
                     };
                     match unsafe { output1.DuplicateOutput(&device) } {
                         Ok(dupl) => {
@@ -865,7 +894,11 @@ pub mod win {
                             ));
                             break;
                         }
-                        Err(_) => continue,
+                        Err(error) => {
+                            let code = error.code();
+                            tracing::warn!(gpu = name, %error, "Desktop Duplication refused");
+                            refused = Some(format!("{} ({name}, 0x{:08X})", duplication_help(code), code.0));
+                        }
                     }
                 }
             }
@@ -881,11 +914,12 @@ pub mod win {
                 desktop_bounds,
             )) = chosen
             else {
+                let reason = refused.unwrap_or_else(|| {
+                    "Windows reports no such active display. Check that the monitor is on, then pick it under Monitor to share.".into()
+                });
                 return Err(match display {
-                    Some(id) => format!("Could not capture selected display {id}"),
-                    None => {
-                        "No desktop-attached display could initialize Desktop Duplication".into()
-                    }
+                    Some(id) => format!("Could not capture selected display {id}. {reason}"),
+                    None => format!("Could not capture the main display. {reason}"),
                 });
             };
 
@@ -1130,7 +1164,10 @@ pub mod win {
                         // encode — a full 1080p encode per mouse move — is pure
                         // waste on a host that is already the bottleneck.
                         if frame_info.LastMouseUpdateTime != 0 && self.pointer_moved() {
-                            self.static_screen = false;
+                            // The picture is unchanged: one later repeat shows where the pointer stopped.
+                            self.static_screen = true;
+                            self.refinement_frames_left = 2;
+                            self.last_picture = Instant::now();
                             return Ok(self.has_valid_frame);
                         }
                         return Ok(self.should_emit_static_frame(force_frame));

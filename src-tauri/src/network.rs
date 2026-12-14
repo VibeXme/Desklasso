@@ -2906,7 +2906,8 @@ async fn run_quic_multiplex_loop(
     let mut last_max_bitrate_bps = config.max_bitrate_bps;
     let mut reported_target = config.initial_bitrate_bps;
     let mut stream_rate = crate::bitrate::StreamRate::default();
-    let mut stream_codec = VideoCodec::Hevc;
+    // Video bits sent since the last bitrate decision.
+    let mut sent_bits = 0u64;
     let mut last_outgoing_pli = None;
     let mut gcc = crate::congestion::GccController::with_sensitivity(
         config.initial_bitrate_bps,
@@ -3014,7 +3015,6 @@ async fn run_quic_multiplex_loop(
                     conn.close(403u32.into(), BANDWIDTH_FULL.as_bytes());
                     break Err(NetworkError::Permission(BANDWIDTH_FULL.into()));
                 }
-                stream_codec = frame.codec;
                 let queued = QUIC_DATAGRAM_BUFFER_BYTES.saturating_sub(conn.datagram_send_buffer_space())
                     .saturating_add(pacer.stats().queue_bytes as usize);
                 let target_bitrate = overrides.target_bitrate(reported_target);
@@ -3131,6 +3131,7 @@ async fn run_quic_multiplex_loop(
                     }
                     last_video_frame = Some(frame.frame_id);
                     counters.video_frames_tx.fetch_add(1, Ordering::Relaxed);
+                    sent_bits += frame.payload.len() as u64 * 8;
                 } else {
                     video_recovery.request_keyframe(&event_tx, "video datagram send failed");
                 }
@@ -3153,12 +3154,8 @@ async fn run_quic_multiplex_loop(
             } => {
                 let bytes = relative_motion.encode(input);
                 let datagram_fits = conn.max_datagram_size().is_some_and(|m| m >= bytes.len());
-                let lossy_realtime = matches!(
-                    input.event,
-                    crate::protocol::InputEvent::GamepadState { .. }
-                ) || input.is_high_frequency_motion();
 
-                if lossy_realtime {
+                if input.is_realtime() {
                     if datagram_fits && conn.send_datagram(bytes).is_ok() {
                         counters.input_events_tx.fetch_add(1, Ordering::Relaxed);
                     }
@@ -3330,7 +3327,7 @@ async fn run_quic_multiplex_loop(
                     ceiling
                 };
                 if role == SessionRole::Host && fixed_yields(fixed, congested, reported_target, ceiling) {
-                    decision.target_bitrate_bps = stream_rate.update(Instant::now(), reported_target, rate_ceiling, stream_codec, congested);
+                    decision.target_bitrate_bps = stream_rate.update(Instant::now(), reported_target, rate_ceiling, sent_bits, congested);
                     decision.encoder_reconfigure_recommended = decision.target_bitrate_bps != reported_target;
                     if decision.encoder_reconfigure_recommended {
                         decision.reason = if reported_target > ceiling { "upload or viewer limit" }
@@ -3339,6 +3336,7 @@ async fn run_quic_multiplex_loop(
                             else { "stable link" }.into();
                     }
                 }
+                sent_bits = 0;
                 if role == SessionRole::Host && reported_target != decision.target_bitrate_bps {
                     reported_target = decision.target_bitrate_bps;
                     let _ = event_tx.send(NetworkEvent::BitrateUpdated(decision.clone()));
@@ -3421,7 +3419,8 @@ async fn run_raw_udp_loop(
     let mut last_max_bitrate_bps = config.max_bitrate_bps;
     let mut reported_target = config.initial_bitrate_bps;
     let mut stream_rate = crate::bitrate::StreamRate::default();
-    let mut stream_codec = VideoCodec::Hevc;
+    // Video bits sent since the last bitrate decision.
+    let mut sent_bits = 0u64;
     let mut last_outgoing_pli = None;
     let mut telemetry_tick = interval(Duration::from_millis(200));
     let mut last_rtt = Duration::from_millis(2);
@@ -3532,7 +3531,6 @@ async fn run_raw_udp_loop(
                     }
                     return Err(NetworkError::Permission(BANDWIDTH_FULL.into()));
                 }
-                stream_codec = frame.codec;
                 let fec_group = overrides.fec_group_size.load(Ordering::Relaxed);
                 let packets = match packetize_video(
                     frame.codec,
@@ -3562,6 +3560,7 @@ async fn run_raw_udp_loop(
                 let spread = crate::transport::frame_budget(frame.fps) * 3 / 5;
                 if raw_video_tx.send((packets, rate, spread)).await.is_ok() {
                     counters.video_frames_tx.fetch_add(1, Ordering::Relaxed);
+                    sent_bits += frame.payload.len() as u64 * 8;
                 }
             }
             Some(audio) = audio_rx.recv() => {
@@ -3651,7 +3650,7 @@ async fn run_raw_udp_loop(
                 // srtt above the all-time minimum is normal on cellular; only a doubling is queueing.
                 let congested = decision.loss_pct > 2.0 || decision.rtt_ms > decision.min_rtt_ms * 2.0 + 25.0;
                 if role == SessionRole::Host && fixed_yields(fixed, congested, reported_target, ceiling) {
-                    decision.target_bitrate_bps = stream_rate.update(Instant::now(), reported_target, ceiling, stream_codec, congested);
+                    decision.target_bitrate_bps = stream_rate.update(Instant::now(), reported_target, ceiling, sent_bits, congested);
                     decision.encoder_reconfigure_recommended = decision.target_bitrate_bps != reported_target;
                     if decision.encoder_reconfigure_recommended {
                         decision.reason = if reported_target > ceiling { "upload or viewer limit" }
@@ -3659,6 +3658,7 @@ async fn run_raw_udp_loop(
                             else { "stable link" }.into();
                     }
                 }
+                sent_bits = 0;
                 if role == SessionRole::Host && reported_target != decision.target_bitrate_bps {
                     reported_target = decision.target_bitrate_bps;
                     let _ = event_tx.send(NetworkEvent::BitrateUpdated(decision.clone()));
