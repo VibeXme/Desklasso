@@ -365,8 +365,82 @@ fn private_ipv4_addrs() -> Vec<IpAddr> {
         .collect()
 }
 
+/// The address another device on the same Wi-Fi or Ethernet should use to reach this PC.
+///
+/// The routed address alone can belong to a WSL, Hyper-V, Docker or VPN adapter (often a
+/// 172.x address), which nothing else on the network can reach, so invite links built from
+/// it time out. A private address on a real adapter that has a router wins over it.
 pub fn discover_primary_lan_ip() -> Option<IpAddr> {
-    discover_routed_ip("8.8.8.8:80")
+    let routed = discover_routed_ip("8.8.8.8:80");
+    let candidates: Vec<LanCandidate> = netdev::get_interfaces()
+        .into_iter()
+        .filter(|interface| interface.is_up() && !interface.is_loopback())
+        .flat_map(|interface| {
+            let physical = looks_physical(&interface);
+            let has_gateway = interface.gateway.is_some();
+            interface
+                .ipv4
+                .iter()
+                .map(|net| net.addr())
+                .filter(|ip| !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified())
+                .map(|ip| LanCandidate { ip, physical, has_gateway })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    pick_lan_ip(routed, &candidates)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LanCandidate {
+    ip: Ipv4Addr,
+    physical: bool,
+    has_gateway: bool,
+}
+
+/// Keeps the routed address unless a better one exists: a private address on a physical
+/// adapter, ideally one with a router behind it.
+fn pick_lan_ip(routed: Option<IpAddr>, candidates: &[LanCandidate]) -> Option<IpAddr> {
+    let rank = |c: &LanCandidate| (c.physical, c.has_gateway, c.ip.is_private());
+    // First of equals wins, so the OS order breaks ties.
+    let best = candidates.iter().fold(None::<&LanCandidate>, |best, c| match best {
+        Some(b) if rank(b) >= rank(c) => Some(b),
+        _ => Some(c),
+    });
+    let routed_rank = routed
+        .and_then(|ip| candidates.iter().find(|c| IpAddr::V4(c.ip) == ip))
+        .map(rank);
+    match best {
+        Some(best)
+            if best.physical
+                && best.ip.is_private()
+                && routed_rank.is_none_or(|routed| routed < rank(best)) =>
+        {
+            Some(IpAddr::V4(best.ip))
+        }
+        _ => routed,
+    }
+}
+
+fn looks_physical(interface: &netdev::Interface) -> bool {
+    // Hyper-V and WSL adapters use this prefix; netdev's own list misses it.
+    const HYPER_V_OUI: [u8; 3] = [0x00, 0x15, 0x5d];
+    const VIRTUAL_HINTS: &[&str] = &[
+        "vethernet", "hyper-v", "wsl", "docker", "virtualbox", "vmware", "tailscale",
+        "zerotier", "wireguard", "openvpn", "tap-windows", "vpn", "virtual",
+    ];
+    let named_virtual = [
+        Some(interface.name.as_str()),
+        interface.friendly_name.as_deref(),
+        interface.description.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::to_ascii_lowercase)
+    .any(|name| VIRTUAL_HINTS.iter().any(|hint| name.contains(hint)));
+    interface.is_physical()
+        && !interface.is_tun()
+        && !named_virtual
+        && interface.mac_addr.is_none_or(|mac| mac.oui() != HYPER_V_OUI)
 }
 
 fn discover_routed_ip(target: &str) -> Option<IpAddr> {
@@ -385,6 +459,41 @@ fn discover_routed_ip(target: &str) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lan(ip: &str, physical: bool, has_gateway: bool) -> LanCandidate {
+        LanCandidate { ip: ip.parse().unwrap(), physical, has_gateway }
+    }
+
+    #[test]
+    fn invite_address_skips_a_virtual_adapter_that_owns_the_route() {
+        // A WSL/Hyper-V or VPN adapter can own the default route; the Wi-Fi address is the
+        // one a phone on the same network can reach.
+        let candidates = [lan("172.25.90.216", false, true), lan("192.168.1.50", true, true)];
+        assert_eq!(
+            pick_lan_ip(Some("172.25.90.216".parse().unwrap()), &candidates),
+            Some("192.168.1.50".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn invite_address_keeps_a_routed_physical_address() {
+        let candidates = [lan("192.168.1.50", true, true), lan("10.0.0.7", true, true)];
+        assert_eq!(
+            pick_lan_ip(Some("10.0.0.7".parse().unwrap()), &candidates),
+            Some("10.0.0.7".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn invite_address_falls_back_to_the_routed_one_without_a_physical_adapter() {
+        // Inside WSL2 the only adapter is virtual; nothing better exists.
+        let candidates = [lan("172.25.90.216", false, true)];
+        assert_eq!(
+            pick_lan_ip(Some("172.25.90.216".parse().unwrap()), &candidates),
+            Some("172.25.90.216".parse().unwrap())
+        );
+        assert_eq!(pick_lan_ip(None, &[]), None);
+    }
 
     #[test]
     fn upnp_mapping_is_offered_after_the_stun_address() {

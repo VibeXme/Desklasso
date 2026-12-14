@@ -50,10 +50,11 @@ pub enum SignalingError {
         #[source]
         source: io::Error,
     },
-    #[error("{stage} timed out for {endpoint}")]
+    #[error("{stage} timed out for {endpoint}{hint}")]
     EndpointTimeout {
         endpoint: String,
         stage: &'static str,
+        hint: &'static str,
     },
     #[error("{stage} failed for {endpoint}: {detail}")]
     EndpointHandshake {
@@ -443,6 +444,9 @@ pub(crate) fn ensure_rustls_provider() {
     });
 }
 
+/// A private address only answers on the host's own network, so say what to do instead.
+const PRIVATE_ENDPOINT_HINT: &str = ". That is a private network address, so it only works when both devices are on the same Wi-Fi or Ethernet. For someone on another network, the host can use Start internet hosting and share the new invite link.";
+
 pub(crate) async fn connect_signaling(url: &str) -> Result<ClientSocket, SignalingError> {
     ensure_rustls_provider();
     let parsed = validate_signaling_url(url)?;
@@ -453,9 +457,11 @@ pub(crate) async fn connect_signaling(url: &str) -> Result<ClientSocket, Signali
     // Omit paths and query strings from diagnostics, since they may carry credentials.
     let endpoint = format!("{}://{host}:{port}", parsed.scheme());
     let deadline = Instant::now() + SIGNAL_TIMEOUT;
+    let hint = if is_lan_signaling_url(url) { PRIVATE_ENDPOINT_HINT } else { "" };
     let stage_timeout = |stage| SignalingError::EndpointTimeout {
         endpoint: endpoint.clone(),
         stage,
+        hint,
     };
     let io_failure = |stage, source| SignalingError::EndpointIo {
         endpoint: endpoint.clone(),
