@@ -51,6 +51,7 @@ nav a:hover{text-decoration:underline}
 .hero .ring{position:absolute;width:min(760px,96vw);aspect-ratio:1;border-radius:50%;border:clamp(60px,9vw,124px) solid var(--orange);right:-9vw;top:120px}
 .cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,4vw,64px);align-items:center}
 .small{font-size:15px;margin:14px 0 0}
+#both{font-weight:600}
 .stage{position:relative;padding-bottom:17%}
 .mon{background:var(--ink);border-radius:18px;padding:12px;position:relative}
 .mon::after{content:"";position:absolute;left:34%;right:34%;top:100%;height:26px;background:linear-gradient(#1c323f,#0b1720);clip-path:polygon(14% 0,86% 0,100% 100%,0 100%)}
@@ -114,13 +115,14 @@ footer span{margin-right:auto}
 <header class="band hero"><div class="ring" aria-hidden="true"></div><div class="in">
  <nav aria-label="Main">
   <a class="brand" href="#top" id="top"><img src="img/vmax-icon.png" width="46" height="46" alt="">VmaX</a>
-  <a class="opt" href="#join">Ways to join</a><a class="opt" href="#wifi">On bad Wi-Fi</a><a class="opt" href="#stutter">Fix stutter</a><a href="#download">Download</a><a href="https://github.com/VibeXme/VmaX">GitHub</a>
+  <a class="opt" href="#join">Ways to join</a><a class="opt" href="#wifi">On bad Wi-Fi</a><a href="#download">Download</a><a class="opt" href="#stutter">Fix stutter</a><a href="https://github.com/VibeXme/VmaX">GitHub</a>
  </nav>
  <div class="cols">
   <div>
    <h1>Play your PC from your phone</h1>
    <p>VmaX is a free remote desktop and game streaming app. It streams your Windows or Linux PC to another PC or an Android phone. Share an invite link, and whoever opens it sees your screen and can use your mouse, keyboard and controller.</p>
    <div class="row"><a class="btn" id="get" href="#download">Download VmaX</a><a class="btn line" href="#join">See how to join</a></div>
+   <p class="small" id="both">You need VmaX on both devices: the PC you want to share, and the one you watch on.</p>
    <p class="small"><span id="ver">Version 6.3.0</span>, free to download. No account needed.</p>
   </div>
   <div>
@@ -155,15 +157,7 @@ footer span{margin-right:auto}
  </div>
  <h3>Visible hitches in 30 seconds of 2.4 GHz Wi-Fi</h3>
  <div class="bars" id="bars"></div>
- <p class="note">Measured in VmaX's own network simulator, not on a real network. Hiding the hitches adds about 20 to 40 ms of delay on links this bad, and none on a clean one.</p>
-</div></section>
-
-<section class="band white" id="stutter"><div class="in">
- <h2>Why does it stutter?</h2>
- <p>Look at the stats bar at the top of the stream, then pick what you see.</p>
- <div class="seg" id="seen" role="group" aria-label="What the stats bar shows"></div>
- <div class="need" aria-live="polite"><h3 id="why"></h3><p id="do" style="margin:0"></p></div>
- <p class="small">VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.</p>
+ <p class="note">“Before” is version 6.2.3. Measured in VmaX's own network simulator, not on a real network. Hiding the hitches adds about 20 to 40 ms of delay on links this bad, and none on a clean one.</p>
 </div></section>
 
 <section class="band orange" id="download"><div class="in">
@@ -174,7 +168,15 @@ footer span{margin-right:auto}
  <p><a href="https://github.com/VibeXme/VmaX/releases/latest">Release notes and all files</a></p>
 </div></section>
 
-<section class="band white faq"><div class="in">
+<section class="band white" id="stutter"><div class="in">
+ <h2>Why does it stutter?</h2>
+ <p>Look at the stats bar at the top of the stream, then pick what you see.</p>
+ <div class="seg" id="seen" role="group" aria-label="What the stats bar shows"></div>
+ <div class="need" aria-live="polite"><h3 id="why"></h3><p id="do" style="margin:0"></p></div>
+ <p class="small">VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.</p>
+</div></section>
+
+<section class="band faq"><div class="in">
  <h2>Questions</h2>
  <details><summary>Can someone join without me knowing?</summary><p>With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account. Treat the invite link like a password: whoever has it can control your PC while you're hosting.</p></details>
  <details><summary>What can't be controlled remotely?</summary><p>Windows' own Yes/No administrator prompts and the lock screen. Someone has to answer those at the PC.</p></details>
@@ -221,7 +223,7 @@ sign(0);
 
 /* ---- Bars ---- */
 $("bars").innerHTML=[["Busy network",52,10],["Weak signal",81,17]].map(([n,a,b])=>
- `<b>${n}</b><span>6.2.3</span><div class="bar" style="width:${a/81*100}%">${a}</div><span>Now</span><div class="bar now" style="width:${b/81*100}%">${b}</div>`).join("");
+ `<b>${n}</b><span>Before</span><div class="bar" style="width:${a/81*100}%">${a}</div><span>Now</span><div class="bar now" style="width:${b/81*100}%">${b}</div>`).join("");
 
 /* ---- Downloads ---- */
 const base="https://github.com/VibeXme/VmaX/releases/latest/download/";
@@ -231,6 +233,7 @@ const ua=navigator.userAgent,os=/Android/i.test(ua)?"and":/Windows/i.test(ua)?"w
 $("files").innerHTML=files.map(f=>`<li class="${f[3]&&f[3]===os?"mine":""}"><a href="${base+f[2]}"><strong>${f[0]}</strong><span>${f[1]}</span><em data-f="${f[2]}">Download</em></a></li>`).join("");
 const mine=files.find(f=>f[3]&&f[3]===os);
 if(mine){$("get").href=base+mine[2];$("get").textContent="Download for "+mine[0].replace(" AppImage","")}
+if(os==="and")$("both").textContent="Your PC needs VmaX too, so start there. On the PC, open vibexme.github.io/VmaX and download it.";
 fetch("https://api.github.com/repos/VibeXme/VmaX/releases/latest").then(r=>r.ok?r.json():Promise.reject()).then(r=>{
  $("ver").textContent="Version "+String(r.tag_name).replace(/^v/,"");
  for(const a of r.assets){const e=document.querySelector(`[data-f="${CSS.escape(a.name)}"]`);if(e)e.textContent=`Download, ${Math.round(a.size/1048576)} MB`}
@@ -268,7 +271,9 @@ function draw(c,s){
  if(s.pop){const q=(s.t-s.pop.t)/350;if(q<1){g.globalAlpha=1-q;g.lineWidth=u*.5*(1-q)+1;g.strokeStyle="#fff";g.beginPath();g.arc(X(s.pop.yaw),Y(s.pop.pitch),s.pop.r*u*(1+q),0,7);g.stroke();g.globalAlpha=1}}
  const hot=s.t-s.shot<90;g.strokeStyle=hot?"#19dceb":"#fff";g.lineWidth=Math.max(2,u*.18);const m=w/2,n=h/2;
  g.beginPath();for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(m+x*u*.7,n+y*u*.7);g.lineTo(m+x*u*(hot?2.2:1.7),n+y*u*(hot?2.2:1.7))}g.stroke();
- g.fillStyle="#fff";g.font=`800 ${u*2}px Gabarito,sans-serif`;g.textAlign="right";g.fillText(s.score,w-u,u*2.4);
+ const f=Math.max(u*1.5,13*d),label=(c===pc?"Score ":"")+s.score;g.font=`800 ${f}px Gabarito,sans-serif`;
+ const tw=g.measureText(label).width+f,gap=10*d;g.fillStyle="#0b1720";g.beginPath();g.roundRect(w-gap-tw,gap,tw,f*1.7,f*.5);g.fill();
+ g.fillStyle="#fff";g.textAlign="center";g.textBaseline="middle";g.fillText(label,w-gap-tw/2,gap+f*.9);
 }
 let intro=still?1:0;
 function frame(){
