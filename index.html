@@ -17,269 +17,752 @@
 <link rel="icon" href="img/vmax-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;800&family=Instrument+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;700&family=Instrument+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="theme.css">
+<script src="theme.js"></script>
 <style>
-:root{color-scheme:light;--cyan:#19dceb;--orange:#ff7a00;--ink:#0b1720;--deep:#0a3d49;--white:#fff;--soft:#dff8fb}
+:root{--app:#0f0f11;--r:12px;
+ --head:Gabarito,"Segoe UI",system-ui,sans-serif;--body:"Instrument Sans",system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
-html{scroll-behavior:smooth;scroll-padding-top:16px}
-body{margin:0;background:var(--cyan);color:var(--ink);font:17px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3,.btn,.brand,nav a,.seg button,output{font-family:Gabarito,"Segoe UI",system-ui,sans-serif}
-h1{font-weight:800;font-size:clamp(40px,5.6vw,76px);line-height:.98;letter-spacing:-.02em;margin:0 0 20px;text-wrap:balance}
-h2{font-weight:800;font-size:clamp(30px,3.8vw,50px);line-height:1.05;letter-spacing:-.015em;margin:0 0 16px;text-wrap:balance}
-h3{font-weight:600;font-size:22px;line-height:1.2;margin:0 0 6px}
-p{margin:0 0 16px;max-width:62ch}
-a{color:inherit;text-underline-offset:3px}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 var(--body);overflow-x:clip;-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:var(--head);text-wrap:balance;margin:0}
+h1{font-weight:700;font-size:clamp(42px,5.1vw,74px);line-height:1;letter-spacing:-.025em}
+h2{font-weight:700;font-size:clamp(30px,3.3vw,46px);line-height:1.08;letter-spacing:-.018em}
+h3{font-weight:600;font-size:20px;line-height:1.3}
+p{margin:0;max-width:62ch;text-wrap:pretty}
+a{color:inherit;text-underline-offset:3px;text-decoration-thickness:1px}
 img{max-width:100%;height:auto;display:block}
-:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
-.dark :focus-visible{outline-color:var(--cyan)}
-.band{padding:clamp(48px,7vw,104px) max(5vw,18px);position:relative}
-.in{max-width:1240px;margin:0 auto;position:relative}
-.dark{background:var(--ink);color:#eefbfd}
-.white{background:var(--white)}
-.orange{background:var(--orange)}
-nav{display:flex;align-items:center;gap:8px 26px;flex-wrap:wrap;margin-bottom:clamp(28px,5vw,64px)}
-nav a{font-weight:600;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
-nav a:hover{text-decoration:underline}
-.brand{font-size:24px;font-weight:800;gap:10px;margin-right:auto}
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:12px 26px;border-radius:27px;font-size:19px;font-weight:600;text-decoration:none;border:3px solid var(--ink);background:var(--ink);color:#fff}
-.btn.line{background:transparent;color:var(--ink)}
-.btn:hover{background:#fff;color:var(--ink)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--fg);outline-offset:3px}
+.ink :focus-visible,.win :focus-visible,.handset :focus-visible{outline-color:var(--accent)}
+.skip{position:absolute;left:16px;top:-60px;background:var(--ink);color:var(--on-ink);padding:12px 18px;border-radius:var(--r);z-index:20}
+.skip:focus{top:12px}
+.in{max-width:1200px;margin:0 auto}
+.band{padding:clamp(64px,8vw,120px) max(5vw,20px)}
+.soft{background:var(--soft)}
+.ink{background:var(--ink);color:var(--on-ink)}
+.lede{margin-top:16px;font-size:19px;color:var(--mid)}
+.quiet{color:var(--mid);font-size:15px}
+.ink .lede,.ink .quiet{color:var(--ink-mid)}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 24px;border-radius:var(--r);border:2px solid var(--btn);background:var(--btn);color:var(--on-btn);font:600 18px/1.2 var(--head);text-decoration:none;cursor:pointer;transition:background .15s,color .15s}
+.btn:hover{background:var(--btn2);border-color:var(--btn2)}
+.btn:active{transform:translateY(1px)}
+.btn.line{background:none;color:var(--fg);border-color:var(--fg)}
+.btn.line:hover{background:var(--fg);color:var(--bg)}
+.btn.small{min-height:44px;padding:8px 18px;font-size:16px}
+.btn:disabled{opacity:.5;cursor:default}
+.ink .btn{border-color:var(--edge);background:none;color:var(--on-ink)}
+.ink .btn:hover{background:var(--ink2)}
+.plain{min-height:44px;border:0;background:none;font:600 16px var(--head);text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:0 4px}
+/* One choice out of a few */
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:14px;background:var(--track)}
+.seg button{min-height:44px;padding:8px 18px;border:0;border-radius:10px;background:none;font:600 16px var(--head);cursor:pointer;display:inline-flex;align-items:center;gap:9px}
+.seg button:hover{background:var(--track2)}
+.seg button[aria-pressed=true]{background:var(--pick);box-shadow:0 1px 3px #0b172033}
 
-/* Hero: the orange ring of the logo sits behind the two devices. */
-.hero{padding-top:20px;overflow:hidden}
-.hero .ring{position:absolute;width:min(760px,96vw);aspect-ratio:1;border-radius:50%;border:clamp(60px,9vw,124px) solid var(--orange);right:-9vw;top:120px}
-.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,4vw,64px);align-items:center}
-.small{font-size:15px;margin:14px 0 0}
-#both{font-weight:600}
-.stage{position:relative;padding-bottom:17%}
-.mon{background:var(--ink);border-radius:18px;padding:12px;position:relative}
-.mon::after{content:"";position:absolute;left:34%;right:34%;top:100%;height:26px;background:linear-gradient(#1c323f,#0b1720);clip-path:polygon(14% 0,86% 0,100% 100%,0 100%)}
-.mon canvas,.phone canvas{display:block;width:100%;border-radius:8px;background:var(--deep)}
-.mon canvas{aspect-ratio:16/9}
-.phone{position:absolute;right:-1%;bottom:0;width:58%;background:#132531;border-radius:26px;padding:9px 20px;border:3px solid #fff}
-.phone canvas{aspect-ratio:2/1;touch-action:none;cursor:grab;border-radius:10px}
+/* Header */
+.top{position:sticky;top:0;z-index:10;background:var(--hero);padding:0 max(5vw,20px);transition:background .2s,box-shadow .2s}
+.top.stuck{background:var(--bg);box-shadow:0 1px 0 var(--line)}
+.top .in{display:flex;align-items:center;gap:4px 26px;min-height:68px}
+.brand{display:inline-flex;align-items:center;gap:10px;font:700 23px var(--head);text-decoration:none;margin-right:auto;min-height:44px}
+.top nav{display:flex;gap:26px}
+.top nav a{font-weight:600;font-size:16px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+.top nav a:hover{text-decoration:underline}
+.top nav a[aria-current]{box-shadow:inset 0 -3px 0 var(--hot)}
+.drop{position:relative}
+.drop summary{list-style:none;cursor:pointer;min-width:44px;min-height:44px;padding:0 13px;display:flex;align-items:center;font:600 16px var(--head);border:2px solid var(--fg);border-radius:var(--r)}
+.drop summary::-webkit-details-marker{display:none}
+.drop>div{position:absolute;right:0;top:54px;background:var(--card);border-radius:16px;box-shadow:0 12px 40px #0b172040,0 0 0 1px var(--line);padding:10px;min-width:240px;display:grid}
+.drop a,.drop label{padding:10px 14px;min-height:44px;text-decoration:none;font-weight:600;font-size:16px;border-radius:10px}
+.drop a:hover,.drop label:hover{background:var(--track)}
+.menu{display:none}
+/* Each sample carries its own data-theme, so it shows that theme's colours. */
+.theme summary{padding:0 10px}
+.theme summary i{width:20px;height:20px;border-radius:50%;border:2px solid var(--fg);background:linear-gradient(90deg,var(--fg) 50%,transparent 50%)}
+.theme label{display:flex;align-items:center;gap:11px;cursor:pointer}
+.theme input{margin:0;width:18px;height:18px;accent-color:var(--btn);cursor:pointer}
+.theme label i{margin-left:auto;width:54px;height:26px;border-radius:8px;box-shadow:0 0 0 1px var(--edge);background:radial-gradient(circle at 17px 13px,var(--accent) 6.5px,transparent 7px),radial-gradient(circle at 37px 13px,var(--hot) 6.5px,transparent 7px),var(--bg)}
+.theme p{margin:8px 14px 4px;padding-top:12px;border-top:1px solid var(--edge);color:var(--mid);font-size:15px}
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+
+/* Hero */
+.hero{background:var(--hero);padding-top:clamp(24px,3vw,44px);padding-bottom:clamp(48px,5vw,80px);overflow:hidden;position:relative}
+.hero .in{position:relative}
+.ring{position:absolute;width:min(720px,96vw);aspect-ratio:1;border-radius:50%;border:clamp(56px,8vw,108px) solid var(--hot);right:max(-8vw,50vw - 840px);top:20px;transform:perspective(1300px) rotateX(calc(var(--rx,0)*-2deg)) rotateY(calc(var(--ry,0)*-2deg));transition:transform .35s ease-out}
+.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,4.5vw,72px);align-items:center}
+.hero .lede{color:var(--fg);font-size:19px;margin:22px 0 28px}
+.facts{margin:22px 0 0;font-size:15px}
+.facts+.facts{margin-top:6px}
+.stage{perspective:1400px}
+.rig{position:relative;padding-bottom:16%;transform-style:preserve-3d;transform:rotateX(calc(var(--rx,0)*1deg)) rotateY(calc(var(--ry,0)*1deg));transition:transform .25s ease-out}
+.mon{background:#0b1418;border-radius:16px;padding:10px 10px 16px;position:relative;box-shadow:calc(var(--ry,0)*-1.2px) calc(var(--rx,0)*1.2px) 0 #2b4650}
+.mon::before{content:"";position:absolute;left:43%;right:43%;top:100%;height:54px;background:linear-gradient(#1a2e37,#2b4650)}
+.mon::after{content:"";position:absolute;left:33%;right:33%;top:calc(100% + 50px);height:12px;border-radius:8px 8px 3px 3px;background:#2b4650}
+.mon canvas,.phone canvas{display:block;width:100%;background:#0a3d49}
+.mon canvas{aspect-ratio:16/9;border-radius:7px}
+.phone{position:absolute;right:-1%;bottom:0;width:56%;background:#0b1418;border-radius:26px;padding:9px 18px;border:2px solid #5d7681;transform:translateZ(60px);box-shadow:calc(var(--ry,0)*-1.6px) calc(12px + var(--rx,0)*1.2px) 34px #0b172066}
+.phone canvas{aspect-ratio:2/1;touch-action:none;cursor:grab;border-radius:12px}
 .phone canvas:active{cursor:grabbing}
-.fire{position:absolute;right:30px;bottom:18px;min-width:76px;min-height:46px;border-radius:12px;border:2px solid #ffffffa8;background:#0b1720b8;color:#fff;font:600 15px "Instrument Sans",system-ui,sans-serif;touch-action:manipulation;cursor:pointer}
-.fire:active{background:var(--orange);color:var(--ink)}
-.tag{position:absolute;left:24px;top:22px;background:var(--ink);color:#fff;border-radius:8px;padding:3px 10px;font-size:14px;font-weight:600;pointer-events:none}
-.phone .tag{left:30px;top:16px}
-.ping{margin-top:26px;background:#fff;border-radius:20px;padding:18px 22px;position:relative}
-.ping label{display:flex;justify-content:space-between;gap:12px;align-items:baseline;font-weight:600}
-.ping output{font-size:30px;font-weight:800;white-space:nowrap}
-.ping p{margin:4px 0 0;font-size:15px}
-input[type=range]{width:100%;height:44px;accent-color:var(--orange);margin:0;cursor:pointer}
+.fire{position:absolute;right:28px;bottom:18px;min-width:74px;min-height:46px;border-radius:12px;border:1px solid #ffffff80;background:#0b1720a6;color:#fff;font:600 15px var(--body);touch-action:manipulation;cursor:pointer}
+.fire:active{background:var(--hot);color:var(--on-hot)}
+.tag{position:absolute;left:20px;top:20px;background:#0b1720cc;color:#fff;border-radius:8px;padding:3px 10px;font-size:14px;font-weight:600;pointer-events:none}
+.phone .tag{left:28px;top:17px}
+.dock{margin-top:24px;background:var(--card);border-radius:18px;padding:12px 20px 10px;position:relative}
+.dock label{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;font:600 17px var(--head)}
+.dock output{font:700 24px var(--head);min-width:4.2em;text-align:right;font-variant-numeric:tabular-nums}
+.dock input{width:100%;height:44px;accent-color:var(--hot);margin:0;cursor:pointer}
+#feel{font-size:15px;color:var(--mid);margin:0 0 12px}
+.dock .last{justify-content:space-between;margin-top:6px;min-height:44px}
+#result{font-size:15px;font-weight:600;flex:1 1 220px}
+.worlds{display:flex}
+.worlds button{width:44px;height:44px;border:0;background:none;cursor:pointer;padding:6px;border-radius:50%}
+.worlds i{display:block;height:100%;border-radius:50%;box-shadow:0 0 0 1px var(--edge)}
+.worlds [aria-pressed=true] i{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--fg)}
+.snd{min-height:44px;padding:0 14px;border-radius:var(--r);border:2px solid var(--edge);background:none;font:600 16px var(--head);cursor:pointer;margin-left:auto}
+.snd:hover{border-color:var(--fg)}
+.snd::after{content:" off"}.snd[aria-pressed=true]::after{content:" on"}
+.bit{position:fixed;width:10px;height:15px;z-index:30;pointer-events:none}
 
-.seg{display:flex;flex-wrap:wrap;gap:8px;margin:28px 0 32px}
-.seg button{min-height:48px;padding:8px 22px;border-radius:24px;border:2px solid var(--ink);background:none;color:var(--ink);font-size:18px;font-weight:600;cursor:pointer}
-.seg button[aria-pressed=true]{background:var(--cyan)}
-.join{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,5vw,72px);align-items:start}
-.join ol{margin:0 0 22px;padding-left:1.3em;font-size:19px}
-.join li{margin-bottom:12px;padding-left:6px}
-.join li::marker{font-family:Gabarito,sans-serif;font-weight:800}
-.need{background:var(--soft);border-radius:16px;padding:16px 20px;margin:0}
-.shot{border-radius:14px;box-shadow:-18px 18px 0 var(--orange)}
-.join figure{margin:0 0 18px 18px}
+/* How it works: the app's real screens, with the next button marked */
+.how{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(32px,5vw,80px);align-items:start;margin-top:40px}
+.how ol{list-style:none;margin:28px 0 24px;padding:0;counter-reset:s}
+.how li{counter-increment:s;display:grid;grid-template-columns:34px 1fr;gap:14px;padding:13px 0;color:var(--mid);border-top:1px solid var(--line);transition:color .2s}
+.how li::before{content:counter(s);width:32px;height:32px;border-radius:50%;border:2px solid currentColor;display:grid;place-items:center;font:600 15px var(--head)}
+.how li[aria-current]{color:var(--fg);font-weight:600}
+.how li[aria-current]::before{background:var(--hot);border-color:var(--hot);color:var(--on-hot)}
+.how li.ok::before{content:"✓";background:var(--fg);border-color:var(--fg);color:var(--bg)}
+.note{border-left:3px solid var(--hot);padding:2px 0 2px 16px;font-size:16px}
+.walk{position:relative;padding-bottom:26px}
+.win{position:relative;width:78%;aspect-ratio:8/7;background:var(--app);border-radius:12px;overflow:hidden;box-shadow:0 24px 60px #0b172038,0 0 0 1px var(--line);transition:filter .3s}
+.handset{position:absolute;right:0;bottom:0;width:27%;background:#0b1418;border-radius:30px;padding:8px;border:2px solid #5d7681;box-shadow:0 24px 60px #0b17204d;transition:filter .3s}
+.screen{position:relative;aspect-ratio:1/2;border-radius:21px;overflow:hidden;background:var(--app)}
+.handset.wide{width:56%}
+.wide .screen{aspect-ratio:2/1}
+.win img,.screen img,.screen canvas{position:absolute;inset:0;width:100%;height:100%}
+.walk .off{filter:brightness(.62) saturate(.7)}
+.spot{position:absolute;border:0;padding:0;background:none;cursor:pointer;border-radius:9px;box-shadow:0 0 0 3px var(--hot)}
+.spot::after{content:"";position:absolute;inset:-3px;border-radius:12px;box-shadow:0 0 0 3px var(--hot)}
+.spot:hover{background:#ff7a0040}
+.allow{position:absolute;cursor:pointer}
+.allow::before{content:"";position:absolute;inset:-14px 0}
+.allow input{position:absolute;margin:0;appearance:none;border-radius:3px;cursor:pointer}
+.allow input:not(:checked){background:#3a3a3d;box-shadow:inset 0 0 0 1px #8d8d92}
+.after{justify-content:space-between;margin-top:18px;min-height:44px}
+.after p{font-weight:600;flex:1}
 
-.net{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px clamp(24px,4vw,56px);margin:36px 0 56px}
-.net p{color:#bcd3da;margin:0}
-.bars{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 18px;align-items:center;max-width:900px}
-.bars b{grid-column:1/-1;font:600 20px Gabarito,sans-serif;margin-top:14px}
-.bar{height:38px;border-radius:19px;background:#38505c;color:#fff;display:flex;align-items:center;justify-content:flex-end;padding-right:14px;font:800 19px Gabarito,sans-serif;min-width:52px}
-.bar.now{background:var(--cyan);color:var(--ink)}
-.dark .note{color:#bcd3da;font-size:15px;margin-top:22px}
+/* Features */
+.feat{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,5vw,80px);align-items:start}
+.feat figure{margin:36px 0 0}
+.feat figure img{border-radius:12px;box-shadow:0 20px 50px #0b172030,0 0 0 1px var(--line)}
+.feat figcaption{margin-top:14px}
+.spec{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:0 44px}
+.spec div{padding:22px 0;border-top:1px solid var(--line)}
+.spec dt{font:600 20px/1.3 var(--head);margin-bottom:6px}
+.spec dd{margin:0;color:var(--mid);font-size:16px}
 
-.files{list-style:none;margin:32px 0 28px;padding:0;border-top:3px solid var(--ink)}
-.files li{border-bottom:3px solid var(--ink)}
-.files a{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,2fr) auto;gap:4px 24px;align-items:center;padding:18px 14px;text-decoration:none}
-.files a:hover,.files .mine a{background:var(--ink);color:#fff}
-.files strong{font:800 clamp(22px,2.4vw,30px)/1.1 Gabarito,sans-serif}
-.files em{font-style:normal;font-weight:600;white-space:nowrap}
-.faq details{border-bottom:2px solid var(--ink)}
-.faq summary{font:600 21px/1.3 Gabarito,sans-serif;padding:18px 0;cursor:pointer}
-.faq details p{padding-bottom:8px}
-footer{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center}
-footer span{margin-right:auto}
+/* Controller */
+.padrow{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,64px);align-items:center}
+#pad{display:block;width:100%;height:clamp(290px,38vw,480px);touch-action:pan-y;cursor:grab;border-radius:20px}
+#pad:active{cursor:grabbing}
+#who{margin:28px 0 18px}
+#who button{padding:8px 10px;gap:7px;font-size:15px}
+#who i{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 1px var(--edge)}
+.read{display:grid;grid-template-columns:1fr 1fr;gap:0 32px;margin:0 0 22px;max-width:440px}
+.read div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:15px}
+.read dt{color:var(--mid)}
+.read dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#pressed{font-weight:600;font-size:16px}
+
+/* Connection */
+#link{display:block;width:100%;height:280px;margin-top:28px;cursor:crosshair;touch-action:manipulation}
+.linkbar{justify-content:space-between;min-height:48px}
+.linkbar p{font-weight:600}
+.net{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px clamp(24px,4vw,56px);margin-top:24px}
+.net>div{border-top:1px solid var(--ink-line);padding-top:20px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.net p{color:var(--ink-mid);font-size:16px;margin-bottom:10px}
+.net .btn{margin-top:auto}
+.proof{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,5vw,80px);margin-top:clamp(56px,7vw,96px);align-items:center}
+.proof h3{font-size:26px;font-weight:700;margin-bottom:12px}
+.bars{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 18px;align-items:center}
+.bars b{grid-column:1/-1;font:600 17px var(--head)}
+.bars b:nth-of-type(2){margin-top:18px}
+.bars span{color:var(--ink-mid);font-size:15px}
+.bar{height:30px;border-radius:6px;background:var(--bar);display:flex;align-items:center;justify-content:flex-end;padding-right:12px;font:700 17px var(--head);min-width:48px}
+.bar.now{background:var(--accent);color:var(--on-accent)}
+
+/* Security */
+.safe{display:grid;grid-template-columns:1fr 1fr;gap:0 clamp(32px,6vw,96px);margin-top:40px}
+.safe ul{list-style:none;margin:16px 0 0;padding:0}
+.safe li{padding:16px 0;border-top:1px solid var(--line);color:var(--mid);font-size:16px}
+.safe strong{display:block;color:var(--fg);font-size:17px}
+
+/* Download */
+.get{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(28px,4vw,56px);margin-top:40px;align-items:start}
+.main{background:var(--ink);color:var(--on-ink);border-radius:20px;padding:clamp(22px,3vw,36px)}
+.main h3{font-size:28px;font-weight:700}
+.main p{color:var(--ink-mid);margin:6px 0 20px}
+.main .btn{background:var(--hot);border-color:var(--hot);color:var(--on-hot)}
+.main .btn:hover{background:var(--hot2);border-color:var(--hot2)}
+.main :focus-visible{outline-color:var(--accent)}
+.hash{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;margin-top:22px;padding-top:14px;border-top:1px solid var(--ink-line);font-size:14px;color:var(--ink-mid)}
+.hash code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:14px ui-monospace,Consolas,monospace}
+.files{list-style:none;margin:20px 0 0;padding:0}
+.files li{border-bottom:1px solid var(--line)}
+.files a{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:2px 18px;align-items:center;padding:15px 4px;text-decoration:none}
+.files a:hover strong{text-decoration:underline}
+.files strong{font:600 18px var(--head)}
+.files span{color:var(--mid);font-size:15px}
+.files em{font-style:normal;font-weight:600;font-size:15px;white-space:nowrap}
+.side>div+div{margin-top:32px;padding-top:28px;border-top:1px solid var(--line)}
+.other{display:flex;gap:20px;align-items:center}
+.other img{width:132px;flex:none;border-radius:10px}
+.other p{font-size:16px;color:var(--mid);margin:4px 0 12px}
+#focus{margin:6px 0 12px;color:var(--mid);font-size:16px}
+#news{margin:12px 0 14px;padding-left:1.15em}
+#news li{margin-bottom:7px;font-size:16px}
+
+/* Help */
+.stats{display:flex;flex-wrap:wrap;gap:4px;background:var(--ink);color:var(--on-ink);border-radius:14px;padding:6px;margin-top:32px}
+.stats button{flex:1 1 130px;text-align:left;border:0;background:none;border-radius:10px;padding:10px 16px;cursor:pointer;min-height:60px}
+.stats button:hover{background:var(--ink2)}
+.stats small{display:block;color:var(--ink-mid);font-size:14px}
+.stats b{font:600 18px var(--head);font-variant-numeric:tabular-nums}
+.stats [aria-pressed=true]{background:var(--hot);color:var(--on-hot)}
+.stats [aria-pressed=true] small{color:var(--on-hot)}
+.stats :focus-visible{outline-color:var(--accent)}
+.why{margin:24px 0 10px;min-height:88px}
+.why p{margin-top:6px}
+.faq{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:24px clamp(32px,5vw,80px);margin-top:clamp(64px,8vw,112px)}
+.faq details{border-top:1px solid var(--line)}
+.faq details:last-child{border-bottom:1px solid var(--line)}
+.faq summary{list-style:none;font:600 19px/1.35 var(--head);padding:19px 44px 19px 0;cursor:pointer;position:relative}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::before,.faq summary::after{content:"";position:absolute;right:8px;top:50%;width:16px;height:2px;background:currentColor;transition:transform .2s}
+.faq summary::after{transform:rotate(90deg)}
+.faq [open] summary::after{transform:none}
+.faq details p{padding-bottom:22px;color:var(--mid)}
+
+footer{padding:56px max(5vw,20px) 40px}
+footer .in{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:32px}
+footer h2{font-size:16px;font-weight:600;letter-spacing:0;margin-bottom:8px}
+footer ul{list-style:none;margin:0;padding:0}
+footer a{display:inline-flex;min-height:36px;align-items:center;color:var(--ink-mid);text-decoration:none;font-size:16px}
+footer a:hover{color:var(--on-ink);text-decoration:underline}
+footer .brand{color:var(--on-ink);font-size:23px}
+footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
+
+@media(max-width:1180px){#who{display:flex}#who button{flex:1 1 40%;justify-content:center}}
+@media(max-width:1040px){.top nav{display:none}.menu{display:block}.top .btn{margin-right:-12px}}
 @media(max-width:860px){
- .cols,.join{grid-template-columns:minmax(0,1fr)}
- .hero .ring{top:380px;right:-30vw}
- .phone{width:78%}.stage{padding-bottom:34%}
- .net{grid-template-columns:minmax(0,1fr)}
- .files a{grid-template-columns:minmax(0,1fr) auto}.files a span{grid-row:2;grid-column:1/-1}
- nav .opt{display:none}
+ .cols,.how,.feat,.padrow,.proof,.get,.faq,.safe{grid-template-columns:minmax(0,1fr)}
+ .net{grid-template-columns:minmax(0,1fr);gap:26px}
+ .hero .ring{top:auto;bottom:120px;right:-30vw}
+ .rig{padding-bottom:32%}.phone{width:78%;transform:none}
+ .safe>div+div{margin-top:36px}
+ footer .in{grid-template-columns:1fr 1fr}footer .in>div:first-child{grid-column:1/-1}
+ #link{height:230px}
+}
+@media(max-width:620px){
+ .spec{grid-template-columns:1fr}
+ .hero .ring{bottom:250px}
+ .seg{display:flex}.seg button{flex:1 1 auto;justify-content:center;padding:8px 5px;font-size:15px}
+ /* One device at a time, so the real screens stay readable. */
+ .win{width:100%}.walk{padding:0}
+ .handset{position:static;width:min(270px,76%);margin:0 auto}
+ .walk[data-on=pc] .handset,.walk[data-on=ph] .win{display:none}
+ .handset.wide{width:100%;margin-top:16px}
+ .files a{grid-template-columns:1fr auto}.files span{grid-row:2;grid-column:1/-1}
+ .other{align-items:flex-start;flex-direction:column}
+ .read{gap:0 20px}
+ .dock label{gap:10px}
+ .top .btn{display:none}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media(prefers-reduced-motion:no-preference){
+ .stage{animation:arrive 1s cubic-bezier(.2,.8,.2,1) backwards}
+ @keyframes arrive{from{transform:perspective(1400px) translateX(9%) rotateY(-38deg) rotateX(8deg)}}
+ .spot::after{animation:ping 1.8s ease-out infinite}
+ @keyframes ping{70%,100%{transform:scale(1.06,1.35);opacity:0}}
+ @supports(interpolate-size:allow-keywords){
+  :root{interpolate-size:allow-keywords}
+  .faq details::details-content{height:0;overflow:clip;transition:height .25s ease,content-visibility .25s allow-discrete}
+  .faq details[open]::details-content{height:auto}
+ }
+}
 </style>
 </head>
 <body>
-<header class="band hero"><div class="ring" aria-hidden="true"></div><div class="in">
- <nav aria-label="Main">
-  <a class="brand" href="#top" id="top"><img src="img/vmax-icon.png" width="46" height="46" alt="">VmaX</a>
-  <a class="opt" href="#join">Ways to join</a><a class="opt" href="#wifi">On bad Wi-Fi</a><a href="#download">Download</a><a class="opt" href="#stutter">Fix stutter</a><a href="https://github.com/VibeXme/VmaX">GitHub</a>
- </nav>
- <div class="cols">
-  <div>
-   <h1>Play your PC from your phone</h1>
-   <p>VmaX is a free remote desktop and game streaming app. It streams your Windows or Linux PC to another PC or an Android phone. Share an invite link, and whoever opens it sees your screen and can use your mouse, keyboard and controller.</p>
-   <div class="row"><a class="btn" id="get" href="#download">Download VmaX</a><a class="btn line" href="#join">See how to join</a></div>
-   <p class="small" id="both">You need VmaX on both devices: the PC you want to share, and the one you watch on.</p>
-   <p class="small"><span id="ver">Version 6.3.0</span>, free to download. No account needed.</p>
-  </div>
-  <div>
-   <div class="stage" id="demo">
-    <div class="mon"><canvas id="pc" aria-hidden="true"></canvas><span class="tag">Your PC</span></div>
-    <div class="phone"><canvas id="ph" tabindex="0" role="application" aria-label="Demo phone. Drag or use the arrow keys to aim. Tap or press space to shoot."></canvas><span class="tag" id="hint">Drag here, tap to shoot</span><button class="fire" id="fire" type="button">Left</button></div>
-   </div>
-   <div class="ping"><label for="ms">Set the ping <output id="out" for="ms">40 ms</output></label>
-    <input id="ms" type="range" min="4" max="250" value="40">
-    <p id="feel"></p></div>
-  </div>
- </div>
+<a class="skip" href="#main">Skip to content</a>
+<div id="sentinel"></div>
+<header class="top" id="top"><div class="in">
+ <a class="brand" href="#sentinel"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a>
+ <nav aria-label="Main"><a href="#how">How it works</a><a href="#features">Features</a><a href="#connection">Connection</a><a href="#security">Security</a><a href="#help">Help</a></nav>
+ <a class="btn small" href="#download">Download</a>
+ <details class="drop theme" id="theme"><summary aria-label="Theme" title="Theme"><i></i></summary><div id="themes" role="radiogroup" aria-label="Theme"></div></details>
+ <details class="drop menu" id="menu"><summary>Menu</summary><div><a href="#how">How it works</a><a href="#features">Features</a><a href="#connection">Connection</a><a href="#security">Security</a><a href="#download">Download</a><a href="#help">Help</a></div></details>
 </div></header>
 
-<main>
-<section class="band white" id="join"><div class="in">
- <h2>Pick how people get in</h2>
- <p>You decide who joins and what they can touch. Keyboard, mouse and controller each have their own switch while you host.</p>
- <div class="seg" id="seg" role="group" aria-label="Way to join"></div>
- <div class="join">
-  <div aria-live="polite"><ol id="steps"></ol><p class="need" id="need"></p></div>
-  <figure><img class="shot" id="shot" src="img/host.png" width="1920" height="1240" alt="The Host page in VmaX, with the Start Hosting button" loading="lazy"></figure>
+<main id="main">
+<section class="band hero"><div class="ring" aria-hidden="true"></div><div class="in cols">
+ <div>
+  <h1>Play your PC from your phone</h1>
+  <p class="lede">VmaX streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller.</p>
+  <div class="row"><a class="btn" id="get" href="#download">Download VmaX</a><a class="btn line" href="#how">See how it works</a></div>
+  <p class="facts" id="both"><strong>Install VmaX on both devices:</strong> the PC you share, and the one you watch on.</p>
+  <p class="facts">Free, no account needed. <span id="ver">Version 6.3.3</span>.</p>
+ </div>
+ <div>
+  <div class="stage" id="demo"><div class="rig">
+   <div class="mon"><canvas id="pc" aria-hidden="true"></canvas><span class="tag">Your PC</span></div>
+   <div class="phone"><canvas id="ph" tabindex="0" role="application" aria-label="Demo phone. Drag or use the arrow keys to aim. Tap or press space to shoot."></canvas><span class="tag" id="hint">Drag here, tap to shoot</span><button class="fire" id="fire" type="button">Left</button></div>
+  </div></div>
+  <div class="dock">
+   <label for="ms">Ping <input id="ms" type="range" min="4" max="250" value="40"><output id="out" for="ms">40 ms</output></label>
+   <p id="feel"></p>
+   <div class="row"><button class="btn small" id="play" type="button">Play a 15 second round</button><div class="worlds" id="worlds" role="group" aria-label="World"></div><button class="snd" id="snd" type="button" aria-pressed="false">Sound</button></div>
+   <div class="row last"><p id="result" role="status">Play the same round at two pings and compare your scores.</p><button class="plain" id="dare" type="button" hidden>Challenge a friend</button></div>
+  </div>
  </div>
 </div></section>
 
-<section class="band dark" id="wifi"><div class="in">
+<section class="band" id="how"><div class="in">
+ <h2>Three steps from PC to phone</h2>
+ <p class="lede">These are VmaX's real screens. Press the marked buttons to walk through it.</p>
+ <div class="how">
+  <div><div class="seg" id="seg" role="group" aria-label="Way to join"></div><ol id="steps"></ol><p class="note" id="need"></p></div>
+  <div>
+   <div class="walk" id="walk">
+    <div class="win" id="wpc"></div>
+    <div class="handset" id="wph"><div class="screen" id="wsc"></div></div>
+   </div>
+   <div class="row after"><p id="walkmsg" role="status"></p><button class="plain" id="again" type="button" hidden>Start again</button></div>
+  </div>
+ </div>
+</div></section>
+
+<section class="band soft" id="features"><div class="in feat">
+ <div><h2>Made for games, good for work</h2>
+  <p class="lede">One app on both devices. It picks sensible settings by itself, and you can change them.</p>
+  <figure><img src="img/app/settings.webp" width="1600" height="1400" alt="VmaX settings for resolution, frame rate and bitrate" loading="lazy"><figcaption class="quiet">Host settings in VmaX</figcaption></figure></div>
+ <dl class="spec">
+  <div><dt>1080p at 60 FPS</dt><dd>That's the default, encoded and decoded on your graphics hardware. Presets go up to 1440p at 120 FPS on a home network.</dd></div>
+  <div><dt>Your phone is the mouse</dt><dd>Swipe to look around in games, and hold Left or Right to drag or aim.</dd></div>
+  <div><dt>PC keys on a phone</dt><dd>A key bar adds Ctrl, Alt, Esc and the F keys, plus Alt+Tab and Task Manager in one tap.</dd></div>
+  <div><dt>Four players, one PC</dt><dd>Everyone gets a controller slot. The first to join also gets the keyboard and mouse.</dd></div>
+  <div><dt>You decide what guests touch</dt><dd>Keyboard, mouse and controller each have a switch, and one button takes all control back.</dd></div>
+  <div><dt>Your own devices, no codes</dt><dd>Sign in if you like, and your PC shows up on your phone, ready to connect.</dd></div>
+  <div><dt>Plain answers when it lags</dt><dd>VmaX names the cause of a stutter while you stream, and suggests a fix.</dd></div>
+  <div><dt>Stays up to date</dt><dd>VmaX finds new versions by itself. On Windows, the update is ready the next time you open it.</dd></div>
+ </dl>
+</div></section>
+
+<section class="band" id="pads"><div class="in padrow">
+ <div><h2>Bring your controller</h2>
+  <p class="lede">Plug one in and press a button to test it here. Without one, press the buttons on the model, push its sticks, or drag to turn it.</p>
+  <div class="seg" id="who" role="group" aria-label="Player"></div>
+  <dl class="read" id="read" aria-hidden="true"><div><dt>Left stick</dt><dd></dd></div><div><dt>Right stick</dt><dd></dd></div><div><dt>Left trigger</dt><dd></dd></div><div><dt>Right trigger</dt><dd></dd></div></dl>
+  <div class="row"><button class="btn line small" id="rumble" type="button">Test rumble</button><p id="pressed" role="status"></p></div></div>
+ <canvas id="pad" tabindex="0" role="application" aria-label="3D controller. Arrow keys push the left stick. The A, B, X and Y keys press those buttons."></canvas>
+</div></section>
+
+<section class="band ink" id="connection"><div class="in">
  <h2>Built for Wi-Fi that isn't perfect</h2>
+ <p class="lede">Try to break this connection. Tap the moving packets to knock them out, or use the buttons.</p>
+ <canvas id="link" aria-hidden="true"></canvas>
+ <div class="row linkbar"><p id="linkmsg" role="status">Connected directly.</p><button class="plain" id="pause" type="button">Pause</button></div>
  <div class="net">
-  <div><h3>Direct first</h3><p>Your devices connect straight to each other when they can. A relay takes over only when the direct path fails or turns bad.</p></div>
-  <div><h3>Lost packets come back</h3><p>On a nearby connection VmaX asks for the missing pieces again, so a dropped packet doesn't freeze the picture.</p></div>
-  <div><h3>Bitrate that backs off</h3><p>When the link fills up, VmaX lowers the bitrate to keep your ping down, then climbs back.</p></div>
+  <div><h3>Direct first</h3><p>Your devices connect straight to each other when they can. A relay takes over only when the direct path fails or turns bad.</p><button class="btn small" id="cut" type="button">Cut the direct path</button></div>
+  <div><h3>Lost packets come back</h3><p>On a nearby connection VmaX asks for the missing pieces again, so a dropped packet doesn't freeze the picture.</p><button class="btn small" id="knock" type="button">Knock out a packet</button></div>
+  <div><h3>Bitrate that backs off</h3><p>When the link fills up, VmaX lowers the bitrate to keep your ping down, then climbs back.</p><button class="btn small" id="fill" type="button">Fill up the link</button></div>
  </div>
- <h3>Visible hitches in 30 seconds of 2.4 GHz Wi-Fi</h3>
- <div class="bars" id="bars"></div>
- <p class="note">“Before” is version 6.2.3. Measured in VmaX's own network simulator, not on a real network. Hiding the hitches adds about 20 to 40 ms of delay on links this bad, and none on a clean one.</p>
+ <p class="quiet" style="margin-top:28px">This is a simplified drawing, slowed down so you can follow it.</p>
+ <div class="proof">
+  <div><h3>About five times fewer visible hitches</h3><p class="quiet">Hitches in 30 seconds of 2.4 GHz Wi-Fi. “Before” is version 6.2.3. Measured in VmaX's own network simulator, not on a real network. Hiding the hitches adds about 20 to 40 ms of delay on links this bad, and none on a clean one.</p></div>
+  <div class="bars" id="bars"></div>
+ </div>
 </div></section>
 
-<section class="band orange" id="download"><div class="in">
+<section class="band" id="security"><div class="in">
+ <h2>Who can reach your PC</h2>
+ <p class="lede">Letting someone control your computer takes trust. Here is what VmaX does, and what stays up to you.</p>
+ <div class="safe">
+  <div><h3>What VmaX does</h3><ul>
+   <li><strong>Encrypts the session</strong>On with the default connection setting. The optional Legacy Raw UDP mode isn't encrypted.</li>
+   <li><strong>Checks who it talks to</strong>Each device verifies the other's certificate, so neither trusts an unknown computer.</li>
+   <li><strong>Asks you about codes</strong>Someone who types only the short code waits until you allow them.</li>
+   <li><strong>Keeps your screen private</strong>No ads, no analytics, and we don't record or store your screen. <a href="privacy.html">Read the privacy policy</a>.</li></ul></div>
+  <div><h3>What stays up to you</h3><ul>
+   <li><strong>Guard the invite link</strong>Treat it like a password. Whoever has the full link joins right away while you're hosting.</li>
+   <li><strong>Use a strong account password</strong>With Always available on, your account opens your PC without a code.</li>
+   <li><strong>Check the download</strong>VmaX isn't code-signed, so Windows shows “Unknown publisher”. Compare the SHA-256 below to be sure you have the real file.</li>
+   <li><strong>Answer Windows' own prompts at the PC</strong>Yes/No administrator prompts and the lock screen can't be controlled remotely.</li></ul></div>
+ </div>
+</div></section>
+
+<section class="band soft" id="download"><div class="in">
  <h2>Download VmaX</h2>
- <p>Get it on both devices. The PC you want to share has to run Windows or Linux. On Linux, hosting is new and needs the .deb or .rpm.</p>
- <ul class="files" id="files"></ul>
- <p><strong>Good to know on Windows:</strong> VmaX isn't code-signed, so Windows shows “Unknown publisher”. It also asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.</p>
- <p><a href="https://github.com/VibeXme/VmaX/releases/latest">Release notes and all files</a></p>
+ <p class="lede">Get it on both devices. The PC you share has to run Windows or Linux.</p>
+ <div class="get">
+  <div>
+   <div class="main"><h3 id="mname"></h3><p id="mtext"></p><a class="btn" id="mget">Download</a>
+    <div class="hash" id="hash" hidden><span>SHA-256</span><code id="sum"></code><button class="plain" id="copysum" type="button">Copy</button></div></div>
+   <ul class="files" id="files" aria-label="Other downloads"></ul>
+   <p class="quiet" style="margin-top:18px">On Windows, VmaX asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.</p>
+  </div>
+  <div class="side">
+   <div class="other" id="other"><img id="qr" src="img/qr.svg" width="132" height="132" alt="QR code that opens this page">
+    <div><h3 id="oh">Get it on your phone too</h3><p id="op">Point your phone's camera at the code to open this page there.</p><button class="btn line small" id="copy" type="button">Copy this page's link</button></div></div>
+   <div><h3 id="newsh">What's new</h3><p id="focus"></p><ul id="news" hidden></ul><p><a href="https://github.com/VibeXme/VmaX/releases/latest">Read the release notes</a></p></div>
+  </div>
+ </div>
 </div></section>
 
-<section class="band white" id="stutter"><div class="in">
+<section class="band" id="help"><div class="in">
  <h2>Why does it stutter?</h2>
- <p>Look at the stats bar at the top of the stream, then pick what you see.</p>
- <div class="seg" id="seen" role="group" aria-label="What the stats bar shows"></div>
- <div class="need" aria-live="polite"><h3 id="why"></h3><p id="do" style="margin:0"></p></div>
- <p class="small">VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.</p>
-</div></section>
-
-<section class="band faq"><div class="in">
- <h2>Questions</h2>
- <details><summary>Can someone join without me knowing?</summary><p>With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account. Treat the invite link like a password: whoever has it can control your PC while you're hosting.</p></details>
- <details><summary>What can't be controlled remotely?</summary><p>Windows' own Yes/No administrator prompts and the lock screen. Someone has to answer those at the PC.</p></details>
- <details><summary>Does it work away from home?</summary><p>Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The <a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md">setup guide</a> shows how.</p></details>
- <details><summary>Can friends play with me?</summary><p>Up to four people can join one PC, each with their own controller. The first one also gets the keyboard and mouse.</p></details>
- <details><summary>How do I get updates?</summary><p>From version 6.2.6, VmaX looks for new versions by itself. On Windows it downloads and checks the update, then uses it the next time you open VmaX. From 6.3.0, the Linux AppImage does the same. The .deb, .rpm and Android versions show Update now and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version.</p></details>
- <details><summary>Is there a Mac or iPhone version?</summary><p>Not at the moment. VmaX hosts on Windows and Linux, and you can view from Windows, Android and Linux.</p></details>
+ <p class="lede">VmaX shows a stats bar at the top of the stream. Pick the reading that looks like yours.</p>
+ <div class="stats" id="seen" role="group" aria-label="Reading in the stats bar"></div>
+ <div class="why" aria-live="polite"><h3 id="why"></h3><p id="do"></p></div>
+ <p class="quiet">VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.</p>
+ <div class="faq"><h2>Questions</h2><div>
+  <details><summary>Does it work away from home?</summary><p>Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The <a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md">setup guide</a> shows how.</p></details>
+  <details><summary>Can someone join without me knowing?</summary><p>With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account.</p></details>
+  <details><summary>Can I host from Linux?</summary><p>Yes, with the .deb or .rpm. Hosting on Linux is new: controllers don't rumble yet, and on Wayland your desktop asks which screen to share. The AppImage can only view.</p></details>
+  <details><summary>How do I get updates?</summary><p>VmaX looks for new versions by itself. Windows and the Linux AppImage download the update and use it the next time you open VmaX. Android, .deb and .rpm show Update now and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version.</p></details>
+  <details><summary>Is there a Mac or iPhone version?</summary><p>Not at the moment. VmaX hosts on Windows and Linux, and you can view from Windows, Android and Linux.</p></details>
+  <details><summary>What does it cost?</summary><p>Nothing. VmaX is free to download and has no ads.</p></details>
+ </div></div>
 </div></section>
 </main>
-<footer class="band dark" style="padding-block:32px"><span>VmaX by VibeXme</span><a href="https://github.com/VibeXme/VmaX">Source on GitHub</a><a href="https://github.com/VibeXme/VmaX/issues">Report a problem</a><a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md">Setup guide</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="license.html">Licence</a></footer>
+
+<footer class="ink"><div class="in">
+ <div><a class="brand" href="#sentinel"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a><p>Remote desktop and game streaming for Windows, Linux and Android. Made by VibeXme.</p></div>
+ <div><h2>Product</h2><ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#download">Download</a></li><li><a href="https://github.com/VibeXme/VmaX/releases">All versions</a></li></ul></div>
+ <div><h2>Support</h2><ul><li><a href="#help">Fix stutter</a></li><li><a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md">Setup guide</a></li><li><a href="https://github.com/VibeXme/VmaX/issues">Report a problem</a></li><li><a href="https://github.com/VibeXme/VmaX">Source on GitHub</a></li></ul></div>
+ <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
+</div></footer>
 
 <script>
 {
 const $=id=>document.getElementById(id);
+const still=matchMedia("(prefers-reduced-motion:reduce)").matches;
+/* Picks one button of a group. */
+const choose=(box,i)=>[...box.children].forEach((b,n)=>b.setAttribute("aria-pressed",n===i));
+const picker=(box,html,act)=>{box.innerHTML=html.map((h,i)=>`<button type="button" data-i="${i}">${h}</button>`).join("");
+ box.onclick=e=>{const b=e.target.closest("button");if(b){choose(box,+b.dataset.i);act(+b.dataset.i)}};choose(box,0)};
 
-/* ---- Ways to join ---- */
-const ways=[
- ["Invite link",["On your PC, open Host and press Start Hosting.","Copy the invite link and send it.","On the other device, open the link."],"They join right away, with no approval. Only send the link to people you trust.","host","The Host page in VmaX, with the Start Hosting button"],
- ["QR code",["On your PC, press Start Hosting and show the QR code.","On your phone, open Connect and tap Scan QR.","Point the camera at your PC's screen."],"The QR code is your full invite link, so anyone who scans it can join.","connect","The Connect page in VmaX, with the Scan QR button"],
- ["Your own devices",["Sign in to the same VmaX account on both devices.","On your PC, turn on Always available.","On the other device, pick your PC from the list."],"No code and no approval, so use a strong password. Your PC has to be awake with VmaX open.","host","The Host page in VmaX, with the Always available switch"]];
-function way(i){
- [...$("seg").children].forEach((b,n)=>b.setAttribute("aria-pressed",n===i));
- const w=ways[i];$("steps").innerHTML=w[1].map(s=>`<li>${s}</li>`).join("");$("need").textContent=w[2];
- $("shot").src=`img/${w[3]}.png`;$("shot").alt=w[4];
+/* ---- Header ---- */
+new IntersectionObserver(e=>$("top").classList.toggle("stuck",!e[0].isIntersecting)).observe($("demo"));
+const links=[...document.querySelectorAll(".top nav a")];
+const spy=new IntersectionObserver(es=>{for(const e of es){const a=links.find(a=>a.hash==="#"+e.target.id);if(a)e.isIntersecting?a.setAttribute("aria-current","true"):a.removeAttribute("aria-current")}},{rootMargin:"-40% 0px -59%"});
+document.querySelectorAll("main section[id]").forEach(s=>spy.observe(s));
+for(const m of document.querySelectorAll(".drop")){
+ m.onclick=e=>{if(e.target.closest("a"))m.open=false};
+ m.onkeydown=e=>{if(e.key==="Escape"){m.open=false;m.firstElementChild.focus()}};
+ document.addEventListener("click",e=>{if(!m.contains(e.target))m.open=false});
 }
-$("seg").innerHTML=ways.map((w,i)=>`<button type="button" data-i="${i}">${w[0]}</button>`).join("");
-$("seg").onclick=e=>{const b=e.target.closest("button");if(b)way(+b.dataset.i)};
-way(0);
+
+/* ---- Themes. The colours are in theme.css, theme.js remembers the choice. ---- */
+const option=([v,n])=>`<label><input type="radio" name="theme" value="${v}">${n}${v?`<i data-theme="${v}"></i>`:""}</label>`;
+$("themes").innerHTML=[["","Match my device"],["light","Light"],["dark","Dark"]].map(option).join("")+"<p>Catppuccin</p>"+[["latte","Latte"],["frappe","Frappé"],["macchiato","Macchiato"],["mocha","Mocha"]].map(option).join("");
+$("themes").onchange=e=>{
+ const go=()=>vmaxTheme.pick(e.target.value),r=$("theme").getBoundingClientRect(),at=`at ${r.left+r.width/2}px ${r.top+r.height/2}px`;
+ if(still||!document.startViewTransition)return go();
+ /* The new colours spread out from the button. A quick second choice cancels the first, which is fine. */
+ document.startViewTransition(go).ready.then(()=>document.documentElement.animate({clipPath:[`circle(0 ${at})`,`circle(150vmax ${at})`]},{duration:600,easing:"ease-in-out",pseudoElement:"::view-transition-new(root)"})).catch(()=>{})};
+
+/* ---- How it works. A scene is [PC screen, phone screen, device to press, label, x, y, width, height]; the box is in percent of that screen. ---- */
+const hosting=["host","phone-connect","pc","Start Hosting",33,69.8,61,8.9];
+const ways=[
+ ["Invite link",["On your PC, open Host and press Start Hosting.","Copy the invite link and send it.","On the other device, open the link, or paste it into Connect."],"They join right away, with no approval. Only send the link to people you trust.",
+  [hosting,["invite","phone-connect","pc","Copy full invite link",28.1,34.4,62.3,5.4],["invite","phone-connect","ph","Paste",65.8,31.5,16,5.6]]],
+ ["QR code",["On your PC, press Start Hosting to show the QR code.","On your phone, open Connect and tap Scan QR.","Point the camera at your PC's screen."],"The QR code is your full invite link, so anyone who scans it can join.",
+  [hosting,["invite","phone-connect","ph","Scan QR",83.8,31.5,12.1,5.6],["invite","phone-connect","pc","QR code",9.6,25.8,16,18.4]]],
+ ["Your own devices",["Sign in to the same VmaX account on both devices.","On your PC, turn on Always available.","On the other device, pick your PC from the list."],"No code and no approval, so use a strong password. Your PC has to be awake with VmaX open.",
+  [["account","phone-connect","pc","Sign in with Google",31.6,28.1,49,5.4],["hostown","phone-connect","pc","Always available",33,56,61,11],["hostown","phone-phoneown","ph","Connect to Living room PC",69.8,37.1,19.6,5.6]]]];
+/* Where the guest switches are in the last PC screen: [name, x, width]. */
+const guests=[["keyboard",120,213],["mouse",349,182],["controller",547,221]];
+const shot=(n,alt)=>`<img src="img/app/${n}.webp" alt="${alt}">`;
+let wi=0,wn=0;
+function scene(n,focus){
+ wn=n;const s=ways[wi][3][n],done=!s,on=done?"both":s[2];
+ const spot=d=>s&&s[2]===d?`<button type="button" class="spot" aria-label="${s[3]}" style="left:${s[4]}%;top:${s[5]}%;width:${s[6]}%;height:${s[7]}%"></button>`:"";
+ $("walk").dataset.on=on;$("wph").classList.toggle("wide",done);
+ $("wpc").classList.toggle("off",on==="ph");$("wph").classList.toggle("off",on==="pc");
+ $("wpc").innerHTML=done?shot("live","VmaX while hosting, with two players connected")+guests.map(([g,x,w])=>`<label class="allow" style="left:${x/16}%;top:28.8%;width:${w/16}%;height:5.4%"><input type="checkbox" value="${g}" aria-label="Guests can use the ${g}" checked style="left:${3000/w}%;top:32%;width:${2600/w}%;height:35%"></label>`).join("")
+  :shot(s[0],"VmaX on the PC")+spot("pc");
+ $("wsc").innerHTML=done?'<canvas aria-hidden="true"></canvas>':shot(s[1],"VmaX on the phone")+spot("ph");
+ [...$("steps").children].forEach((l,i)=>{l.className=i<n?"ok":"";i===n?l.setAttribute("aria-current","step"):l.removeAttribute("aria-current")});
+ $("again").hidden=!done;
+ if(done){draw($("wsc").firstChild,now);allow();
+  if(focus&&!still)$("wph").animate([{transform:"rotate(-90deg) scale(.6)"},{transform:"none"}],{duration:600,easing:"cubic-bezier(.2,.8,.2,1)"})}
+ else $("walkmsg").textContent=`Step ${n+1} of 3: press “${s[3]}” on the ${s[2]==="pc"?"PC":"phone"}.`;
+ if(focus)$("walk").querySelector(".spot,input").focus({preventScroll:true});
+}
+function allow(){
+ const on=[...$("wpc").querySelectorAll("input:checked")].map(i=>i.value);
+ $("walkmsg").textContent="Connected. "+(on.length?"Your guest can use the "+on.join(", ").replace(/, ([^,]*)$/," and $1")+". Change that on the PC.":"Your guest can only watch.");
+}
+const way=i=>{wi=i;$("steps").innerHTML=ways[i][1].map(s=>`<li>${s}</li>`).join("");$("need").textContent=ways[i][2];scene(0)};
+picker($("seg"),ways.map(w=>w[0]),way);way(0);
+$("walk").onclick=e=>{if(e.target.closest(".spot"))scene(wn+1,true)};
+$("walk").onchange=allow;
+$("again").onclick=()=>scene(0,true);
+/* Fetch the later screens before they are needed, so steps change without a flash. */
+new IntersectionObserver((e,o)=>{if(!e[0].isIntersecting)return;o.disconnect();for(const n of ["invite","live","account","hostown","phone-phoneown"])new Image().src=`img/app/${n}.webp`},{rootMargin:"400px"}).observe($("how"));
 
 /* ---- Why it stutters ---- */
 const signs=[
- ["Loss above 2%","Packets are getting lost on the way","This is usually weak or crowded Wi-Fi, or mobile data. Use 5 GHz Wi-Fi or a cable, or move closer to the router."],
- ["Ping keeps jumping","The connection is full or unstable","Lower the bitrate in VmaX, and pause downloads and uploads on both networks."],
- ["Encode above 16 ms","The host PC is busy","If FPS is low too, the game is using most of the graphics card. Limit the game's FPS, or lower the resolution in VmaX."],
- ["Decode above 16 ms","The viewing device is too slow","Lower the resolution or the frame rate, and close other apps on that device."],
- ["It says Relay","There is no direct path between the devices","Turn on UPnP on the host's router, or add a free relay account. The setup guide, linked at the bottom of this page, shows how."]];
-function sign(i){
- [...$("seen").children].forEach((b,n)=>b.setAttribute("aria-pressed",n===i));
- $("why").textContent=signs[i][1];$("do").textContent=signs[i][2];
-}
-$("seen").innerHTML=signs.map((w,i)=>`<button type="button" data-i="${i}">${w[0]}</button>`).join("");
-$("seen").onclick=e=>{const b=e.target.closest("button");if(b)sign(+b.dataset.i)};
-sign(0);
+ ["Loss","3.1%","Packets are getting lost on the way","When loss stays above 2%, it is usually weak or crowded Wi-Fi, or mobile data. Use 5 GHz Wi-Fi or a cable, or move closer to the router."],
+ ["Ping","38 to 190 ms","The connection is full or unstable","When ping keeps jumping, lower the bitrate in VmaX, and pause downloads and uploads on both networks."],
+ ["Encode","22 ms","The host PC is busy","Above 16 ms with low FPS, the game is using most of the graphics card. Limit the game's FPS, or lower the resolution in VmaX."],
+ ["Decode","19 ms","The viewing device is too slow","Above 16 ms, lower the resolution or the frame rate, and close other apps on that device."],
+ ["Connection","Relay","There is no direct path between the devices","Turn on UPnP on the host's router, or add a free relay account. The setup guide, linked at the bottom of this page, shows how."]];
+const sign=i=>{$("why").textContent=signs[i][2];$("do").textContent=signs[i][3]};
+picker($("seen"),signs.map(s=>`<small>${s[0]}</small><b>${s[1]}</b>`),sign);sign(0);
 
 /* ---- Bars ---- */
 $("bars").innerHTML=[["Busy network",52,10],["Weak signal",81,17]].map(([n,a,b])=>
  `<b>${n}</b><span>Before</span><div class="bar" style="width:${a/81*100}%">${a}</div><span>Now</span><div class="bar now" style="width:${b/81*100}%">${b}</div>`).join("");
+if(!still)new IntersectionObserver((e,o)=>{if(!e[0].isIntersecting)return;o.disconnect();
+ for(const b of document.querySelectorAll(".bar"))b.animate([{width:"48px"},{width:b.style.width}],{duration:900,easing:"cubic-bezier(.2,.8,.2,1)"})},{threshold:.5}).observe($("bars"));
+
+/* ---- A connection to break ---- */
+{
+const c=$("link"),G=c.getContext("2d"),msg=t=>$("linkmsg").textContent=t;
+let W,H,cut=false,full=false,size=1,paused=false,vis=false,last=0,until=0,knocked=0,resent=0,again=[];
+const gap=()=>Math.max(.12,64/(c.clientWidth-80));
+let packs=[];for(let p=.05;p<1;p+=gap())packs.push({p});
+const ends=()=>[46,W-34,H*.64];
+const pos=k=>{const [a,b,y]=ends(),x=a+(b-a)*k.p;return [x,k.relay?y-(y-H*.2)*(1-Math.abs(2*k.p-1)):y]};
+const lose=(k,wait=.6)=>{[k.x,k.y]=pos(k);k.lost=.001;knocked++;again.push(wait)};
+function tick(dt){
+ size+=((full?.5:1)-size)*Math.min(1,dt*(full?1.3:.6));
+ const v=.15*(full?1.4-size:1);
+ for(const k of packs)if(k.lost){k.lost+=dt;k.y+=dt*(40+k.lost*220)}else{k.p+=v*dt*(k.re?2.2:1);if(k.p>=1&&k.re)resent++}
+ packs=packs.filter(k=>k.lost?k.lost<.8:k.p<1);
+ again=again.filter(t=>t>0).map(t=>t-dt);for(const t of again)if(t<=0)packs.push({p:0,re:true,relay:cut});
+ if(!packs.some(k=>!k.lost&&!k.re&&k.p<gap()))packs.push({p:0,relay:cut});
+}
+function paint(){
+ const d=Math.min(devicePixelRatio||1,2);W=c.clientWidth;H=c.clientHeight;if(!W)return;
+ if(c.width!==Math.round(W*d)||c.height!==Math.round(H*d)){c.width=Math.round(W*d);c.height=Math.round(H*d)}
+ G.setTransform(d,0,0,d,0,0);G.clearRect(0,0,W,H);
+ const [a,b,y]=ends(),m=(a+b)/2,ry=H*.2,wide=full?20:38;
+ G.lineCap="butt";G.lineJoin="round";
+ G.strokeStyle=T["ink-line"];G.lineWidth=cut?wide:4;G.beginPath();G.moveTo(a,y);G.lineTo(m,ry);G.lineTo(b,y);G.stroke();
+ G.lineWidth=cut?4:wide;G.beginPath();G.moveTo(a,y);if(cut){G.lineTo(m-26,y);G.moveTo(m+26,y)}G.lineTo(b,y);G.stroke();
+ if(cut){G.strokeStyle=T.hot;G.lineWidth=6;G.beginPath();for(const q of [-1,1]){G.moveTo(m-11,y-11*q);G.lineTo(m+11,y+11*q)}G.stroke()}
+ for(const k of packs){const [x,z]=k.lost?[k.x,k.y]:pos(k),r=24*size;G.save();G.translate(x,z);if(k.lost){G.globalAlpha=Math.max(0,1-k.lost/.8);G.rotate(k.lost*3)}
+  G.fillStyle=k.re?T.hot:k.lost?T["ink-mid"]:T.accent;G.beginPath();G.roundRect(-r/2,-r/2,r,r,r*.25);G.fill();G.restore()}
+ G.fillStyle=cut?T.accent:T.edge;G.beginPath();G.arc(m,ry,20,0,7);G.fill();
+ G.fillStyle=T["on-ink"];G.beginPath();G.roundRect(a-42,y-30,78,54,8);G.roundRect(a-18,y+28,30,6,3);G.roundRect(b-18,y-34,40,70,9);G.fill();
+ G.fillStyle=T.ink;G.beginPath();G.roundRect(a-36,y-24,66,42,4);G.roundRect(b-13,y-26,30,54,4);G.fill();
+ G.fillStyle=T["on-ink"];G.font='600 16px Gabarito,"Segoe UI",sans-serif';G.textBaseline="middle";
+ G.textAlign="left";G.fillText("Your PC",4,y+54);G.fillText("Relay",m+30,ry-4);G.textAlign="right";G.fillText("Your phone",W-4,y+54);
+ G.textAlign="center";if(knocked)G.fillText(`${knocked} lost, ${resent} replaced`,m,H-12);
+}
+function loop(t){
+ if(!vis)return;const dt=Math.min(.05,(t-last)/1000);last=t;
+ if(!paused&&(!still||t<until))tick(dt);
+ paint();requestAnimationFrame(loop);
+}
+new IntersectionObserver(e=>{const on=e[0].isIntersecting;if(on&&!vis){vis=true;last=performance.now();requestAnimationFrame(loop)}vis=on}).observe(c);
+/* With reduced motion the drawing only moves for a moment after you act on it. */
+const run=on=>{paused=!on;$("pause").textContent=on?"Pause":"Play"},act=()=>{until=performance.now()+4000;run(true)};
+$("pause").hidden=still;$("pause").onclick=()=>run(paused);
+$("cut").onclick=()=>{act();cut=!cut;if(cut)packs.filter(k=>!k.lost&&!k.relay&&k.p<.5).forEach((k,i)=>lose(k,.6+i*.3));
+ $("cut").textContent=cut?"Restore the direct path":"Cut the direct path";msg(cut?"The direct path is gone, so the relay takes over.":"Connected directly again.")};
+const hit=k=>{act();lose(k);msg("Packet lost. The orange one replaces it.")};
+$("knock").onclick=()=>{const k=packs.filter(k=>!k.lost&&!k.re&&k.p>.15).sort((a,b)=>Math.abs(a.p-.5)-Math.abs(b.p-.5))[0];if(k)hit(k)};
+$("fill").onclick=()=>{act();full=!full;$("fill").textContent=full?"Free up the link":"Fill up the link";msg(full?"Less room, so VmaX sends less and keeps moving.":"There is room again, so the quality climbs back.")};
+c.onpointerdown=e=>{const q=c.getBoundingClientRect(),far=k=>{const [x,y]=pos(k);return Math.hypot(x-e.clientX+q.left,y-e.clientY+q.top)};
+ const k=packs.filter(k=>!k.lost).sort((a,b)=>far(a)-far(b))[0];if(k&&far(k)<36)hit(k)};
+}
 
 /* ---- Downloads ---- */
-const base="https://github.com/VibeXme/VmaX/releases/latest/download/";
-const files=[["Windows","Host or view. Windows 10 and 11. One file, no installer.","VmaX.exe","win"],["Android","View and control, with a touch mouse and controller. Android 8 or later.","VmaX-Android-arm64.apk","and"],
- ["Linux AppImage","View and control, no hosting. Runs on most 64-bit Linux systems.","VmaX-Linux-x86_64.AppImage","lin"],["Linux .deb","Host or view. For Debian and Ubuntu.","VmaX-Linux-amd64.deb",""],["Linux .rpm","Host or view. For Fedora and similar.","VmaX-Linux-x86_64.rpm",""]];
+const page="https://vibexme.github.io/VmaX/",base="https://github.com/VibeXme/VmaX/releases/latest/download/";
+const files=[["Windows","Host or view. Windows 10 and 11, one file, no installer.","VmaX.exe","win"],["Android","View and control. Android 8 or later.","VmaX-Android-arm64.apk","and"],
+ ["Linux .deb","Host or view. For Debian and Ubuntu.","VmaX-Linux-amd64.deb","lin"],["Linux .rpm","Host or view. For Fedora and similar.","VmaX-Linux-x86_64.rpm",""],["Linux AppImage","View and control only. Runs on most 64-bit systems.","VmaX-Linux-x86_64.AppImage",""]];
 const ua=navigator.userAgent,os=/Android/i.test(ua)?"and":/Windows/i.test(ua)?"win":/Linux|X11/i.test(ua)?"lin":"";
-$("files").innerHTML=files.map(f=>`<li class="${f[3]&&f[3]===os?"mine":""}"><a href="${base+f[2]}"><strong>${f[0]}</strong><span>${f[1]}</span><em data-f="${f[2]}">Download</em></a></li>`).join("");
-const mine=files.find(f=>f[3]&&f[3]===os);
-if(mine){$("get").href=base+mine[2];$("get").textContent="Download for "+mine[0].replace(" AppImage","")}
-if(os==="and")$("both").textContent="Your PC needs VmaX too, so start there. On the PC, open vibexme.github.io/VmaX and download it.";
+const mine=files.find(f=>f[3]&&f[3]===os)||files[0];
+$("mname").textContent="VmaX for "+mine[0];
+$("mtext").textContent=mine[1]+(os?"":" VmaX doesn't run on Mac or iPhone yet, so get this for the PC you want to share.");
+$("mget").href=base+mine[2];
+$("files").innerHTML=files.filter(f=>f!==mine).map(f=>`<li><a href="${base+f[2]}"><strong>${f[0]}</strong><span>${f[1]}</span><em data-f="${f[2]}">Download</em></a></li>`).join("");
+if(os){$("get").href=base+mine[2];$("get").textContent="Download for "+mine[0]}
+if(os==="and")$("both").innerHTML="<strong>Your PC needs VmaX too.</strong> On the PC, open vibexme.github.io/VmaX and download it there.";
 fetch("https://api.github.com/repos/VibeXme/VmaX/releases/latest").then(r=>r.ok?r.json():Promise.reject()).then(r=>{
- $("ver").textContent="Version "+String(r.tag_name).replace(/^v/,"");
- for(const a of r.assets){const e=document.querySelector(`[data-f="${CSS.escape(a.name)}"]`);if(e)e.textContent=`Download, ${Math.round(a.size/1048576)} MB`}
+ const v=String(r.tag_name).replace(/^v/,""),day=new Date(r.published_at).toLocaleDateString("en",{day:"numeric",month:"long",year:"numeric"});
+ $("ver").textContent=`Version ${v}, released ${day}`;$("newsh").textContent="What's new in "+v;
+ for(const a of r.assets){const mb=`${Math.round(a.size/1048576)} MB`,e=document.querySelector(`[data-f="${CSS.escape(a.name)}"]`);if(e)e.textContent="Download, "+mb;
+  if(a.name===mine[2]){$("mget").textContent=`Download ${v}, ${mb}`;const h=/^sha256:([0-9a-f]{64})$/.exec(a.digest||"");if(h){$("sum").textContent=h[1];$("hash").hidden=false}}}
+ /* The notes repeat older versions further down. Only bold openings that are whole sentences make sense on their own. */
+ const notes=String(r.body).replace(/\r/g,"").split(/\n## /)[0],focus=/^Focus: (.+)$/m.exec(notes),news=[...notes.matchAll(/^- \*\*([^*]+\.)\*\*/gm)].slice(0,3).map(m=>m[1].replace(/`/g,""));
+ if(focus)$("focus").textContent=focus[1][0].toUpperCase()+focus[1].slice(1);
+ for(const n of news){const li=document.createElement("li");li.textContent=n;$("news").append(li)}$("news").hidden=!news.length;
 }).catch(()=>{});
+const copied=async(b,text)=>{const was=b.dataset.t||(b.dataset.t=b.textContent);try{await navigator.clipboard.writeText(text);b.textContent="Copied"}catch{b.textContent="Couldn't copy"}setTimeout(()=>b.textContent=was,2500)};
+$("copysum").onclick=()=>copied($("copysum"),$("sum").textContent);
+/* VmaX is needed on both devices, so point to the other one as soon as a download starts. */
+const next=()=>{$("both").innerHTML='<strong>Your download should start now.</strong> Next, <a href="#other">get VmaX on your other device</a>.';$("oh").textContent="Now get it on your "+(os==="and"?"PC":"other device")};
+if(os)$("get").addEventListener("click",next);$("mget").addEventListener("click",next);$("files").addEventListener("click",e=>{if(e.target.closest("a"))next()});
+const share=os==="and"&&navigator.share;
+if(os==="and"){$("qr").hidden=true;$("oh").textContent="Get it on your PC too";$("op").textContent="Send this page to your PC, or type vibexme.github.io/VmaX there."}
+if(share)$("copy").textContent="Send this page";
+$("copy").onclick=()=>share?navigator.share({title:"VmaX",url:page}).catch(()=>{}):copied($("copy"),page);
+
+/* ---- Small 3D renderer. One hidden WebGL canvas draws every scene, then gets copied to the visible ones. The camera is always at 0,0,0. ---- */
+const D2R=Math.PI/180,rgb=x=>[1,3,5].map(i=>parseInt(x.slice(i,i+2),16)/255);
+const G3=(()=>{
+ const c=document.createElement("canvas"),g=c.getContext("webgl",{antialias:true});if(!g)return {ok:()=>false};
+ const sh=(t,s)=>{const o=g.createShader(t);g.shaderSource(o,s);g.compileShader(o);return o},p=g.createProgram();
+ g.attachShader(p,sh(g.VERTEX_SHADER,`attribute vec3 a,n;uniform mat4 PV,M;uniform vec3 S;varying vec3 N,W,O;
+void main(){O=a*S;vec4 w=M*vec4(O,1.);W=w.xyz;N=mat3(M[0].xyz,M[1].xyz,M[2].xyz)*(n/S);gl_Position=PV*w;}`));
+ /* kind: 0 plain, 1 controller shell (A shell, B grips), 2 water (A water, B moon or sun light) */
+ g.attachShader(p,sh(g.FRAGMENT_SHADER,`precision highp float;uniform vec3 A,B,F,T,Q;uniform float far,shine,kind,time;varying vec3 N,W,O;
+void main(){vec3 n=normalize(N),v=normalize(-W),l=normalize(vec3(-.45,.8,.55)),a=mix(A,B,smoothstep(-4.,24.,W.y));float gloss=shine,fog=smoothstep(.3,1.,length(W)/far)*.9;
+if(kind>1.5){float k=1./(1.+length(W)*.03);n=normalize(vec3((sin(W.x*.9+W.z*.5+time)+sin(W.x*.37-W.z*.8-time*.7))*.05*k,1.,(sin(W.z*1.3+time*1.3)+sin(W.x*.6+W.z*.4-time))*.06*k));
+ vec3 r=reflect(-v,n);float f=.1+.9*pow(1.-max(dot(n,v),0.),3.);
+ vec3 w=mix(A,mix(F,T,smoothstep(0.,.6,r.y)),f)+B*pow(max(dot(normalize(r),Q),0.),140.)*.8;gl_FragColor=vec4(mix(w,F,fog),1.);return;}
+if(kind>.5){float t=abs(O.x)*.55-O.y,s=smoothstep(.945,.955,t);a=mix(A,B,s);gloss*=1.-.75*s;
+ a*=1.-.55*(1.-smoothstep(.004,.014,abs(O.z)))-.5*(1.-smoothstep(.004,.012,abs(t-.95)));
+ a*=1.-.16*s*step(.2,sin(O.x*95.)*sin(O.y*95.));}
+vec3 r=reflect(-v,n);float e=pow(1.-max(dot(n,v),0.),5.),box=smoothstep(.35,.85,r.y)*smoothstep(1.,.3,abs(r.x)),side=smoothstep(.7,.95,-r.x)*.5;
+vec3 c=a*(.4+.2*n.y+.64*max(dot(n,l),0.))+gloss*((box+side)*(.1+.8*e)+.45*pow(max(dot(r,l),0.),50.));
+gl_FragColor=vec4(mix(c,F,fog),1.);}`));
+ g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))return {ok:()=>false};
+ g.useProgram(p);g.enable(g.DEPTH_TEST);
+ const U={};for(const n of ["PV","M","S","A","B","F","T","Q","far","shine","kind","time"])U[n]=g.getUniformLocation(p,n);
+ const at=["a","n"].map(n=>g.getAttribLocation(p,n));at.forEach(i=>g.enableVertexAttribArray(i));
+ const mesh=v=>{const b=g.createBuffer();g.bindBuffer(g.ARRAY_BUFFER,b);g.bufferData(g.ARRAY_BUFFER,new Float32Array(v),g.STATIC_DRAW);return {b,n:v.length/6}};
+ return {ok:()=>!g.isContextLost(),mesh,
+  begin(w,h,fov,view,fog="#000000",far=1e6,top=fog,glow=[0,1,0],time=0){
+   if(c.width<w)c.width=w;if(c.height<h)c.height=h;
+   g.viewport(0,c.height-h,w,h);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
+   const f=1/Math.tan(fov/2*D2R),n=.5,z=300,PV=new DOMMatrix([f*h/w,0,0,0,0,f,0,0,0,0,(z+n)/(n-z),-1,0,0,2*z*n/(n-z),0]).multiply(view);
+   g.uniformMatrix4fv(U.PV,false,PV.toFloat32Array());g.uniform3fv(U.F,rgb(fog));g.uniform1f(U.far,far);g.uniform3fv(U.T,rgb(top));g.uniform3fv(U.Q,glow);g.uniform1f(U.time,time);return PV},
+  put(m,M,S,a,b=a,shine=.6,kind=0){
+   g.bindBuffer(g.ARRAY_BUFFER,m.b);at.forEach((i,k)=>g.vertexAttribPointer(i,3,g.FLOAT,false,24,k*12));
+   g.uniformMatrix4fv(U.M,false,M.toFloat32Array());g.uniform3fv(U.S,S);g.uniform3fv(U.A,rgb(a));g.uniform3fv(U.B,rgb(b));g.uniform1f(U.shine,shine);g.uniform1f(U.kind,kind);g.drawArrays(g.TRIANGLES,0,m.n)},
+  copy(to,w,h){to.drawImage(c,0,0,w,h,0,0,w,h)}};
+})();
+/* f(u,v) gives [x,y,z] or, for smooth shapes, [x,y,z,nx,ny,nz]. Without normals each triangle gets its own flat one. */
+function surface(f,nu,nv){
+ const o=[],tri=(...t)=>{if(t[0].length<6){const [a,b,c]=t,u=b.map((q,i)=>q-a[i]),v=c.map((q,i)=>q-a[i]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];t=t.map(p=>[...p,...n])}for(const p of t)o.push(...p)};
+ for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){const a=f(i/nu,j/nv),b=f((i+1)/nu,j/nv),c=f((i+1)/nu,(j+1)/nv),d=f(i/nu,(j+1)/nv);tri(a,b,c);tri(a,c,d)}
+ return G3.mesh(o)}
+const pw=(v,e)=>Math.sign(v)*Math.abs(v)**e;
+/* Superellipsoid: e=1,1 is a ball, .3,1 a rounded disc, .25,.25 a rounded box. */
+const solid=(e,q,n=24)=>surface((u,v)=>{const w=u*2*Math.PI,t=(v-.5)*Math.PI,C=Math.max(1e-5,Math.cos(t)),s=Math.sin(t),x=Math.cos(w),y=Math.sin(w);
+ return [C**e*pw(x,q),C**e*pw(y,q),pw(s,e),C**(2-e)*pw(x,2-q),C**(2-e)*pw(y,2-q),pw(s,2-e)]},n,n);
+const M3=G3.ok()&&{ball:solid(1,1),disc:solid(.3,1),box:solid(.25,.25),
+ ring:surface((u,v)=>{const w=u*2*Math.PI,t=v*2*Math.PI,r=.78+.22*Math.cos(t);return [r*Math.cos(w),r*Math.sin(w),.22*Math.sin(t),Math.cos(t)*Math.cos(w),Math.cos(t)*Math.sin(w),Math.sin(t)]},40,16),
+ land:surface((u,v)=>{const a=u*2*Math.PI,r=46+v**1.2*150,k=Math.min(1,v*2.2),ridge=(m,f,s)=>1-Math.abs(Math.sin(a*m+r*f+s)),
+  y=-9+k*(6+13*ridge(4,.021,1)**2+10*ridge(7,-.034,2.4)**2+6*ridge(15,.06,.7)+2.5*Math.sin(a*37+r*.9));return [Math.sin(a)*r,y,-Math.cos(a)*r]},150,30),
+ lake:surface((u,v)=>{const a=u*2*Math.PI,r=.5+v*v*199;return [Math.sin(a)*r,-6,-Math.cos(a)*r,0,1,0]},48,16)};
+const turn=(m,x,y,z,a)=>m.rotateAxisAngle(x,y,z,a);
+
+/* ---- Fun: sound (off until asked for) and confetti ---- */
+let ac=null;
+const beep=(f,len=.12,type="triangle",to=f)=>{if(!ac)return;const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(to,t+len);v.gain.setValueAtTime(.12,t);v.gain.exponentialRampToValueAtTime(.001,t+len);o.connect(v).connect(ac.destination);o.start(t);o.stop(t+len)};
+$("snd").onclick=()=>{if(ac){ac.close();ac=null}else{ac=new AudioContext();beep(520,.1);}$("snd").setAttribute("aria-pressed",!!ac)};
+function confetti(el){
+ if(still)return;const r=el.getBoundingClientRect();
+ for(let i=0;i<34;i++){const b=document.createElement("i"),a=Math.random()*Math.PI*2,v=90+Math.random()*190,x=Math.cos(a)*v,y=Math.sin(a)*v*.7-150;
+  b.className="bit";b.style.cssText=`left:${r.left+r.width/2}px;top:${r.top+r.height/2}px;background:var(--${["hot","accent","sun","pale","fg"][i%5]})`;document.body.append(b);
+  const s=()=>`rotate3d(${Math.random()},${Math.random()},.3,${400+Math.random()*700}deg)`;
+  b.animate([{transform:"none"},{transform:`translate(${x}px,${y}px) ${s()}`,offset:.4,easing:"ease-in"},{transform:`translate(${x*1.3}px,${y+420}px) ${s()}`,opacity:0}],{duration:1300+Math.random()*600,easing:"cubic-bezier(.1,.7,.4,1)"}).onfinish=()=>b.remove()}
+}
 
 /* ---- Demo: input reaches the PC after half the ping, the picture returns after the other half ---- */
-const pc=$("pc"),ph=$("ph"),still=matchMedia("(prefers-reduced-motion:reduce)").matches;
+const pc=$("pc"),ph=$("ph"),FOV=40;
 const wrap=d=>((d+540)%360)-180,clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const worlds=[["Night lake","#083642","#1c9dab","#0b3440","#2a929d","#d9fbff","#ff7a00","#06303a"],["Sunset","#4a1c54","#ff9a4d","#34153b","#b04a52","#ffe9a8","#19dceb","#3a1740"],["Snow","#5cc3e4","#e4f9ff","#7fa9bd","#ffffff","#ffffff","#ff7a00","#3f8fae"],["Catppuccin"]],sky=w=>`linear-gradient(${w[1]},${w[2]} 55%,${w[3]} 56%)`;
+const T={},mix=(a,b,t)=>"#"+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,"0")).join("");
+let world=worlds[0];
+picker($("worlds"),worlds.map(w=>`<i style="background:${sky(w)}"></i>`),i=>{world=worlds[i]});
+[...$("worlds").children].forEach((b,i)=>{b.ariaLabel=b.title=worlds[i][0]});
+/* Catppuccin themes bring their own world, offered as a fourth one. */
+const retheme=()=>{
+ const css=getComputedStyle(document.documentElement),box=$("worlds"),own=box.lastChild,cat=css.getPropertyValue("--base");
+ for(const k of ["hero","bg","soft","accent","hot","sun","pale","ink","on-ink","ink-mid","ink-line","edge","grip","key","stick","rosewater"])T[k]=css.getPropertyValue("--"+k).trim();
+ document.querySelector("meta[name=theme-color]").content=T.hero;
+ own.hidden=!cat;[...document.getElementsByName("theme")].find(i=>i.value===vmaxTheme.saved).checked=true;
+ if(cat){const day=document.documentElement.dataset.theme==="latte";
+  worlds[3].splice(1,7,...(day?[mix(T.bg,T.accent,.5),mix(T.bg,T.hot,.22),mix(T.edge,T.accent,.3),T.bg,"#ffffff",T.hot,mix(T.edge,T.accent,.45)]:[T.ink,mix(T.bg,T.accent,.55),T.soft,mix(T.bg,T.accent,.62),T.rosewater,T.hot,mix(T.ink,T.accent,.12)]));
+  own.firstChild.style.background=sky(worlds[3]);world=worlds[3];choose(box,3)}
+ else if(world===worlds[3]){world=worlds[0];choose(box,0)}
+};
+new MutationObserver(retheme).observe(document.documentElement,{attributeFilter:["data-theme"]});retheme();
 let ping=40,queue=[],past=[],seen=true,touched=false;
-const spot=y=>({yaw:y,pitch:Math.random()*15-1,r:2.6});
-let now={t:0,yaw:0,pitch:3,score:0,targets:[{yaw:13,pitch:6,r:2.8},{yaw:-15,pitch:9,r:2.4},{yaw:44,pitch:4,r:2.6},{yaw:-52,pitch:8,r:3},{yaw:100,pitch:6,r:2.6},{yaw:160,pitch:3,r:3},{yaw:-110,pitch:7,r:2.6}],pop:null,shot:-1e9};
+const spot=y=>{const gold=Math.random()<.18;return {yaw:wrap(y),pitch:2+Math.random()*13,r:gold?2.7:3.5+Math.random(),gold,amp:still?0:Math.random()*6,ph:Math.random()*6}};
+const fix=(yaw,pitch,r=4,gold=false)=>({yaw,pitch,r,gold,amp:0,ph:yaw});
+const yawAt=(a,t)=>a.yaw+a.amp*Math.sin(t/900+a.ph);
+let now={t:0,yaw:0,pitch:3,score:0,streak:0,targets:[fix(16,7),fix(-19,10,3.6),fix(44,5),fix(-52,9),fix(84,6,2.7,true),fix(125,8),fix(-160,5),fix(-105,7)],pops:[],shot:-1e9};
 const send=e=>queue.push({...e,t:performance.now()});
 function step(t){
  while(queue.length&&queue[0].t+ping/2<=t){
   const e=queue.shift();now={...now};
   if(e.shoot){now.shot=t;
-   const i=now.targets.findIndex(a=>Math.hypot(wrap(a.yaw-now.yaw),a.pitch-now.pitch)<a.r+.5);
-   if(i>=0){const a=now.targets[i];now.pop={...a,t};now.score++;now.targets=now.targets.slice();now.targets[i]=spot(wrap(now.yaw+(Math.random()<.5?-1:1)*(10+Math.random()*16)))}
-  }else{now.yaw=wrap(now.yaw+e.dx);now.pitch=clamp(now.pitch+e.dy,-4,18)}
+   const i=now.targets.findIndex(a=>Math.hypot(wrap(yawAt(a,t)-now.yaw)*Math.cos(now.pitch*D2R),a.pitch-now.pitch)<a.r+.6);
+   if(i>=0){const a=now.targets[i];now.streak++;const pts=(a.gold?3:1)*(now.streak>=5?2:1);
+    now.pops=[...now.pops.filter(p=>t-p.t<900),{...a,yaw:yawAt(a,t),t,pts}];now.score+=pts;navigator.userActivation?.hasBeenActive&&navigator.vibrate?.(15);
+    beep(a.gold?880:420+Math.min(now.streak,10)*45,.16);
+    if(!still)document.querySelector(".ring").animate([{scale:1},{scale:1.04},{scale:1}],{duration:260});
+    now.targets=now.targets.slice();now.targets[i]=spot(now.yaw+(Math.random()<.5?-1:1)*(12+Math.random()*18))}
+   else{now.streak=0;beep(150,.09,"square",90)}
+  }else{now.yaw=wrap(now.yaw+e.dx);now.pitch=clamp(now.pitch+e.dy,-5,24)}
  }
  now={...now,t};past.push(now);while(past.length>2&&past[1].t<t-400)past.shift();
 }
 function at(t){for(let i=past.length-1;i>=0;i--)if(past[i].t<=t)return past[i];return past[0]}
-const hill=(a,k)=>Math.sin(a*k*Math.PI/180)+.5*Math.sin(a*(k*2+1)*Math.PI/180+k);
+const aim=(y,p,d=1)=>[Math.sin(y*D2R)*Math.cos(p*D2R)*d,Math.sin(p*D2R)*d,-Math.cos(y*D2R)*Math.cos(p*D2R)*d];
+const onto=(M,p,w,h)=>{const q=M.transformPoint(new DOMPoint(...p));return q.w>0&&[w/2*(1+q.x/q.w),h/2*(1-q.y/q.w)]};
+const fit=c=>{const d=Math.min(devicePixelRatio||1,2),w=Math.round(c.clientWidth*d),h=Math.round(c.clientHeight*d);if(w&&(c.width!==w||c.height!==h)){c.width=w;c.height=h}return [w,h,d]};
 function draw(c,s){
- const d=Math.min(devicePixelRatio||1,2),w=Math.round(c.clientWidth*d),h=Math.round(c.clientHeight*d);if(!w)return;
- if(c.width!==w||c.height!==h){c.width=w;c.height=h}
- const g=c.getContext("2d"),u=h/26,X=y=>w/2+wrap(y-s.yaw)*u,Y=p=>h/2-(p-s.pitch)*u;
- let sky=g.createLinearGradient(0,Y(24),0,Y(-2));sky.addColorStop(0,"#0a3d49");sky.addColorStop(1,"#1fa9b8");g.fillStyle=sky;g.fillRect(0,0,w,h);
- g.fillStyle="#d9fbff";g.beginPath();g.arc(X(22),Y(15),2.2*u,0,7);g.fill();
- for(const [k,b,a,col] of [[5,1.6,1.5,"#147f8d"],[7,-.6,1.3,"#0d5a67"],[11,-3.2,.9,"#0b1720"]]){
-  g.fillStyle=col;g.beginPath();g.moveTo(0,h);for(let x=0;x<=w+6;x+=6)g.lineTo(x,Y(b+a*hill(s.yaw+(x-w/2)/u,k)));g.lineTo(w,h);g.fill()}
- for(const a of s.targets){const x=X(a.yaw),y=Y(a.pitch),r=a.r*u;if(x<-r||x>w+r)continue;
-  g.lineWidth=r*.36;g.strokeStyle="#ff7a00";g.beginPath();g.arc(x,y,r*.8,0,7);g.stroke();g.fillStyle="#ff7a00";g.beginPath();g.arc(x,y,r*.26,0,7);g.fill()}
- if(s.pop){const q=(s.t-s.pop.t)/350;if(q<1){g.globalAlpha=1-q;g.lineWidth=u*.5*(1-q)+1;g.strokeStyle="#fff";g.beginPath();g.arc(X(s.pop.yaw),Y(s.pop.pitch),s.pop.r*u*(1+q),0,7);g.stroke();g.globalAlpha=1}}
- const hot=s.t-s.shot<90;g.strokeStyle=hot?"#19dceb":"#fff";g.lineWidth=Math.max(2,u*.18);const m=w/2,n=h/2;
- g.beginPath();for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(m+x*u*.7,n+y*u*.7);g.lineTo(m+x*u*(hot?2.2:1.7),n+y*u*(hot?2.2:1.7))}g.stroke();
- const f=Math.max(u*1.5,13*d),label=(c===pc?"Score ":"")+s.score;g.font=`800 ${f}px Gabarito,sans-serif`;
- const tw=g.measureText(label).width+f,gap=10*d;g.fillStyle="#0b1720";g.beginPath();g.roundRect(w-gap-tw,gap,tw,f*1.7,f*.5);g.fill();
- g.fillStyle="#fff";g.textAlign="center";g.textBaseline="middle";g.fillText(label,w-gap-tw/2,gap+f*.9);
+ const [w,h,d]=fit(c);if(!w)return;
+ const g=c.getContext("2d"),F=h/2/Math.tan(FOV/2*D2R),u=h/26,Y=p=>h/2-F*Math.tan(clamp(p-s.pitch,-80,80)*D2R),[,top,low,land,peak,sun,hue,water]=world;
+ const sky=g.createLinearGradient(0,Y(38),0,Y(0));sky.addColorStop(0,top);sky.addColorStop(1,low);g.fillStyle=sky;g.fillRect(0,0,w,h);
+ const view=turn(turn(new DOMMatrix(),1,0,0,-s.pitch),0,1,0,s.yaw),three=G3.ok();
+ const PV=G3.begin?.(w,h,FOV,view,low,200,top,aim(24,17),still?0:s.t/900%6283)||new DOMMatrix([F*2/w,0,0,0,0,F*2/h,0,0,0,0,-1,-1,0,0,0,0]).multiply(view);
+ const see=(y,p)=>onto(PV,aim(y,p),w,h);
+ g.fillStyle=sun;for(let i=0;i<60;i++){const q=see(i*137.5%360,14+i*29%44);if(q){g.globalAlpha=.25+i%4*.15;g.fillRect(q[0],q[1],d*1.6,d*1.6)}}g.globalAlpha=1;
+ const m=see(24,17);if(m){const R=F*.062,o=g.createRadialGradient(...m,R*.9,...m,R*4);o.addColorStop(0,sun+"55");o.addColorStop(1,sun+"00");g.fillStyle=o;g.fillRect(m[0]-R*4,m[1]-R*4,R*8,R*8);g.fillStyle=sun;g.beginPath();g.arc(...m,R,0,7);g.fill()}
+ if(three){
+  G3.put(M3.land,new DOMMatrix(),[1,1,1],land,peak,0);G3.put(M3.lake,new DOMMatrix(),[1,1,1],water,sun,0,2);
+  for(const a of s.targets){const y=yawAt(a,s.t),k=40*Math.tan(a.r*D2R),col=a.gold?"#ffd23e":hue;
+   let T=turn(turn(new DOMMatrix().translate(...aim(y,a.pitch,40)),0,1,0,-y),1,0,0,a.pitch);
+   if(!still)T=turn(T,0,1,0,a.gold?s.t/6%360:28*Math.sin(s.t/700+a.ph));
+   G3.put(M3.ring,T,[k,k,k],col);G3.put(M3.ball,T,[k*.28,k*.28,k*.28],col)}
+  if(!still)for(const p of s.pops){const q=(s.t-p.t)/800;if(q>=1)continue;const k=40*Math.tan(p.r*D2R),T=turn(new DOMMatrix().translate(...aim(p.yaw,p.pitch,40)),0,1,0,-p.yaw);
+   for(let i=0;i<14;i++){const a=i*2.4,v=k*(1+i%3)*1.3*(1-(1-q)**2),z=k*.2*(1-q)+.01;
+    G3.put(M3.box,turn(T.translate(Math.cos(a)*v,Math.sin(a)*v-q*q*9,(i%5-1)*v*.5),1,i%3,.5,q*600),[z,z,z],p.gold?"#ffd23e":i%3?hue:"#ffffff")}}
+  G3.copy(g,w,h);
+ }else{ /* No WebGL: same game, flat picture. */
+  g.fillStyle=land;g.fillRect(0,Y(-2),w,h);
+  for(const a of s.targets){const q=see(yawAt(a,s.t),a.pitch),r=F*Math.tan(a.r*D2R);if(!q)continue;g.strokeStyle=g.fillStyle=a.gold?"#ffd23e":hue;g.lineWidth=r*.4;g.beginPath();g.arc(...q,r*.78,0,7);g.stroke();g.beginPath();g.arc(...q,r*.28,0,7);g.fill()}
+ }
+ g.textAlign="center";g.textBaseline="middle";
+ for(const p of s.pops){const q=(s.t-p.t)/800,o=see(p.yaw,p.pitch);if(q>=1||!o)continue;g.globalAlpha=1-q*q;g.font=`700 ${u*2.2}px Gabarito,sans-serif`;g.lineWidth=u*.4;g.strokeStyle="#0b1720";g.fillStyle="#fff";g.strokeText("+"+p.pts,o[0],o[1]-u*(1+q*4));g.fillText("+"+p.pts,o[0],o[1]-u*(1+q*4));g.globalAlpha=1}
+ const b=(s.t-s.shot)/130,hot=b<1,cx=w/2,n=h/2;
+ if(hot&&!still){g.strokeStyle="#19dceb";g.lineWidth=u*.5*(1-b)+1;g.beginPath();g.moveTo(cx+(w*.1)*(1-b),n+(h*.5)*(1-b));g.lineTo(cx+w*.03*(1-b),n+h*.15*(1-b));g.stroke()}
+ for(const [col,lw] of [["#0b1720",.42],[hot?"#19dceb":"#fff",.18]]){g.strokeStyle=col;g.lineWidth=Math.max(2,u*lw);const z=u*(hot?2.2:1.7);g.beginPath();for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(cx+x*u*.7,n+y*u*.7);g.lineTo(cx+x*z,n+y*z)}g.stroke()}
+ const f=Math.max(u*1.5,13*d),gap=10*d,pill=(t,x,y)=>{g.font=`700 ${f}px Gabarito,sans-serif`;const W=g.measureText(t).width+f;g.fillStyle="#0b1720";g.beginPath();g.roundRect(x-W,y,W,f*1.7,f*.5);g.fill();g.fillStyle="#fff";g.fillText(t,x-W/2,y+f*.9)};
+ pill(s.end?`${Math.max(0,Math.ceil((s.end-s.t)/1000))} s, ${s.score}`:(c===pc?"Score ":"")+s.score,w-gap,gap);
+ if(c===pc&&s.streak>=5)pill("Double points",w-gap,gap+f*2);
 }
-let intro=still?1:0;
+let intro=still?1:0,prev=0,trig=false;
+const pad=()=>[...navigator.getGamepads?.()||[]].find(p=>p?.connected);
 function frame(){
- if(seen){const t=performance.now();
-  if(!touched&&intro<1&&past.length){const d=.011,e=x=>x<.5?2*x*x:1-2*(1-x)**2,n=Math.min(1,intro+d);send({dx:(e(n)-e(intro))*13,dy:(e(n)-e(intro))*3});intro=n}
-  step(t);draw(pc,now);draw(ph,at(t-ping/2))}
+ const t=performance.now(),dt=Math.min(50,t-prev);prev=t;
+ if(seen){
+  if(!touched&&intro<1&&past.length){const e=x=>x<.5?2*x*x:1-2*(1-x)**2,n=Math.min(1,intro+dt/1500);send({dx:(e(n)-e(intro))*16,dy:(e(n)-e(intro))*4});intro=n}
+  const p=pad();if(p){const dz=v=>Math.abs(v)>.18?v*Math.abs(v):0,x=dz(p.axes[2]||0)+dz(p.axes[0]||0),y=dz(p.axes[3]||0)+dz(p.axes[1]||0),f=!!(p.buttons[0]?.pressed||p.buttons[7]?.pressed);
+   if(x||y){used();send({dx:x*dt*.09,dy:-y*dt*.07})}if(f&&!trig)shoot();trig=f}
+  step(t);if(now.end&&t>=now.end)finish();draw(pc,now);draw(ph,at(t-ping/2))}
  requestAnimationFrame(frame);
 }
 new IntersectionObserver(e=>{seen=e[0].isIntersecting}).observe($("demo"));
@@ -287,15 +770,114 @@ let drag=null;
 const used=()=>{if(!touched){touched=true;$("hint").textContent="Your phone"}};
 const shoot=()=>{used();send({shoot:true})};
 ph.onpointerdown=e=>{ph.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,far:0}};
-ph.onpointermove=e=>{if(!drag)return;const k=34/ph.clientHeight,x=e.clientX-drag.x,y=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;drag.far+=Math.hypot(x,y);if(x||y){used();send({dx:x*k,dy:-y*k})}};
+ph.onpointermove=e=>{if(!drag)return;const k=52/ph.clientHeight,x=e.clientX-drag.x,y=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;drag.far+=Math.hypot(x,y);if(x||y){used();send({dx:x*k,dy:-y*k})}};
 ph.onpointerup=()=>{if(drag&&drag.far<6)shoot();drag=null};ph.onpointercancel=()=>{drag=null};
 $("fire").onpointerdown=e=>{e.preventDefault();shoot()};$("fire").onclick=e=>{if(!e.detail)shoot()};
-ph.onkeydown=e=>{const m={ArrowLeft:[-1.5,0],ArrowRight:[1.5,0],ArrowUp:[0,1.5],ArrowDown:[0,-1.5]}[e.key];
+ph.onkeydown=e=>{const m={ArrowLeft:[-2,0],ArrowRight:[2,0],ArrowUp:[0,2],ArrowDown:[0,-2]}[e.key];
  if(m){used();send({dx:m[0],dy:m[1]})}else if(e.key===" ")shoot();else return;e.preventDefault()};
+/* The devices lean towards the mouse, except while you aim. */
+if(!still&&matchMedia("(hover:hover)").matches)document.querySelector(".hero").onpointermove=e=>{if(drag||now.end)return;const s=document.querySelector(".hero").style;s.setProperty("--ry",((e.clientX/innerWidth-.5)*16).toFixed(1));s.setProperty("--rx",((.5-e.clientY/innerHeight)*10).toFixed(1))};
+
 const feel=v=>v<=15?"Like two devices on the same home network.":v<=60?"A good internet connection. Most games still feel natural.":v<=120?"You'll notice it in fast games. Desktop work is fine.":"The picture trails your finger. This is why VmaX tries a direct connection first.";
-$("ms").oninput=()=>{ping=+$("ms").value;$("out").textContent=ping+" ms";$("feel").textContent=feel(ping)};
-$("ms").oninput();
+const setPing=()=>{ping=+$("ms").value;$("out").textContent=ping+" ms";$("feel").textContent=feel(ping)};
+/* Rounds: the same 15 seconds at two pings, so people can feel what ping does to their score. */
+let lastRound=null,nextPing=0,top1=0;try{top1=+localStorage.getItem("vmax-best")||0}catch{}
+const ask=new URLSearchParams(location.search),num=(k,a,b)=>{const v=+ask.get(k);return Number.isInteger(v)&&v>=a&&v<=b?v:0};
+const rival=num("beat",1,999)&&{n:num("beat",1,999),ping:num("ping",4,250)||40};
+const points=n=>n+(n===1?" point":" points");
+$("ms").oninput=()=>{setPing();nextPing=0;$("play").textContent="Play a 15 second round"};
+$("play").onclick=()=>{
+ if(nextPing){$("ms").value=nextPing;setPing()}
+ used();queue=[];now={...now,score:0,streak:0,end:performance.now()+15000};$("ms").disabled=$("play").disabled=true;$("dare").hidden=true;
+ $("result").textContent="Gold is worth 3. Five hits in a row doubles your points.";beep(520,.2,"triangle",780);$("demo").parentElement.scrollIntoView({block:"nearest"});ph.focus({preventScroll:true})};
+function finish(){
+ const n=now.score,won=rival&&n>rival.n&&ping>=rival.ping,record=n>top1;now={...now,end:0};
+ if(record){top1=n;try{localStorage.setItem("vmax-best",n)}catch{}}
+ $("result").textContent=`${points(n)} at ${ping} ms.`+(won?` You beat your friend's ${rival.n}!`:record?" That's your best yet!":` Your best is ${top1}.`)+(lastRound&&lastRound[0]!==ping?` Last round: ${lastRound[1]} at ${lastRound[0]} ms.`:"");
+ if(won||record){confetti($("result"));beep(520,.5,"triangle",1040)}else beep(400,.4,"triangle",200);
+ lastRound=[ping,n];nextPing=ping<=100?200:20;$("ms").disabled=$("play").disabled=false;$("play").textContent=`Try it at ${nextPing} ms`;$("dare").hidden=!n;
+}
+$("dare").onclick=async()=>{
+ const [p,n]=lastRound,url=`${page}?beat=${n}&ping=${p}`,text=`I got ${points(n)} at ${p} ms ping. Can you beat that?`;
+ if(os==="and"&&navigator.share)return navigator.share({text,url}).catch(()=>{});
+ try{await navigator.clipboard.writeText(text+" "+url);$("dare").textContent="Copied, now send it"}catch{$("result").textContent="Copy this address: "+url}
+ setTimeout(()=>$("dare").textContent="Challenge a friend",2500)};
+if(rival){$("ms").value=rival.ping;$("result").textContent=`A friend got ${points(rival.n)} at ${rival.ping} ms. Can you beat that?`}
+setPing();
 requestAnimationFrame(frame);
+
+/* ---- 3D controller: shows a real one through the Gamepad API, or works by touch, mouse and keyboard ---- */
+if(!M3)$("pads").hidden=true;else{
+const c=$("pad"),g=c.getContext("2d");
+/* Outline: a bar with two grips. Every vertical slice is one piece, so the body is built slice by slice and puffed up. */
+const cap=(x,y,ax,ay,bx,by,r)=>{const dx=bx-ax,dy=by-ay,t=clamp(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy),0,1);return Math.hypot(x-ax-dx*t,y-ay-dy*t)-r};
+const join=(a,b,k)=>{const h=clamp(.5+.5*(b-a)/k,0,1);return b+(a-b)*h-k*h*(1-h)};
+const edge=(x,y)=>{x=Math.abs(x);return join(cap(x,y,0,.22,.88,.22,.58),cap(x,y,1.08,.1,1.36,-.82,.4),.3)};
+const tall=(x,y)=>{const q=1-clamp(-edge(x,y)/.36,0,1);return .34*Math.sqrt(Math.max(0,1-q*q))};
+let wide=1;while(Math.min(...Array.from({length:60},(_,i)=>edge(wide,1-i/25)))<0)wide+=.01;wide-=.012;
+const side=(x,up)=>{let y=0,m=9;for(let i=0;i<=80;i++){const q=1-i/36,e=edge(x,q);if(e<m){m=e;y=q}}let a=y,b=up?1.2:-1.5;for(let i=0;i<24;i++){const q=(a+b)/2;edge(x,q)<0?a=q:b=q}return a};
+const cols=new Map(),slice=x=>cols.get(x)||(cols.set(x,[side(x,0),side(x,1)]),cols.get(x));
+const shell=s=>surface((u,v)=>{const x=-Math.cos(u*Math.PI)*wide*s,[a,b]=slice(x),y=a+(b-a)*(.5-Math.cos(v*Math.PI)/2),e=.012,z=tall(x,y);
+ return [x,y,z*s,(tall(x-e,y)-tall(x+e,y))/(2*e),(tall(x,y-e)-tall(x,y+e))/(2*e),s]},70,34);
+const body=[shell(1),shell(-1)];
+/* [button number, name, x, y]: numbers follow the browser's standard gamepad layout. */
+const keys=[[0,"A",.88,.1],[1,"B",1.1,.31],[2,"X",.66,.31],[3,"Y",.88,.52],[8,"Back",-.24,.32],[9,"Start",.24,.32],[12,"Up",-.4,.06],[13,"Down",-.4,-.3],[14,"Left",-.58,-.12],[15,"Right",-.22,-.12],[4,"Left bumper",-.9,.84],[5,"Right bumper",.9,.84],[6,"Left trigger",-1,.98],[7,"Right trigger",1,.98],[16,"Home",0,.5]];
+const sticks=[[10,"Left stick",-.88,.31,0],[11,"Right stick",.42,-.12,2]],players=[["Player 1","accent"],["Player 2","hot"],["Player 3","sun"],["Player 4","pale"]];
+const cells=$("read").querySelectorAll("dd");let who=0,held={},soft=Array(17).fill(0),ax=[0,0,0,0],mine=[0,0,0,0],yaw=-14,tip=0,vy=0,vt=0,grab=null,spots=[],shake=0,on=false,last=0,said="";
+function paint(t){
+ const [w,h,d]=fit(c);if(!w)return;
+ const s=t<shake?Math.sin(t)*.05:0,sway=still?0:Math.sin(t/1400)*5,PV=G3.begin(w,h,30,new DOMMatrix());
+ const M=turn(turn(new DOMMatrix().translate(s,.1+s*.5,-Math.max(6.6,7.9*h/w)),1,0,0,-32+tip),0,1,0,yaw+sway),col=T[players[who][1]],{grip,key:dark,stick:light}=T,V=(i,a,b)=>soft[i]>.5?b:a;
+ g.clearRect(0,0,w,h);
+ g.save();g.translate(w/2,h*.9);g.scale(1,.13);const o=g.createRadialGradient(0,0,0,0,0,w*.4);o.addColorStop(0,"#0b172047");o.addColorStop(1,"#0b172000");g.fillStyle=o;g.fillRect(-w/2,-w/2,w,w);g.restore();
+ for(const b of body)G3.put(b,M,[1,1,1],col,grip,.5,1);
+ for(const [i,,x,y] of keys.slice(0,4))G3.put(M3.disc,M.translate(x,y,.37-.05*soft[i]),[.105,.105,.06],V(i,dark,"#ffffff"));
+ for(const [i,,x,y] of keys.slice(4,6))G3.put(M3.disc,M.translate(x,y,.35-.02*soft[i]),[.06,.06,.03],V(i,dark,"#ffffff"));
+ G3.put(M3.disc,M.translate(-.4,-.12,.33),[.29,.29,.03],dark);
+ const D=turn(turn(M.translate(-.4,-.12,.37),0,1,0,9*(soft[15]-soft[14])),1,0,0,9*(soft[13]-soft[12]));
+ G3.put(M3.box,D,[.23,.075,.05],light);G3.put(M3.box,D,[.075,.23,.05],light);
+ for(const [i,,x,y] of keys.slice(6,10))if(soft[i]>.5)G3.put(M3.disc,D.translate(x+.4,y+.12,.045),[.055,.055,.02],"#ffffff");
+ for(const i of [4,5])G3.put(M3.box,turn(M.translate(i<5?-.9:.9,.77-.04*soft[i],.04),0,0,1,i<5?8:-8),[.34,.1,.13],V(i,dark,"#ffffff"));
+ for(const i of [6,7])G3.put(M3.box,turn(M.translate(i<7?-.95:.95,.78-.06*soft[i],-.22),1,0,0,-20+25*soft[i]),[.24,.19,.13],V(i,light,"#ffffff"));
+ for(const [i,,x,y,a] of sticks){const B=M.translate(x,y,.33);G3.put(M3.disc,B,[.27,.27,.035],dark);
+  const S=turn(turn(B,0,1,0,ax[a]*24),1,0,0,ax[a+1]*24).translate(0,0,-.05*soft[i]);G3.put(M3.disc,S.translate(0,0,.1),[.09,.09,.12],light);G3.put(M3.disc,S.translate(0,0,.23),[.19,.19,.05],V(i,light,"#ffffff"));G3.put(M3.ring,S.translate(0,0,.27),[.19,.19,.12],V(i,dark,"#ffffff"))}
+ /* Home button with the two rings of the VmaX logo. */
+ const H=M.translate(0,.5,.335-.02*soft[16]);G3.put(M3.disc,H,[.155,.155,.03],V(16,"#0b1720","#ffffff"));
+ G3.put(M3.ring,H.translate(-.034,-.026,.036),[.062,.062,.05],"#19dceb");G3.put(M3.ring,H.translate(.036,.03,.036),[.062,.062,.05],"#ff7a00");
+ G3.copy(g,w,h);
+ const A=PV.multiply(M),front=M.m33>.25,put=(x,y,z)=>onto(A,[x,y,z],w,h);
+ g.textAlign="center";g.textBaseline="middle";
+ const scale=Math.abs(put(1,0,0)[0]-put(0,0,0)[0]);
+ if(front)for(const [i,n,x,y] of keys.slice(0,4)){const q=put(x,y,.44-.05*soft[i]);g.font=`700 ${scale*.13}px Gabarito,sans-serif`;g.fillStyle=soft[i]>.5?"#0b1720":"#fff";g.fillText(n,...q)}
+ spots=front?[...keys,...sticks].map(k=>{const q=put(k[2],k[3],k[0]===6||k[0]===7?-.2:k[4]>=0?.5:.4);return {k,x:q[0]/d,y:q[1]/d,r:scale/d*(k[4]>=0?.24:k[0]>3&&k[0]<8?.16:.125)}}):[];
+}
+function loop(t){
+ if(!on)return;const dt=Math.min(.05,(t-last)/1000),p=pad();last=t;
+ for(let i=0;i<17;i++){const v=Math.max(held[i]||0,p?.buttons[i]?.value||0);soft[i]+=(v-soft[i])*Math.min(1,dt*28)}
+ for(let i=0;i<4;i++){const v=mine[i]||(Math.abs(p?.axes[i]||0)>.08?p.axes[i]:0);ax[i]+=(v-ax[i])*Math.min(1,dt*24)}
+ if(!grab){vy+=(-14-yaw)*dt*9-vy*dt*3.2;vt+=-tip*dt*14-vt*dt*4.5;yaw+=vy*dt;tip+=vt*dt}
+ const down=[...keys,...sticks].filter(k=>(held[k[0]]||p?.buttons[k[0]]?.value||0)>.5).map(k=>k[1]),
+  text=down.length?down.join(" + "):ax.some(v=>Math.abs(v)>.3)?"Stick moving":p?"Your controller is connected. Press anything.":"";
+ if(text!==said){said=text;$("pressed").textContent=text}
+ const n=v=>(Math.abs(v)<.005?0:v).toFixed(2).replace("-","−"),q=v=>Math.round(v*100)+"%";
+ [n(ax[0])+", "+n(ax[1]),n(ax[2])+", "+n(ax[3]),q(soft[6]),q(soft[7])].forEach((v,i)=>{if(cells[i].textContent!==v)cells[i].textContent=v});
+ paint(t);requestAnimationFrame(loop);
+}
+new IntersectionObserver(e=>{const v=e[0].isIntersecting;if(v&&!on){on=true;last=performance.now();requestAnimationFrame(loop)}on=v}).observe(c);
+const press=(i,v)=>{if(v&&!held[i])beep(300+i*35,.08);held[i]=v};
+c.onpointerdown=e=>{const q=c.getBoundingClientRect(),x=e.clientX-q.left,y=e.clientY-q.top,far=s=>Math.hypot(s.x-x,s.y-y)/Math.max(s.r,14),s=spots.filter(s=>far(s)<1).sort((a,b)=>far(a)-far(b))[0];
+ c.setPointerCapture(e.pointerId);grab={x:e.clientX,y:e.clientY,s:s?.k,r:s?.r};if(s&&!(s.k[4]>=0))press(s.k[0],1)};
+c.onpointermove=e=>{if(!grab)return;const x=e.clientX-grab.x,y=e.clientY-grab.y;
+ if(grab.s){if(grab.s[4]>=0){const l=Math.max(1,Math.hypot(x,y)/30);mine[grab.s[4]]=x/30/l;mine[grab.s[4]+1]=y/30/l}return}
+ yaw+=x*.35;tip=clamp(tip+y*.4,-50,70);vy=x*18;vt=y*10;grab.x=e.clientX;grab.y=e.clientY};
+/* Let go a moment later, so even a very quick tap is seen. */
+c.onpointerup=c.onpointercancel=()=>{const i=grab?.s?.[0];grab=null;setTimeout(()=>{if(i!==undefined)held[i]=0;mine=[0,0,0,0]},150)};
+const K={a:0,b:1,x:2,y:3},R={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[1,-1],ArrowDown:[1,1]};
+c.onkeydown=c.onkeyup=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const v=e.type==="keydown"?1:0,k=K[e.key.toLowerCase()],r=R[e.key];if(k!==undefined)press(k,v);else if(r)mine[r[0]]=v*r[1];else return;e.preventDefault()};
+c.onblur=()=>{held={};mine=[0,0,0,0]};
+picker($("who"),players.map(p=>`<i style="background:var(--${p[1]})"></i>${p[0]}`),i=>{who=i;if(!still){yaw-=360;vy=250}beep(300+i*90,.15)});
+$("rumble").onclick=()=>{if(!still)shake=performance.now()+500;pad()?.vibrationActuator?.playEffect?.("dual-rumble",{duration:500,strongMagnitude:1,weakMagnitude:1})?.catch(()=>{});navigator.vibrate?.(300);beep(70,.5,"sawtooth",50)};
+}
 }
 </script>
 </body>

@@ -1,0 +1,18 @@
+/* Colours for every page. theme.js sets data-theme on <html>.
+   "ink" is the strong band and panels, "hot" marks actions, "edge" outlines controls; grip, key and stick are parts of the 3D controller. */
+:root,[data-theme=light],[data-theme=dark]{color-scheme:light;--bg:#ffffff;--soft:#f1f6f8;--card:#ffffff;--fg:#0b1720;--mid:#465a64;--line:#d5e0e4;--track:#e3edf0;--track2:#d3e1e6;--pick:#ffffff;
+ --hero:#19dceb;--accent:#19dceb;--on-accent:#0b1720;--hot:#ff7a00;--hot2:#ff9433;--on-hot:#0b1720;--btn:#0b1720;--btn2:#22404d;--on-btn:#ffffff;
+ --ink:#0b1720;--ink2:#1b313c;--on-ink:#f2f9fb;--ink-mid:#a9c0c9;--ink-line:#2c434e;--edge:#5a7683;--bar:#34505c;--sun:#ffd23e;--pale:#f2fbfd;--grip:#1a2b34;--key:#16303d;--stick:#3d5d6b}
+[data-theme=dark]{color-scheme:dark;--bg:#0d161b;--soft:#131f26;--card:#18272f;--fg:#e9f3f6;--mid:#a3b8c1;--line:#263841;--track:#1c2c35;--track2:#263a45;--pick:#3a5360;
+ --hero:#0b3a45;--btn:#19dceb;--btn2:#6eeaf4;--on-btn:#0b1720;--ink:#070d11;--ink2:#16242c;--ink-line:#223540;--grip:#3a4f5a;--key:#1d3441;--stick:#5b7d8c}
+
+/* Catppuccin, https://catppuccin.com/palette */
+[data-theme=latte]{--mauve:#8839ef;--peach:#fe640b;--yellow:#df8e1d;--teal:#179299;--rosewater:#dc8a78;--text:#4c4f69;--subtext1:#5c5f77;--overlay2:#7c7f93;--surface1:#bcc0cc;--surface0:#ccd0da;--base:#eff1f5;--mantle:#e6e9ef;--crust:#dce0e8}
+[data-theme=frappe]{--mauve:#ca9ee6;--lavender:#babbf1;--peach:#ef9f76;--yellow:#e5c890;--teal:#81c8be;--rosewater:#f2d5cf;--text:#c6d0f5;--subtext1:#b5bfe2;--overlay2:#949cbb;--surface1:#51576d;--surface0:#414559;--base:#303446;--mantle:#292c3c;--crust:#232634;--hero:#3a3749}
+[data-theme=macchiato]{--mauve:#c6a0f6;--lavender:#b7bdf8;--peach:#f5a97f;--yellow:#eed49f;--teal:#8bd5ca;--rosewater:#f4dbd6;--text:#cad3f5;--subtext1:#b8c0e0;--overlay2:#939ab7;--surface1:#494d64;--surface0:#363a4f;--base:#24273a;--mantle:#1e2030;--crust:#181926;--hero:#302c43}
+[data-theme=mocha]{--mauve:#cba6f7;--lavender:#b4befe;--peach:#fab387;--yellow:#f9e2af;--teal:#94e2d5;--rosewater:#f5e0dc;--text:#cdd6f4;--subtext1:#bac2de;--overlay2:#9399b2;--surface1:#45475a;--surface0:#313244;--base:#1e1e2e;--mantle:#181825;--crust:#11111b;--hero:#2b2639}
+[data-theme=latte],[data-theme=frappe],[data-theme=macchiato],[data-theme=mocha]{--bg:var(--base);--soft:var(--mantle);--fg:var(--text);--mid:var(--subtext1);--line:var(--surface0);--track:var(--crust);--track2:var(--surface0);
+ --accent:var(--mauve);--btn:var(--mauve);--hot:var(--peach);--hot2:var(--yellow);--ink:var(--crust);--ink2:var(--surface0);--on-ink:var(--text);--ink-mid:var(--subtext1);--ink-line:var(--surface0);--edge:var(--overlay2);--bar:var(--surface1);--sun:var(--yellow);--pale:var(--teal)}
+[data-theme=frappe],[data-theme=macchiato],[data-theme=mocha]{color-scheme:dark;--card:var(--surface0);--pick:var(--surface1);--on-accent:var(--crust);--on-hot:var(--crust);--on-btn:var(--crust);--btn2:var(--lavender);--grip:var(--surface1);--key:var(--base);--stick:var(--overlay2)}
+/* Latte's peach needs darker text than Latte has, so that one comes from Mocha. */
+[data-theme=latte]{color-scheme:light;--card:var(--base);--pick:var(--base);--hero:#d9ccf4;--on-accent:var(--base);--on-btn:var(--base);--btn2:var(--text);--on-hot:#11111b;--ink-line:var(--surface1);--edge:#6c6f85;--bar:#c4c8d3;--grip:var(--text);--key:var(--text);--stick:var(--overlay2)}
