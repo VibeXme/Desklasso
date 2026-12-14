@@ -1168,18 +1168,31 @@ mod tests {
     }
 }
 
-/// Needs a running PulseAudio or PipeWire (`--ignored`).
+/// Needs PulseAudio or PipeWire with a tone playing (`--ignored`).
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 #[ignore]
 fn real_linux_sound_is_captured() {
+    use std::time::{Duration, Instant};
     let (tx, mut rx) = mpsc::channel(64);
     let capture = start_host_audio_capture(tx, 128, false, None, None, false).unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    capture.stop();
-    let mut packets = 0;
-    while rx.try_recv().is_ok() {
-        packets += 1;
+    let started = Instant::now();
+    let (mut first, mut frames, mut peak) = (None, 0, 0);
+    // An idle output may need a moment to wake up; after that sound must keep up with time.
+    while first.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(3)) {
+        assert!(started.elapsed() < Duration::from_secs(10), "no sound arrived");
+        let Ok(packet) = rx.try_recv() else {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        };
+        first.get_or_insert_with(Instant::now);
+        for sample in packet.payload.chunks_exact(2) {
+            peak = peak.max(i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs());
+        }
+        frames += packet.payload.len() / 4;
     }
-    assert!(packets > 10, "{packets} audio packets in 2 s");
+    capture.stop();
+    println!("first sound after {:?}, {frames} frames in 3 s, peak {peak}", first.unwrap() - started);
+    assert!((130_000..160_000).contains(&frames), "{frames} frames in 3 s, expected 144000");
+    assert!(peak > 1000, "the tone was not heard");
 }

@@ -28,10 +28,12 @@ jobs:
       - name: Install libraries, encoders and a virtual screen
         run: |
           sudo apt-get update
+          # The runner's own libunwind version blocks the GStreamer headers.
+          sudo apt-get install -y libunwind-dev
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
             libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev cmake file rpm xvfb \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-pulseaudio pulseaudio evtest
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-pulseaudio gstreamer1.0-tools pulseaudio
           npm ci
           npm run build
       - name: Unit tests
@@ -42,9 +44,14 @@ jobs:
         run: |
           sudo modprobe uinput || sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe uinput
           sudo chmod 666 /dev/uinput
+          # Lets the test read the virtual devices back.
+          echo 'SUBSYSTEM=="input", KERNEL=="event*", MODE="0666"' | sudo tee /etc/udev/rules.d/99-test.rules
+          sudo udevadm control --reload-rules
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=vmax_test
           pactl set-default-sink vmax_test
+          gst-launch-1.0 -q audiotestsrc ! pulsesink &
+          sleep 2
           cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
       - name: Build and inspect the packages
         if: matrix.os == 'ubuntu-22.04'

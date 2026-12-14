@@ -190,6 +190,8 @@ jobs:
       - name: Install Linux build libraries
         run: |
           sudo apt-get update
+          # The runner's own libunwind version blocks the GStreamer headers.
+          sudo apt-get install -y libunwind-dev
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
             libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev cmake file rpm
           rustup update stable
