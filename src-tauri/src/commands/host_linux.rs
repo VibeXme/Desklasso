@@ -357,9 +357,12 @@ const OPENH264: Options = &[
 const ENCODERS: &[EncoderKind] = &[
     kind("nvh265enc", "NVIDIA HEVC", VideoCodec::Hevc, true, NVIDIA),
     kind("vah265enc", "VA-API HEVC", VideoCodec::Hevc, true, VA),
+    // Newer Intel GPUs (Gen 11+, Arc) only expose the low-power encoder.
+    kind("vah265lpenc", "VA-API HEVC (low power)", VideoCodec::Hevc, true, VA),
     kind("vaapih265enc", "VA-API HEVC", VideoCodec::Hevc, true, VAAPI),
     kind("nvh264enc", "NVIDIA H.264", VideoCodec::H264, true, NVIDIA),
     kind("vah264enc", "VA-API H.264", VideoCodec::H264, true, VA),
+    kind("vah264lpenc", "VA-API H.264 (low power)", VideoCodec::H264, true, VA),
     kind("vaapih264enc", "VA-API H.264", VideoCodec::H264, true, VAAPI),
     kind("x264enc", "Software H.264", VideoCodec::H264, false, X264),
     kind("openh264enc", "Software H.264", VideoCodec::H264, false, OPENH264),

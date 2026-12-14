@@ -186,7 +186,10 @@ pub mod win {
         CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncH264CABACEnable,
         CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
         CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
-        IMFMediaBuffer, IMFSample, IMFTransform, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_LOW_LATENCY,
+        IMFMediaBuffer, IMFMediaEventGenerator, IMFSample, IMFShutdown, IMFTransform,
+        METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
+        MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NO_WAIT,
+        MF_LOW_LATENCY, MF_TRANSFORM_ASYNC_UNLOCK, MFT_ENUM_FLAG_ASYNCMFT,
         MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
         MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
         MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_VERSION,
@@ -404,7 +407,9 @@ pub mod win {
                 }
             }
             if require_zero_copy {
-                return Err("Best Connection requires a working NVIDIA DXGI/NVENC encoder. Select a legacy protocol to use Media Foundation.".into());
+                // AMD and Intel GPUs have no NVENC: use their Media Foundation encoder
+                // (AMF / Quick Sync) instead of refusing to host.
+                warn!("NVENC unavailable; trying the GPU's Media Foundation encoder (AMD AMF, Intel Quick Sync)");
             }
             for &codec in &codecs {
                 match MftVideoEncoder::new(
@@ -1341,6 +1346,23 @@ pub mod win {
         gpu_nv12_failed: bool,
         provides_samples: bool,
         last_encode_ms: f32,
+        /// Set for asynchronous (vendor hardware) MFTs, which ask for input and
+        /// announce output through events.
+        events: Option<IMFMediaEventGenerator>,
+        need_input: u32,
+        have_output: u32,
+    }
+
+    fn friendly_name(activate: &IMFActivate) -> String {
+        use windows::Win32::Media::MediaFoundation::MFT_FRIENDLY_NAME_Attribute;
+        let mut name = windows_core::PWSTR::null();
+        let mut len = 0;
+        if unsafe { activate.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut name, &mut len) }.is_err() {
+            return String::from("unnamed");
+        }
+        let text = unsafe { name.to_string() }.unwrap_or_default();
+        unsafe { CoTaskMemFree(Some(name.0.cast())) };
+        text
     }
 
     #[cfg(test)]
@@ -1521,12 +1543,15 @@ pub mod win {
                 guidSubtype: out_subtype,
             };
 
-            // Asynchronous MFTs (every vendor hardware encoder) are not
-            // enumerated: `encode` drives the transform synchronously.
+            // Vendor hardware encoders (AMD AMF, Intel Quick Sync) are asynchronous
+            // MFTs; `encode` drives them through their event queue.
             let flags = if software_only {
                 MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER
             } else {
-                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER
+                MFT_ENUM_FLAG_HARDWARE
+                    | MFT_ENUM_FLAG_SYNCMFT
+                    | MFT_ENUM_FLAG_ASYNCMFT
+                    | MFT_ENUM_FLAG_SORTANDFILTER
             };
 
             let mut activates_ptr: *mut Option<IMFActivate> = core::ptr::null_mut();
@@ -1547,7 +1572,7 @@ pub mod win {
                 return Err(format!("no Media Foundation encoder found for {codec:?}"));
             }
 
-            let mut chosen: Option<(IMFTransform, bool, bool)> = None;
+            let mut chosen: Option<(IMFTransform, bool, bool, Option<IMFMediaEventGenerator>)> = None;
             let activates_slice =
                 unsafe { core::slice::from_raw_parts(activates_ptr, count as usize) };
             for maybe_act in activates_slice {
@@ -1563,19 +1588,39 @@ pub mod win {
                 let is_async = attributes.as_ref().is_some_and(|attributes| {
                     unsafe { attributes.GetUINT32(&MF_TRANSFORM_ASYNC) }.is_ok_and(|v| v != 0)
                 });
+                // An async MFT rejects every call until it is unlocked; then it is
+                // driven through its event queue instead of synchronously.
+                let events = if is_async {
+                    let unlocked = attributes.as_ref().is_some_and(|attributes| {
+                        unsafe { attributes.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1) }.is_ok()
+                    });
+                    match mft.cast::<IMFMediaEventGenerator>() {
+                        Ok(events) if unlocked => Some(events),
+                        _ => {
+                            let _ = unsafe { act.ShutdownObject() };
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 // The low-latency attribute belongs to the transform and is
                 // only read before the media types are negotiated, so it is
                 // requested here rather than inside `configure_mft`.
                 let low_latency_attribute = attributes.as_ref().is_some_and(|attributes| {
                     unsafe { attributes.SetUINT32(&MF_LOW_LATENCY, 1) }.is_ok()
                 });
-                if !is_async
-                    && Self::configure_mft(&mft, width, height, fps, bitrate_bps, out_subtype)
-                        .is_ok()
-                {
+                if Self::configure_mft(&mft, width, height, fps, bitrate_bps, out_subtype).is_ok() {
                     let is_hardware =
                         unsafe { act.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok();
-                    chosen = Some((mft, is_hardware, low_latency_attribute));
+                    tracing::info!(
+                        encoder = %friendly_name(act),
+                        hardware = is_hardware,
+                        asynchronous = is_async,
+                        ?codec,
+                        "Media Foundation encoder selected"
+                    );
+                    chosen = Some((mft, is_hardware, low_latency_attribute, events));
                     break;
                 }
                 let _ = unsafe { act.ShutdownObject() };
@@ -1585,7 +1630,7 @@ pub mod win {
                 CoTaskMemFree(Some(activates_ptr.cast()));
             }
 
-            let Some((transform, is_hardware, low_latency_attribute)) = chosen else {
+            let Some((transform, is_hardware, low_latency_attribute, events)) = chosen else {
                 return Err(format!(
                     "all MFT encoder candidates failed setup for {codec:?}"
                 ));
@@ -1680,7 +1725,37 @@ pub mod win {
                 gpu_nv12_failed: false,
                 provides_samples,
                 last_encode_ms: 0.0,
+                events,
+                need_input: 0,
+                have_output: 0,
             })
+        }
+
+        /// Reads the async MFT's events until `ready` holds or `deadline` passes.
+        fn pump_events(
+            &mut self,
+            deadline: Instant,
+            ready: fn(&Self) -> bool,
+        ) -> Result<(), String> {
+            let Some(events) = self.events.clone() else {
+                return Ok(());
+            };
+            loop {
+                match unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+                    Ok(event) => match unsafe { event.GetType() } {
+                        Ok(kind) if kind == METransformNeedInput.0 as u32 => self.need_input += 1,
+                        Ok(kind) if kind == METransformHaveOutput.0 as u32 => self.have_output += 1,
+                        _ => {}
+                    },
+                    Err(error) if error.code() == MF_E_NO_EVENTS_AVAILABLE => {
+                        if ready(self) || Instant::now() >= deadline {
+                            return Ok(());
+                        }
+                        std::thread::sleep(std::time::Duration::from_micros(250));
+                    }
+                    Err(error) => return Err(format!("encoder event queue failed: {error}")),
+                }
+            }
         }
 
         /// Push the streaming rate-control plan through `ICodecAPI`.
@@ -1838,6 +1913,12 @@ pub mod win {
         fn drop(&mut self) {
             unsafe {
                 let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+                // Async MFTs keep worker threads until they are shut down.
+                if self.events.is_some()
+                    && let Ok(shutdown) = self.transform.cast::<IMFShutdown>()
+                {
+                    let _ = shutdown.Shutdown();
+                }
             }
         }
     }
@@ -1949,8 +2030,34 @@ pub mod win {
             }
             self.frame_idx += 1;
 
+            if self.events.is_some() {
+                // Wait briefly for the encoder to ask for input; a busy encoder drops
+                // this frame instead of stalling capture.
+                let frame = std::time::Duration::from_micros(1_000_000 / u64::from(self.fps.max(1)));
+                self.pump_events(Instant::now() + frame * 2, |enc| enc.need_input > 0)?;
+                if self.need_input == 0 {
+                    return Ok(None);
+                }
+                self.need_input -= 1;
+                unsafe { self.transform.ProcessInput(0, &sample, 0) }
+                    .map_err(|e| format!("ProcessInput failed: {e}"))?;
+                let wait = (frame * 3).min(std::time::Duration::from_millis(50));
+                self.pump_events(Instant::now() + wait, |enc| enc.have_output > 0)?;
+                if self.have_output == 0 {
+                    return Ok(None);
+                }
+                self.have_output -= 1;
+                return self.read_output(t_encode_start);
+            }
+
             unsafe { self.transform.ProcessInput(0, &sample, 0) }
                 .map_err(|e| format!("ProcessInput failed: {e}"))?;
+            self.read_output(t_encode_start)
+        }
+    }
+
+    impl MftVideoEncoder {
+        fn read_output(&mut self, t_encode_start: Instant) -> Result<Option<EncodedAccessUnit>, String> {
 
             let mut out_sample_holder: Option<IMFSample> = if !self.provides_samples {
                 let out_s = unsafe { MFCreateSample() }
@@ -2022,6 +2129,16 @@ pub mod win {
                     }))
                 }
                 Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(None),
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    // Some vendor encoders renegotiate their output once; accept it.
+                    let next = unsafe { self.transform.GetOutputAvailableType(0, 0) }
+                        .map_err(|e| format!("GetOutputAvailableType failed: {e}"))?;
+                    unsafe { self.transform.SetOutputType(0, &next, 0) }
+                        .map_err(|e| format!("SetOutputType after stream change failed: {e}"))?;
+                    self.sequence_header = Self::read_sequence_header(&self.transform);
+                    self.force_keyframe_next = true;
+                    Ok(None)
+                }
                 Err(e) => Err(format!("ProcessOutput failed: {e}")),
             }
         }
