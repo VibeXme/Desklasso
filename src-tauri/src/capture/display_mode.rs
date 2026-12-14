@@ -12,6 +12,22 @@ pub(crate) struct DisplayMode {
 }
 
 impl DisplayMode {
+    /// Modes the monitor advertises at its current colour depth, flags and
+    /// orientation, as (width, height, refresh rate).
+    pub(crate) fn modes(device: &str) -> Vec<(u32, u32, u32)> {
+        let device = device.encode_utf16().chain([0]).collect::<Vec<_>>();
+        let name = PCWSTR(device.as_ptr());
+        let Some(original) = read_mode(name, ENUM_CURRENT_SETTINGS) else {
+            return Vec::new();
+        };
+        (0..)
+            .map(ENUM_DISPLAY_SETTINGS_MODE)
+            .map_while(|index| read_mode(name, index))
+            .filter(|mode| compatible(mode, &original))
+            .map(|mode| dimensions(&mode))
+            .collect()
+    }
+
     pub(crate) fn apply(device: &str, target: (u32, u32, u32)) -> Result<Option<Self>, String> {
         let device = device.encode_utf16().chain([0]).collect::<Vec<_>>();
         let name = PCWSTR(device.as_ptr());
@@ -22,15 +38,7 @@ impl DisplayMode {
         let mut mode = (0..)
             .map(ENUM_DISPLAY_SETTINGS_MODE)
             .map_while(|index| read_mode(name, index))
-            .find(|mode| {
-                dimensions(mode) == target
-                    && mode.dmBitsPerPel == original.dmBitsPerPel
-                    && unsafe {
-                        mode.Anonymous2.dmDisplayFlags == original.Anonymous2.dmDisplayFlags
-                            && mode.Anonymous1.Anonymous2.dmDisplayOrientation
-                                == original.Anonymous1.Anonymous2.dmDisplayOrientation
-                    }
-            })
+            .find(|mode| dimensions(mode) == target && compatible(mode, &original))
             .ok_or("Monitor does not advertise the requested resolution and refresh rate")?;
         // Leave monitor placement and orientation under Windows' existing configuration.
         mode.dmFields =
@@ -81,6 +89,15 @@ fn read_mode(name: PCWSTR, index: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODEW
 
 fn dimensions(mode: &DEVMODEW) -> (u32, u32, u32) {
     (mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency)
+}
+
+fn compatible(mode: &DEVMODEW, original: &DEVMODEW) -> bool {
+    mode.dmBitsPerPel == original.dmBitsPerPel
+        && unsafe {
+            mode.Anonymous2.dmDisplayFlags == original.Anonymous2.dmDisplayFlags
+                && mode.Anonymous1.Anonymous2.dmDisplayOrientation
+                    == original.Anonymous1.Anonymous2.dmDisplayOrientation
+        }
 }
 
 fn same_mode(a: &DEVMODEW, b: &DEVMODEW) -> bool {

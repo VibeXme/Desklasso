@@ -52,6 +52,7 @@ import { MAX_STREAM_BITRATE_MBPS } from "../config/defaults";
 import { TouchGamepad } from "./TouchGamepad";
 import { ControllerEditor } from "./ControllerEditor";
 import { ShortcutKeys } from "./ShortcutKeys";
+import { useTouchFirst } from "./useTouchFirst";
 import {
   CONTROLLER_LAYOUT_KEY,
   loadControllerLayout,
@@ -346,6 +347,8 @@ export function StreamViewer({
   const lastTouchPoint = useRef<StreamPoint | null>(null);
   const keyboardRef = useRef<HTMLTextAreaElement>(null);
   const touchAvailable = navigator.maxTouchPoints > 0;
+  // Phones and tablets get the touch toolbar; a touch-screen PC keeps the desktop controls.
+  const touchFirst = useTouchFirst();
   const [overlayVisible, setOverlayVisible] = useState(false);
   const [captureFps, setCaptureFps] = useState<number | null>(null);
   const [dropsPerSecond, setDropsPerSecond] = useState(0);
@@ -429,7 +432,9 @@ export function StreamViewer({
   const [editingController, setEditingController] = useState(false);
   const [controllerLayout, setControllerLayout] = useState(loadControllerLayout);
   const touchControllerAvailable = touchAvailable && hasTauriRuntime();
-  const [mouseMode, setMouseMode] = useState<"trackpad" | "direct">("trackpad");
+  // On a touch-screen PC a tap should land where the finger is, like a pen or mouse.
+  const [mouseMode, setMouseMode] = useState<"trackpad" | "direct">(() => (touchFirst ? "trackpad" : "direct"));
+  useEffect(() => setMouseMode(touchFirst ? "trackpad" : "direct"), [touchFirst]);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [shortcutKeysOpen, setShortcutKeysOpen] = useState(false);
   const [heldModifiers, setHeldModifiers] = useState<readonly string[]>([]);
@@ -663,9 +668,9 @@ export function StreamViewer({
   }, [fullscreen, connected, inputBlocked, releaseKeyboardCapture, releaseMouse]);
 
   useEffect(() => {
-    if (connected && !inputBlocked && !touchAvailable)
+    if (connected && !inputBlocked && !touchFirst)
       canvasRef.current?.focus({ preventScroll: true });
-  }, [connected, inputBlocked, touchAvailable]);
+  }, [connected, inputBlocked, touchFirst]);
 
   function saveControllerLayout(layout: ControllerLayout) {
     try {
@@ -817,7 +822,8 @@ export function StreamViewer({
   }, [desktopTouchEnabled, hardwareCursor, showTouchCursor]);
 
   useEffect(() => {
-    if (!touchAvailable || !hasTauriRuntime()) return;
+    // A PC types on its own keyboard, so tapping a text box must not open the phone keyboard.
+    if (!touchFirst || !hasTauriRuntime()) return;
     let disposed = false;
     const stop = listen<{ tapId: number; editable: boolean }>(
       "vmax://text-focus",
@@ -836,7 +842,7 @@ export function StreamViewer({
         void invoke("set_remote_keyboard", { visible: false }).catch(() => {});
       }
     };
-  }, [touchAvailable, cancelFocus, changeKeyboard]);
+  }, [touchFirst, cancelFocus, changeKeyboard]);
 
   const forwardText = (text: string) => {
     if (text && desktopTouchRef.current && hasTauriRuntime()) {
@@ -1587,6 +1593,8 @@ export function StreamViewer({
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     setOverlayVisible(false);
     if (event.pointerType === "touch") {
+      // On a Windows touch-screen PC a tap, like a click, sends Alt+Tab and Win to the host.
+      if (!touchFirst) void captureShortcuts();
       if (desktopTouchEnabled && mouseMode === "direct") {
         const point = mapCanvasPointerNormalized(
           event.currentTarget,
@@ -1905,7 +1913,7 @@ export function StreamViewer({
         />
       )}
 
-      {desktopTouchEnabled && (shortcutKeysOpen || keyboardOpen || heldModifiers.length > 0) && (
+      {desktopTouchEnabled && touchFirst && (shortcutKeysOpen || keyboardOpen || heldModifiers.length > 0) && (
         <ShortcutKeys
           held={heldModifiers}
           onHold={(code) => holdModifiers(heldModifiers.includes(code) ? heldModifiers.filter((held) => held !== code) : [...heldModifiers, code])}
@@ -1988,7 +1996,7 @@ export function StreamViewer({
           <button
             type="button"
             aria-expanded={overlayVisible}
-            aria-controls={touchAvailable ? "stream-touch-toolbar" : "stream-overlay-panel"}
+            aria-controls={touchFirst ? "stream-touch-toolbar" : "stream-overlay-panel"}
             aria-label={overlayVisible ? "Hide stream controls" : "Show stream controls"}
             onClick={() => {
               setOverlayVisible(!overlayVisible);
@@ -2015,7 +2023,7 @@ export function StreamViewer({
             <ChevronDown size={20} className={overlayVisible ? "rotate-180" : ""} />
           </button>
 
-          {overlayVisible && touchAvailable && (
+          {overlayVisible && touchFirst && (
             <div
               id="stream-touch-toolbar"
               className="stream-toolbar"
@@ -2160,9 +2168,9 @@ export function StreamViewer({
 
           <div
             id="stream-overlay-panel"
-            aria-label={touchAvailable ? "Connection details" : "Stream controls"}
+            aria-label={touchFirst ? "Connection details" : "Stream controls"}
             className={
-              overlayVisible && (!touchAvailable || connectionOpen)
+              overlayVisible && (!touchFirst || connectionOpen)
                 ? "flex max-h-[min(78dvh,40rem)] w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur"
                 : "hidden"
             }
@@ -2180,7 +2188,7 @@ export function StreamViewer({
                     }}>Limit bitrate to {calmerMbps} Mbps</button>
                   )}
                 </div>
-                {touchAvailable && (
+                {touchFirst && (
                   <button type="button" aria-label="Close connection details" onClick={() => setConnectionOpen(false)}>
                     <X size={17} />
                   </button>
@@ -2280,7 +2288,7 @@ export function StreamViewer({
               </div>
             </div>
 
-            {!touchAvailable && (
+            {!touchFirst && (
               <div className="flex flex-col gap-2 p-3">
                 <button
                   type="button"
