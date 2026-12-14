@@ -121,6 +121,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Check the Android signing key
+        shell: bash
+        env:
+          VMAX_ANDROID_KEYSTORE_BASE64: ${{ secrets.VMAX_ANDROID_KEYSTORE_BASE64 }}
+          VMAX_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.VMAX_ANDROID_KEYSTORE_PASSWORD }}
+          VMAX_ANDROID_KEY_ALIAS: ${{ secrets.VMAX_ANDROID_KEY_ALIAS }}
+          VMAX_ANDROID_KEY_PASSWORD: ${{ secrets.VMAX_ANDROID_KEY_PASSWORD }}
+        run: |
+          [[ -n "$VMAX_ANDROID_KEYSTORE_BASE64" ]] || exit 0
+          keystore="$RUNNER_TEMP/signing-check"
+          trap 'rm -f "$keystore"' EXIT
+          source tools/android-key.sh
       - name: Set up the Android toolchain
         shell: bash
         run: |
@@ -159,7 +171,7 @@ jobs:
           keystore=$(mktemp)
           trap 'rm -f "$keystore"' EXIT
           if [[ -n "$VMAX_ANDROID_KEYSTORE_BASE64" ]]; then
-            printf '%s' "$VMAX_ANDROID_KEYSTORE_BASE64" | base64 --decode >"$keystore"
+            source tools/android-key.sh
           else
             echo "::warning title=Android updates will fail::No VMAX_ANDROID_* secrets, so this APK gets a new key and phones cannot update to it."
             rm -f "$keystore"
