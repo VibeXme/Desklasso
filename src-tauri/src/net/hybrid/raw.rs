@@ -21,7 +21,7 @@ use tokio::{
 use super::{INPUT_COPIES, Incoming, Path, StreamTransport};
 use crate::{
     network::{ConnectionPath, OutboundVideoFrame},
-    protocol::{ChannelId, InputPacket, ReassembledFrame},
+    protocol::{ChannelId, ControlMessage, InputPacket, ReassembledFrame},
     stun::socket_target,
     telemetry::{FrameTelemetry, TELEMETRY_LEN},
 };
@@ -70,7 +70,7 @@ impl ReceiveRing {
         });
         let (stop, mut stopped) = oneshot::channel();
         let socket: std::net::UdpSocket = socket2::SockRef::from(socket).try_clone()?.into();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let worker_ring = Arc::clone(&ring);
         std::thread::Builder::new().name("vmax-udp-recv".into()).spawn(move || {
             prioritize_receive_thread();
@@ -91,7 +91,8 @@ impl ReceiveRing {
                             worker_ring.ready.notify_one();
                         }
                         Err(error) if transient_socket_error(&error) => continue,
-                        Err(_) => break,
+                        // The network is gone for a moment; ENet ends a lasting outage.
+                        Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
                     }
                 }
             });
@@ -226,18 +227,9 @@ impl RawLink {
 
     async fn packet(&mut self, bytes: &[u8]) -> Result<()> {
         let sealed = self.seal_packet(bytes)?;
-        match self.socket.send(&sealed).await {
-            Ok(_) => Ok(()),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset
-                ) =>
-            {
-                Ok(())
-            }
-            Err(error) => Err(error.into()),
-        }
+        // A failed send is a lost datagram: Wi-Fi can drop for a second. ENet ends a lasting outage.
+        let _ = self.socket.send(&sealed).await;
+        Ok(())
     }
 
     fn seal_packet(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
@@ -288,12 +280,7 @@ impl RawLink {
                     video.blocked_until = now + Duration::from_millis(1);
                     break;
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset
-                    ) => {}
-                Err(error) => return Err(error.into()),
+                Err(_) => {} // lost, as in packet()
             }
             video.shards.next();
             // Carry the slot across timer overshoot. Per-batch, per-frame,
@@ -394,10 +381,8 @@ impl RawLink {
                 }).map(|(&id, _)| id).collect();
                 for id in expired {
                     if let Some(item) = self.assembly.remove(&id) {
-                        let missing = item.missing();
-                        self.missing_packets += missing as u64;
-                        let sample = 100.0 * missing as f64 / item.data as f64;
-                        self.loss = self.loss * 0.8 + sample * 0.2;
+                        self.missing_packets += item.missing() as u64;
+                        note_loss(&mut self.loss, &item);
                         self.input.push_back(Incoming::Keyframe);
                     }
                 }
@@ -459,6 +444,7 @@ impl RawLink {
         if self.assembly.len() >= 2 && !self.assembly.contains_key(&frame) {
             if let Some((_, abandoned)) = self.assembly.pop_first() {
                 self.missing_packets += abandoned.missing() as u64;
+                note_loss(&mut self.loss, &abandoned);
             }
             self.input.push_back(Incoming::Keyframe);
         }
@@ -478,11 +464,12 @@ impl RawLink {
             let keep = (id.wrapping_sub(frame) as i32) > 0;
             if !keep {
                 self.missing_packets += item.missing() as u64;
+                note_loss(&mut self.loss, item);
             }
             keep
         });
         self.last_completed = Some(frame);
-        self.loss = self.loss * 0.8 + (100.0 * finished.recovered as f64 / data as f64) * 0.2;
+        note_loss(&mut self.loss, &finished);
         finished.frame(frame)
     }
 }
@@ -604,7 +591,16 @@ impl StreamTransport for RawLink {
                 .peer_mut(peer)
                 .send(u8::from(fast), &control)
                 .map_err(|e| anyhow::anyhow!("ENet send: {e:?}"))?;
-            self.flush_enet(tag == ChannelId::Input && !fast).await
+            // A lost keyframe request freezes the picture until the next one.
+            let urgent = if tag == ChannelId::Input {
+                !fast
+            } else {
+                matches!(
+                    ControlMessage::decode_datagram(&packet),
+                    Ok(ControlMessage::RequestKeyframe { .. })
+                )
+            };
+            self.flush_enet(urgent).await
         } else {
             self.packet(&packet).await
         }
@@ -624,6 +620,10 @@ impl StreamTransport for RawLink {
     }
 
     fn take_video_packets(&mut self) -> u64 {
+        // Polled every 200 ms. With almost no video no new sample corrects an old loss, so it fades.
+        if self.packets < GROUP as u64 {
+            self.loss *= 0.8;
+        }
         std::mem::take(&mut self.packets)
     }
     fn take_receive_drops(&mut self) -> (u64, u64) {
@@ -736,6 +736,14 @@ fn parity(data: usize) -> usize {
     data.div_ceil(8)
 }
 
+/// Adds one finished or discarded frame to the smoothed loss, weighted by its size: one lost
+/// packet of a one-packet frame is not 100% loss.
+fn note_loss(loss: &mut f64, frame: &Assembly) {
+    let lost = frame.missing() + frame.recovered as usize;
+    let weight = 0.2 * (frame.data as f64 / GROUP as f64).min(1.0);
+    *loss += (100.0 * lost as f64 / frame.data as f64 - *loss) * weight;
+}
+
 fn coder(data: usize, parity_shards: usize) -> &'static ReedSolomon {
     static CODECS: [OnceLock<[ReedSolomon; GROUP]>; 2] =
         [OnceLock::new(), OnceLock::new()];
@@ -746,6 +754,11 @@ fn coder(data: usize, parity_shards: usize) -> &'static ReedSolomon {
 
 fn shards(frame: OutboundVideoFrame) -> Result<Vec<Bytes>> {
     let data = (frame.payload.len() + FRAME_INFO).div_ceil(BODY);
+    // Nine packets get two repair packets instead of one, and receivers ignore the padding.
+    let data = match data % GROUP {
+        tail @ (7 | 8) => data + 9 - tail,
+        _ => data,
+    };
     let mut padded = BytesMut::with_capacity(data * BODY);
     padded.put_u8(frame.codec as u8);
     padded.put_u64(frame.timestamp_us);
@@ -1128,6 +1141,74 @@ mod tests {
             }
             Ok::<_, anyhow::Error>(())
         }).await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn loss_counts_broken_frames_and_fades_on_a_still_screen() -> Result<()> {
+        let (_host, mut viewer) = loopback_pair().await?;
+        let frame = |id: u32, packets: usize| {
+            shards(OutboundVideoFrame {
+                meta: FrameTelemetry::full_range_hardware(2, 1920, 1080),
+                codec: VideoCodec::H264,
+                frame_id: id,
+                timestamp_us: 0,
+                captured_at: Instant::now(),
+                fps: 60,
+                is_keyframe: false,
+                payload: Bytes::from(vec![7; packets * BODY - FRAME_INFO]),
+            })
+        };
+        // One repaired packet of a tiny frame is not congestion.
+        for packet in frame(1, 1)?.iter().skip(1) {
+            viewer.collect(packet)?;
+        }
+        assert_eq!(viewer.last_completed, Some(1));
+        assert!(viewer.path().loss < 2.0, "{}", viewer.path().loss);
+        // Every second frame loses more than its repair packets can fix.
+        for id in 2..60 {
+            for (index, packet) in frame(id, 36)?.iter().enumerate() {
+                if id % 2 == 1 || index >= 8 {
+                    viewer.collect(packet)?;
+                }
+            }
+        }
+        let loss = viewer.path().loss;
+        assert!((8.0..15.0).contains(&loss), "{loss}");
+        for _ in 0..20 {
+            viewer.packets = 0;
+            viewer.take_video_packets();
+        }
+        assert!(viewer.path().loss < 1.0);
+        Ok(())
+    }
+
+    #[test]
+    fn an_eight_packet_frame_survives_any_two_losses() -> Result<()> {
+        let payload = Bytes::from(vec![9; BODY * 8 - FRAME_INFO]);
+        let packets = shards(OutboundVideoFrame {
+            meta: FrameTelemetry::full_range_hardware(1, 1920, 1080),
+            codec: VideoCodec::Hevc,
+            frame_id: 3,
+            timestamp_us: 0,
+            captured_at: Instant::now(),
+            fps: 60,
+            is_keyframe: false,
+            payload: payload.clone(),
+        })?;
+        assert_eq!(packets.len(), 11);
+        for first in 0..packets.len() {
+            for second in first + 1..packets.len() {
+                let mut frame = Assembly::new(9, false);
+                for (shard, packet) in packets.iter().enumerate() {
+                    if shard != first && shard != second {
+                        frame.put(0, 9, shard, &packet[HEADER..])?;
+                    }
+                }
+                assert_eq!(frame.groups_remaining, 0);
+                assert_eq!(frame.frame(3)?.unwrap().payload, payload);
+            }
+        }
         Ok(())
     }
 

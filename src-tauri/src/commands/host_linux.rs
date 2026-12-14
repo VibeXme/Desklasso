@@ -664,6 +664,7 @@ fn run(
     let mut cadence = CaptureCadence::default();
     let mut resolution = CaptureResolution::default();
     let mut fps_limit = EncodeFpsLimit::default();
+    let mut encoder_lost = false;
     let mut telemetry = crate::telemetry::TelemetryCore::new();
     let mut encode_ms = 0.0f32;
     let mut next_due = started;
@@ -793,7 +794,24 @@ fn run(
         {
             // Graphics cards allow few encoders at once, so the old one goes first.
             let _ = encoder.pipeline.set_state(gst::State::Null);
-            encoder = Encoder::start(&picture, ceiling, &codecs, mode(), fps, target_bps)?;
+            match Encoder::start(&picture, ceiling, &codecs, mode(), fps, target_bps) {
+                Ok(started) => encoder = started,
+                Err(error) => {
+                    // The graphics card can be busy or waking up; viewers stay connected meanwhile.
+                    if !encoder_lost {
+                        emit_packet_log(app, "VIDEO", "WARN", format!("Encoder restart failed, retrying: {error}"));
+                    }
+                    encoder_lost = true;
+                    encode_errors = 3;
+                    std::thread::sleep(Duration::from_millis(500));
+                    if let Some(sample) = capture.wait(Instant::now()) {
+                        picture = sample;
+                        fresh = true;
+                    }
+                    continue;
+                }
+            }
+            encoder_lost = false;
             encode_errors = 0;
             bitrate = target_bps;
             last_idr = None;

@@ -8,13 +8,13 @@ pub const RC_CBR: u32 = 0;
 /// `max_bitrate`.
 pub const RC_PEAK_CONSTRAINED_VBR: u32 = 1;
 
-/// Two seconds of pictures between IDRs, matching the NVENC intra-refresh
-/// period. The client can always request a keyframe, so a long GOP costs
-/// nothing in recovery time but saves the periodic I-frame bit spike.
-const GOP_SECONDS: u32 = 2;
+/// Seconds between periodic IDRs. The client can always request a keyframe, so a
+/// long GOP costs nothing in recovery time but saves the periodic I-frame bit
+/// spike, which takes several frame times to send.
+const GOP_SECONDS: u32 = 10;
 /// Sanity bounds for the GOP on unusual frame rates.
 const MIN_GOP: u32 = 30;
-const MAX_GOP: u32 = 300;
+const MAX_GOP: u32 = 1440;
 
 /// The `ICodecAPI` values a vendor MFT needs for streaming-quality output.
 ///
@@ -49,7 +49,7 @@ impl MftRateControl {
             mean_bitrate_bps: mean,
             max_bitrate_bps: peak_for(mean),
             buffer_size_bits: buffer_for(mean, fps),
-            quality_vs_speed: if detail { 85 } else { 70 },
+            quality_vs_speed: if detail { 85 } else { 50 },
             gop_length: gop_for(fps),
         }
     }
@@ -280,9 +280,9 @@ mod tests {
     }
 
     #[test]
-    fn gop_is_two_seconds_and_bounded() {
-        assert_eq!(gop_for(60), 120);
-        assert_eq!(gop_for(144), 288);
+    fn gop_is_ten_seconds_and_bounded() {
+        assert_eq!(gop_for(60), 600);
+        assert_eq!(gop_for(144), MAX_GOP);
         assert_eq!(gop_for(1), MIN_GOP);
         assert_eq!(gop_for(0), MIN_GOP);
     }

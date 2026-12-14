@@ -63,36 +63,40 @@ const MIN_ENCODE_FPS_SCALE: f32 = 0.5;
 /// of oscillating around the budget.
 const ENCODE_FPS_SCALE_STEP: f32 = 0.15;
 
-/// Falls back to 30 FPS while the encoder cannot finish a frame inside the
-/// configured frame time. Late frames stutter more than a steady 30 FPS does.
+/// Falls back to 60 and then 30 FPS while the encoder cannot finish a frame inside the
+/// frame time. Late frames stutter more than a steady lower rate does.
 #[derive(Default)]
 struct EncodeFpsLimit {
-    limited: bool,
+    limit: Option<u16>,
     slow_since: Option<Instant>,
     fast_since: Option<Instant>,
 }
 
 impl EncodeFpsLimit {
     fn fps(&mut self, now: Instant, encode_ms: f32, fps: u16) -> u16 {
-        let budget_ms = 1000.0 / f32::from(fps.max(1));
-        if fps <= 30 || encode_ms <= 0.0 {
-            self.slow_since = None;
-            self.fast_since = None;
-        } else if encode_ms > budget_ms * 1.05 {
+        let budget_ms = |fps: u16| 1000.0 / f32::from(fps.max(1));
+        let current = fps.min(self.limit.unwrap_or(fps));
+        let faster = if current < 60 && fps > 60 { 60 } else { fps };
+        // Only continuous slowness (or fastness) counts; an in-budget sample resets it.
+        if current > 30 && encode_ms > budget_ms(current) * 1.05 {
             self.fast_since = None;
             let since = *self.slow_since.get_or_insert(now);
-            self.limited |= now.saturating_duration_since(since) >= Duration::from_secs(2);
-        } else {
-            // Only continuous slowness (or fastness) counts; an in-budget sample resets it.
+            if now.saturating_duration_since(since) >= Duration::from_secs(2) {
+                self.limit = Some(if current > 60 && encode_ms < 15.0 { 60 } else { 30 });
+                self.slow_since = None;
+            }
+        } else if current < fps && encode_ms > 0.0 && encode_ms < budget_ms(faster) * 0.8 {
             self.slow_since = None;
-            if encode_ms < budget_ms * 0.8 {
-                let since = *self.fast_since.get_or_insert(now);
-                self.limited &= now.saturating_duration_since(since) < Duration::from_secs(10);
-            } else {
+            let since = *self.fast_since.get_or_insert(now);
+            if now.saturating_duration_since(since) >= Duration::from_secs(10) {
+                self.limit = (faster < fps).then_some(faster);
                 self.fast_since = None;
             }
+        } else {
+            self.slow_since = None;
+            self.fast_since = None;
         }
-        if self.limited { fps.min(30) } else { fps }
+        fps.min(self.limit.unwrap_or(fps))
     }
 }
 
@@ -106,6 +110,21 @@ fn slow_encoder_falls_back_to_thirty_fps_and_recovers() {
     assert_eq!(limit.fps(start + Duration::from_secs(4), 10.0, 60), 30);
     assert_eq!(limit.fps(start + Duration::from_secs(14), 10.0, 60), 60);
     assert_eq!(limit.fps(start + Duration::from_secs(20), 40.0, 30), 30);
+}
+
+#[test]
+fn a_high_frame_rate_steps_through_sixty_fps() {
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mut limit = EncodeFpsLimit::default();
+    assert_eq!(limit.fps(at(0), 9.0, 120), 120);
+    assert_eq!(limit.fps(at(2), 9.0, 120), 60);
+    assert_eq!(limit.fps(at(3), 18.0, 120), 60);
+    assert_eq!(limit.fps(at(5), 18.0, 120), 30);
+    assert_eq!(limit.fps(at(6), 6.0, 120), 30);
+    assert_eq!(limit.fps(at(16), 6.0, 120), 60);
+    assert_eq!(limit.fps(at(17), 6.0, 120), 60);
+    assert_eq!(limit.fps(at(27), 6.0, 120), 120);
 }
 
 #[test]
@@ -1037,10 +1056,10 @@ async fn spawn_host_capture_thread(
             };
 
             // A sleeping display cannot be captured, so wake it first.
+            use windows::Win32::System::Power::{
+                ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+            };
             if wake_display {
-                use windows::Win32::System::Power::{
-                    ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
-                };
                 use windows::Win32::UI::Input::KeyboardAndMouse::{
                     INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
                 };
@@ -1143,7 +1162,7 @@ async fn spawn_host_capture_thread(
             let mut cadence = CaptureCadence::default();
             let mut adaptive_resolution = crate::bitrate::CaptureResolution::default();
             let mut active_ceiling = (active_max_w, active_max_h);
-            let mut applied_sharpness = 0u8;
+            let mut applied_sharpness = None;
             // Smoothness guard state: encode-throughput scaling with hysteresis.
             let mut encode_fps_scale: f32 = 1.0;
             let mut encode_fps_limit = EncodeFpsLimit::default();
@@ -1165,8 +1184,21 @@ async fn spawn_host_capture_thread(
             let mut next_retry = Instant::now();
             let mut matched_mode = None;
             let mut attempted_mode = None;
+            let mut awake = false;
 
             while !stop_flag.load(Ordering::Relaxed) {
+                // Windows does not count controller play or watching as use, so it would sleep.
+                let live = controls.connected.load(Ordering::Relaxed);
+                if live != awake {
+                    awake = live;
+                    unsafe {
+                        SetThreadExecutionState(if live {
+                            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+                        } else {
+                            ES_CONTINUOUS
+                        });
+                    }
+                }
                 if let Some(monitor) = selected_display.filter(|_| params.match_viewer_display) {
                     let requested = controls.connected.load(Ordering::Relaxed).then(|| {
                         controls.client_display.lock().ok().and_then(|display| *display)
@@ -1349,11 +1381,11 @@ async fn spawn_host_capture_thread(
                     controls.sharpness.load(Ordering::Relaxed),
                     upscaling,
                 );
-                if sharpness != applied_sharpness {
+                if Some(sharpness) != applied_sharpness {
                     if let Some(cap) = capturer.as_mut() {
                         cap.set_sharpness(sharpness);
                     }
-                    applied_sharpness = sharpness;
+                    applied_sharpness = Some(sharpness);
                 }
                 let next_ceiling = (next_max_w, next_max_h);
                 let reconfigure_requested = controls
@@ -2299,19 +2331,21 @@ fn register_session<'a>(
                     NetworkEvent::PlayerPresence(presence) => {
                         let _ = ctx.app.emit(crate::net::host::PLAYER_PRESENCE_EVENT, presence);
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
-                        let owned_desktop = desktop_seat(&seats) == Some(presence.slot);
+                        let owner = desktop_seat(&seats);
                         seats[presence.slot] = presence.joined;
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if !presence.joined {
                             player_pads[presence.slot] = None;
                             player_ports[presence.slot] = None;
                             player_rumble[presence.slot] = Rumble::default();
-                            if owned_desktop {
-                                held_inputs = HeldRemoteInputs::default();
-                                #[cfg(target_os = "windows")]
-                                {
-                                    cursor_was_hidden = false;
-                                }
+                        }
+                        // A new owner starts with nothing held and its own packet numbers.
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
+                        if desktop_seat(&seats) != owner {
+                            held_inputs = HeldRemoteInputs::default();
+                            #[cfg(target_os = "windows")]
+                            {
+                                cursor_was_hidden = false;
                             }
                         }
                     }
@@ -4281,9 +4315,9 @@ pub fn set_guest_input_permissions(
 /// viewer; otherwise a refusal is handled by the UI stopping the session.
 #[tauri::command]
 pub async fn answer_join_request(state: State<'_, AppState>, allow: bool) -> Result<bool, String> {
-    if let Some(host) = state.active_tx.lock().await.as_ref().and_then(|tx| tx.hybrid.clone())
-        && host.answer_join(allow)
-    {
+    if let Some(host) = state.active_tx.lock().await.as_ref().and_then(|tx| tx.hybrid.clone()) {
+        // The viewer may have given up already; hosting goes on either way.
+        host.answer_join(allow);
         return Ok(true);
     }
     let pipeline = state

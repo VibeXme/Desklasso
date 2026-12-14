@@ -11,7 +11,7 @@ import {
 } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getVersion } from "@tauri-apps/api/app";
+import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   Activity,
   ChevronDown,
@@ -476,6 +476,13 @@ export function StreamViewer({
     heldModifiersRef.current = codes;
     setHeldModifiers(codes);
   }, [sendKey]);
+  useEffect(() => {
+    // Attaching a keyboard hides the shortcut keys; a held one must not stay down.
+    if (!touchFirst) {
+      holdModifiers([]);
+      setShortcutKeysOpen(false);
+    }
+  }, [touchFirst, holdModifiers]);
   /** Presses the keys in order and lets them go in reverse; modifiers already held stay down. */
   const pressKeys = useCallback((codes: readonly string[]) => {
     const keys = codes.filter((code) => !heldModifiersRef.current.includes(code));
@@ -900,10 +907,45 @@ export function StreamViewer({
     };
   }, []);
 
-  // An open overlay needs a free mouse pointer to be clicked.
+  // The open menu needs the mouse and the keyboard on this device.
+  const recapture = useRef(false);
   useEffect(() => {
-    if (overlayVisible && document.pointerLockElement === canvasRef.current) document.exitPointerLock?.();
+    if (overlayVisible) {
+      recapture.current = keyboardCaptured.current;
+      releaseKeyboardCapture();
+      if (document.pointerLockElement === canvasRef.current) document.exitPointerLock?.();
+    } else if (recapture.current) {
+      // Closing the menu gives the keyboard back to the host without a click on the picture.
+      recapture.current = false;
+      if (!connected || inputBlocked) return;
+      canvasRef.current?.focus({ preventScroll: true });
+      void captureShortcuts();
+    }
   }, [overlayVisible]);
+
+  // A PC's keyboard belongs to the host while the picture is in front: Alt+Tab needs no click first.
+  const overlayVisibleRef = useRef(overlayVisible);
+  overlayVisibleRef.current = overlayVisible;
+  useEffect(() => {
+    if (!hasFirstFrame || touchFirst) return;
+    const capture = () => {
+      if (!overlayVisibleRef.current) void captureShortcuts();
+    };
+    if (document.hasFocus()) capture();
+    window.addEventListener("focus", capture);
+    return () => window.removeEventListener("focus", capture);
+  }, [connected, hasFirstFrame, inputBlocked, touchFirst, releaseKey]);
+
+  // Android's Back would leave the app in the middle of a stream.
+  useEffect(() => {
+    if (!androidClient || !connected) return;
+    const listener = onBackButtonPress(() => {
+      if (settingsOpenRef.current) return;
+      setConnectionOpen(false);
+      setOverlayVisible((visible) => !visible);
+    });
+    return () => void listener.then((back) => back.unregister()).catch(() => {});
+  }, [androidClient, connected]);
 
   useEffect(() => {
     function handleOverlayHotkey(event: KeyboardEvent) {
@@ -1427,13 +1469,26 @@ export function StreamViewer({
     };
   }, []);
 
+  const mouseMotion = useRef<Extract<RemoteInputPayload, { kind: "mouse_move_abs" | "mouse_move_rel" }> | null>(null);
+  const flushMouseMotion = useCallback(() => {
+    const input = mouseMotion.current;
+    mouseMotion.current = null;
+    if (!input) return Promise.resolve();
+    const locked = document.pointerLockElement === canvasRef.current && canvasRef.current !== null;
+    if (locked !== (input.kind === "mouse_move_rel")) return Promise.resolve();
+    return dispatchRemoteInput(input);
+  }, []);
+
   useEffect(() => {
     if (!connected || inputBlocked) return;
     const pressedScancodes = new Set<number>();
 
     const onKeyDown = (event: KeyboardEvent) => {
       // A working capture hook swallows keys, so a key here means Windows dropped the hook.
-      if (keyboardCaptured.current) releaseKeyboardCapture();
+      if (keyboardCaptured.current) {
+        releaseKeyboardCapture();
+        void captureShortcuts();
+      }
       if (isLocalSystemKey(event)) {
         releaseHeldKeys();
         return;
@@ -1500,12 +1555,16 @@ export function StreamViewer({
 
     const onMouseUp = (event: MouseEvent) => {
       if (pressedMouse.current.delete(event.button)) {
+        // The release has to land where the drag ended.
+        void flushMouseMotion();
         void dispatchRemoteInput({ kind: "mouse_button", button: event.button, pressed: false });
       }
     };
 
     const releaseOnHidden = () => {
-      if (document.hidden) onBlur();
+      if (!document.hidden) return;
+      holdModifiers([]);
+      onBlur();
     };
     const releaseOnUnlock = () => {
       if (document.pointerLockElement !== canvasRef.current) {
@@ -1532,17 +1591,7 @@ export function StreamViewer({
       window.removeEventListener("mouseup", onMouseUp, true);
       onBlur();
     };
-  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse]);
-
-  const mouseMotion = useRef<Extract<RemoteInputPayload, { kind: "mouse_move_abs" | "mouse_move_rel" }> | null>(null);
-  const flushMouseMotion = useCallback(() => {
-    const input = mouseMotion.current;
-    mouseMotion.current = null;
-    if (!input) return Promise.resolve();
-    const locked = document.pointerLockElement === canvasRef.current && canvasRef.current !== null;
-    if (locked !== (input.kind === "mouse_move_rel")) return Promise.resolve();
-    return dispatchRemoteInput(input);
-  }, []);
+  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers]);
 
   useEffect(() => {
     if (!connected || inputBlocked) return;
@@ -1874,10 +1923,13 @@ export function StreamViewer({
           </div>
         )}
         {!hasFirstFrame && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-4 py-2 font-mono text-xs text-zinc-400">
-              {streamNotice}
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
+            <div role="status" className="rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-4 py-2 font-mono text-xs text-zinc-400">
+              {connected ? streamNotice : "Connecting… If you typed a code, the host has to allow you."}
             </div>
+            {!connected && (
+              <button type="button" data-stream-controls className="vmax-secondary pointer-events-auto" onClick={onDisconnect}>Cancel</button>
+            )}
           </div>
         )}
       </div>
@@ -1937,6 +1989,7 @@ export function StreamViewer({
       {mouseButtonsVisible && (
         <div
           role="group"
+          data-native-video-overlay
           aria-label="Mouse buttons"
           className="absolute right-4 bottom-4 z-20 flex gap-2 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)]"
         >
@@ -2290,6 +2343,16 @@ export function StreamViewer({
 
             {!touchFirst && (
               <div className="flex flex-col gap-2 p-3">
+                {touchControllerAvailable && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" aria-pressed={gaming} className={touchButton} onClick={toggleController}>
+                      <Gamepad2 className="h-4 w-4" /> {gaming ? "Hide touch controller" : "Touch controller"}
+                    </button>
+                    <button type="button" className={touchButton} onClick={openControllerEditor}>
+                      <SlidersHorizontal className="h-4 w-4" /> Edit controller
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={handleTogglePointerLock}

@@ -364,8 +364,13 @@ impl RtcLink {
             received = async {
                 if let Some(conn) = allocation { conn.recv_from(&mut relay).await } else { std::future::pending().await }
             } => {
-                if let (Ok((len, source)), Some(destination)) = (received, relay_addr) {
-                    self.handle_datagram(source, destination, &relay[..len]).await?;
+                match (received, relay_addr) {
+                    (Ok((len, source)), Some(destination)) => {
+                        self.handle_datagram(source, destination, &relay[..len]).await?;
+                    }
+                    // A closed relay answers at once every time, which would spin this loop.
+                    (Err(_), _) => self.turn = None,
+                    _ => {}
                 }
                 return Ok(());
             }

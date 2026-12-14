@@ -1403,6 +1403,101 @@ pub mod win {
             assert!(worst <= 2, "GPU and CPU NV12 differ by up to {worst}");
         }
 
+        /// Claiming 1000 fps makes every output miss its 3 ms wait: the late-output path.
+        /// Run with --ignored --nocapture.
+        #[test]
+        #[ignore]
+        fn late_gpu_outputs_do_not_pile_up() {
+            let Ok(mut capturer) = DxgiCapturer::new(1920, 1080, None) else {
+                eprintln!("no capturable display; skipping");
+                return;
+            };
+            let (w, h) = (capturer.encode_width, capturer.encode_height);
+            let Ok(mut encoder) = MftVideoEncoder::new(w, h, 60, 20_000_000, VideoCodec::Hevc, false, false) else {
+                eprintln!("no Media Foundation GPU encoder; skipping");
+                return;
+            };
+            encoder.fps = 1000;
+            let (mut sent, mut waiting) = (0, 0);
+            for n in 0..200 {
+                if n == 100 {
+                    encoder.force_keyframe();
+                }
+                if let Some(unit) = encoder.encode(&mut capturer, 0).unwrap() {
+                    sent += 1;
+                    if unit.is_keyframe {
+                        eprintln!("keyframe at call {n}");
+                    }
+                }
+                waiting = waiting.max(encoder.have_output);
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            eprintln!("{sent} of {} submitted frames delivered, at most {waiting} waiting", encoder.frame_idx);
+            assert!(sent > 50 && waiting <= 1);
+        }
+
+        /// Benchmark: every GPU's own encoder at 1080p60. Run with --ignored --nocapture.
+        #[test]
+        #[ignore]
+        fn gpu_encoders_1080p60_in_real_time() {
+            let Ok(mut capturer) = DxgiCapturer::new(1920, 1080, None) else {
+                eprintln!("no capturable display; skipping");
+                return;
+            };
+            let (w, h) = (capturer.encode_width as usize, capturer.encode_height as usize);
+            eprintln!("display on {}", capturer.adapter_name);
+            let pictures: Vec<Vec<u8>> = (0..30usize)
+                .map(|n| {
+                    (0..w * h)
+                        .flat_map(|i| {
+                            let (x, y) = (i % w + n * 8, i / w + n * 3);
+                            [(x ^ y) as u8, (x * 3) as u8, (y * 5) as u8, 255]
+                        })
+                        .collect()
+                })
+                .collect();
+            for codec in [VideoCodec::Hevc, VideoCodec::H264, VideoCodec::Av1] {
+                let mut encoder = match MftVideoEncoder::new(w as u32, h as u32, 60, 20_000_000, codec, false, false) {
+                    Ok(encoder) => encoder,
+                    Err(error) => {
+                        eprintln!("{codec:?}: {error}");
+                        continue;
+                    }
+                };
+                eprintln!("{}", encoder.pipeline_label());
+                let (mut frames, mut keys, mut bytes, mut times) = (0, 0, 0, Vec::new());
+                let started = Instant::now();
+                for n in 0..300u32 {
+                    let due = started + std::time::Duration::from_micros(16_667) * n;
+                    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                    unsafe {
+                        capturer.context.UpdateSubresource(capturer.texture(), 0, None, pictures[n as usize % 30].as_ptr().cast(), (w * 4) as u32, 0)
+                    };
+                    if n == 150 {
+                        encoder.force_keyframe();
+                        encoder.set_bitrate_bps(8_000_000).unwrap();
+                        eprintln!("first half: {:.1} Mbps", bytes as f32 * 8.0 / 2.5 / 1e6);
+                        bytes = 0;
+                    }
+                    let t = Instant::now();
+                    if let Some(unit) = encoder.encode(&mut capturer, 0).unwrap() {
+                        frames += 1;
+                        bytes += unit.payload.len();
+                        if unit.is_keyframe {
+                            keys += 1;
+                            eprintln!("keyframe at {n}, {} KB", unit.payload.len() / 1024);
+                        }
+                    }
+                    times.push(t.elapsed().as_secs_f32() * 1000.0);
+                }
+                times.sort_by(f32::total_cmp);
+                eprintln!(
+                    "{frames}/300 frames, {keys} keyframes, second half {:.1} Mbps, encode median {:.1} ms, p95 {:.1} ms, worst {:.1} ms, waiting outputs {}",
+                    bytes as f32 * 8.0 / 2.5 / 1e6, times[150], times[285], times[299], encoder.have_output
+                );
+            }
+        }
+
         /// Benchmark: 1080p30 moving frames through the MF encoder. Run with --ignored --nocapture.
         #[test]
         #[ignore]
@@ -1583,8 +1678,6 @@ pub mod win {
                     continue;
                 };
                 let attributes = unsafe { mft.GetAttributes() }.ok();
-                // A locked async MFT rejects every synchronous call; skip it
-                // instead of failing configuration.
                 let is_async = attributes.as_ref().is_some_and(|attributes| {
                     unsafe { attributes.GetUINT32(&MF_TRANSFORM_ASYNC) }.is_ok_and(|v| v != 0)
                 });
@@ -1610,6 +1703,12 @@ pub mod win {
                 let low_latency_attribute = attributes.as_ref().is_some_and(|attributes| {
                     unsafe { attributes.SetUINT32(&MF_LOW_LATENCY, 1) }.is_ok()
                 });
+                // Before the media types: AMD's H.264 encoder otherwise budgets for 30 fps
+                // and sends twice the bitrate at 60.
+                let plan = crate::encoder_quality::MftRateControl::for_stream(bitrate_bps, fps, quality_first);
+                if let Ok(api) = mft.cast::<ICodecAPI>() {
+                    let _ = Self::apply_rate_control(&api, plan, codec);
+                }
                 if Self::configure_mft(&mft, width, height, fps, bitrate_bps, out_subtype).is_ok() {
                     let is_hardware =
                         unsafe { act.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok();
@@ -1706,7 +1805,7 @@ pub mod win {
                 );
             }
 
-            Ok(Self {
+            let mut encoder = Self {
                 transform,
                 codec_api,
                 codec,
@@ -1728,7 +1827,11 @@ pub mod win {
                 events,
                 need_input: 0,
                 have_output: 0,
-            })
+            };
+            if encoder.events.is_some() {
+                encoder.prove()?;
+            }
+            Ok(encoder)
         }
 
         /// Reads the async MFT's events until `ready` holds or `deadline` passes.
@@ -1970,6 +2073,20 @@ pub mod win {
             _timestamp_us: u64,
         ) -> Result<Option<EncodedAccessUnit>, String> {
             let t_encode_start = Instant::now();
+            if self.events.is_some() {
+                // An output that missed its own call goes out first, without new input: the
+                // next frames refer to it, and submitting would leave every frame one behind.
+                self.pump_events(t_encode_start, |_| true)?;
+                if self.have_output > 0 {
+                    self.have_output -= 1;
+                    return self.read_output(t_encode_start);
+                }
+                // A busy encoder drops this frame instead of stalling capture.
+                self.pump_events(t_encode_start + self.frame_time() * 2, |enc| enc.need_input > 0)?;
+                if self.need_input == 0 {
+                    return Ok(None);
+                }
+            }
             if !self.gpu_nv12_failed
                 && self.gpu_nv12.as_ref().is_none_or(|gpu| gpu.source != *capturer.texture())
             {
@@ -1998,7 +2115,35 @@ pub mod win {
                     &mut self.nv12_buf,
                 );
             }
+            self.encode_nv12(t_encode_start)
+        }
+    }
 
+    impl MftVideoEncoder {
+        fn frame_time(&self) -> std::time::Duration {
+            std::time::Duration::from_micros(1_000_000 / u64::from(self.fps.max(1)))
+        }
+
+        /// Encodes a few blank frames, so a driver that accepts every setting but never
+        /// delivers is replaced by the next encoder instead of streaming nothing.
+        fn prove(&mut self) -> Result<(), String> {
+            let pixels = self.width as usize * self.height as usize;
+            self.nv12_buf = vec![128; pixels * 3 / 2];
+            for _ in 0..8 {
+                self.pump_events(Instant::now() + std::time::Duration::from_millis(250), |enc| enc.need_input > 0)?;
+                if self.need_input == 0 {
+                    break;
+                }
+                if self.encode_nv12(Instant::now())?.is_some() {
+                    self.force_keyframe_next = true;
+                    return Ok(());
+                }
+            }
+            Err("hardware encoder delivered no picture".to_string())
+        }
+
+        /// Submits `nv12_buf`. An asynchronous encoder must have asked for input already.
+        fn encode_nv12(&mut self, t_encode_start: Instant) -> Result<Option<EncodedAccessUnit>, String> {
             if self.force_keyframe_next
                 && let Some(ref api) = self.codec_api
             {
@@ -2031,17 +2176,10 @@ pub mod win {
             self.frame_idx += 1;
 
             if self.events.is_some() {
-                // Wait briefly for the encoder to ask for input; a busy encoder drops
-                // this frame instead of stalling capture.
-                let frame = std::time::Duration::from_micros(1_000_000 / u64::from(self.fps.max(1)));
-                self.pump_events(Instant::now() + frame * 2, |enc| enc.need_input > 0)?;
-                if self.need_input == 0 {
-                    return Ok(None);
-                }
                 self.need_input -= 1;
                 unsafe { self.transform.ProcessInput(0, &sample, 0) }
                     .map_err(|e| format!("ProcessInput failed: {e}"))?;
-                let wait = (frame * 3).min(std::time::Duration::from_millis(50));
+                let wait = (self.frame_time() * 3).min(std::time::Duration::from_millis(50));
                 self.pump_events(Instant::now() + wait, |enc| enc.have_output > 0)?;
                 if self.have_output == 0 {
                     return Ok(None);
@@ -2054,11 +2192,8 @@ pub mod win {
                 .map_err(|e| format!("ProcessInput failed: {e}"))?;
             self.read_output(t_encode_start)
         }
-    }
 
-    impl MftVideoEncoder {
         fn read_output(&mut self, t_encode_start: Instant) -> Result<Option<EncodedAccessUnit>, String> {
-
             let mut out_sample_holder: Option<IMFSample> = if !self.provides_samples {
                 let out_s = unsafe { MFCreateSample() }
                     .map_err(|e| format!("out MFCreateSample failed: {e}"))?;

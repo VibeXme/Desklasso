@@ -36,7 +36,11 @@ pub(super) async fn write<T: Serialize>(send: &mut SendStream, message: &T) -> R
 }
 
 pub(super) async fn read<T: DeserializeOwned>(recv: &mut RecvStream) -> Result<T> {
-    timeout(SETUP_TIMEOUT, async {
+    read_within(recv, SETUP_TIMEOUT).await
+}
+
+pub(super) async fn read_within<T: DeserializeOwned>(recv: &mut RecvStream, limit: Duration) -> Result<T> {
+    timeout(limit, async {
         let mut header = [0; 4];
         recv.read_exact(&mut header).await?;
         let len = u32::from_be_bytes(header) as usize;
@@ -166,16 +170,28 @@ pub(super) async fn negotiate(
     let remote: Candidates = signaling.recv().await?;
     ensure!(remote.direct.len() <= 16, "Too many candidates");
     let relay_only = current.relay_only || remote.relay_only;
-    let direct = if relay_only {
-        None
-    } else {
-        probe(&socket, &current, &remote, host).await?
-    };
     let decided: Option<Direct> = if host {
+        let direct = if relay_only {
+            None
+        } else {
+            probe(&socket, &current, &remote, true).await?
+        };
         signaling.send(&direct).await?;
         direct
-    } else {
+    } else if relay_only {
         signaling.recv().await?
+    } else {
+        // Answers the host's probes until the host has decided.
+        let probes = async {
+            match probe(&socket, &current, &remote, false).await {
+                Err(error) => error,
+                Ok(_) => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            decided = signaling.recv() => decided?,
+            error = probes => return Err(error),
+        }
     };
     if let Some(direct) = decided {
         let peer = if host { direct.client } else { direct.host };
@@ -238,7 +254,6 @@ async fn probe(
     let mut ticks = interval(Duration::from_millis(25));
     let deadline = tokio::time::sleep(DIRECT_PROBE);
     tokio::pin!(deadline);
-    let mut selected = None;
     let mut nonce = [0; 8];
     getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     // Host only: client addresses seen on authenticated probes but not advertised (peer-reflexive),
@@ -246,7 +261,7 @@ async fn probe(
     let mut learned: Vec<SocketAddr> = Vec::new();
     loop {
         tokio::select! {
-            _ = &mut deadline => return Ok(selected),
+            _ = &mut deadline => return Ok(None),
             _ = ticks.tick() => {
                 for (index, &target) in remote.direct.iter().enumerate() {
                     if !valid_candidate(target) { continue; }
@@ -268,12 +283,12 @@ async fn probe(
                     if host && learned.len() < 4 && valid_candidate(from) && !remote.direct.contains(&from) && !learned.contains(&from) {
                         learned.push(from);
                     }
-                } else if host && selected.is_none() && buf[0] == 2 && buf[2..10] == nonce {
+                } else if host && buf[0] == 2 && buf[2..10] == nonce {
                     if buf[1] != LEARNED && remote.direct.get(usize::from(buf[1])).is_none() { continue; }
                     let ip = std::net::Ipv6Addr::from(<[u8; 16]>::try_from(&buf[10..26])?);
                     let host_addr = canonical_addr(SocketAddr::new(ip.into(), u16::from_be_bytes(buf[26..28].try_into()?)));
                     if local.direct.contains(&host_addr) {
-                        selected = Some(Direct { host: host_addr, client: from });
+                        return Ok(Some(Direct { host: host_addr, client: from }));
                     }
                 }
             }
@@ -318,9 +333,13 @@ mod peer_reflexive_tests {
         let host_c = Candidates { direct: vec![host.local_addr().unwrap()], key: [1; 32], relay_only: false };
         // The client advertised a wrong port, as a symmetric NAT's STUN answer would give.
         let client_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [2; 32], relay_only: false };
-        let (h, c) = tokio::join!(probe(&host, &host_c, &client_c, true), probe(&client, &client_c, &host_c, false));
-        c.unwrap();
-        let selected = h.unwrap().expect("host should pick the learned client address");
+        let started = std::time::Instant::now();
+        let selected = tokio::select! {
+            found = probe(&host, &host_c, &client_c, true) => found,
+            _ = probe(&client, &client_c, &host_c, false) => panic!("the host waited for the whole probe window"),
+        };
+        assert!(started.elapsed() < DIRECT_PROBE / 2);
+        let selected = selected.unwrap().expect("host should pick the learned client address");
         assert_eq!(selected.host, host.local_addr().unwrap());
         assert_eq!(selected.client, client.local_addr().unwrap());
     }

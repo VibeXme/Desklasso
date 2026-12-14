@@ -163,6 +163,20 @@ pub fn start(
     Ok(())
 }
 
+fn scan_code(scan: u32, extended: bool) -> u32 {
+    let scan = scan & 0xff;
+    // Windows flags Right Shift as extended, but its scan code has no E0 prefix.
+    if extended && scan != 0x36 { 0xe000 | scan } else { scan }
+}
+
+#[cfg(test)]
+#[test]
+fn right_shift_is_not_an_extended_key() {
+    assert_eq!(scan_code(0x36, true), 0x36);
+    assert_eq!(scan_code(0x38, true), 0xe038);
+    assert_eq!(scan_code(0x1d, false), 0x1d);
+}
+
 unsafe extern "system" fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && lparam.0 != 0 {
         let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -175,13 +189,8 @@ unsafe extern "system" fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPAR
                     slot.take();
                     return false;
                 }
-                let prefix = if event.flags.contains(LLKHF_EXTENDED) {
-                    0xe000
-                } else {
-                    0
-                };
                 match capture.key(
-                    prefix | (event.scanCode & 0xff),
+                    scan_code(event.scanCode, event.flags.contains(LLKHF_EXTENDED)),
                     !event.flags.contains(LLKHF_UP),
                     Instant::now(),
                 ) {

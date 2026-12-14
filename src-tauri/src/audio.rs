@@ -473,35 +473,36 @@ pub fn start_host_audio_capture(
     let thread = std::thread::Builder::new()
         .name("vmax-audio-capture".to_string())
         .spawn(move || {
+            // Viewers drop packets whose number goes back, so it has to survive a restart.
+            let sequence = Arc::new(AtomicU32::new(1));
             #[cfg(target_os = "windows")]
             if exclude_discord || process_id.is_some() || output_id.is_none() {
-                let target = if let Some(pid) = process_id {
-                    (pid, true)
-                } else if exclude_discord {
-                    (discord_root_pid().unwrap_or_else(|_| std::process::id()), false)
-                } else {
-                    (std::process::id(), false)
-                };
-                if let Err(err) = capture_process_audio(target.0, target.1, &audio_tx, &stop_worker, &init_tx) {
-                    warn!(%err, "filtered audio capture stopped");
-                    let _ = init_tx.send(Err(err));
-                }
+                keep_capturing(&stop_worker, &init_tx, || {
+                    let target = if let Some(pid) = process_id {
+                        (pid, true)
+                    } else if exclude_discord {
+                        let discord = discord_root_pids().ok().and_then(|roots| roots.first().copied());
+                        (discord.unwrap_or_else(std::process::id), false)
+                    } else {
+                        (std::process::id(), false)
+                    };
+                    let follow_discord = process_id.is_none() && exclude_discord;
+                    capture_process_audio(target.0, target.1, follow_discord, &sequence, &audio_tx, &stop_worker, &init_tx)
+                });
                 return;
             }
             #[cfg(target_os = "linux")]
             {
                 let _ = (process_id, exclude_discord, output_id);
                 let channels = if audio_bitrate_kbps >= 96 { 2 } else { 1 };
-                if let Err(err) = capture_monitor(channels, &audio_tx, &stop_worker, &rnnoise_worker, &init_tx) {
-                    warn!(%err, "computer sound capture stopped");
-                    let _ = init_tx.send(Err(err));
-                }
-                return;
+                keep_capturing(&stop_worker, &init_tx, || {
+                    capture_monitor(channels, &sequence, &audio_tx, &stop_worker, &rnnoise_worker, &init_tx)
+                });
             }
             #[cfg(not(any(target_os = "windows", target_os = "linux")))]
             let _ = (process_id, exclude_discord);
             #[cfg(not(target_os = "linux"))]
-            {
+            keep_capturing(&stop_worker, &init_tx, || {
             let host = cpal::default_host();
 
             let mut candidates: Vec<(cpal::Device, cpal::SupportedStreamConfig, bool)> = Vec::new();
@@ -517,12 +518,12 @@ pub fn start_host_audio_capture(
                 candidates.push((out_dev, cfg, true));
             }
             if candidates.is_empty() {
-                let _ = init_tx.send(Err(
+                return Err(
                     "The selected playback device is unavailable. Choose another host audio output.".to_string(),
-                ));
-                return;
+                );
             }
 
+            let lost = Arc::new(AtomicBool::new(false));
             let mut opened: Option<(Stream, u32, usize, bool)> = None;
             let mut last_err = String::from("unable to open audio capture device");
 
@@ -532,7 +533,6 @@ pub fn start_host_audio_capture(
                 let sample_format = config.sample_format();
                 let stream_cfg: StreamConfig = config.into();
                 let desired_channels: usize = if audio_bitrate_kbps >= 96 { 2 } else { 1 };
-                let seq_counter = Arc::new(AtomicU32::new(1));
                 let processor = Arc::new(Mutex::new(HostAudioProcessor::new(
                     src_rate,
                     src_channels,
@@ -541,11 +541,20 @@ pub fn start_host_audio_capture(
                 )));
 
                 let tx_cb = audio_tx.clone();
-                let seq_cb = Arc::clone(&seq_counter);
+                let seq_cb = Arc::clone(&sequence);
                 let proc_cb = Arc::clone(&processor);
                 let rnn_cb = Arc::clone(&rnnoise_worker);
-                let err_cb = |err: cpal::Error| {
+                let lost_cb = Arc::clone(&lost);
+                let err_cb = move |err: cpal::Error| {
                     warn!(error = %err, "host audio capture stream error");
+                    if matches!(
+                        err.kind(),
+                        cpal::ErrorKind::DeviceNotAvailable
+                            | cpal::ErrorKind::StreamInvalidated
+                            | cpal::ErrorKind::HostUnavailable
+                    ) {
+                        lost_cb.store(true, Ordering::Relaxed);
+                    }
                 };
 
                 let build_res: Result<Stream, String> = match sample_format {
@@ -621,14 +630,12 @@ pub fn start_host_audio_capture(
             }
 
             let Some((stream, src_rate, src_channels, source_is_loopback)) = opened else {
-                let _ = init_tx.send(Err(last_err));
-                return;
+                return Err(last_err);
             };
             let desired_channels: usize = if audio_bitrate_kbps >= 96 { 2 } else { 1 };
 
             if let Err(e) = stream.play() {
-                let _ = init_tx.send(Err(format!("failed to start audio capture stream: {e}")));
-                return;
+                return Err(format!("failed to start audio capture stream: {e}"));
             }
 
             info!(
@@ -638,10 +645,13 @@ pub fn start_host_audio_capture(
             let _ = init_tx.send(Ok(()));
 
             while !stop_worker.load(Ordering::Relaxed) {
+                if lost.load(Ordering::Relaxed) {
+                    return Err("the playback device disconnected".to_string());
+                }
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
-            drop(stream);
-            }
+            Ok(())
+            });
         })
         .map_err(|e| format!("failed to spawn audio capture thread: {e}"))?;
 
@@ -664,10 +674,52 @@ pub fn start_host_audio_capture(
     }
 }
 
+/// Runs `capture` again after it ends, because a device can come back. The host is only told
+/// about a failure before the first start; after that `ready` has no receiver.
+fn keep_capturing(
+    stop: &AtomicBool,
+    ready: &std::sync::mpsc::Sender<Result<(), String>>,
+    mut capture: impl FnMut() -> Result<(), String>,
+) {
+    while !stop.load(Ordering::Relaxed) {
+        if let Err(err) = capture() {
+            debug!(%err, "computer sound capture stopped");
+            if ready.send(Err(err)).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+}
+
+#[test]
+fn audio_capture_restarts_after_a_lost_device_but_not_after_a_failed_start() {
+    let stop = AtomicBool::new(false);
+    let (ready, started) = std::sync::mpsc::channel();
+    let mut runs = 0;
+    keep_capturing(&stop, &ready, || {
+        runs += 1;
+        Err("no device".into())
+    });
+    assert_eq!(runs, 1);
+    assert!(started.recv().unwrap().is_err());
+    drop(started);
+    keep_capturing(&stop, &ready, || {
+        runs += 1;
+        if runs == 3 {
+            stop.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        Err("device lost".into())
+    });
+    assert_eq!(runs, 3);
+}
+
 /// Records what the default output plays, and follows it when the user switches outputs.
 #[cfg(target_os = "linux")]
 fn capture_monitor(
     channels: usize,
+    sequence: &AtomicU32,
     tx: &mpsc::Sender<AudioPacket>,
     stop: &AtomicBool,
     denoise: &AtomicBool,
@@ -702,12 +754,11 @@ fn capture_monitor(
         let _ = ready.send(Ok(()));
         info!(channels, "computer sound capture active");
         let mut processor = HostAudioProcessor::new(RNNOISE_SAMPLE_RATE, 2, channels, true);
-        let sequence = AtomicU32::new(1);
         while !stop.load(Ordering::Relaxed) {
             if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(25)) {
                 if let Some(data) = sample.buffer().and_then(|buffer| buffer.map_readable().ok()) {
                     let samples = bytes_to_f32_vec(data.as_slice());
-                    processor.push_and_emit(&samples, denoise.load(Ordering::Relaxed), &sequence, tx);
+                    processor.push_and_emit(&samples, denoise.load(Ordering::Relaxed), sequence, tx);
                 }
             } else if let Some(error) = failure() {
                 return Err(error);
@@ -720,7 +771,9 @@ fn capture_monitor(
 }
 
 #[cfg(target_os = "windows")]
-fn discord_root_pid() -> Result<u32, String> {
+/// Every running Discord app; empty when there is none.
+// shortcut: Windows can exclude one app only, so a second Discord app is still heard.
+fn discord_root_pids() -> Result<Vec<u32>, String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -750,24 +803,19 @@ fn discord_root_pid() -> Result<u32, String> {
         next = unsafe { Process32NextW(snapshot, &mut entry) };
     }
     let _ = unsafe { CloseHandle(snapshot) };
-    let mut roots = discord
+    Ok(discord
         .iter()
-        .filter(|(_, parent)| !discord.iter().any(|(pid, _)| pid == parent));
-    match (roots.next(), roots.next()) {
-        (Some(&(pid, _)), None) => Ok(pid),
-        (None, _) => {
-            Err("Open the Discord desktop app before hosting with Discord exclusion.".into())
-        }
-        _ => Err(
-            "Close extra Discord desktop instances before hosting with Discord exclusion.".into(),
-        ),
-    }
+        .filter(|(_, parent)| !discord.iter().any(|(pid, _)| pid == parent))
+        .map(|&(pid, _)| pid)
+        .collect())
 }
 
 #[cfg(target_os = "windows")]
 fn capture_process_audio(
     pid: u32,
     include: bool,
+    follow_discord: bool,
+    sequence: &AtomicU32,
     tx: &mpsc::Sender<AudioPacket>,
     stop: &AtomicBool,
     ready: &std::sync::mpsc::Sender<Result<(), String>>,
@@ -796,17 +844,19 @@ fn capture_process_audio(
         let capture = client.get_audiocaptureclient()?;
         let mut bytes = VecDeque::new();
         let mut processor = HostAudioProcessor::new(RNNOISE_SAMPLE_RATE, 2, 2, true);
-        let sequence = AtomicU32::new(1);
         client.start_stream()?;
         let _ = ready.send(Ok(()));
         let mut next_check = std::time::Instant::now();
         while !stop.load(Ordering::Relaxed) {
-            if !include && pid != std::process::id() && std::time::Instant::now() >= next_check {
-                if discord_root_pid() != Ok(pid) {
-                    warn!("Discord process changed; stopped filtered audio until hosting restarts");
+            if follow_discord && std::time::Instant::now() >= next_check {
+                // Discord started, restarted or closed: capture again without its current process.
+                let changed = discord_root_pids().is_ok_and(|roots| {
+                    if roots.is_empty() { pid != std::process::id() } else { !roots.contains(&pid) }
+                });
+                if changed {
                     break;
                 }
-                next_check = std::time::Instant::now() + std::time::Duration::from_millis(100);
+                next_check = std::time::Instant::now() + std::time::Duration::from_millis(500);
             }
             while !stop.load(Ordering::Relaxed) && capture.get_next_packet_size()?.unwrap_or(0) > 0
             {
@@ -814,7 +864,7 @@ fn capture_process_audio(
                 processor.push_and_emit(
                     bytes_to_f32_vec(bytes.make_contiguous()).as_slice(),
                     false,
-                    &sequence,
+                    sequence,
                     tx,
                 );
                 bytes.clear();

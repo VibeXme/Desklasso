@@ -848,6 +848,7 @@ async fn connect_client(
         endpoint.connect(ticket.endpoint_addr().clone(), ALPN),
     )
     .await??;
+    let _close = ClosePeer(connection.clone(), endpoint.clone());
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut codecs = config.viewer_codecs.clone();
     let mut initial_controls = Vec::new();
@@ -860,6 +861,8 @@ async fn connect_client(
         }
         initial_controls.push(message);
     }
+    // Without a key the host's owner has 60 s to press Allow.
+    let wait = Duration::from_secs(if token.is_empty() { 65 } else { 10 });
     setup::write(
         &mut send,
         &Hello {
@@ -869,13 +872,12 @@ async fn connect_client(
         },
     )
     .await?;
-    let welcome: Welcome = match setup::read(&mut recv).await {
+    let welcome: Welcome = match setup::read_within(&mut recv, wait).await {
         Ok(value) => value,
         Err(error) => return Err(join_error(connection.close_reason(), error)),
     };
     ensure!(welcome.slot < MAX_PLAYERS, "Invalid player slot");
     telemetry.lock().await.player_slot = Some(welcome.slot as u8);
-    let _close = ClosePeer(connection.clone());
     tokio::select! {
         biased;
         reason = connection.closed() => {
@@ -919,10 +921,15 @@ fn join_error(
     }
 }
 
-struct ClosePeer(Connection);
+struct ClosePeer(Connection, iroh::Endpoint);
 impl Drop for ClosePeer {
     fn drop(&mut self) {
         self.0.close(0u32.into(), b"Viewer left");
+        // Dropping the endpoint unclosed loses that message, and the host keeps the seat for 10 s.
+        let endpoint = self.1.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { endpoint.close().await });
+        }
     }
 }
 
@@ -1317,15 +1324,20 @@ mod tests {
             let viewer = viewers.remove(2);
             viewer.tx.close();
             let _ = viewer.join_handle.await.unwrap();
-            loop {
-                if let NetworkEvent::PlayerPresence(PlayerPresence {
-                    slot: 2,
-                    joined: false,
-                }) = host.event_rx.recv().await.unwrap()
-                {
-                    break;
+            // Without a goodbye the host only notices after its 10 s idle limit.
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let NetworkEvent::PlayerPresence(PlayerPresence {
+                        slot: 2,
+                        joined: false,
+                    }) = host.event_rx.recv().await.unwrap()
+                    {
+                        break;
+                    }
                 }
-            }
+            })
+            .await
+            .expect("the host should free a seat as soon as its viewer leaves");
             let mut reconnect = start_client_session(cfg, code).await.unwrap();
             connected(&mut reconnect).await;
             assert_eq!(reconnect.telemetry.lock().await.player_slot, Some(2));

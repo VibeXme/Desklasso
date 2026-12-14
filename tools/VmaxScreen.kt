@@ -3,9 +3,11 @@ package com.vmax.app
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.webkit.WebView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -21,6 +23,8 @@ object VmaxScreen {
         val observer = window.decorView.viewTreeObserver
         restoreBars?.let(observer::removeOnWindowFocusChangeListener)
         restoreBars = null
+        val content = activity.findViewById<View>(android.R.id.content)
+        ViewCompat.setOnApplyWindowInsetsListener(content, null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode = when {
@@ -37,6 +41,14 @@ object VmaxScreen {
             restoreBars = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
                 if (focused) controller.hide(WindowInsetsCompat.Type.systemBars())
             }.also(observer::addOnWindowFocusChangeListener)
+            // Android's own hide key leaves the page's text field focused; the page has to know.
+            var keyboardShown = false
+            ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+                val shown = insets.isVisible(WindowInsetsCompat.Type.ime())
+                if (keyboardShown && !shown) webView.evaluateJavascript("document.activeElement?.blur()", null)
+                keyboardShown = shown
+                ViewCompat.onApplyWindowInsets(view, insets)
+            }
         } else {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller.show(WindowInsetsCompat.Type.systemBars())

@@ -441,6 +441,83 @@ pub(crate) fn replay_playout(frames: &[(Instant, u64)], interval: Duration) -> (
 }
 
 #[cfg(test)]
+mod decoder_tests {
+    use super::*;
+    use crate::encoder::win::{MftVideoEncoder, WinVideoEncoder};
+
+    /// Every GPU in this PC decodes what the AMD/Intel encoder path makes.
+    /// Run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn every_gpu_decodes_the_vendor_encoder() {
+        let _mf = MediaFoundation::start().unwrap();
+        let mut capturer = crate::capture::win::DxgiCapturer::new(1920, 1080, None).unwrap();
+        let format = |codec| Format {
+            codec,
+            width: capturer.encode_width,
+            height: capturer.encode_height,
+            full_range: true,
+        };
+        for format in [format(VideoCodec::Hevc), format(VideoCodec::H264)] {
+            let mut encoder =
+                MftVideoEncoder::new(format.width, format.height, 60, 20_000_000, format.codec, false, false).unwrap();
+            let frames: Vec<_> = (0..60u32)
+                .filter_map(|n| {
+                    let unit = encoder.encode(&mut capturer, 0).unwrap()?;
+                    Some(ReassembledFrame {
+                        frame_id: n,
+                        codec: 0,
+                        timestamp_us: u64::from(n) * 16_667,
+                        is_keyframe: unit.is_keyframe,
+                        fec_recovered_shards: 0,
+                        payload: unit.payload.into(),
+                        meta: Default::default(),
+                    })
+                })
+                .collect();
+            let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.unwrap();
+            for index in 0.. {
+                let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else { break };
+                let desc = unsafe { adapter.GetDesc1() }.unwrap();
+                if desc.VendorId == 0x1414 {
+                    continue; // Microsoft's software adapter
+                }
+                let name = String::from_utf16_lossy(&desc.Description);
+                let mut device = None;
+                unsafe {
+                    D3D11CreateDevice(
+                        &adapter,
+                        windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
+                        Default::default(),
+                        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                        None,
+                        D3D11_SDK_VERSION,
+                        Some(&mut device),
+                        None,
+                        None,
+                    )
+                }
+                .unwrap();
+                let device = device.unwrap();
+                unsafe {
+                    let _ = device.cast::<ID3D11Multithread>().unwrap().SetMultithreadProtected(true);
+                }
+                let decoder = Decoder::new(&device, format).unwrap();
+                let started = Instant::now();
+                let decoded = frames.iter().filter(|frame| decoder.decode(frame).unwrap().is_some()).count();
+                eprintln!(
+                    "{}: {decoded}/{} frames, {:.1} ms each",
+                    name.trim_end_matches('\0'),
+                    frames.len(),
+                    started.elapsed().as_secs_f32() * 1000.0 / frames.len() as f32
+                );
+                assert_eq!(decoded, frames.len());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod playout_tests {
     use super::*;
 

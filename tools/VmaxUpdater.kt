@@ -8,11 +8,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** Gives a downloaded VmaX update to Android's package installer. */
 object VmaxUpdater {
@@ -26,17 +28,14 @@ object VmaxUpdater {
     fun install(activity: Activity, path: String): String {
         val installer = activity.packageManager.packageInstaller
         val answers = LinkedBlockingQueue<String>()
+        val question = AtomicReference<Intent?>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-                    PackageInstaller.STATUS_PENDING_USER_ACTION -> try {
-                        activity.startActivity(
-                            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)!!,
-                        )
-                    } catch (error: Exception) {
-                        answers.offer("Android could not show its install screen: ${error.message}")
-                    }
+                    PackageInstaller.STATUS_PENDING_USER_ACTION -> question.set(
+                        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java),
+                    )
                     PackageInstaller.STATUS_SUCCESS -> answers.offer("")
                     PackageInstaller.STATUS_FAILURE_ABORTED ->
                         answers.offer("The update was not installed. Try again and allow VmaX to install it.")
@@ -75,9 +74,35 @@ object VmaxUpdater {
                 )
                 open.commit(status.intentSender)
             }
-            answers.poll(10, TimeUnit.MINUTES)?.let { return it }
+            val deadline = SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(10)
+            var asked = false
+            var waitingSince = 0L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                answers.poll(500, TimeUnit.MILLISECONDS)?.let { return it }
+                // Android silently blocks its install screen while VmaX is in the background.
+                if (!activity.hasWindowFocus()) {
+                    waitingSince = 0L
+                    continue
+                }
+                val screen = question.getAndSet(null)
+                if (screen != null) {
+                    asked = true
+                    waitingSince = 0L
+                    activity.runOnUiThread {
+                        try {
+                            activity.startActivity(screen)
+                        } catch (error: Exception) {
+                            answers.offer("Android could not show its install screen: ${error.message}")
+                        }
+                    }
+                } else if (asked) {
+                    // Back in VmaX without an answer: the install screen was left.
+                    if (waitingSince == 0L) waitingSince = SystemClock.elapsedRealtime()
+                    if (SystemClock.elapsedRealtime() - waitingSince > 60_000) break
+                }
+            }
             installer.abandonSession(session)
-            return "Android did not finish the update. Try again."
+            return "The update was not installed. Try again and allow VmaX to install it."
         } catch (error: Exception) {
             if (session >= 0) runCatching { installer.abandonSession(session) }
             return "Android could not install the update: ${error.message}"

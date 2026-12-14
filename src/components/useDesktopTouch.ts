@@ -10,6 +10,16 @@ const DOUBLE_TAP_DELAY = 300;
 // Games poll the mouse once a frame and miss a press and release sent together.
 const CLICK_MS = 40;
 const RELATIVE_SPEED = 1.5;
+const TRACKPAD_SPEED = 1.33;
+
+/** Finger pixels to picture fractions, the same speed in both directions on any screen or host shape. */
+function trackpadStep(canvas: HTMLCanvasElement, dx: number, dy: number) {
+  const { width, height } = canvas.getBoundingClientRect();
+  const fit = Math.min(width / canvas.width, height / canvas.height);
+  return Number.isFinite(fit) && fit > 0
+    ? { x: (dx * TRACKPAD_SPEED) / (canvas.width * fit), y: (dy * TRACKPAD_SPEED) / (canvas.height * fit) }
+    : { x: 0, y: 0 };
+}
 
 export function useDesktopTouch(
   enabled: boolean,
@@ -121,8 +131,6 @@ export function useDesktopTouch(
       scrollX.current -= (touch.x - previous.x) * 1.5;
       scrollY.current -= (touch.y - previous.y) * 1.5;
     } else if (mode === "trackpad" && !scrolling.current && !dragGesture.current) {
-      const rect = event.currentTarget.getBoundingClientRect();
-      const scale = Math.max(1, Math.min(rect.width, rect.height));
       const clamp = (value: number) => Math.max(0, Math.min(1, value));
       if (start.current && Math.hypot(touch.x - start.current.x, touch.y - start.current.y) < DRAG_THRESHOLD) return;
       const origin = start.current ?? previous;
@@ -132,10 +140,10 @@ export function useDesktopTouch(
       if (relative()) {
         relativeX.current += (touch.x - origin.x) * RELATIVE_SPEED;
         relativeY.current += (touch.y - origin.y) * RELATIVE_SPEED;
-      } else cursor.current = {
-        xNorm: clamp(cursor.current.xNorm + (touch.x - origin.x) / scale),
-        yNorm: clamp(cursor.current.yNorm + (touch.y - origin.y) / scale),
-      };
+      } else {
+        const step = trackpadStep(event.currentTarget, touch.x - origin.x, touch.y - origin.y);
+        cursor.current = { xNorm: clamp(cursor.current.xNorm + step.x), yNorm: clamp(cursor.current.yNorm + step.y) };
+      }
       cursorMotion.current = !relative();
     } else if (start.current || drag.current) {
       if (start.current && !drag.current) {
@@ -145,10 +153,10 @@ export function useDesktopTouch(
         start.current = null;
       }
       if (mode === "trackpad") {
-        const scale = Math.max(1, Math.min(event.currentTarget.clientWidth, event.currentTarget.clientHeight));
+        const step = trackpadStep(event.currentTarget, touch.x - previous.x, touch.y - previous.y);
         cursor.current = {
-          xNorm: Math.max(0, Math.min(1, point.xNorm + (touch.x - previous.x) / scale)),
-          yNorm: Math.max(0, Math.min(1, point.yNorm + (touch.y - previous.y) / scale)),
+          xNorm: Math.max(0, Math.min(1, point.xNorm + step.x)),
+          yNorm: Math.max(0, Math.min(1, point.yNorm + step.y)),
         };
         drag.current = cursor.current;
         if (relative()) {

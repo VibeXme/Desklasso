@@ -1,3 +1,37 @@
+## VmaX 6.3.3
+
+Focus: host with AMD and Intel graphics, better tablets and touchscreens, and a steadier connection.
+
+**Graphics cards**
+- **AMD and Intel graphics can host with hardware encoding,** built-in graphics included. VmaX still tries NVIDIA first, then AMD or Intel, then the processor. Before, a PC without NVIDIA could refuse to host.
+- **If a graphics driver accepts the settings but never delivers a picture,** VmaX now notices and moves on to the next encoder.
+- **Linux hosts** can also use the low-power encoder in newer Intel chips.
+
+**Tablets and touchscreens**
+- **Windows PCs with a touchscreen keep the normal PC controls.** A tap lands where your finger is, and the stream menu has a button for the touch controller.
+- **The shortcut key bar is gone on PCs.** Alt+Tab, Win and the rest go to the host as soon as the picture shows, without a click. Press Esc twice quickly to get your keyboard back.
+- **The picture fits more screen shapes.** With "Match the viewer's screen" on, the host picks the monitor size closest to your tablet or phone.
+- **The touch mouse moves at the same speed in every direction.** It used to be almost twice as fast sideways.
+
+**Connection and performance**
+- Small frames carry a second repair packet, so two lost packets no longer freeze the picture.
+- Mobile-data and relay connections recover from short network errors instead of dying, and joining is quicker.
+- A seat is free again within 3 seconds after a viewer disconnects.
+- Slow hosts step down from 120 to 60 to 30 FPS instead of straight to 30.
+- Invite links prefer your real network address over virtual adapters.
+
+**Fixes**
+- Right Shift works on the host, and no key or mouse button stays held when the app is hidden.
+- Host sound comes back after you unplug or switch the audio device.
+- "Host-only input" and "Guest controller only" are remembered after a restart, so check them if you turned them on before.
+- Android: Back opens the stream menu instead of leaving, the update prompt no longer gets lost, and you can cancel while connecting.
+
+**Update both devices** to get the connection fixes.
+
+**Android:** if the update is refused because of a different key, uninstall VmaX and install this version once.
+
+AMD encoding and decoding were tested on a Radeon laptop. Intel graphics, real tablets and touchscreen PCs have not been tried yet.
+
 ## VmaX 6.3.2
 
 Focus: full screen and shortcut keys on phones, and an Esc key that belongs to the game.

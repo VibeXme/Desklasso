@@ -75,7 +75,12 @@ impl VmaxRelayConn {
             let sock = Arc::clone(&sock);
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 2048];
-                while let Ok(len) = sock.recv(&mut buf).await {
+                loop {
+                    // A restarting relay refuses packets for a moment.
+                    let Ok(len) = sock.recv(&mut buf).await else {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    };
                     if let Some(Frame::Data { peer, payload }) = wire::decode(&buf[..len]) {
                         // A full queue drops the datagram like a lossy link.
                         let _ = tx.try_send((payload.to_vec(), peer));
@@ -88,9 +93,7 @@ impl VmaxRelayConn {
             tokio::spawn(async move {
                 loop {
                     tokio::time::sleep(REFRESH_EVERY).await;
-                    if sock.send(&register_frame(&secret, &room)).await.is_err() {
-                        break;
-                    }
+                    let _ = sock.send(&register_frame(&secret, &room)).await;
                 }
             })
         };

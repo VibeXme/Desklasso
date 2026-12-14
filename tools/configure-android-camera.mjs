@@ -23,14 +23,30 @@ const missing = permissions
   })
   .map(([element, name, attributes]) => `    <${element} android:name="${name}"${attributes} />`);
 
+let updatedManifest = source;
 if (missing.length) {
-  const updated = source.replace(/<manifest\b[^>]*>/, (root) => {
+  updatedManifest = source.replace(/<manifest\b[^>]*>/, (root) => {
     const newline = source.includes("\r\n") ? "\r\n" : "\n";
     return [root, ...missing].join(newline);
   });
-  if (updated === source) throw new Error("Android manifest root element is missing");
-  writeFileSync(manifest, updated);
+  if (updatedManifest === source) throw new Error("Android manifest root element is missing");
 }
+// A font, display size or keyboard change would otherwise restart the app and end the stream.
+const configChanges = /android:configChanges="([^"]*)"/;
+if (!configChanges.test(updatedManifest)) throw new Error("Android manifest has no configChanges");
+updatedManifest = updatedManifest.replace(configChanges, (_, current) => {
+  const extra = ["navigation", "touchscreen", "density", "fontScale", "layoutDirection", "colorMode"];
+  return `android:configChanges="${[...new Set([...current.split("|"), ...extra])].join("|")}"`;
+});
+if (updatedManifest !== source) writeFileSync(manifest, updatedManifest);
+
+// shortcut: Android 17 blocks apps that target it from the home network without a permission
+// VmaX does not ask for yet; request ACCESS_LOCAL_NETWORK before raising this.
+const gradle = new URL("../../build.gradle.kts", manifest);
+const gradleSource = readFileSync(gradle, "utf8");
+if (!/targetSdk = \d+/.test(gradleSource)) throw new Error("Android targetSdk is missing");
+const updatedGradle = gradleSource.replace(/targetSdk = \d+/, "targetSdk = 36");
+if (updatedGradle !== gradleSource) writeFileSync(gradle, updatedGradle);
 
 const activity = new URL("./java/com/vmax/app/MainActivity.kt", manifest);
 const decoder = new URL("./java/com/vmax/app/VmaxLowLatencyDecoder.kt", manifest);

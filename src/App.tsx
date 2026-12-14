@@ -213,8 +213,13 @@ export function App() {
   const [displays, setDisplays] = useState<{ id: string; width: number; height: number; x: number; y: number }[]>([]);
   const [captureDisplay, setCaptureDisplay] = useState("");
   const [matchViewerDisplay, setMatchViewerDisplay] = useState(false);
-  const [hostOnlyInput, setHostOnlyInput] = useState(false);
-  const [guestControllerOnly, setGuestControllerOnly] = useState(false);
+  const [hostOnlyInput, setHostOnlyInput] = useState(() => storedFlag("vmax.hostOnlyInput"));
+  const [guestControllerOnly, setGuestControllerOnly] = useState(() => storedFlag("vmax.guestControllerOnly"));
+  // Automatic hosting after a restart must keep these limits.
+  useEffect(() => {
+    storeFlag("vmax.hostOnlyInput", hostOnlyInput);
+    storeFlag("vmax.guestControllerOnly", guestControllerOnly);
+  }, [hostOnlyInput, guestControllerOnly]);
   const [viewerRequest, setViewerRequest] = useState(false);
   const [guestPermissions, setGuestPermissions] = useState<GuestPermissions>({ keyboard: true, mouse: true, controller: true });
   const [displayError, setDisplayError] = useState("");

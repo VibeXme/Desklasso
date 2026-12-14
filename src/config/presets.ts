@@ -286,6 +286,8 @@ export function applyPresetToConfig(config: VmaXConfig, preset: SettingsPreset):
       turnServer: config.network.turnServer,
       turnUsername: config.network.turnUsername,
       turnPassword: config.network.turnPassword,
+      customRelayUrl: config.network.customRelayUrl,
+      pauseCloudflareAtLimit: config.network.pauseCloudflareAtLimit,
     },
     audio: {
       ...preset.audio,

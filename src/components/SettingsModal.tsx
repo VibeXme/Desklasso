@@ -838,17 +838,17 @@ export function SettingsModal({
                       onChangeValue={(value) => onUpdateVideo({ codec: value as StreamVideoSettings["codec"] })} />
                   </SettingRow>
 
-                  {/* Hardware Encoder Toggle: NVENC / CPU Fallback */}
+                  {/* Hardware Encoder Toggle: GPU / CPU Fallback */}
                   <SettingRow
                     title="Hardware Encoder"
-                    hint="Zero-copy GPU pipeline vs software CPU fallback"
+                    hint="Uses your NVIDIA, AMD or Intel graphics. The CPU is slower."
                     icon={<Cpu className="h-4 w-4" />}
                   >
                     <BinaryToggle
                       checked={config.video.encoder === "hardware"}
                       offLabel="CPU Fallback"
-                      onLabel="NVENC"
-                      ariaLabel="Toggle encoder between NVENC and CPU fallback"
+                      onLabel="GPU"
+                      ariaLabel="Toggle encoder between GPU and CPU fallback"
                       onToggle={() =>
                         onUpdateVideo({
                           encoder:

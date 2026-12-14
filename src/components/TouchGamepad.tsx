@@ -184,6 +184,7 @@ export function TouchGamepad({ layout, opacity, size, editor }: {
         tabIndex={editor ? 0 : -1}
         aria-label={editor || !binding ? controlName(id) : controlName(binding)}
         data-control={id}
+        data-native-video-overlay={editor ? undefined : ""}
         data-shape={shape}
         data-binding={binding}
         data-pressed={!stick && display.buttons.includes(id)}
