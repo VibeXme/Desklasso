@@ -53,6 +53,20 @@ There's no code and no approval, so use a strong password for your account.
 
 Windows' own Yes/No prompts and the lock screen can't be controlled remotely. Someone has to answer those at the PC.
 
+## If the stream stutters
+
+Look at the stats bar at the top of the stream. It tells you where the trouble is.
+
+| What you see | Where the trouble is | What helps |
+| --- | --- | --- |
+| **Loss** stays above 2% | Weak or crowded Wi-Fi, or mobile data | Use 5 GHz Wi-Fi or a cable, or move closer to the router |
+| **Ping** keeps jumping | The connection is full or unstable | Lower the bitrate, and pause downloads and uploads |
+| **Encode** is above 16 ms and FPS is low | The host PC is busy | Limit the game's FPS, or lower the resolution |
+| **Decode** is above 16 ms | The viewing device is too slow | Lower the resolution or frame rate |
+| The connection says **Relay** | There is no direct path | [Add a free relay account](SETUP.md), or turn on UPnP on the host's router |
+
+VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.
+
 ## Screenshots
 
 | Connect | Host |
