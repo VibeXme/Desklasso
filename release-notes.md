@@ -1,3 +1,19 @@
+## VmaX 6.2.8
+
+Focus: smoother streaming, and a plain answer when it isn't smooth.
+
+- **Steadier frames.** The host now sends frames on an even schedule. Before, it repeated some frames and held others back, even on a perfect network.
+- **Better on 2.4 GHz Wi-Fi and mobile data.** Packet loss that VmaX already repaired no longer drags the quality down. Short signal drops no longer throw away frames that were only late.
+- **See why it stutters.** The stats bar names the cause: packet loss, an unstable network, a busy host or a slow device. Click the bar to see what to do about it, and a list of recent problems. The Hosting page shows a verdict too.
+- **One stats bar instead of two.** It shows FPS, ping, delay and loss at a glance. The rest is one click away.
+- **Your account has its own place.** Use the button in the title bar or Settings → Account to sign in, see your devices or reset your password.
+- **Check for updates yourself.** Settings → General shows your version and has a "Check for updates" button. You can also turn automatic updates off.
+- **Fixes.** Sound comes back after you plug in or remove headphones. Mouse movement no longer drops out when the ping rises. Keyboard and mouse work again after a quick rejoin.
+- **If player 1 leaves,** player 2 now gets the keyboard and mouse, within the guest permissions you set.
+- **Update both devices.** The host and the viewer both need 6.2.8.
+
+No app can hide a connection that stops completely. On a very poor link you may still see hitches, but VmaX now tells you the reason. The streaming fixes passed automated tests and simulations, and have not been measured on every phone or network.
+
 ## VmaX 6.2.7
 
 Focus: more sessions connect directly instead of through the relay.

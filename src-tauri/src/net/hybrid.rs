@@ -42,6 +42,8 @@ const PLI_INTERVAL: Duration = Duration::from_millis(200);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const BUFFER: usize = 32;
 // A lasting base-RTT rise (cell handover, route change) must not read as congestion forever.
+// The link's parity and resends hide this much loss, and a lower bitrate does not cure radio loss.
+const REPAIRED_LOSS_PCT: f64 = 8.0;
 const RTT_WINDOW: Duration = Duration::from_secs(10);
 
 type Events = mpsc::UnboundedSender<NetworkEvent>;
@@ -730,10 +732,17 @@ pub(crate) async fn run_host(
                     let hevc = slots.iter().flatten().filter(|peer| peer.active)
                         .all(|peer| peer.codecs.contains(&VideoCodec::Hevc));
                     let codecs = if hevc { vec![VideoCodec::Hevc, VideoCodec::H264] } else { vec![VideoCodec::H264] };
-                    let ceiling = room.ceiling(&slots);
+                    let mut ceiling = room.ceiling(&slots);
+                    // A relayed path measures its own capacity: follow a drop at once, not in 15% steps.
+                    if let Some(estimate) = slots.iter().flatten().filter(|peer| peer.active)
+                        .filter_map(|peer| peer.path?.estimate).min()
+                        .filter(|&estimate| estimate < previous_rate * 9 / 10)
+                    {
+                        ceiling = ceiling.min(estimate.max(crate::congestion::DEFAULT_MIN_BITRATE_BPS));
+                    }
                     let congested = slots.iter().flatten().filter(|peer| peer.active).any(|peer| {
                         peer.path.is_some_and(|path| {
-                            path.loss > 2.0 || peer.min_rtt.is_some_and(|min| path.rtt > min + Duration::from_millis(25))
+                            path.loss > REPAIRED_LOSS_PCT || peer.min_rtt.is_some_and(|min| path.rtt > min + Duration::from_millis(25))
                             || path.estimate.is_some_and(|estimate| estimate < previous_rate * 9 / 10)
                         })
                     });
@@ -745,7 +754,8 @@ pub(crate) async fn run_host(
                     (count, path, codecs, ceiling, congested, display)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
-                let rate = if room.state.0.fixed.load(Ordering::Relaxed) || count == 0 { ceiling } else {
+                let fixed = room.state.0.fixed.load(Ordering::Relaxed);
+                let rate = if count == 0 || !crate::network::fixed_yields(fixed, congested, previous_rate, ceiling) { ceiling } else {
                     abr.update(Instant::now(), previous_rate, ceiling, room.state.codec(), congested)
                 };
                 room.state.0.current_rate.store(rate, Ordering::Relaxed);
@@ -931,6 +941,8 @@ async fn client_stream<T: StreamTransport>(
     let mut last_pli = last_seen;
     let mut latest_frame = None;
     let mut waiting = true;
+    // A keyframe request was already repeated during this wait.
+    let mut repeated = false;
     let mut frames = 0;
     let mut dropped = 0;
     let mut packets = 0;
@@ -941,6 +953,13 @@ async fn client_stream<T: StreamTransport>(
     let mut relative_motion = motion::History::default();
     let mut motion_replay: Option<(Instant, Bytes)> = None;
     loop {
+        repeated &= waiting;
+        // The first keyframe needs a round trip, an encode and pacing to get here.
+        let retry = if repeated {
+            PLI_INTERVAL.max(link.path().rtt * 3 / 2 + Duration::from_millis(100))
+        } else {
+            PLI_INTERVAL
+        };
         tokio::select! {
             incoming = link.next() => match incoming? {
                 Incoming::Video(frame) => {
@@ -1011,8 +1030,9 @@ async fn client_stream<T: StreamTransport>(
                     link.send(message.encode_datagram()?).await?;
                 }
             }
-            _ = tokio::time::sleep_until((last_pli + PLI_INTERVAL).into()), if waiting => {
+            _ = tokio::time::sleep_until((last_pli + retry).into()), if waiting => {
                 last_pli = Instant::now();
+                repeated = true;
                 link.send(ControlMessage::RequestKeyframe {
                     last_good_frame_id: None,
                     reason: "viewer lost a reference".into(),

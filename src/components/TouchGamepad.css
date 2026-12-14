@@ -226,7 +226,11 @@
 .stream-handle {
   min-height: 42px;
   padding: 4px 13px;
-  font-size: clamp(10px, 2.8vw, 13px);
+  /* Solid and nearly square: on Windows the video window is cut open as a
+     rectangle under this bar, and anything see-through there shows black. */
+  border-radius: 6px;
+  background: rgb(16 17 20);
+  font-size: clamp(11px, 2.8vw, 13px);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -234,11 +238,9 @@
 .stream-handle[data-compact="true"] {
   min-width: 66px;
   min-height: 30px;
-  border-radius: 8px 8px 22px 22px;
 }
 
-.stream-brand,
-.stream-summary {
+.stream-brand {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -256,9 +258,6 @@
   color: white;
   font-size: 15px;
 }
-
-.stream-summary { border-left: 1px solid #ffffff33; padding-left: clamp(4px, 1vw, 12px); color: #d0d5df; }
-.stream-summary svg { color: #53ed60; }
 
 .stream-toolbar { padding: 5px 9px; flex-wrap: wrap; }
 .stream-toolbar > .stream-brand { margin-inline: 4px; }
@@ -281,49 +280,27 @@
   .stream-toolbar > .stream-brand { display: none; }
 }
 
-@media (max-width: 375px) {
-  .stream-handle .stream-summary-video { display: none; }
-}
+/* Live stats in the stream handle and its panel. */
+.stream-health { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--vmax-ok); }
+.stream-health[data-level="fair"] { background: #f2c14e; }
+.stream-health[data-level="poor"] { background: #ff6b6b; }
+.stream-cause { color: #f2c14e; }
+.stream-cause[data-level="poor"] { color: #ff8f8f; }
+.stream-problems { display: grid; gap: 8px; max-height: 11rem; overflow-y: auto; font-size: 12px; }
+.stream-problems li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
+.stream-problems time { color: var(--vmax-muted); font-variant-numeric: tabular-nums; }
+.stream-problems small { display: block; color: var(--vmax-muted); }
+.stream-stat { display: inline-flex; align-items: baseline; gap: 4px; color: #aeb7bc; font-weight: 500; }
+/* A fixed number width keeps the bar from resizing: on Windows each resize repaints the video under it. */
+.stream-stat b { min-width: 3ch; color: #f5f6f8; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.stream-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.stream-tiles > div { padding: 8px; border-radius: var(--vmax-radius); background: var(--vmax-card); }
+.stream-tiles dt, .stream-details dt { color: var(--vmax-muted); font-size: 12px; }
+.stream-tiles dd { color: var(--vmax-text); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stream-details { display: grid; gap: 5px; }
+.stream-details > div { display: flex; justify-content: space-between; gap: 12px; }
+.stream-details dd { color: var(--vmax-text); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 
-/* Parsec-style top telemetry line, fed by `vmax://telemetry-tick`. */
-.telemetry-bar {
-  position: absolute;
-  top: max(0.25rem, env(safe-area-inset-top));
-  left: 50%;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: clamp(6px, 1.4vw, 16px);
-  max-width: calc(100vw - 1.5rem);
-  padding: 4px 12px;
-  border: 1px solid #ffffff2b;
-  /* Solid and nearly square: on Windows the video window is cut open as a
-     rectangle under this bar, and anything see-through there shows black. */
-  border-radius: 6px;
-  background: rgb(12 13 16);
-  color: #e6e9ef;
-  font-size: clamp(9px, 2.5vw, 12px);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  transform: translateX(-50%);
-  pointer-events: none;
-  backdrop-filter: blur(10px);
-}
-
-.telemetry-bar-latency { color: #d6dbe4; }
-.telemetry-bar-sep { color: #5b6270; }
-.telemetry-bar-detail { color: #96f5a0; }
-.telemetry-bar-idle {
-  padding: 1px 6px;
-  border-radius: 8px;
-  background: #12324d;
-  color: #6fb6ff;
-}
-.telemetry-bar[data-idle="true"] .telemetry-bar-latency { color: #9aa3b1; }
-
-@media (max-width: 560px) {
-  .telemetry-bar-detail { display: none; }
-  .telemetry-bar-sep { display: none; }
+@media (max-width: 760px) {
+  .stream-stat-extra { display: none; }
 }

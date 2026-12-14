@@ -256,3 +256,19 @@ export interface VmaXConfig {
   network: NetworkSettings;
   customization: CustomizationSettings;
 }
+
+export interface SyncStatus {
+  configured: boolean;
+  signed_in: boolean;
+  email: string | null;
+  google: boolean;
+}
+
+/** One of the account's own PCs. `invite` is its live invite or wake link. */
+export interface AccountDevice {
+  id: string;
+  name: string;
+  platform: string;
+  invite: string | null;
+  updated: number;
+}

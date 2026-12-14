@@ -215,6 +215,7 @@ fn firebase_error(body: &Value) -> String {
     match code.split(':').next().unwrap_or(code).trim() {
         "EMAIL_EXISTS" => "That email already has an account. Sign in instead.".into(),
         "EMAIL_NOT_FOUND" | "INVALID_PASSWORD" | "INVALID_LOGIN_CREDENTIALS" => "Wrong email or password.".into(),
+        "INVALID_EMAIL" => "Enter a valid email address.".into(),
         "WEAK_PASSWORD" => "Use a password of at least 6 characters.".into(),
         "TOO_MANY_ATTEMPTS_TRY_LATER" => "Too many attempts. Try again later.".into(),
         "PERMISSION_DENIED" => "Firestore refused access. Deploy firebase/firestore.rules.".into(),
@@ -245,6 +246,12 @@ pub async fn email_auth(config: &FirebaseConfig, email: &str, password: &str, cr
     let url = format!("https://identitytoolkit.googleapis.com/v1/accounts:{method}?key={}", config.api_key);
     let reply = post_json(&url, json!({ "email": email.trim(), "password": password, "returnSecureToken": true })).await?;
     remember(serde_json::from_value(reply).map_err(|e| e.to_string())?)
+}
+
+/// Firebase emails a link to choose a new password.
+pub async fn password_reset(config: &FirebaseConfig, email: &str) -> Result<(), String> {
+    let url = format!("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key={}", config.api_key);
+    post_json(&url, json!({ "requestType": "PASSWORD_RESET", "email": email.trim() })).await.map(|_| ())
 }
 
 /// Fresh ID token from the saved refresh token; also returns the uid.

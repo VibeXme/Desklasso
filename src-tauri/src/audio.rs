@@ -30,6 +30,8 @@ struct PlaybackBuffer {
     phase: f64,
     rate: f64,
     last_frame: [f32; 8],
+    /// Extra samples to keep queued after a dropout.
+    cushion: f32,
 }
 
 impl PlaybackBuffer {
@@ -45,6 +47,7 @@ impl PlaybackBuffer {
             phase: 0.0,
             rate: 1.0,
             last_frame: [0.0; 8],
+            cushion: 0.0,
         }
     }
 
@@ -170,7 +173,9 @@ impl PlaybackBuffer {
             return;
         }
 
-        let target = out.len() + prefill;
+        // Decays over about 20 s of 10 ms callbacks.
+        self.cushion *= 0.9995;
+        let target = out.len() + prefill + self.cushion as usize;
         let error = (self.samples.len() as f64 - target as f64) / target.max(1) as f64;
         let desired_rate = 1.0 + (error * 0.008).clamp(-0.005, 0.005);
         self.rate += (desired_rate - self.rate) * 0.02;
@@ -208,6 +213,8 @@ impl PlaybackBuffer {
 
         if self.samples.is_empty() {
             self.playing = false;
+            // Ran dry: keep more audio queued for a while, or every Wi-Fi stall is a dropout.
+            self.cushion = (self.cushion + prefill as f32).min(prefill as f32 * 2.0);
         }
     }
 }
@@ -242,6 +249,8 @@ impl Drop for AudioCaptureHandle {
 
 pub struct AudioPlaybackHandle {
     stop_flag: Arc<AtomicBool>,
+    /// The output device went away (headphones plugged in, Bluetooth switched).
+    failed: Arc<AtomicBool>,
     ring: Arc<Mutex<PlaybackBuffer>>,
     thread: Option<std::thread::JoinHandle<()>>,
     target_rate: u32,
@@ -251,6 +260,15 @@ pub struct AudioPlaybackHandle {
 }
 
 impl AudioPlaybackHandle {
+    /// True once per device loss: the caller opens a new playback handle.
+    pub fn needs_restart(&self) -> bool {
+        self.failed.swap(false, Ordering::Relaxed)
+    }
+
+    pub fn retry_restart(&self) {
+        self.failed.store(true, Ordering::Relaxed);
+    }
+
     pub fn push_packet(&self, pkt: &AudioPacket) {
         let samples = if pkt.header.codec == AudioCodec::PcmI16 as u8 {
             bytes_i16_to_f32_vec(&pkt.payload)
@@ -746,6 +764,8 @@ pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
     let ring = Arc::new(Mutex::new(PlaybackBuffer::new()));
     let stop_worker = Arc::clone(&stop_flag);
     let ring_worker = Arc::clone(&ring);
+    let failed = Arc::new(AtomicBool::new(false));
+    let failed_worker = Arc::clone(&failed);
 
     let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(u32, u16), String>>();
 
@@ -772,8 +792,11 @@ pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
             let prefill =
                 (target_rate as usize * PLAYBACK_PREFILL_MS / 1_000) * usize::from(target_channels);
 
-            let err_cb = |err: cpal::Error| {
+            let err_cb = move |err: cpal::Error| {
                 debug!(error = %err, "client audio playback stream error");
+                if matches!(err.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated) {
+                    failed_worker.store(true, Ordering::Relaxed);
+                }
             };
 
             macro_rules! output_stream {
@@ -827,6 +850,7 @@ pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
     match init_rx.recv() {
         Ok(Ok((target_rate, target_channels))) => Ok(AudioPlaybackHandle {
             stop_flag,
+            failed,
             ring,
             thread: Some(thread),
             target_rate,
@@ -1010,6 +1034,32 @@ mod tests {
         buffer.push(31, vec![1.0; 4], 24);
         buffer.render(&mut out, 4, 2);
         assert_eq!(out, [1.0; 4]);
+    }
+
+    #[test]
+    fn a_dropout_leaves_more_audio_queued_for_the_next_stall() {
+        // Mono, 10 ms callbacks at 1 kHz, 20 ms prefill.
+        let mut buffer = PlaybackBuffer::new();
+        buffer.channels = 1;
+        let mut out = [0.0f32; 10];
+        let mut queued = |stall: bool| {
+            let mut buffer_seq = 0;
+            for tick in 0..1_000u32 {
+                // A 60 ms stall delivers its packets together at the end.
+                if !stall || !(100..106).contains(&tick) {
+                    let due = tick + 1;
+                    while buffer_seq < due {
+                        buffer.push(buffer.last_seq.map_or(0, |seq| seq + 1), vec![0.1; 10], 95);
+                        buffer_seq += 1;
+                    }
+                }
+                buffer.render(&mut out, 20, 1);
+            }
+            buffer.samples.len()
+        };
+        let calm = queued(false);
+        let after_stall = queued(true);
+        assert!(after_stall >= calm + 10, "{after_stall} queued after a stall, {calm} without");
     }
 
     #[test]

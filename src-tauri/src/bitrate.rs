@@ -865,7 +865,11 @@ impl StreamRate {
         }
         self.last_step = Some(now);
         // Far below the ceiling after a dip, climb faster so a brief loss does not leave a blurry picture for a minute.
-        let percent = if step_down { 85 } else if current < ceiling / 2 { 125 } else { 110 };
+        // A full second of nothing but congestion means the rate is far too high, not slightly. Only
+        // above a quarter of the ceiling, so a lasting RTT rise does not race to the floor.
+        let percent = if step_down && bad >= 5 && bad == self.recent.len() && current > ceiling / 4 {
+            65
+        } else if step_down { 85 } else if current < ceiling / 2 { 125 } else { 110 };
         (u64::from(current) * percent / 100).clamp(u64::from(floor), u64::from(ceiling)) as u32
     }
 }

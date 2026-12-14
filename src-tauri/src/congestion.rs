@@ -44,13 +44,13 @@ pub const DEFAULT_MAX_BITRATE_BPS: u32 = crate::bitrate::MAX_VIDEO_BITRATE_BPS;
 const IDLE_SAMPLE_RESET_INTERVALS: u32 = 8;
 
 /// Delay gradient threshold (ms/s) for declaring Overusing.
-/// WebRTC uses ~12.5; we use 9.0 for delay-sensitive game streaming.
-/// Lower = more sensitive to queue buildup, earlier backoff.
-const DEFAULT_DELAY_THRESHOLD_MS_PER_S: f64 = 9.0;
+/// WebRTC's 12.5 applies to slope x samples x 4, about 156 ms/s for our 20-sample window.
+/// A raw slope near 10 is ordinary jitter and drove healthy links to the 2 Mbps floor.
+const DEFAULT_DELAY_THRESHOLD_MS_PER_S: f64 = 180.0;
 
 /// Hold time before a state transition commits. Prevents single-sample
 /// fluctuations from triggering backoff/backon cycles.
-const DEFAULT_STATE_HOLD: Duration = Duration::from_millis(10);
+const DEFAULT_STATE_HOLD: Duration = Duration::from_millis(60);
 
 /// The client has packets missing from `nack_bitmap`.
 pub const FLAG_NACK: u8 = 1 << 0;
@@ -687,14 +687,14 @@ pub struct GccController {
 /// Network sensitivity profile for the delay gradient.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum GccSensitivity {
-    /// Standard WebRTC-like sensitivity (~9 ms/s threshold).
+    /// Standard WebRTC-like sensitivity (~180 ms/s threshold).
     /// Good for general streaming on Wi-Fi/cellular.
     #[default]
     Balanced,
-    /// Higher sensitivity (~6 ms/s threshold, shorter hold).
+    /// Higher sensitivity (~150 ms/s threshold, shorter hold).
     /// Catches queue buildup earlier for competitive gaming / esports.
     LowLatency,
-    /// Lower sensitivity (~14 ms/s threshold, longer hold).
+    /// Lower sensitivity (~250 ms/s threshold, longer hold).
     /// Tolerates more jitter for maximum quality on stable links.
     Quality,
 }
@@ -707,9 +707,9 @@ impl GccController {
         sensitivity: GccSensitivity,
     ) -> Self {
         let (threshold, hold) = match sensitivity {
-            GccSensitivity::LowLatency => (6.0, Duration::from_millis(5)),
+            GccSensitivity::LowLatency => (150.0, Duration::from_millis(50)),
             GccSensitivity::Balanced => (DEFAULT_DELAY_THRESHOLD_MS_PER_S, DEFAULT_STATE_HOLD),
-            GccSensitivity::Quality => (14.0, Duration::from_millis(20)),
+            GccSensitivity::Quality => (250.0, Duration::from_millis(80)),
         };
         let max_bps = max_bps.clamp(1, DEFAULT_MAX_BITRATE_BPS);
         let min_bps = DEFAULT_MIN_BITRATE_BPS.min(max_bps);
@@ -1124,6 +1124,72 @@ mod tests {
             target < 20_000_000,
             "target should decrease on growing delay, got {target}"
         );
+    }
+
+    /// 60 FPS video over a link with per-frame arrival jitter, fed through the controller
+    /// for `seconds`. Returns the mean rate of the second half, in bps.
+    fn simulate(sensitivity: GccSensitivity, capacity_bps: f64, jitter_us: f64, seconds: u64) -> f64 {
+        let origin = Instant::now();
+        let mut controller = GccController::with_sensitivity(20_000_000, 24_000_000, sensitivity);
+        let mut noise = 0x9E37_79B9_7F4A_7C15u64;
+        let mut arrivals: VecDeque<(u32, u16, u64, usize)> = VecDeque::new();
+        let (mut link_free, mut received, mut seq) = (0.0f64, 0u64, 0u32);
+        let (mut sum, mut count) = (0.0, 0u32);
+        let slots = seconds * 1_000_000 / 10_000;
+        let mut frame = 0u32;
+        for slot in 0..slots {
+            let slot_end = (slot + 1) * 10_000;
+            while u64::from(frame) * 16_667 < slot_end {
+                let at = f64::from(frame) * 16_667.0;
+                noise ^= noise << 13;
+                noise ^= noise >> 7;
+                noise ^= noise << 17;
+                let late = jitter_us * ((noise >> 11) as f64 / (1u64 << 53) as f64);
+                let bytes = f64::from(controller.current_bitrate_bps()) / 8.0 / 60.0;
+                let shards = (bytes / 1150.0).ceil().max(1.0) as u32;
+                for shard in 0..shards {
+                    // Paced over 60% of the frame interval, like the real sender.
+                    let sent = at + 10_000.0 * f64::from(shard) / f64::from(shards);
+                    controller.record_sent(frame, shard as u16, false, 1180, origin + Duration::from_micros(sent as u64));
+                    link_free = link_free.max(sent + late) + 1180.0 * 8.0 / capacity_bps * 1e6;
+                    arrivals.push_back((frame, shard as u16, link_free as u64 + 15_000, 1180));
+                }
+                frame += 1;
+            }
+            let mut samples = Vec::new();
+            while arrivals.front().is_some_and(|&(_, _, at, _)| at <= slot_end) {
+                let (frame, shard, at, bytes) = arrivals.pop_front().unwrap();
+                received += bytes as u64;
+                samples.push((frame, shard, at));
+            }
+            let keep = FeedbackPacket::new(0, 0).samples.len();
+            let start = samples.len().saturating_sub(keep);
+            let mut packet = packet_with_samples(&samples[start..], slot_end, seq);
+            packet.recv_video_bytes = received;
+            packet.recv_jitter_us = (jitter_us / 4.0) as u32;
+            packet.rtt_us = 30_000 + (link_free - slot_end as f64).max(0.0) as u32;
+            seq += 1;
+            controller.on_feedback_at(&packet, origin + Duration::from_micros(slot_end + 15_000));
+            if slot * 2 >= slots {
+                sum += f64::from(controller.current_bitrate_bps());
+                count += 1;
+            }
+        }
+        sum / f64::from(count)
+    }
+
+    #[test]
+    fn ordinary_jitter_keeps_the_bitrate_and_a_narrow_link_still_lowers_it() {
+        for sensitivity in [GccSensitivity::LowLatency, GccSensitivity::Balanced, GccSensitivity::Quality] {
+            for jitter_us in [300.0, 1_000.0, 3_000.0, 6_000.0] {
+                let rate = simulate(sensitivity, 100e6, jitter_us, 20);
+                eprintln!("{sensitivity:?} healthy link, {jitter_us} us jitter: {:.1} Mbps", rate / 1e6);
+                assert!(rate > 12e6, "{sensitivity:?}: {rate} bps with {jitter_us} us jitter");
+            }
+            let rate = simulate(sensitivity, 8e6, 1_000.0, 20);
+            eprintln!("{sensitivity:?} 8 Mbps link: {:.1} Mbps", rate / 1e6);
+            assert!(rate < 8.5e6, "{sensitivity:?}: {rate} bps into an 8 Mbps link");
+        }
     }
 
     #[test]

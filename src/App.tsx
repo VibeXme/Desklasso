@@ -22,7 +22,9 @@ import {
 import "./App.css";
 import { HostingDashboard, type GuestPermissions } from "./components/HostingDashboard";
 import { HostSetup } from "./components/HostSetup";
-import { SettingsModal } from "./components/SettingsModal";
+import { AccountPanel } from "./components/AccountPanel";
+import { RELEASES_URL, UpdatePanel, type AppUpdate } from "./components/UpdatePanel";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { SavedConnectionsPanel } from "./components/SavedConnectionsPanel";
 import { QrScanner } from "./components/QrScanner";
 import { StreamViewer } from "./components/StreamViewer";
@@ -30,6 +32,7 @@ import { TitleBar } from "./components/TitleBar";
 import { FirstRun } from "./components/FirstRun";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
+  AccountDevice,
   DiscoveredHost,
   HardwareTelemetry,
   LocalRelayStatus,
@@ -39,6 +42,7 @@ import type {
   SavedConnections,
   SavedConnectionUpdate,
   SavedDevice,
+  SyncStatus,
   VmaXConfig,
 } from "./types";
 
@@ -93,8 +97,6 @@ function savedSignalingUrl(): string {
     return DEFAULT_SIGNALING_URL;
   }
 }
-
-interface AccountDevice { id: string; name: string; platform: string; invite: string | null; updated: number }
 
 /** A hosting device refreshes its entry every 5 minutes; older ones are treated as offline. */
 const DEVICE_STALE_SECONDS = 15 * 60;
@@ -175,7 +177,7 @@ export function App() {
   const [mode, setMode] = useState<"host" | "join">(defaultMode);
   const [page, setPage] = useState<"home" | "friends" | "sessions">("home");
   const [queuedLink, setQueuedLink] = useState<string | null>(null);
-  const [settingsTab, setSettingsTab] = useState<"video" | "controller" | "connections">("video");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("video");
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const value: unknown = JSON.parse(localStorage.getItem("vmax.favorites") ?? "[]");
@@ -246,7 +248,7 @@ export function App() {
   const [uiError, setUiError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<SavedConnections>(EMPTY_SAVED);
-  const [account, setAccount] = useState<{ configured: boolean; signed_in: boolean; google: boolean } | null>(null);
+  const [account, setAccount] = useState<SyncStatus | null>(null);
   const [showFirstRun, setShowFirstRun] = useState(false);
   const [alwaysAvailable, setAlwaysAvailable] = useState(() => storedFlag("vmax.alwaysAvailable"));
   // Always available: this PC's wake link, published instead of an invite while it isn't hosting.
@@ -334,21 +336,38 @@ export function App() {
     telemetry.phase !== "failed";
 
   // Looks for a new version at start and every 6 hours, but never during a session.
-  const [update, setUpdate] = useState<{ version: string; ready: boolean } | null>(null);
+  const [update, setUpdate] = useState<AppUpdate | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateCheckedAt, setUpdateCheckedAt] = useState<Date | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [autoUpdate, setAutoUpdate] = useState(() => !storedFlag("vmax.autoUpdateOff"));
   const lastUpdateCheck = useRef(-Infinity);
+  async function checkForUpdate(automatic = false) {
+    setUpdateChecking(true);
+    setUpdateError(null);
+    try {
+      setUpdate(await invoke<AppUpdate | null>("check_for_update"));
+      lastUpdateCheck.current = performance.now();
+      setUpdateCheckedAt(new Date());
+      setUpdateDismissed(false);
+    } catch (error) {
+      // Offline or a session started: the next automatic round tries again.
+      if (!automatic) setUpdateError(String(error));
+    } finally {
+      setUpdateChecking(false);
+    }
+  }
+  const restartToUpdate = () => void invoke("restart_to_update").catch((error) => setUiError(String(error)));
   useEffect(() => {
-    if (!hasTauriRuntime() || import.meta.env.DEV || isSessionActive) return;
+    if (!hasTauriRuntime() || import.meta.env.DEV || isSessionActive || !autoUpdate) return;
     const check = () => {
-      if (performance.now() - lastUpdateCheck.current < 6 * 60 * 60_000) return;
-      void invoke<typeof update>("check_for_update").then((next) => {
-        lastUpdateCheck.current = performance.now();
-        if (next) setUpdate(next);
-      }).catch(() => { /* Offline or a session started: the next round tries again. */ });
+      if (performance.now() - lastUpdateCheck.current >= 6 * 60 * 60_000) void checkForUpdate(true);
     };
     const first = window.setTimeout(check, 10_000);
     const timer = window.setInterval(check, 30 * 60_000);
     return () => { window.clearTimeout(first); window.clearInterval(timer); };
-  }, [isSessionActive]);
+  }, [isSessionActive, autoUpdate]);
 
   useEffect(() => {
     if (!canHost || !hasTauriRuntime() || !saved.devices.some((friend) => friend.role === "client")) return;
@@ -830,7 +849,7 @@ export function App() {
   async function refreshAccount() {
     if (!hasTauriRuntime()) return;
     try {
-      const status = await invoke<{ configured: boolean; signed_in: boolean; google: boolean }>("sync_status");
+      const status = await invoke<SyncStatus>("sync_status");
       setAccount(status);
       return status;
     } catch {
@@ -844,10 +863,8 @@ export function App() {
       if (status?.configured && !status.signed_in && !storedFlag("vmax.firstRunDone")) setShowFirstRun(true);
     });
   }, []);
-  // Settings can sign in or out; pick that up when it closes.
-  useEffect(() => { if (!settingsOpen) void refreshAccount(); }, [settingsOpen]);
-
   const signedIn = !!account?.signed_in;
+  const otherDevices = accountDevices.filter((device) => device.id !== thisDevice.current);
   const hostInvite = telemetry.role === "host" ? telemetry.invite_uri : null;
 
   // A PC shares its live invite, or its wake link while idle, with the account's other devices.
@@ -937,7 +954,7 @@ export function App() {
     if (!signedIn) return;
     try {
       const devices = await invoke<AccountDevice[]>("account_devices");
-      setAccountDevices(devices.filter((device) => device.id !== thisDevice.current));
+      setAccountDevices(devices);
       setAccountDevicesError(null);
     } catch (error) {
       setAccountDevicesError(String(error));
@@ -1010,7 +1027,7 @@ export function App() {
     }
   }
 
-  function openSettings(tab: typeof settingsTab = "video") {
+  function openSettings(tab: SettingsTab = "video") {
     setSettingsTab(tab);
     setSettingsOpen(true);
   }
@@ -1107,6 +1124,17 @@ export function App() {
     }
   }
 
+  const titleBar = (
+    <TitleBar
+      settingsOpen={settingsOpen}
+      onOpenSettings={() => openSettings()}
+      account={account?.configured ? { email: account.email, signedIn } : null}
+      onOpenAccount={() => openSettings("account")}
+      updateVersion={isSessionActive ? null : update?.version ?? null}
+      onOpenUpdate={() => openSettings("general")}
+    />
+  );
+
   return (
     <>
       {showFirstRun && (
@@ -1124,15 +1152,15 @@ export function App() {
           </div>
         ))}
       </div>
-      {update && !isSessionActive && !busy && (
+      {update && !updateDismissed && !isSessionActive && !busy && !settingsOpen && (
         <aside role="status" className="fixed z-[60] bottom-4 left-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">VmaX {update.version} is {update.ready ? "ready" : "available"}</h2>
           {update.ready && <p>It starts the next time you open VmaX.</p>}
           <div className="vmax-chip-row">
             {update.ready
-              ? <button type="button" className="vmax-primary" onClick={() => void invoke("restart_to_update").catch((error) => setUiError(String(error)))}>Restart now</button>
-              : <button type="button" className="vmax-primary" onClick={() => void openUrl("https://github.com/VibeXme/VmaX/releases/latest").catch((error) => setUiError(String(error)))}>Download</button>}
-            <button type="button" className="vmax-secondary" onClick={() => setUpdate(null)}>Later</button>
+              ? <button type="button" className="vmax-primary" onClick={restartToUpdate}>Restart now</button>
+              : <button type="button" className="vmax-primary" onClick={() => void openUrl(RELEASES_URL).catch((error) => setUiError(String(error)))}>Download</button>}
+            <button type="button" className="vmax-secondary" onClick={() => setUpdateDismissed(true)}>Later</button>
           </div>
         </aside>
       )}
@@ -1164,7 +1192,7 @@ export function App() {
         <div className="vmax-stream-page flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-black">
           {canChangeStreamWindow && !streamFullscreen && (
             <div data-stream-controls>
-              <TitleBar settingsOpen={settingsOpen} onOpenSettings={() => openSettings()} />
+              {titleBar}
             </div>
           )}
           <StreamViewer
@@ -1176,6 +1204,7 @@ export function App() {
             activePeerAddr={telemetry?.active_peer_addr}
             packetLossPct={telemetry.peer_packet_loss_pct ?? undefined}
             videoPacketsReceived={telemetry.video_packets_rx ?? 0}
+            videoFramesReceived={telemetry.video_frames_rx}
             droppedFrames={telemetry.video_frames_dropped}
             fecRecoveredShards={telemetry.fec_recovered_shards}
             udpReceiveRingDrops={telemetry.udp_receive_ring_drops ?? 0}
@@ -1198,10 +1227,7 @@ export function App() {
         </div>
       ) : view === "hosting" ? (
         <div className="vmax-shell">
-          <TitleBar
-            settingsOpen={settingsOpen}
-            onOpenSettings={() => openSettings()}
-          />
+          {titleBar}
           <HostingDashboard
             telemetry={telemetry}
             hardware={hardware}
@@ -1226,7 +1252,7 @@ export function App() {
         </div>
       ) : (
         <div className="vmax-shell">
-          <TitleBar settingsOpen={settingsOpen} onOpenSettings={() => openSettings()} />
+          {titleBar}
           <div className="vmax-workspace">
           <nav className="vmax-nav" aria-label="Main navigation">
             <button type="button" aria-pressed={page === "home"} onClick={() => { setPage("home"); setMode("join"); }}><Link2 size={20} />Connect</button>
@@ -1246,10 +1272,10 @@ export function App() {
                     <span><strong>My devices</strong><small>Signed in with the same account. Connect without a code.</small></span>
                     <button type="button" className="vmax-secondary" aria-label="Refresh my devices" onClick={() => void refreshAccountDevices()}><RefreshCw size={16} /></button>
                   </div>
-                  {accountDevices.length === 0 && !accountDevicesError && (
+                  {otherDevices.length === 0 && !accountDevicesError && (
                     <p className="vmax-status">No other devices yet. Sign in on your other PC and turn on “Always available” there.</p>
                   )}
-                  {accountDevices.length > 0 && <div className="vmax-list">{accountDevices.map((device) => (
+                  {otherDevices.length > 0 && <div className="vmax-list">{otherDevices.map((device) => (
                     <div className="vmax-computer" key={device.id}>
                       <Monitor size={20} /><div><strong>{device.name}</strong><small>{deviceReady(device) ? "Ready to connect" : "Not hosting right now"}</small></div>
                       <div className="vmax-chip-row">
@@ -1352,7 +1378,7 @@ export function App() {
                   <label className="vmax-row">
                     <span><strong>Always available</strong><small>{signedIn
                       ? "Your signed-in devices can start a session on this PC while VmaX is open, without hosting first"
-                      : "Sign in (Settings → Relay) so your devices can start a session on this PC without a code"}</small></span>
+                      : "Sign in (Settings → Account) so your devices can start a session on this PC without a code"}</small></span>
                     <input type="checkbox" checked={alwaysAvailable} onChange={(event) => setAlwaysOn(event.target.checked)} />
                   </label>
                   {displayError && <p className="vmax-error" role="alert">{displayError}</p>}
@@ -1532,6 +1558,35 @@ export function App() {
         onAutomaticConfig={applyAutomaticConfig}
         onLongDistanceConfig={applyLongDistanceConfig}
         buildVersion={buildVersion}
+        updatePanel={
+          <UpdatePanel version={buildVersion} state={{
+            update,
+            checking: updateChecking,
+            checkedAt: updateCheckedAt,
+            error: updateError,
+            automatic: autoUpdate,
+            sessionActive: isSessionActive,
+            onCheck: () => void checkForUpdate(),
+            onAutomatic: (on) => { setAutoUpdate(on); storeFlag("vmax.autoUpdateOff", !on); },
+            onRestart: restartToUpdate,
+          }} />
+        }
+        accountPanel={
+          <AccountPanel
+            account={account}
+            onAccountChange={refreshAccount}
+            devices={accountDevices}
+            devicesError={accountDevicesError}
+            thisDeviceId={thisDevice.current}
+            isReady={deviceReady}
+            onRefreshDevices={() => void refreshAccountDevices()}
+            canHost={canHost}
+            alwaysAvailable={alwaysAvailable}
+            onAlwaysAvailable={setAlwaysOn}
+            network={config.network}
+            onUpdateNetwork={updateNetwork}
+          />
+        }
         savedConnections={
           <SavedConnectionsPanel
             saved={saved}

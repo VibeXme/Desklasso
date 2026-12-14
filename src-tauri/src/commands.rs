@@ -759,6 +759,11 @@ pub async fn sync_email_sign_in(app: AppHandle, email: String, password: String,
 }
 
 #[tauri::command]
+pub async fn sync_password_reset(app: AppHandle, email: String) -> Result<(), String> {
+    crate::cloud_sync::password_reset(&sync_config(&app)?, &email).await
+}
+
+#[tauri::command]
 pub async fn sync_google_sign_in(app: AppHandle) -> Result<crate::cloud_sync::SyncStatus, String> {
     use tauri_plugin_opener::OpenerExt;
     let config = sync_config(&app)?;
@@ -1138,6 +1143,8 @@ async fn spawn_host_capture_thread(
 
             let mut backlog_skips = 0u32;
             let mut slot_started = Instant::now();
+            // When the next picture may be encoded; a running schedule, so the average rate is exact.
+            let mut next_due = Instant::now();
             let mut capture_errors = 0;
             let mut capture_waiting_since: Option<Instant> = None;
             let mut encode_errors = 0;
@@ -1232,16 +1239,13 @@ async fn spawn_host_capture_thread(
                 let max_fps = controls.desired_fps.load(Ordering::Relaxed).clamp(30, 144);
                 let constant_fps = crate::capture::is_constant_fps();
                 let lock_resolution = crate::capture::is_lock_resolution();
-                let next_fps = if constant_fps {
-                    max_fps
-                } else {
-                    controls
-                        .client_display
-                        .lock()
-                        .ok()
-                        .and_then(|display| *display)
-                        .map_or(max_fps, |display| display.constrain(max_w, max_h, max_fps).2)
-                };
+                // More pictures than the viewer's screen can show are dropped there unevenly.
+                let next_fps = controls
+                    .client_display
+                    .lock()
+                    .ok()
+                    .and_then(|display| *display)
+                    .map_or(max_fps, |display| display.constrain(max_w, max_h, max_fps).2);
                 let now = Instant::now();
                 let pace_fps = if constant_fps {
                     // Constant FPS holds the configured rate; the bitrate
@@ -1381,7 +1385,8 @@ async fn spawn_host_capture_thread(
                                 );
                                 retry_capture = true;
                                 next_retry = Instant::now() + retry_delay;
-                                retry_delay = (retry_delay * 2).min(Duration::from_secs(2));
+                                // Short, so the picture returns soon after a UAC prompt or lock screen.
+                                retry_delay = (retry_delay * 2).min(Duration::from_millis(500));
                                 continue;
                             }
                         }
@@ -1798,10 +1803,16 @@ async fn spawn_host_capture_thread(
 
                 pacing.set_fps(pace_fps);
                 // Encode when the desktop presents instead of on a grid that beats against it.
-                // 7/8 of a slot as minimum spacing keeps a faster desktop from raising the fps.
-                crate::transport::spin_sleep_until(slot_started + pacing.interval() * 7 / 8);
-                let grid = pacing.next_deadline().min(Instant::now() + Duration::from_millis(32));
-                if cap.wait_frame(grid.checked_sub(Duration::from_millis(1)).unwrap_or(grid)) {
+                // `next_due` keeps a faster desktop from raising the fps; a picture may come 1/8 slot early.
+                let interval = pacing.interval();
+                if valid_frame {
+                    next_due = next_frame_due(next_due, slot_started, interval);
+                }
+                crate::transport::spin_sleep_until(next_due.checked_sub(interval / 8).unwrap_or(next_due));
+                // A present that is slightly late must beat the repeat constant FPS would send.
+                let slack = if constant_fps { interval / 8 } else { Duration::ZERO };
+                let grid = (pacing.next_deadline() + slack).min(Instant::now() + Duration::from_millis(32));
+                if cap.wait_frame(grid) {
                     pacing.resync(Instant::now());
                 } else {
                     // Static desktop: repeat or skip on the grid as before.
@@ -1942,6 +1953,7 @@ fn register_session<'a>(
             let mut last_pad_reconnect: Option<Instant> = None;
             #[cfg(target_os = "windows")]
             let mut held_inputs = HeldRemoteInputs::default();
+            let mut seats = [false; crate::net::host::MAX_PLAYERS];
             #[cfg(target_os = "windows")]
             let mut last_input_rejection: Option<Instant> = None;
             #[cfg(target_os = "windows")]
@@ -2258,11 +2270,14 @@ fn register_session<'a>(
                     NetworkEvent::PlayerPresence(presence) => {
                         let _ = ctx.app.emit(crate::net::host::PLAYER_PRESENCE_EVENT, presence);
                         #[cfg(target_os = "windows")]
+                        let owned_desktop = desktop_seat(&seats) == Some(presence.slot);
+                        seats[presence.slot] = presence.joined;
+                        #[cfg(target_os = "windows")]
                         if !presence.joined {
                             player_pads[presence.slot] = None;
                             player_ports[presence.slot] = None;
                             player_rumble[presence.slot] = Rumble::default();
-                            if presence.slot == 0 {
+                            if owned_desktop {
                                 held_inputs = HeldRemoteInputs::default();
                                 cursor_was_hidden = false;
                             }
@@ -2511,6 +2526,28 @@ fn register_session<'a>(
                             && let Some(ref playback) = *guard
                         {
                             playback.push_packet(&pkt);
+                            if playback.needs_restart() {
+                                let sink = Arc::clone(sink);
+                                // Opening a device blocks, so keep it off the event loop.
+                                std::thread::spawn(move || match start_client_audio_playback() {
+                                    Ok(fresh) => {
+                                        // Dropping the old handle joins its thread; do that unlocked.
+                                        let old = sink.lock().ok().and_then(|mut guard| {
+                                            // The session may have ended meanwhile.
+                                            guard.is_some().then(|| guard.replace(fresh)).flatten()
+                                        });
+                                        drop(old);
+                                    }
+                                    Err(_) => {
+                                        std::thread::sleep(Duration::from_secs(1));
+                                        if let Ok(guard) = sink.lock()
+                                            && let Some(playback) = guard.as_ref()
+                                        {
+                                            playback.retry_restart();
+                                        }
+                                    }
+                                });
+                            }
                         }
                         if audio_rx_count % 200 == 1 {
                             let denoised = (pkt.header.flags & audio_flags::DENOISED) != 0;
@@ -2533,8 +2570,9 @@ fn register_session<'a>(
                             _ => unreachable!(),
                         };
                         // A Windows desktop only has one keyboard and pointer.
-                        // The first seat owns those devices. Controllers are per seat.
-                        if slot.is_some_and(|slot| slot != 0) && !matches!(pkt.event, InputEvent::GamepadState { .. }) {
+                        // The first taken seat owns those devices: a viewer that rejoins before its
+                        // old seat times out gets them back. Controllers are per seat.
+                        if slot.is_some_and(|slot| desktop_seat(&seats) != Some(slot)) && !matches!(pkt.event, InputEvent::GamepadState { .. }) {
                             continue;
                         }
                         if ctx.host_controls.as_ref().is_some_and(|host| {
@@ -4688,4 +4726,48 @@ fn unapproved_viewer_gets_no_input() {
     assert_eq!(host.effective_guest_input(), 0);
     host.viewer_allowed.store(true, Ordering::Release);
     assert_eq!(host.effective_guest_input(), GUEST_ALL);
+}
+
+/// Earliest time for the picture after the one encoded at `started`. The 0.2% slack
+/// keeps a 60.02 Hz desktop from slowly beating against a 60 FPS limit.
+#[cfg(any(target_os = "windows", test))]
+fn next_frame_due(due: Instant, started: Instant, interval: Duration) -> Instant {
+    due.max(started) + interval.mul_f64(0.998)
+}
+
+/// The seat that controls the keyboard and mouse: the lowest one taken.
+fn desktop_seat(seats: &[bool]) -> Option<usize> {
+    seats.iter().position(|taken| *taken)
+}
+
+#[cfg(test)]
+mod pacing_and_seat_tests {
+    use super::*;
+
+    #[test]
+    fn a_fast_desktop_is_encoded_at_the_stream_rate() {
+        let interval = Duration::from_secs_f64(1.0 / 60.0);
+        for hz in [60.0, 75.0, 144.0, 240.0] {
+            let start = Instant::now();
+            let present = Duration::from_secs_f64(1.0 / hz);
+            let (mut due, mut now, mut encoded) = (start, start, 0);
+            while now < start + Duration::from_secs(10) {
+                encoded += 1;
+                due = next_frame_due(due, now, interval);
+                let earliest = (due - interval / 8).max(now + Duration::from_micros(1));
+                // A picture presented since the last encode waits in the mailbox until `earliest`.
+                let next = ((now - start).as_secs_f64() / present.as_secs_f64() + 1e-6).floor() + 1.0;
+                now = earliest.max(start + present.mul_f64(next));
+            }
+            assert!((590..=603).contains(&encoded), "{hz} Hz desktop: {encoded} frames in 10 s");
+        }
+    }
+
+    #[test]
+    fn keyboard_and_mouse_follow_the_lowest_taken_seat() {
+        assert_eq!(desktop_seat(&[true, true, false, false]), Some(0));
+        // The dead first seat timed out: the rejoined viewer gets control.
+        assert_eq!(desktop_seat(&[false, true, false, false]), Some(1));
+        assert_eq!(desktop_seat(&[false; 4]), None);
+    }
 }

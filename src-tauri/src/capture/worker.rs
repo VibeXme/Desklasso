@@ -165,10 +165,13 @@ impl CaptureWorker {
                             match result {
                                 Ok(true) => {
                                     let now = Instant::now();
+                                    // With constant FPS the encoder loop repeats the last picture
+                                    // itself; a repeat published here would race the next real one.
+                                    let repeat_gap = if is_constant_fps() { 100 } else { u64::from(wait_ms) };
                                     if source.static_screen
                                         && last_published.is_some_and(|last| {
                                             now.duration_since(last)
-                                                < Duration::from_millis(u64::from(wait_ms))
+                                                < Duration::from_millis(repeat_gap)
                                         })
                                     {
                                         continue;

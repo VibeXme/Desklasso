@@ -37,6 +37,8 @@ const KEYFRAME_PACING_MARGIN: Duration = Duration::from_millis(350);
 // This is a recovery cutoff, not a playout buffer. Complete frames are
 // handed off immediately. Allow a scheduling hiccup to finish a reference.
 const DELTA_AGE: Duration = Duration::from_millis(60);
+// Nothing after the newest frame has arrived yet, so a silent radio delays it rather than losing it.
+const NEWEST_AGE: Duration = Duration::from_millis(250);
 const TICK: Duration = Duration::from_millis(3);
 // Batch sub-millisecond packet slots into one wake while bounding the burst.
 const VIDEO_PACING_WINDOW: Duration = Duration::from_millis(2);
@@ -46,7 +48,7 @@ const VIDEO_RECEIVE_BUFFER: usize = 8 * 1024 * 1024;
 const RECEIVE_DRAIN_LIMIT: usize = 32;
 const RECEIVE_RING_CAPACITY: usize = 2048;
 // Frames encoded while a large one paces wait here; the room's watch keeps only the newest.
-const VIDEO_QUEUE: usize = 4;
+const VIDEO_QUEUE: usize = 12;
 
 struct Datagram {
     bytes: [u8; 1500],
@@ -333,7 +335,11 @@ impl RawLink {
         self.send_due_video()?;
         for _ in 0..32 {
             match self.enet.service()?.map(|event| event.no_ref()) {
-                Some(EventNoRef::Connect { peer, .. }) => self.peer = Some(peer),
+                Some(EventNoRef::Connect { peer, .. }) => {
+                    // ENet's throttle drops almost all mouse motion for seconds whenever RTT rises.
+                    self.enet.peer_mut(peer).set_throttle(5_000, 32, 0);
+                    self.peer = Some(peer);
+                }
                 Some(EventNoRef::Disconnect { .. }) => bail!("ENet peer disconnected"),
                 // pump() only runs on an empty queue and this loop is capped, so it stays bounded.
                 Some(EventNoRef::Receive { packet, .. }) => {
@@ -355,8 +361,11 @@ impl RawLink {
             biased;
             _ = tokio::time::sleep_until(next.into()) => {
                 self.send_due_video()?;
-                let expired: Vec<_> = self.assembly.iter().filter(|(_, item)| item.started.elapsed() >= item.age())
-                    .map(|(&id, _)| id).collect();
+                let newest = self.assembly.keys().next_back().copied();
+                let expired: Vec<_> = self.assembly.iter().filter(|&(&id, item)| {
+                    let age = if Some(id) == newest { item.age().max(NEWEST_AGE) } else { item.age() };
+                    item.started.elapsed() >= age
+                }).map(|(&id, _)| id).collect();
                 for id in expired {
                     if let Some(item) = self.assembly.remove(&id) {
                         let missing = item.missing();
@@ -946,9 +955,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_radio_stall_inside_a_frame_does_not_lose_it() -> Result<()> {
+        let (mut host, mut viewer) = loopback_pair().await?;
+        let packets = shards(OutboundVideoFrame {
+            meta: FrameTelemetry::full_range_hardware(2, 1920, 1080),
+            codec: VideoCodec::H264,
+            frame_id: 2,
+            timestamp_us: 16_667,
+            captured_at: Instant::now(),
+            fps: 60,
+            is_keyframe: false,
+            payload: Bytes::from(vec![7; 20_000]),
+        })?;
+        let send = async {
+            for (index, packet) in packets.iter().enumerate() {
+                if index == packets.len() / 2 {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
+                host.packet(packet).await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let receive = async {
+            loop {
+                match viewer.next().await? {
+                    Incoming::Video(frame) => return Ok::<_, anyhow::Error>(frame.frame_id),
+                    Incoming::Keyframe => bail!("viewer threw away a frame that was only late"),
+                    _ => {}
+                }
+            }
+        };
+        let (_, id) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::try_join!(send, receive)
+        }).await??;
+        assert_eq!(id, 2);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn frames_encoded_while_a_keyframe_paces_queue_behind_it() -> Result<()> {
         let (mut host, mut viewer) = loopback_pair().await?;
-        for id in 1..=3u32 {
+        for id in 1..=8u32 {
             let frame = OutboundVideoFrame {
                 meta: FrameTelemetry::full_range_hardware(2, 1920, 1080),
                 codec: VideoCodec::H264,
@@ -965,7 +1012,7 @@ mod tests {
         assert!(host.keyframe_in_flight());
         tokio::time::timeout(Duration::from_secs(2), async {
             let mut expected = 1;
-            while expected <= 3 {
+            while expected <= 8 {
                 tokio::select! {
                     outgoing = host.next() => {
                         ensure!(!matches!(outgoing?, Incoming::Keyframe), "sender expired a queued frame");

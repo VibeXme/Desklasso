@@ -16,7 +16,7 @@ const FRAME_CALLBACK: &str = "onNativeVideoFrame";
 const FRAME_SIGNATURE: &str = "([BJIIIZ)V";
 /// Frames waiting for the decoder thread. Dropping one breaks the reference chain and
 /// freezes the picture until the next keyframe, so a Wi-Fi burst must fit.
-const DECODER_QUEUE_CAPACITY: usize = 8;
+const DECODER_QUEUE_CAPACITY: usize = 40;
 /// Longest the decoder thread sleeps when the queue is empty; a push wakes it
 /// immediately through the condvar, this is only a safety net.
 const IDLE_WAIT: Duration = Duration::from_millis(8);

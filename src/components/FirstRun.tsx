@@ -66,7 +66,7 @@ export function FirstRun({ canHost, google, onDone }: FirstRunProps) {
           </button>
         </div>
         {error && <p role="alert" className="mt-3 text-xs text-red-400">{error}</p>}
-        <p className="mt-4 text-xs text-zinc-500">You can sign in later in Settings → Relay → Account sync. VmaX works fully without an account.</p>
+        <p className="mt-4 text-xs text-zinc-500">You can sign in later in Settings → Account. VmaX works fully without an account.</p>
       </div>
     </div>
   );

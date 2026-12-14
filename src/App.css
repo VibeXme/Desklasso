@@ -420,6 +420,9 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 [data-stream-controls] button { border-color: var(--vmax-control-border); }
 [data-stream-controls] button[aria-label="Disconnect"] { color: #ffd5d5; border-color: color-mix(in srgb, var(--vmax-danger), transparent 40%); }
 
+.vmax-avatar { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; color: var(--vmax-accent-text); background: var(--vmax-accent); font-weight: 650; }
+.vmax-avatar-small { width: 20px; height: 20px; font-size: 11px; }
+.vmax-titlebar-update { height: 24px; padding: 0 10px; border-radius: var(--vmax-radius); color: var(--vmax-accent-text); background: var(--vmax-accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .vmax-account-panel { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .vmax-account-panel input:not([type="checkbox"]) { max-width: 100%; }
 

@@ -2,12 +2,18 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import appConfig from "../../src-tauri/tauri.conf.json";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Minimize2, Minus, Settings, Square, X } from "lucide-react";
+import { CircleUser, Minimize2, Minus, Settings, Square, X } from "lucide-react";
 import { VmaXLogo } from "./VmaXLogo";
 
 interface TitleBarProps {
   settingsOpen: boolean;
   onOpenSettings: () => void;
+  /** Null hides the account button: this build has no accounts. */
+  account: { email: string | null; signedIn: boolean } | null;
+  onOpenAccount: () => void;
+  /** Version waiting to be installed or downloaded. */
+  updateVersion: string | null;
+  onOpenUpdate: () => void;
 }
 
 function getTauriWindow() {
@@ -24,7 +30,7 @@ function isMobileRuntime(): boolean {
   return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 }
 
-export function TitleBar({ settingsOpen, onOpenSettings }: TitleBarProps) {
+export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount, updateVersion, onOpenUpdate }: TitleBarProps) {
   const [version, setVersion] = useState(appConfig.version);
   const [isMaximized, setIsMaximized] = useState(false);
   const mobile = isMobileRuntime();
@@ -104,6 +110,22 @@ export function TitleBar({ settingsOpen, onOpenSettings }: TitleBarProps) {
 
       {/* Right Action Strip: Settings Gear + Window Controls */}
       <div className="flex items-center gap-1 shrink-0">
+        {updateVersion && (
+          <button type="button" className="vmax-titlebar-update" onClick={onOpenUpdate}>Update to {updateVersion}</button>
+        )}
+        {account && (
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            title={account.signedIn ? account.email ?? "Your account" : "Sign in"}
+            aria-label={account.signedIn ? `Account: ${account.email ?? "signed in"}` : "Sign in to VmaX"}
+            className={`flex ${mobile ? "h-11 min-w-11" : "h-7 min-w-8"} items-center justify-center gap-1.5 rounded-md px-2 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer`}
+          >
+            {account.signedIn
+              ? <span className="vmax-avatar vmax-avatar-small" aria-hidden="true">{(account.email ?? "V").charAt(0).toUpperCase()}</span>
+              : <><CircleUser className="h-4 w-4" />Sign in</>}
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ChevronDown,
+  CircleUser,
   Cpu,
   Eye,
   Gamepad2,
@@ -34,7 +35,7 @@ import { SpeedometerSvg } from "./BitrateGauge";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES } from "../config/defaults";
 import { PERFORMANCE_MODES, performanceModeOf, performanceModePatch, type SettingsPreset } from "../config/presets";
 
-type SettingsTab = "general" | "video" | "client" | "network_audio" | "relay" | "customization" | "connections" | "advanced" | "controller";
+export type SettingsTab = "account" | "general" | "video" | "client" | "network_audio" | "relay" | "customization" | "connections" | "advanced" | "controller";
 
 interface RelaySecretsStatus {
   cloudflare_key_id: boolean;
@@ -43,13 +44,6 @@ interface RelaySecretsStatus {
   turnix_api_token: boolean;
   metered_api_key: boolean;
   usage: { month: string; bytes: number; warn: boolean; over_pause_limit: boolean };
-}
-
-interface SyncStatus {
-  configured: boolean;
-  signed_in: boolean;
-  email: string | null;
-  google: boolean;
 }
 
 interface SettingsModalProps {
@@ -72,7 +66,9 @@ interface SettingsModalProps {
   onApplyPreset: (id: string) => void;
   onSavePreset: (name: string) => void;
   onDeletePreset: (id: string) => void;
-  savedConnections: React.ReactNode;
+  savedConnections: ReactNode;
+  accountPanel: ReactNode;
+  updatePanel: ReactNode;
 }
 
 const NVENC_NUMBER_OPTIONS = [
@@ -88,6 +84,7 @@ const CATEGORIES: readonly {
   label: string;
   icon: typeof Monitor;
 }[] = [
+  { id: "account", label: "Account", icon: CircleUser },
   { id: "general", label: "General", icon: Settings },
   {
     id: "video",
@@ -343,6 +340,8 @@ export function SettingsModal({
   onLongDistanceConfig,
   buildVersion,
   savedConnections,
+  accountPanel,
+  updatePanel,
 }: SettingsModalProps) {
   const desktop = !/Android|iPhone|iPad/i.test(navigator.userAgent);
   const [presetName, setPresetName] = useState("");
@@ -368,17 +367,9 @@ export function SettingsModal({
   const [relayMeteredKey, setRelayMeteredKey] = useState("");
   const [relayBusy, setRelayBusy] = useState(false);
   const [relayError, setRelayError] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
-  const [syncPin, setSyncPin] = useState("");
-  const [syncEmail, setSyncEmail] = useState("");
-  const [syncPassword, setSyncPassword] = useState("");
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   useEffect(() => {
     if (!open || activeTab !== "relay" || !hasTauriRuntime()) return;
     void invoke<RelaySecretsStatus>("relay_secrets_status").then(setRelayStatus).catch(() => {});
-    void invoke<SyncStatus>("sync_status").then(setSyncStatus).catch(() => setSyncStatus(null));
   }, [open, activeTab]);
   // Only non-null fields change; "" deletes. Secret values never come back to the UI.
   async function saveRelay(args: {
@@ -396,50 +387,6 @@ export function SettingsModal({
     } finally {
       setRelayBusy(false);
     }
-  }
-  async function runSync(action: () => Promise<void | SyncStatus>, done?: string) {
-    setSyncBusy(true);
-    setSyncError(null);
-    setSyncNotice(null);
-    try {
-      const next = await action();
-      if (next) setSyncStatus(next);
-      else setSyncStatus(await invoke<SyncStatus>("sync_status"));
-      if (done) setSyncNotice(done);
-      return true;
-    } catch (error) {
-      setSyncError(String(error));
-      return false;
-    } finally {
-      setSyncBusy(false);
-    }
-  }
-  // Pulls the encrypted relay keys from the account onto this PC.
-  async function restoreKeys(afterSignIn = false) {
-    setSyncBusy(true);
-    setSyncError(null);
-    try {
-      const restored = await invoke<{ custom_relay_url: string | null; turn_server: string | null; turn_username: string | null; turn_password: string | null }>("sync_restore", { pin: syncPin });
-      const url = restored.custom_relay_url;
-      onUpdateNetwork({
-        ...(url ? { customRelayUrl: url } : {}),
-        ...(restored.turn_server ? { turnServer: restored.turn_server, turnUsername: restored.turn_username ?? "", turnPassword: restored.turn_password ?? "" } : {}),
-      });
-      setSyncNotice(afterSignIn ? "Signed in. Your relay keys are ready on this PC." : url ? "Keys restored. Relay address updated." : "Keys restored.");
-      setRelayStatus(await invoke<RelaySecretsStatus>("relay_secrets_status"));
-    } catch (error) {
-      const message = String(error);
-      // A new account has nothing to restore yet: not an error right after sign-in.
-      if (afterSignIn && message.includes("No synced settings")) setSyncNotice("Signed in. Save relay keys below, then press Upload.");
-      else setSyncError(message);
-    } finally {
-      setSyncBusy(false);
-    }
-  }
-  async function signIn(action: () => Promise<SyncStatus>, done: string) {
-    const ok = await runSync(action, done);
-    if (ok && syncPin.length >= 6) await restoreKeys(true);
-    return ok;
   }
   async function testTurn() {
     setTurnTesting(true);
@@ -616,6 +563,7 @@ export function SettingsModal({
 
           {/* Content Area */}
           <div className="vmax-settings-content flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-8 space-y-5">
+            {activeTab === "account" && accountPanel}
             {activeTab === "general" && (
               <>
                 <div className="flex items-center justify-between gap-2">
@@ -624,6 +572,8 @@ export function SettingsModal({
                     <span>General</span>
                   </div>
                 </div>
+
+                {updatePanel}
 
                 <section className="vmax-preset-panel" aria-label="Settings presets">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -944,7 +894,7 @@ export function SettingsModal({
                 </SettingRow>
                 <SettingRow
                   title="Stats Overlay"
-                  hint="Show live ping, bitrate, packet loss, and hardware telemetry during active streams"
+                  hint="Show FPS, ping, delay and packet loss while streaming. Click it, or press Ctrl+Shift+M, for every detail."
                 >
                   <ToggleSwitch
                     checked={config.customization.statsOverlay}
@@ -1135,76 +1085,6 @@ export function SettingsModal({
                       )}
                     </div>
                     <p className="mt-2 text-xs text-zinc-500">Run vmax-relay udp --secret TOKEN on any free VPS. See deploy/udp-relay/README.md.</p>
-                  </section>
-
-                  <section className="vmax-preset-panel" aria-label="Account sync">
-                    <p className="text-sm font-semibold text-white">Account sync (optional)</p>
-                    {!syncStatus ? (
-                      <p className="mt-1 text-xs text-zinc-500">Checking sync status…</p>
-                    ) : !syncStatus.configured ? (
-                      <p className="mt-1 text-xs text-zinc-500">Off: add firebase.config.json to enable (see firebase.config.example.json).</p>
-                    ) : syncStatus.signed_in ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-3">
-                        <p className="text-xs text-zinc-400">Signed in{syncStatus.email ? ` as ${syncStatus.email}` : ""}.</p>
-                        <button type="button" disabled={syncBusy}
-                          onClick={() => void runSync(() => invoke<void>("sync_sign_out"), "Signed out.")}
-                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50">
-                          Sign out
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                        <input className="min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-sm text-white" aria-label="Sync email" type="email" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="Email"
-                          value={syncEmail} onChange={(event) => setSyncEmail(event.target.value)} />
-                        <input className="min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-sm text-white" aria-label="Sync password" type="password" autoComplete="off" placeholder="Password"
-                          value={syncPassword} onChange={(event) => setSyncPassword(event.target.value)} />
-                        <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
-                          <button type="button" disabled={syncBusy || !syncEmail.trim() || !syncPassword}
-                            onClick={async () => {
-                              if (await signIn(() => invoke<SyncStatus>("sync_email_sign_in", { email: syncEmail.trim(), password: syncPassword, create: false }), "Signed in.")) setSyncPassword("");
-                            }}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white hover:bg-zinc-800 disabled:opacity-50">
-                            Sign in
-                          </button>
-                          <button type="button" disabled={syncBusy || !syncEmail.trim() || !syncPassword}
-                            onClick={async () => {
-                              if (await signIn(() => invoke<SyncStatus>("sync_email_sign_in", { email: syncEmail.trim(), password: syncPassword, create: true }), "Account created.")) setSyncPassword("");
-                            }}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white hover:bg-zinc-800 disabled:opacity-50">
-                            Create account
-                          </button>
-                          {syncStatus.google && <button type="button" disabled={syncBusy}
-                            onClick={() => void signIn(() => invoke<SyncStatus>("sync_google_sign_in"), "Signed in with Google.")}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50">
-                            Sign in with Google
-                          </button>}
-                        </div>
-                      </div>
-                    )}
-                    {syncStatus?.configured && (
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                        <input className="min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-sm text-white" aria-label="Sync PIN" type="password" autoComplete="off" placeholder="Sync PIN (6+ chars)"
-                          value={syncPin} onChange={(event) => setSyncPin(event.target.value)} />
-                        <div className="flex flex-wrap items-center gap-3">
-                          <button type="button" disabled={syncBusy || syncPin.length < 6 || !syncStatus.signed_in}
-                            onClick={() => void runSync(() => invoke<void>("sync_upload", { pin: syncPin, customRelayUrl: config.network.customRelayUrl.trim() || null,
-                              turnServer: config.network.turnServer || null, turnUsername: config.network.turnUsername || null, turnPassword: config.network.turnPassword || null }), "Keys uploaded.")}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white hover:bg-zinc-800 disabled:opacity-50">
-                            Upload
-                          </button>
-                          <button type="button" disabled={syncBusy || syncPin.length < 6 || !syncStatus.signed_in}
-                            onClick={() => void restoreKeys()}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white hover:bg-zinc-800 disabled:opacity-50">
-                            Restore
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {syncStatus?.configured && (
-                      <p className="mt-2 text-xs text-zinc-500">Type your Sync PIN before signing in and your relay keys come over to this PC automatically. Keys are encrypted with the PIN on this PC; Firebase only stores ciphertext. Lost PIN = re-enter keys.</p>
-                    )}
-                    {syncError && <p role="alert" className="mt-2 text-xs text-red-400">{syncError}</p>}
-                    {syncNotice && !syncError && <p role="status" className="mt-2 text-xs text-zinc-400">{syncNotice}</p>}
                   </section>
 
                   {relayError && <p role="alert" className="text-xs text-red-400">{relayError}</p>}

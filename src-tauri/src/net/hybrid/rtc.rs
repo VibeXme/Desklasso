@@ -36,8 +36,10 @@ const CONTROL: &str = "vmax-control";
 const MOTION: &str = "vmax-motion";
 const EXT_ID: u8 = 9;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(9);
-// One recovered loss releases every frame held behind it in a single drain.
-const PENDING_FRAMES: usize = 8;
+// One recovered loss releases every frame held behind it in a single drain: up to str0m's 32.
+const PENDING_FRAMES: usize = 40;
+// A keyframe's tail drains in well under this; a longer wait means the path is stuck.
+const SEND_QUEUE_LIMIT: Duration = Duration::from_millis(100);
 
 pub(super) struct RtcLink {
     rtc: Rtc,
@@ -554,7 +556,7 @@ impl StreamTransport for RtcLink {
             .stream_tx_by_mid(mid, None)
             .and_then(|stream| stream.queue_info())
             .and_then(|info| info.first_unsent())
-            .is_some_and(|first| first.elapsed() > Duration::from_millis(18));
+            .is_some_and(|first| first.elapsed() > SEND_QUEUE_LIMIT);
         if queued {
             self.video_needs_sync = true;
             if !self

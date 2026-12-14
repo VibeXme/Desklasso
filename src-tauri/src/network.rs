@@ -675,7 +675,7 @@ impl SessionTx {
 /// Frames waiting for the session loop. A short queue rides out a busy moment in the app:
 /// dropping a delta frame here costs a keyframe round trip and a visible freeze.
 pub(crate) type LatestVideo = Arc<std::sync::Mutex<std::collections::VecDeque<ReassembledFrame>>>;
-const RECEIVED_VIDEO_QUEUE: usize = 8;
+const RECEIVED_VIDEO_QUEUE: usize = 40;
 
 /// Queue one decodable access unit and report whether this caused a frame drop.
 /// An inter frame can depend on the pending frame, so only keyframes may replace it.
@@ -2505,7 +2505,7 @@ fn repair_follows_rtt_with_hysteresis() {
 /// Whether the adaptive stepper sets the rate. Fixed mode holds its target while the
 /// link carries it; a congested link gets the stepper until it climbs back, because a
 /// full uplink adds far more latency than the lost quality is worth.
-fn fixed_yields(fixed: bool, congested: bool, current: u32, ceiling: u32) -> bool {
+pub(crate) fn fixed_yields(fixed: bool, congested: bool, current: u32, ceiling: u32) -> bool {
     !fixed || congested || current < ceiling
 }
 

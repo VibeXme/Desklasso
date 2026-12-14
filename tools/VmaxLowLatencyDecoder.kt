@@ -42,9 +42,14 @@ object VmaxLowLatencyDecoder {
     private val inputs = ArrayDeque<Int>()
     // Access units waiting for a MediaCodec input buffer (decoder start can take 100+ ms).
     private val queued = ArrayDeque<AccessUnit>()
-    // Rust already drops superseded frames upstream, so a backlog here means MediaCodec stopped
-    // taking input; 200 ms at 60 FPS is long enough to tell, short enough to hide the restart.
-    private const val MAX_QUEUED = 12
+    // A backlog of this many frames with no input taken for this long means MediaCodec stopped;
+    // long enough to tell, short enough to hide the restart.
+    private const val WEDGED_QUEUE = 12
+    private const val WEDGED_NS = 150_000_000L
+    // A repaired loss or a slow codec start releases many frames at once; the codec then eats
+    // them faster than real time, so only a queue it is not taking at all is a wedge.
+    private const val MAX_QUEUED = 48
+    private var lastInputNs = 0L
     private var inputPosted = false
     private var output: Output? = null
     private val submitPending = Runnable {
@@ -65,7 +70,9 @@ object VmaxLowLatencyDecoder {
             if (frame != null && active != null) {
                 try {
                     remember(released, frame.pts)
-                    active.releaseOutputBuffer(frame.index, true)
+                    // A current timestamp lets SurfaceFlinger drop this frame for a newer one;
+                    // without it a burst after a stall queues up and stays on as delay.
+                    active.releaseOutputBuffer(frame.index, System.nanoTime())
                 } catch (error: RuntimeException) {
                     recover(error)
                 }
@@ -94,15 +101,28 @@ object VmaxLowLatencyDecoder {
     private object Playout {
         private const val CLEAN_NS = 2_000_000L
         private const val VISIBLE_NS = 8_000_000L
-        private const val SECOND = 64
+        private const val SECONDS = 8
+        private const val MOVED = 64
+        private const val MOVED_NS = 4_000_000L
         const val MAX_DELAY_NS = 50_000_000L
         private var baseNs: Long? = null
+        // Worst lateness in each of the last seconds of host time, and which second it is.
+        private val peaks = LongArray(SECONDS)
+        private val peakSecond = LongArray(SECONDS) { -1L }
+        private var appliedNs = 0L
+        private var lastPtsUs = 0L
+        private var intervalNs = 0L
         private val lateness = LongArray(512)
         private var next = 0
         private var filled = 0
 
         fun reset() {
             baseNs = null
+            peaks.fill(0)
+            peakSecond.fill(-1L)
+            appliedNs = 0
+            lastPtsUs = 0
+            intervalNs = 0
             lateness.fill(0)
             next = 0
             filled = 0
@@ -119,9 +139,39 @@ object VmaxLowLatencyDecoder {
                 offset
             }
             baseNs = base
-            lateness[next] = maxOf(offset - base, 0L)
+            val late = maxOf(offset - base, 0L)
+            lateness[next] = late
             next = (next + 1) % lateness.size
             filled = minOf(filled + 1, lateness.size)
+            val second = ptsUs / 1_000_000L
+            val slot = (second % SECONDS).toInt()
+            if (peakSecond[slot] != second) {
+                peakSecond[slot] = second
+                peaks[slot] = 0
+            }
+            peaks[slot] = maxOf(peaks[slot], late)
+            // A handover makes every frame late by the same amount: the new normal, not jitter.
+            if (next % MOVED == 0 && filled >= MOVED) {
+                val start = (next + lateness.size - MOVED) % lateness.size
+                var moved = Long.MAX_VALUE
+                for (i in start until start + MOVED) moved = minOf(moved, lateness[i])
+                if (moved > MOVED_NS) {
+                    baseNs = base + moved
+                    for (i in lateness.indices) lateness[i] = maxOf(lateness[i] - moved, 0L)
+                    for (i in peaks.indices) peaks[i] = maxOf(peaks[i] - moved, 0L)
+                    appliedNs = maxOf(appliedNs - moved, 0L)
+                }
+            }
+            // Shortest recent frame interval; lost frames only make the gap longer.
+            val gap = (ptsUs - lastPtsUs) * 1_000L
+            lastPtsUs = ptsUs
+            if (gap in 1..200_000_000L) {
+                intervalNs = if (intervalNs == 0L) gap else minOf(gap, intervalNs + intervalNs / 64)
+            }
+            // Approach the target a little per frame: a jump would itself hold or skip a picture.
+            val target = minOf(delayNs(), MAX_SCHEDULED * intervalNs)
+            appliedNs = if (target > appliedNs) minOf(appliedNs + 1_000_000L, target)
+            else maxOf(appliedNs - 50_000L, target)
         }
 
         fun delayNs(): Long {
@@ -129,19 +179,14 @@ object VmaxLowLatencyDecoder {
             val recent = lateness.copyOf(filled)
             recent.sort()
             val p95 = recent[(filled * 95 + 99) / 100 - 1]
-            // Worst lateness in each ~1 s of the window.
-            val peaks = LongArray(lateness.size / SECOND) { second ->
-                var peak = 0L
-                for (i in second * SECOND until (second + 1) * SECOND) peak = maxOf(peak, lateness[i])
-                peak
-            }
-            peaks.sort()
-            val recurring = peaks[peaks.size / 2]
+            val worst = peaks.copyOf()
+            worst.sort()
+            val recurring = worst[worst.size / 2]
             if (recurring > VISIBLE_NS) return minOf(recurring, MAX_DELAY_NS)
             return if (p95 <= CLEAN_NS) 0 else minOf(p95, MAX_DELAY_NS)
         }
 
-        fun dueNs(ptsUs: Long): Long? = baseNs?.let { ptsUs * 1_000L + it + delayNs() }
+        fun dueNs(ptsUs: Long): Long? = baseNs?.let { ptsUs * 1_000L + it + appliedNs }
     }
     private val hardwareDecoders by lazy {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
@@ -332,7 +377,9 @@ object VmaxLowLatencyDecoder {
             waitingForKeyframe = false
         } else {
             if (waitingForKeyframe || stream != (queued.lastOrNull()?.format ?: format)) return
-            if (queued.size >= MAX_QUEUED) {
+            if (queued.size >= MAX_QUEUED ||
+                (queued.size >= WEDGED_QUEUE && System.nanoTime() - lastInputNs > WEDGED_NS)
+            ) {
                 // MediaCodec stopped taking input (MTK HEVC can wedge mid-stream): a fresh
                 // codec on the next IDR recovers in ~150 ms instead of waiting for the watchdog.
                 release()
@@ -340,6 +387,8 @@ object VmaxLowLatencyDecoder {
                 return
             }
         }
+        // The codec had nothing to take during a network stall: start the wedge clock now.
+        if (queued.isEmpty()) lastInputNs = System.nanoTime()
         queued.addLast(AccessUnit(bytes, timestampUs, stream, keyframe))
         if (!inputPosted) inputPosted = outputHandler.post(submitPending)
     }
@@ -362,6 +411,7 @@ object VmaxLowLatencyDecoder {
             val active = decoder ?: return
             val index = inputs.removeFirstOrNull() ?: return
             queued.removeFirst()
+            lastInputNs = System.nanoTime()
             val input = checkNotNull(active.getInputBuffer(index))
             input.clear()
             input.put(frame.bytes)
@@ -464,6 +514,7 @@ object VmaxLowLatencyDecoder {
             }
         }, outputHandler)
         active.start()
+        lastInputNs = System.nanoTime()
         format = stream
         nativeReportVideoSize(stream.width, stream.height)
     }

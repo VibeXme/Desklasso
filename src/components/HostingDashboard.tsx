@@ -3,6 +3,7 @@ import { Check, Copy, Download, Globe, Radio, Square, Users, Wifi } from "lucide
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { QRCodeSVG } from "qrcode.react";
 import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
+import { diagnose } from "../lib/streamHealth";
 import { HardwareStats } from "./HardwareStats";
 import { PingGraph } from "./PingGraph";
 
@@ -61,6 +62,17 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
       setCopyState("failed");
     }
   }
+
+  const steps = pingSamples.slice(1).map((ping, index) => Math.abs(ping - pingSamples[index]));
+  // Frames that go missing are counted on the viewer; here only the link and the encoder are known.
+  const health = diagnose({
+    captureFps: null, receivedFps: hardware.fps, usualFps: null, drawnFps: null, lostFrames: 0,
+    lossPct: telemetry.packet_loss_pct,
+    pingMs: telemetry.rtt_ms,
+    jitterMs: steps.length ? steps.reduce((sum, step) => sum + step, 0) / steps.length : 0,
+    encodeMs: hardware.encodeLatencyMs,
+    relayed: telemetry.relayed,
+  });
 
   return (
     <main className="vmax-lobby">
@@ -129,6 +141,12 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             <div><dt>Ping</dt><dd>{telemetry.rtt_ms.toFixed(1)} ms</dd></div>
             <div><dt>Video</dt><dd>{hardware.fps} FPS</dd></div>
           </dl>
+        )}
+        {connected && (
+          <div className="flex items-start gap-2.5" role="status">
+            <span className="stream-health mt-1.5" data-level={health.level} aria-hidden="true" />
+            <div><p>{health.text}</p>{health.fix && <p className="vmax-status">{health.fix}</p>}</div>
+          </div>
         )}
 
         {logs.some((entry) => entry.summary.includes("ViGEmBus")) && (

@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
@@ -42,9 +43,10 @@ import {
 import { FramePresenter } from "../lib/framePresenter";
 import { DecoderHealth } from "../lib/decodeHealth";
 import { buildDiagnosticsReport, copyDiagnostics } from "../lib/diagnostics";
+import type { StreamHealth } from "../lib/streamHealth";
+import { useStreamHealth } from "../lib/useStreamHealth";
 import { measureRefreshHz } from "../lib/displayRefresh";
 import { MAX_STREAM_BITRATE_MBPS } from "../config/defaults";
-import { TelemetryBar } from "./TelemetryBar";
 import { TouchGamepad } from "./TouchGamepad";
 import { ControllerEditor } from "./ControllerEditor";
 import {
@@ -78,11 +80,15 @@ interface StreamViewerProps {
   settingsOpen: boolean;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  /** Complete frames received since the session started. */
+  videoFramesReceived: number;
   windowModeError?: string | null;
   onOpenSettings: () => void;
   onOpenFriends?: () => void;
   onDisconnect: () => void;
 }
+
+const CHECKING: StreamHealth = { level: "good", label: "Checking", text: "Checking the stream…", fix: "" };
 
 const RESOLUTION_DIMENSIONS: Record<
   ResolutionOption,
@@ -309,6 +315,7 @@ export function StreamViewer({
   videoPacketsReceived,
   droppedFrames,
   fecRecoveredShards,
+  videoFramesReceived,
   udpReceiveRingDrops,
   udpMissingDataPackets,
   networkBitrateMbps,
@@ -1705,7 +1712,8 @@ export function StreamViewer({
         devicePixelRatio: typeof window !== "undefined" ? window.devicePixelRatio : undefined,
       },
     );
-    const copied = await copyDiagnostics(report);
+    const history = problems.map((problem) => `  ${problem.at.toLocaleTimeString()}  ${problem.label}, ${problem.seconds} s: ${problem.text}`);
+    const copied = await copyDiagnostics(`${report}\n\nRecent problems\n${history.join("\n") || "  none"}`);
     setDiagnosticsFeedback(
       copied ? "Diagnostics copied to the clipboard" : "Could not copy the diagnostics",
     );
@@ -1733,7 +1741,6 @@ export function StreamViewer({
     displayEncodeMs !== null && displayDecodeMs !== null && displayNetworkMs !== null
       ? displayEncodeMs + displayDecodeMs + displayNetworkMs
       : null;
-  const displayFps = nativeVideo ? nativeFps : playback?.fps;
   const displayBitrateMbps =
     networkBitrateMbps ?? parsecTelemetry?.bitrateMbps ?? playback?.videoMbps ?? 0;
   const displayWidth = streamSize?.w ?? dims.width;
@@ -1741,6 +1748,26 @@ export function StreamViewer({
   const parsecFormatString =
     parsecTelemetry?.pipelineLabel ||
     `${activeCodecLabel} ${displayWidth}x${displayHeight}`;
+
+  const activeResolution = displayHeight > 0 ? `${displayWidth}×${displayHeight}` : "—";
+  const { fps: averageFps, health: measuredHealth, events: problems } = useStreamHealth(connected && hasFirstFrame && !inputBlocked, {
+    captureFps,
+    framesReceived: videoFramesReceived,
+    framesLost: droppedFrames,
+    lossPct: packetLossPct ?? 0,
+    pingMs,
+    jitterMs,
+    encodeMs: displayEncodeMs,
+    relayed: pathLabel === "Relay",
+    webFps: nativeVideo ? null : playback?.fps ?? null,
+  });
+  const health = measuredHealth ?? CHECKING;
+  const calmerMbps = Math.max(3, Math.round(displayBitrateMbps * 0.6));
+  const displayFps = averageFps ?? (nativeVideo ? nativeFps : playback?.fps);
+  const ms = (value: number | null, digits = 1) => (value !== null ? `${value.toFixed(digits)} ms` : "—");
+  const row = (label: string, value: ReactNode, title?: string) => (
+    <div title={title}><dt>{label}</dt><dd>{value}</dd></div>
+  );
 
   function closeOverlay() {
     setOverlayVisible(false);
@@ -1894,8 +1921,6 @@ export function StreamViewer({
         />
       )}
 
-      <TelemetryBar visible={connected && !gaming && showTelemetryPill && !overlayVisible} />
-
       {connected && !editingController && (
         <div
           data-stream-controls
@@ -1923,35 +1948,16 @@ export function StreamViewer({
           >
             {!gaming && showTelemetryPill && (
               <>
-                <span className="stream-brand">
-                  <b>V</b> VmaX
+                <span className="stream-health" data-level={health.level} role="img" aria-label={`Stream: ${health.label}`} title={health.text} />
+                {health.level !== "good" && <span className="stream-cause" data-level={health.level}>{health.label}</span>}
+                <span className="stream-stat"><b>{displayFps ?? "—"}</b>FPS</span>
+                <span className="stream-stat"><b>{pingMs > 0 ? Math.round(pingMs) : "—"}</b>ms ping</span>
+                <span className="stream-stat" title="Encode + one-way network + decode">
+                  <b>{displayPipelineMs !== null ? Math.round(displayPipelineMs) : "—"}</b>ms delay
                 </span>
-                <span className="stream-summary">
-                  <Activity size={15} /> {pathLabel}
-                </span>
-                <span className="stream-summary">
-                  Decode {displayDecodeMs !== null ? `${displayDecodeMs.toFixed(2)}ms` : "—"}
-                </span>
-                <span className="stream-summary">
-                  Encode {displayEncodeMs !== null ? `${displayEncodeMs.toFixed(2)}ms` : "—"}
-                </span>
-                <span className="stream-summary">
-                  Network {displayNetworkMs !== null ? `${displayNetworkMs.toFixed(2)}ms` : "—"}
-                </span>
-                <span className="stream-summary">
-                  Ping {pingMs > 0 ? `${Math.round(pingMs)}ms` : "—"}
-                  {pingMs > 0 ? ` · Jitter ${Math.round(jitterMs)}ms` : ""}
-                  {packetLossPct !== undefined ? ` · Loss ${packetLossPct.toFixed(1)}%` : ""}
-                </span>
-                <span
-                  className={`stream-summary ${displayPipelineMs !== null && displayPipelineMs <= 20 ? "text-emerald-300" : ""}`}
-                  title="Encode + one-way network + decode"
-                >
-                  Pipeline {displayPipelineMs !== null ? `${displayPipelineMs.toFixed(2)}ms` : "—"}
-                </span>
-                <span className="stream-summary stream-summary-video">
-                  Bitrate {displayBitrateMbps.toFixed(2)}Mbps · {displayFps ?? "—"} FPS
-                </span>
+                <span className="stream-stat"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
+                <span className="stream-stat stream-stat-extra"><b>{displayBitrateMbps.toFixed(1)}</b>Mbps</span>
+                <span className="stream-stat stream-stat-extra">{activeResolution} · {pathLabel}</span>
               </>
             )}
             {(gaming || !showTelemetryPill) && <span aria-hidden="true">V</span>}
@@ -2092,100 +2098,75 @@ export function StreamViewer({
             aria-label={touchAvailable ? "Connection details" : "Stream controls"}
             className={
               overlayVisible && (!touchAvailable || connectionOpen)
-                ? "flex max-h-[min(64dvh,28rem)] w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur"
+                ? "flex max-h-[min(78dvh,40rem)] w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur"
                 : "hidden"
             }
           >
-            <div className="space-y-2.5 border-b border-zinc-800 px-4 py-3">
-              <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                <span>Connection</span>
-                <span className="tabular-nums text-zinc-400" title="Live decoded stream resolution">
-                  {displayWidth}×{displayHeight}
-                </span>
+            <div className="space-y-3 border-b border-zinc-800 px-4 py-3">
+              <div className="flex items-start gap-2.5">
+                <span className="stream-health mt-1.5" data-level={health.level} aria-hidden="true" />
+                <div className="flex-1">
+                  <p className="text-sm text-zinc-100">{health.text}</p>
+                  {health.fix && <p className="mt-1 text-xs text-zinc-400">{health.fix}</p>}
+                  {health.network && health.level === "poor" && calmerMbps < displayBitrateMbps && (
+                    <button type="button" className="vmax-secondary mt-2" onClick={() => {
+                      setBitrateLimit(calmerMbps);
+                      void applyBitrateLimit(calmerMbps);
+                    }}>Limit bitrate to {calmerMbps} Mbps</button>
+                  )}
+                </div>
                 {touchAvailable && (
-                  <button
-                    type="button"
-                    aria-label="Close connection details"
-                    onClick={() => setConnectionOpen(false)}
-                  >
+                  <button type="button" aria-label="Close connection details" onClick={() => setConnectionOpen(false)}>
                     <X size={17} />
                   </button>
                 )}
               </div>
-              <p className="font-mono text-[10px] text-zinc-400">{parsecFormatString}</p>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-[11px]">
-                <dt className="text-zinc-500">Decode</dt>
-                <dd className="tabular-nums font-semibold text-white">
-                  {displayDecodeMs !== null ? `${displayDecodeMs.toFixed(2)} ms` : "—"}
-                </dd>
-                <dt className="text-zinc-500">Encode</dt>
-                <dd className="tabular-nums font-semibold text-white">
-                  {displayEncodeMs !== null ? `${displayEncodeMs.toFixed(2)} ms` : "—"}
-                </dd>
-                <dt className="text-zinc-500">Network RTT</dt>
-                <dd className="tabular-nums font-semibold text-white">
-                  {pingMs > 0 ? `${pingMs.toFixed(1)} ms` : "—"}
-                </dd>
-                <dt className="text-zinc-500">Network (estimated)</dt>
-                <dd className="tabular-nums font-semibold text-white">
-                  {displayNetworkMs !== null ? `${displayNetworkMs.toFixed(2)} ms` : "—"}
-                </dd>
-                <dt className="text-zinc-500">Pipeline estimate</dt>
-                <dd
-                  title="Encode + estimated one-way network + decode. Excludes capture wait and display scanout."
-                  className={`tabular-nums font-semibold ${displayPipelineMs !== null && displayPipelineMs <= 20 ? "text-emerald-300" : "text-white"}`}
-                >
-                  {displayPipelineMs !== null ? `${displayPipelineMs.toFixed(2)} ms` : "—"}
-                </dd>
-                <dt className="text-zinc-500">Bitrate</dt>
-                <dd className="tabular-nums font-semibold text-white">
-                  {`${displayBitrateMbps.toFixed(2)} Mbps`}
-                </dd>
-                <dt className="text-zinc-500">Capture FPS</dt>
-                <dd className="tabular-nums text-zinc-200">{connected ? captureFps ?? "—" : "—"}</dd>
-                <dt className="text-zinc-500">{nativeVideo ? "Native output FPS" : "Decode FPS"}</dt>
-                <dd className="tabular-nums text-zinc-200">{nativeVideo ? nativeFps : playback?.decodeFps ?? "—"}</dd>
-                <dt className="text-zinc-500">Receive drops / s</dt>
-                <dd className="tabular-nums text-zinc-200">{connected ? dropsPerSecond : "—"}</dd>
-                <dt className="text-zinc-500">FEC-recovered shards</dt>
-                <dd className="tabular-nums text-zinc-200">{connected ? fecRecoveredShards : "—"}</dd>
-                {(connectionPath === "lan_raw_udp" || connectionPath === "direct_raw_udp") && <>
-                  <dt className="text-zinc-500">UDP ring drops</dt>
-                  <dd className="tabular-nums text-zinc-200">{udpReceiveRingDrops}</dd>
-                  <dt className="text-zinc-500">Missing UDP data shards</dt>
-                  <dd className="tabular-nums text-zinc-200">{udpMissingDataPackets}</dd>
-                </>}
-                <dt className="text-zinc-500">Viewer drops / s</dt>
-                <dd className="tabular-nums text-zinc-200">
-                  {connected && decoderDropsPerSecond !== null
-                    ? decoderDropsPerSecond + (nativeVideo ? 0 : playback?.discardedFps ?? 0)
-                    : "—"}
-                </dd>
-                <dt className="text-zinc-500">FPS drawn</dt>
-                <dd className="tabular-nums text-zinc-200">{displayFps ?? "—"}</dd>
-                <dt className="text-zinc-500">Frame pacing</dt>
-                <dd
-                  title="Median interval between presented frames and the 95th-percentile deviation from it"
-                  className={`tabular-nums font-semibold ${
-                    playback && playback.intervalMs > 0 && playback.jitterMs <= 1.2
-                      ? "text-emerald-300"
-                      : "text-white"
-                  }`}
-                >
-                  {playback && playback.intervalMs > 0
-                    ? `${playback.intervalMs.toFixed(2)} ms ± ${playback.jitterMs.toFixed(2)}`
-                    : "—"}
-                </dd>
-                <dt className="text-zinc-500">Transport</dt>
-                <dd className="text-zinc-200">{pathLabel}</dd>
-                {pathLabel === "Relay" && <dd className="col-span-2 text-amber-300">
-                  TCP relay: lost packets stall video. For steady 60 FPS, the host can add a UDP relay (TURN) in Settings → Network &amp; Audio, or enable UPnP on its router.
-                </dd>}
-                <dt className="text-zinc-500">Host packet loss</dt>
-                <dd className="tabular-nums text-zinc-200">
-                  {packetLossPct !== undefined ? `${packetLossPct.toFixed(1)}%` : "—"}
-                </dd>
+              <dl className="stream-tiles">
+                {row("FPS", displayFps ?? "—", "Frames drawn per second")}
+                {row("Ping", pingMs > 0 ? ms(pingMs, 0) : "—", "Time to the host and back")}
+                {row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
+                {row("Loss", packetLossPct !== undefined ? `${packetLossPct.toFixed(1)}%` : "—", "Packets lost on the way, including the ones VmaX repaired")}
               </dl>
+              <dl className="stream-details">
+                {row("Picture", parsecFormatString)}
+                {row("Connection", pathLabel)}
+                {row("Bitrate", `${displayBitrateMbps.toFixed(1)} Mbps`)}
+                {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}
+                {row("Frame pacing", playback && playback.intervalMs > 0 ? `${playback.intervalMs.toFixed(1)} ± ${playback.jitterMs.toFixed(1)} ms` : "—",
+                  "Median interval between presented frames and the 95th-percentile deviation from it")}
+              </dl>
+              {pathLabel === "Relay" && <p className="text-xs text-amber-300">
+                TCP relay: lost packets stall video. For steady 60 FPS, the host can add a UDP relay (TURN) in Settings → Network &amp; Audio, or enable UPnP on its router.
+              </p>}
+              <details className="vmax-disclosure">
+                <summary>Recent problems ({problems.length}) <ChevronDown size={15} /></summary>
+                {problems.length === 0 ? <p className="vmax-status">None in this session.</p> : (
+                  <ul className="stream-problems">{problems.map((problem) => (
+                    <li key={problem.at.getTime()}>
+                      <time dateTime={problem.at.toISOString()}>{problem.at.toLocaleTimeString()}</time>
+                      <span><strong>{problem.label}</strong>, {problem.seconds} s<small>{problem.text}</small></span>
+                    </li>
+                  ))}</ul>
+                )}
+              </details>
+              <details className="vmax-disclosure">
+                <summary>All measurements <ChevronDown size={15} /></summary>
+                <dl className="stream-details">
+                  {row("Encode (host)", ms(displayEncodeMs, 2))}
+                  {row("Network, one way", ms(displayNetworkMs, 2), "Estimated from the ping")}
+                  {row("Decode", ms(displayDecodeMs, 2))}
+                  {row("Host capture FPS", connected ? captureFps ?? "—" : "—")}
+                  {row(nativeVideo ? "Native output FPS" : "Decode FPS", nativeVideo ? nativeFps : playback?.decodeFps ?? "—")}
+                  {row("Receive drops / s", connected ? dropsPerSecond : "—")}
+                  {row("Viewer drops / s", connected && decoderDropsPerSecond !== null
+                    ? decoderDropsPerSecond + (nativeVideo ? 0 : playback?.discardedFps ?? 0) : "—")}
+                  {row("Repaired packets (FEC)", connected ? fecRecoveredShards : "—")}
+                  {(connectionPath === "lan_raw_udp" || connectionPath === "direct_raw_udp") && <>
+                    {row("UDP ring drops", udpReceiveRingDrops)}
+                    {row("Missing UDP data packets", udpMissingDataPackets)}
+                  </>}
+                </dl>
+              </details>
               <button
                 type="button"
                 className="vmax-secondary mt-1 inline-flex w-full items-center justify-center gap-1.5"

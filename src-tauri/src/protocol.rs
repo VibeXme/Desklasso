@@ -1181,7 +1181,8 @@ impl VideoReassembler {
             last_completed_frame: None,
             max_jitter_window,
             keyframe_jitter_window: max_jitter_window,
-            max_in_flight: 8,
+            // Longest repair wait (140 ms) at 144 FPS; time, not this count, should end the wait.
+            max_in_flight: 24,
             expected_shards: 0,
             missing_shards: 0,
             retransmit: false,
@@ -1341,11 +1342,13 @@ impl VideoReassembler {
 
     pub fn evict_expired(&mut self) -> u32 {
         let now = Instant::now();
+        let newest = self.newest_seen;
         let expired: Vec<u64> = self
             .in_flight
             .iter()
-            .filter(|(_, frame)| {
-                let window = if frame.is_keyframe {
+            .filter(|&(&id, frame)| {
+                // A silent link delays the newest frame; it does not lose it.
+                let window = if frame.is_keyframe || newest == Some(id) {
                     self.keyframe_jitter_window
                 } else {
                     self.max_jitter_window
@@ -1566,6 +1569,25 @@ mod retransmit_tests {
     }
 
     #[test]
+    fn a_silent_link_delays_the_newest_frame_instead_of_losing_it() {
+        let mut r = VideoReassembler::new(Duration::from_millis(5));
+        r.set_jitter_windows(Duration::from_millis(5), Duration::from_millis(500));
+        for packet in frame(1, true) {
+            let _ = r.push_datagram(&packet);
+        }
+        let two = frame(2, false);
+        let _ = r.push_datagram(&two[0]);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(r.evict_expired(), 0);
+        assert_eq!(completed(Some(r.push_datagram(&two[1]).unwrap())), (2, 0));
+        // Once a newer frame arrives, the usual window applies to the older one.
+        let _ = r.push_datagram(&frame(3, false)[0]);
+        std::thread::sleep(Duration::from_millis(20));
+        let _ = r.push_datagram(&frame(4, false)[0]);
+        assert_eq!(r.evict_expired(), 1);
+    }
+
+    #[test]
     fn without_retransmit_a_wholly_lost_frame_is_reported_once() {
         let mut r = VideoReassembler::new(Duration::from_millis(5));
         for packet in frame(1, true) {
@@ -1575,7 +1597,7 @@ mod retransmit_tests {
         let three = frame(3, false);
         let _ = r.push_datagram(&three[0]);
         assert_eq!(completed(Some(r.push_datagram(&three[1]).unwrap())), (3, 1));
-        // Frame 4 expires in a sweep; completing frame 5 must not count it again.
+        // Frame 4 expires in a sweep once a newer one shows up; completing frame 5 must not count it again.
         let _ = r.push_datagram(&frame(4, false)[0]);
         std::thread::sleep(Duration::from_millis(10));
         assert_eq!(r.evict_expired(), 1);

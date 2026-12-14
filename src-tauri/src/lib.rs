@@ -596,6 +596,7 @@ pub fn run() {
             commands::relay_secrets_status,
             commands::save_relay_secrets,
             commands::sync_status,
+            commands::sync_password_reset,
             commands::sync_email_sign_in,
             commands::sync_google_sign_in,
             commands::sync_sign_out,

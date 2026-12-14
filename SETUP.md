@@ -44,7 +44,7 @@ VmaX tries these in order and uses the first one that answers. One hour of 1080p
 4. Restart VmaX.
 
 **Use it:**
-1. Open Settings → Relay → Account sync.
+1. Open Settings → Account.
 2. Type a **Sync PIN** of 6 or more characters. Pick one you'll remember: it can't be recovered.
 3. **Create account**, or **Sign in**, or **Sign in with Google** (once part 3 is done).
 4. On the first PC, add your relay keys (part 1), then press **Upload**.

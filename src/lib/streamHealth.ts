@@ -1,0 +1,81 @@
+/** What one second of streaming looked like. Null means not known. */
+export interface StreamSample {
+  /** Frames per second the host captured. */
+  captureFps: number | null;
+  receivedFps: number | null;
+  /** The best `receivedFps` of the last seconds: what this stream reaches when all is well. */
+  usualFps: number | null;
+  drawnFps: number | null;
+  /** Frames that could not be repaired. */
+  lostFrames: number;
+  lossPct: number;
+  pingMs: number;
+  jitterMs: number;
+  encodeMs: number | null;
+  relayed: boolean;
+}
+
+export interface StreamHealth {
+  level: "good" | "fair" | "poor";
+  /** Two or three words for the stats bar. */
+  label: string;
+  /** What is happening. */
+  text: string;
+  /** What the user can do, if anything. */
+  fix: string;
+  /** The connection is the cause, so a lower bitrate can help. */
+  network?: boolean;
+}
+
+const GOOD: StreamHealth = { level: "good", label: "Steady", text: "The stream is steady.", fix: "" };
+
+const short = (have: number, want: number) => want >= 20 && want - have > Math.max(5, want * 0.15);
+
+/** Names the first place frames go missing: host, network, then this device. */
+export function diagnose(sample: StreamSample): StreamHealth {
+  const { captureFps, receivedFps, usualFps, drawnFps, lostFrames, lossPct, pingMs, jitterMs, encodeMs, relayed } = sample;
+  // A still screen sends few frames, and a 144 Hz monitor captures more than the stream sends.
+  const expected = captureFps !== null && usualFps !== null ? Math.min(captureFps, usualFps) : null;
+  const networkFix = relayed
+    ? "This session goes through a relay, which adds delay. A direct connection or a lower bitrate helps."
+    : "Use 5 GHz Wi-Fi or a cable, move closer to the router, or lower the bitrate.";
+  // Slow encoding alone is fine (an idle GPU clocks down); it has to fill the time and cost frames.
+  const hostBusy = encodeMs !== null && receivedFps !== null && receivedFps < 55 && encodeMs * receivedFps >= 900
+    && (captureFps === null || short(receivedFps, captureFps));
+
+  if (receivedFps === 0 && expected !== null && expected >= 20) {
+    return { level: "poor", label: "No data", text: "Nothing is arriving from the host.", fix: "The connection dropped for a moment. Check the Wi-Fi or mobile signal on both devices." };
+  }
+  if (hostBusy) {
+    return { level: "poor", label: "Host is busy", text: `The host PC needs ${encodeMs.toFixed(0)} ms to encode each frame, which is too slow for this frame rate.`, fix: "Limit the game’s FPS, or lower the resolution on the host." };
+  }
+  const missing = expected !== null && receivedFps !== null && short(receivedFps, expected);
+  if (missing || lostFrames > 0) {
+    // Even one lost frame freezes the picture until the next full one.
+    const trouble = { level: "poor", fix: networkFix, network: true } as const;
+    if (lossPct >= 2) return { ...trouble, label: "Packet loss", text: `${lossPct.toFixed(0)}% of packets were lost on the way, and some frames couldn’t be repaired.` };
+    if (jitterMs >= 12) return { ...trouble, label: "Unstable network", text: "Frames arrived in bursts because the network delay keeps changing." };
+    return { ...trouble, label: "Late frames", text: "Some frames arrived late or incomplete." };
+  }
+  if (receivedFps !== null && drawnFps !== null && expected !== null && short(drawnFps, Math.min(receivedFps, expected))) {
+    return { level: "poor", label: "This device is slow", text: "Frames arrive on time, but this device can’t show them all.", fix: "Close other apps, or lower the resolution or frame rate." };
+  }
+  if (jitterMs >= 30) return { level: "poor", label: "Unstable network", text: "The network delay keeps changing, so the picture can stutter.", fix: networkFix, network: true };
+  if (lossPct >= 2) return { level: "fair", label: "Packet loss", text: `${lossPct.toFixed(0)}% of packets are lost, but VmaX is repairing them.`, fix: networkFix };
+  if (jitterMs >= 12) return { level: "fair", label: "Uneven ping", text: "The network delay varies a little.", fix: networkFix };
+  if (pingMs >= 80) return { level: "fair", label: "High ping", text: "The picture is fine, but controls will feel delayed.", fix: relayed ? networkFix : "The distance to the host or its connection sets this." };
+  return GOOD;
+}
+
+/** One stretch of trouble, shown under "Recent problems". */
+export interface HealthEvent { at: Date; label: string; text: string; seconds: number }
+
+/** Adds a bad second to the history; the same problem within 5 s extends the last entry. */
+export function recordProblem(events: readonly HealthEvent[], health: StreamHealth, now: Date): readonly HealthEvent[] {
+  if (health.level !== "poor") return events;
+  const [last, ...rest] = events;
+  if (last && last.label === health.label && now.getTime() - last.at.getTime() <= (last.seconds + 5) * 1000) {
+    return [{ ...last, seconds: Math.max(last.seconds, Math.round((now.getTime() - last.at.getTime()) / 1000) + 1) }, ...rest];
+  }
+  return [{ at: now, label: health.label, text: health.text, seconds: 1 }, ...events].slice(0, 20);
+}
