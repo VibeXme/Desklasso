@@ -1619,6 +1619,7 @@ mod tests {
 
     /// Real host and viewer loops over a link with delay and bursty loss both ways. Prints what
     /// the viewer would see. Run with --ignored --nocapture.
+    #[cfg(target_os = "windows")] // replays playout through native_client, which is Windows-only
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore]
     async fn freezes_on_a_lossy_link() -> Result<()> {
@@ -1643,6 +1644,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "windows")] // replays playout through native_client, which is Windows-only
     struct Seen {
         seconds: u64,
         shown: usize,
@@ -1657,6 +1659,7 @@ mod tests {
         wire_packets: u64,
     }
 
+    #[cfg(target_os = "windows")] // replays playout through native_client, which is Windows-only
     impl std::fmt::Display for Seen {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             let per_minute = |count: f64| count * 60.0 / self.seconds as f64;
@@ -1675,6 +1678,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "windows")] // replays playout through native_client, which is Windows-only
     /// Delays every datagram by `delay` in order and loses some in bursts of two on average.
     fn lossy_hop(from: Arc<UdpSocket>, to: Arc<UdpSocket>, addr: SocketAddr, delay: Duration, loss: f64, seed: u64) -> Arc<AtomicU64> {
         use rand::{Rng, SeedableRng};
@@ -1703,6 +1707,7 @@ mod tests {
         carried
     }
 
+    #[cfg(target_os = "windows")] // replays playout through native_client, which is Windows-only
     async fn lossy_session(rtt_ms: u64, mbps: u32, loss: f64, seconds: u64) -> Result<Seen> {
         use super::super::*;
         let host = UdpSocket::bind("127.0.0.1:0").await?;

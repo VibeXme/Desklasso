@@ -33,7 +33,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
             libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev cmake file rpm xvfb \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-pulseaudio gstreamer1.0-tools pulseaudio
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pulseaudio gstreamer1.0-tools pulseaudio
           npm ci
           npm run build
       - name: Unit tests
@@ -70,3 +70,33 @@ jobs:
           rpm -qlp rpm/*.rpm | grep 60-vmax-uinput.rules
           sudo apt-get install -y ./deb/*.deb
           ls -l /dev/uinput
+
+  arch:
+    # Arch ships the newest GStreamer, and its users install VmaX from the release's PKGBUILD.
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 60
+    steps:
+      - name: Install Arch packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust nodejs npm cmake clang \
+            webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib systemd-libs dbus openssl xdotool \
+            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-va \
+            xdg-desktop-portal xorg-server-xvfb xorg-xauth
+      - uses: actions/checkout@v4
+      - name: Build the frontend
+        run: npm ci && npm run build
+      - name: Capture a virtual screen and encode it with Arch's GStreamer
+        run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
+      - name: Build and install the Arch package from the latest release
+        run: |
+          version=$(curl -s https://api.github.com/repos/VibeXme/VmaX/releases/latest | sed -n 's/.*"tag_name": "v\(.*\)".*/\1/p')
+          useradd -m builder
+          mkdir /tmp/pkg
+          cp src-tauri/linux/PKGBUILD src-tauri/linux/vmax.install /tmp/pkg/
+          sed -i "s/^pkgver=.*/pkgver=$version/" /tmp/pkg/PKGBUILD
+          chown -R builder /tmp/pkg
+          su builder -c 'cd /tmp/pkg && makepkg --noconfirm'
+          pacman -U --noconfirm /tmp/pkg/*.pkg.tar.zst
+          test -f /usr/lib/udev/rules.d/60-vmax-uinput.rules
+          if ldd /usr/bin/vmax | grep 'not found'; then exit 1; fi
