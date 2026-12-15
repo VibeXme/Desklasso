@@ -947,8 +947,8 @@ let model=0,keys=[],sticks=[];
    Each part is matched to a button by its name, so it moves when that button is pressed. Until they arrive, the built model shows. */
 const REAL=[null,null],FILES=["models/xbox.bin?v=3","models/dualsense.bin?v=3"];
 const ROLE=[
- [[/^A(-|$)/,0],[/^B(-|$)/,1],[/^X(-|$)/,2],[/^Y(-|$)/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^Start/,9],[/^LeftThumb/,10],[/^RightThumb/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Logo/,16]],
- [[/^B1/,0],[/^B2/,1],[/^B3/,2],[/^B4/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^(Start|Menu)/,9],[/^LeftThumb/,10],[/^RightThumb/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Special/,16]]];
+ [[/^A(-|$)/,0],[/^B(-|$)/,1],[/^X(-|$)/,2],[/^Y(-|$)/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^Start/,9],[/^(LeftThumb|Joystick-Left-Ring)$/,10],[/^(RightThumb|Joystick-Right-Ring)$/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Logo/,16]],
+ [[/^B1/,0],[/^B2/,1],[/^B3/,2],[/^B4/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^(Start|Menu)/,9],[/^(LeftThumb|Joystick-Left-Ring)$/,10],[/^(RightThumb|Joystick-Right-Ring)$/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Special/,16]]];
 const loadReal=k=>REAL[k]!==null||(REAL[k]=fetch(FILES[k]).then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(buf=>{
  const n=new DataView(buf).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,n))),Z=1.45;
  let o=4+n,parts=[];const all=head.parts.reduce((a,p)=>a+p.nv,0),V=new DataView(buf,o,all*10);let vi=0;
@@ -960,6 +960,8 @@ const loadReal=k=>REAL[k]!==null||(REAL[k]=fetch(FILES[k]).then(r=>r.ok?r.arrayB
   const i=ib.subarray(ii,ii+p.ni);ii+=p.ni;
   const lo=[p.lo[0]*Z,p.lo[2]*Z,-p.hi[1]*Z],hi=[p.hi[0]*Z,p.hi[2]*Z,-p.lo[1]*Z];
   parts.push({name:p.name,mat:p.mat,m:G3.indexed(v,i),lo,hi,c:lo.map((a,q)=>(a+hi[q])/2),btn:(ROLE[k].find(([r])=>r.test(p.name))||[,-1])[1]})}
+ /* The cap (named Ring in the source) and the shaft (named Thumb) tilt together about a point below the shell. */
+ for(const q of parts)if(q.btn===10||q.btn===11){const o=parts.filter(r=>r.btn===q.btn),t=o.find(r=>/Thumb/.test(r.name))||q;q.pv=[t.c[0],t.c[1],Math.min(...o.map(r=>r.lo[2]))-.08]}
  REAL[k]=parts;if(k===model)build()}).catch(()=>{REAL[k]=false}),0);
 const build=()=>{const m=MODELS[model],[px,py]=m.pad,ph=model===2,dp=ph?.13:.18;
  keys=[...m.btn.map(([x,y],i)=>[i,m.face[i],x,y]),...m.mid.map(([x,y],i)=>[8+i,m.small[i],x,y]),
@@ -981,7 +983,7 @@ const mark=(n,x,y,r,colr)=>{g.strokeStyle=g.fillStyle=colr;g.lineWidth=r*.28;g.l
  else if(n==="Triangle"){g.moveTo(x,y-r*1.1);g.lineTo(x+r*1.05,y+r*.7);g.lineTo(x-r*1.05,y+r*.7);g.closePath()}
  else{g.font=`700 ${r*2.6}px Gabarito,sans-serif`;g.fillText(n,x,y);return}g.stroke()};
 /* The view leans toward the last button pressed: a little turn and pan, or a tilt that shows the top for bumpers and triggers. */
-const look={x:0,y:0,z:0,tip:0,yaw:0},aimAt={x:0,y:0,z:0,tip:0,yaw:0};let lastKey=null,lastAt=-1e9;
+const SX=26,SY=26,look={x:0,y:0,z:0,tip:0,yaw:0},aimAt={x:0,y:0,z:0,tip:0,yaw:0};let lastKey=null,lastAt=-1e9;
 const cells=$("read").querySelectorAll("dd");let who=0,held={},soft=Array(17).fill(0),ax=[0,0,0,0],mine=[0,0,0,0],yaw=-14,tip=0,vy=0,vt=0,grab=null,spots=[],shake=0,on=false,last=0,said="";
 function paint(t){
  const [w,h,d]=fit(c);if(!w)return;
@@ -1010,13 +1012,13 @@ function paint(t){
    else if(/^BatteryDoor/.test(n))[a,sh]=[grip,.35];
    else if(/USB|Audio|Charger/.test(n))[a,sh]=["#0d0f12",.4];
    else if(i>=0)[a,sh]=[V(i,black,"#ffffff"),.8];
-   if(i===10||i===11){const s2=i===10?0:2,P=[q.c[0],q.c[1],q.lo[2]-.12];X=turn(turn(M.translate(...P),0,1,0,ax[s2]*22),1,0,0,ax[s2+1]*22).translate(-P[0],-P[1],-P[2]+(-.03*soft[i]))}
+   if(i===10||i===11){const s2=i===10?0:2,P=q.pv;X=turn(turn(M.translate(...P),0,1,0,ax[s2]*SX),1,0,0,ax[s2+1]*SY).translate(-P[0],-P[1],-P[2]+(-.03*soft[i]))}
    else if(i===6||i===7){const P=[q.c[0],q.hi[1],q.hi[2]];X=turn(M.translate(...P),1,0,0,-22*soft[i]).translate(-P[0],-P[1],-P[2])}
    else if(i===4||i===5)X=M.translate(0,-.03*soft[i],-.01*soft[i]);
    else if(i>=0)X=M.translate(0,0,-.028*soft[i]);
    G3.put(q.m,X,[1,1,1],a,b??a,sh);
    /* The source model leaves an open gap between each stick's collar and the hole in the shell, so a dark well closes it. */
-   if(/^Joystick-(Left|Right)-Ring$/.test(n)){const r=(q.hi[0]-q.lo[0])/2*1.04,z0=q.lo[2]-.26,W=M.translate(q.c[0],q.c[1],z0);
+   if(/^Joystick-(Left|Right)-Ring$/.test(n)){const r=(q.hi[0]-q.lo[0])/2*1.04,z0=q.lo[2]-.26,W=X.translate(q.c[0],q.c[1],z0);
     G3.put(M3.tube,W,[r,r,q.lo[2]-z0+.02],"#0b0d10","#0b0d10",.2);G3.put(M3.disc,W,[r,r,.01],"#0b0d10","#0b0d10",.2)}}
  }else{
  if(ph){ /* Phone on its side: frame, glass, camera and side buttons. */
