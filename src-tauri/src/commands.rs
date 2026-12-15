@@ -2046,7 +2046,7 @@ fn register_session<'a>(
             #[cfg(target_os = "windows")]
             let mut elevation_check: Option<(Instant, bool)> = None;
             // Told to the viewer so it can lock its mouse while a game hides the cursor.
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut cursor_was_hidden = false;
             #[cfg(target_os = "windows")]
             let remote_taps = (ctx.role == SessionRole::Host).then(|| {
@@ -2369,10 +2369,7 @@ fn register_session<'a>(
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if desktop_seat(&seats) != owner {
                             held_inputs = HeldRemoteInputs::default();
-                            #[cfg(target_os = "windows")]
-                            {
-                                cursor_was_hidden = false;
-                            }
+                            cursor_was_hidden = false;
                         }
                     }
                     NetworkEvent::PlayerControl { slot, message } => {
@@ -2742,6 +2739,19 @@ fn register_session<'a>(
                                 } else {
                                     held_inputs.inject(&pkt, bounds)
                                 };
+                                let hidden = crate::input::cursor_hidden();
+                                if hidden != cursor_was_hidden
+                                    && session_tx
+                                        .control_tx
+                                        .try_send(ControlMessage::CursorPosition {
+                                            x_norm: 0.0,
+                                            y_norm: 0.0,
+                                            visible: !hidden,
+                                        })
+                                        .is_ok()
+                                {
+                                    cursor_was_hidden = hidden;
+                                }
                                 if !accepted
                                     && last_input_rejection
                                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))

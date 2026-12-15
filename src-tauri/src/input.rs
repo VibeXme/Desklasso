@@ -13,6 +13,9 @@ pub mod host_linux;
 #[cfg(target_os = "linux")]
 #[path = "input/type_linux.rs"]
 pub mod type_linux;
+#[cfg(target_os = "linux")]
+#[path = "input/cursor_linux.rs"]
+mod cursor_linux;
 pub mod gamepad_client;
 #[cfg(target_os = "linux")]
 mod gamepad_linux;
@@ -152,7 +155,6 @@ pub struct HeldRemoteInputs {
     last_input_seq: Option<u64>,
     last_position_seq: Option<u64>,
     /// Last absolute viewer position, in desktop pixels.
-    #[cfg(target_os = "windows")]
     last_absolute: Option<(i32, i32)>,
 }
 
@@ -215,15 +217,21 @@ pub fn cursor_hidden() -> bool {
     unsafe { GetCursorInfo(&mut info) }.is_ok() && info.flags.0 == 0
 }
 
+/// True while a game has hidden the cursor to read raw mouse movement.
+#[cfg(target_os = "linux")]
+pub fn cursor_hidden() -> bool {
+    cursor_linux::hidden()
+}
+
 /// Movement between two viewer positions. A jump over a quarter of the screen is a
 /// new click or touch, not a mouse movement, and would spin the game camera.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn viewer_delta(previous: Option<(i32, i32)>, now: (i32, i32), size: (i32, i32)) -> Option<(i32, i32)> {
     let (dx, dy) = (now.0 - previous?.0, now.1 - previous?.1);
     ((dx, dy) != (0, 0) && dx.abs() <= size.0 / 4 && dy.abs() <= size.1 / 4).then_some((dx, dy))
 }
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 #[test]
 fn hidden_cursor_turns_positions_into_movement() {
     let size = (1920, 1080);
@@ -378,6 +386,23 @@ impl HeldRemoteInputs {
             if cursor_hidden() {
                 let size = (area.right - area.left, area.bottom - area.top);
                 return viewer_delta(previous, (point.x, point.y), size).is_none_or(|(dx, dy)| {
+                    inject_native(&InputEvent::MouseMoveRel { dx, dy }, bounds)
+                });
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let InputEvent::MouseMoveAbs { x_norm, y_norm } = *event
+            && let Some((width, height)) = cursor_linux::desktop_size()
+        {
+            let area = bounds.unwrap_or_default();
+            let (w, h) = ((area.width * width as f32) as i32, (area.height * height as f32) as i32);
+            let point = (
+                ((area.x + x_norm.clamp(0.0, 1.0) * area.width) * width as f32).round() as i32,
+                ((area.y + y_norm.clamp(0.0, 1.0) * area.height) * height as f32).round() as i32,
+            );
+            let previous = self.last_absolute.replace(point);
+            if cursor_hidden() {
+                return viewer_delta(previous, point, (w, h)).is_none_or(|(dx, dy)| {
                     inject_native(&InputEvent::MouseMoveRel { dx, dy }, bounds)
                 });
             }
