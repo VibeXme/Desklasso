@@ -7,6 +7,10 @@
   <a href="https://github.com/VibeXme/VmaX/releases"><img src="https://img.shields.io/github/downloads/VibeXme/VmaX/total?style=for-the-badge&color=19dceb&labelColor=0b1720" alt="Total downloads"></a>
 </p>
 
+<h1 align="center">VmaX: free remote desktop and PC game streaming</h1>
+
+<p align="center"><b>Play and control your PC from your phone or another computer.</b><br>VmaX streams a Windows or Linux PC to Android, Windows or Linux with low latency, hardware video encoding on NVIDIA, AMD or Intel graphics, and controller, touch, keyboard and mouse input. Free, no ads, no account needed.</p>
+
 <h3 align="center"><a href="https://vibexme.github.io/VmaX/">Try the demo in your browser</a></h3>
 <p align="center">Aim from the phone, set the ping yourself, and feel what 40 ms is like.</p>
 
@@ -56,10 +60,15 @@ There's no code and no approval, so use a strong password for your account.
 
 ## What you get
 
-- **1080p at 60 FPS by default**, encoded and decoded on your graphics hardware.
+- **1080p at 60 FPS by default**, encoded and decoded on your graphics hardware. Presets go up to 1440p at 120 FPS on a home network.
+- **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, VmaX uses the processor. You can pick one in **Encode with** in host settings.
+- **The PC's sound comes with the picture.**
+- **Host from Windows or Linux**, and watch from Windows, Linux or Android.
+- **Play over the internet**, not only at home.
 - **A direct connection when possible.** A relay takes over only when the direct path fails or turns bad.
 - **Help on weak Wi-Fi.** Nearby connections resend lost packets, and the bitrate drops before your ping climbs.
 - **A phone that works as a mouse.** Swipe to look around in games, and hold Left or Right to drag or aim.
+- **Touchscreen PCs and tablets work too.** On a touchscreen PC a tap lands where your finger is, and the picture can match a tablet's screen shape.
 - **Up to four people on one PC**, each with a controller. The first one also gets the keyboard and mouse.
 - **Control over guests.** Keyboard, mouse and controller each have their own switch.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
@@ -100,6 +109,57 @@ Your PC and the other device connect straight to each other over an encrypted li
 Each side checks the other's certificate against a SHA-256 fingerprint, so neither trusts an unknown computer.
 
 Playing over a long distance? The [setup guide](SETUP.md) shows how to add a free relay account in about three minutes.
+
+## Questions
+
+<details>
+<summary><b>Is VmaX free?</b></summary>
+
+Yes. VmaX is free to download and use, with no ads and no account needed. It's free but not open source: you can read the source here, but the [Licence](LICENSE.md) doesn't let you publish changed copies.
+
+</details>
+
+<details>
+<summary><b>Is it like Parsec, Moonlight or Steam Remote Play?</b></summary>
+
+It does the same kind of job: your PC runs the game or app, and you see and control it from another device. VmaX streams the whole desktop, so any game or app works, and the Windows version is a single file with no installer.
+
+</details>
+
+<details>
+<summary><b>Can I play my PC games on my Android phone?</b></summary>
+
+Yes. Install VmaX on the PC and on the phone, start hosting on the PC, and open the invite link on the phone. You can play with a controller, or use the phone's screen as a touch mouse and controller.
+
+</details>
+
+<details>
+<summary><b>Does it work away from home?</b></summary>
+
+Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The [setup guide](SETUP.md) shows how.
+
+</details>
+
+<details>
+<summary><b>Which graphics cards work for hosting?</b></summary>
+
+NVIDIA, AMD and Intel graphics can all encode the stream, built-in graphics included. Without one that can, VmaX encodes on the processor, which is slower.
+
+</details>
+
+<details>
+<summary><b>Is there a Mac or iPhone version?</b></summary>
+
+Not at the moment. VmaX hosts on Windows and Linux, and you can watch from Windows, Android and Linux.
+
+</details>
+
+<details>
+<summary><b>Can someone join my PC without me knowing?</b></summary>
+
+With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account. Treat the invite link like a password.
+
+</details>
 
 ## For developers
 
