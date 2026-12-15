@@ -479,7 +479,12 @@ export function StreamViewer({
   const windowsClient = /Windows/.test(navigator.userAgent) && hasTauriRuntime();
   const androidClient = /Android/i.test(navigator.userAgent) && hasTauriRuntime();
   const linuxClient = LINUX_DESKTOP && hasTauriRuntime();
+  // Windows takes keys with a keyboard hook; Linux gives this window the whole keyboard.
+  const shortcutCaptureClient = windowsClient || linuxClient;
   const [releaseKey, setReleaseKey] = useState(savedReleaseKey);
+  const releaseKeyRef = useRef(releaseKey);
+  releaseKeyRef.current = releaseKey;
+  const lastCapturedEscape = useRef(0);
   const [keyboardCapture, setKeyboardCapture] = useState(false);
   const [captureError, setCaptureError] = useState("");
   const keyboardCaptured = useRef(false);
@@ -583,7 +588,7 @@ export function StreamViewer({
   const dims = RESOLUTION_DIMENSIONS[resolution];
 
   useEffect(() => {
-    if (!windowsClient) return;
+    if (!shortcutCaptureClient) return;
     const subscription = listen<number>("vmax://keyboard-capture-released", ({ payload }) => {
       if (payload !== captureRequest.current) return;
       captureRequest.current = 0;
@@ -595,7 +600,7 @@ export function StreamViewer({
       releaseKeyboardCapture();
       void subscription.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, [windowsClient, releaseKeyboardCapture]);
+  }, [shortcutCaptureClient, releaseKeyboardCapture]);
 
   useEffect(() => {
     if (!hasTauriRuntime()) return;
@@ -744,7 +749,7 @@ export function StreamViewer({
 
   // Win, Alt+Tab and other system shortcuts go to the host while the stream window is in front.
   const captureShortcuts = async () => {
-    if (!windowsClient || !connected || inputBlocked || keyboardCaptured.current) return;
+    if (!shortcutCaptureClient || !connected || inputBlocked || keyboardCaptured.current) return;
     const shortcutScan = keyboardCodeToAtScancode(releaseKey);
     if (shortcutScan === null) return;
     setCaptureError("");
@@ -1532,11 +1537,23 @@ export function StreamViewer({
 
     const onKeyDown = (event: KeyboardEvent) => {
       // A working capture hook swallows keys, so a key here means Windows dropped the hook.
-      if (keyboardCaptured.current) {
+      if (windowsClient && keyboardCaptured.current) {
         releaseKeyboardCapture();
         void captureShortcuts();
       }
-      if (isLocalSystemKey(event)) {
+      // On Linux the keys still arrive here, so the release shortcut and double Esc are checked here.
+      if (linuxClient && keyboardCaptured.current) {
+        const doubleEscape = event.code === "Escape" && !event.repeat
+          && event.timeStamp - lastCapturedEscape.current < 400;
+        if (event.code === "Escape" && !event.repeat) lastCapturedEscape.current = event.timeStamp;
+        if (doubleEscape || (event.ctrlKey && event.altKey && event.code === releaseKeyRef.current)) {
+          event.preventDefault();
+          releaseHeldKeys();
+          releaseKeyboardCapture();
+          return;
+        }
+      }
+      if (isLocalSystemKey(event) && !(linuxClient && keyboardCaptured.current)) {
         releaseHeldKeys();
         return;
       }
@@ -1566,7 +1583,7 @@ export function StreamViewer({
       if (scanCode === null || !pressedScancodes.has(scanCode)) {
         return;
       }
-      if (!isLocalSystemKey(event)) event.preventDefault();
+      if (!isLocalSystemKey(event) || keyboardCaptured.current) event.preventDefault();
       pressedScancodes.delete(scanCode);
       dispatchRemoteInput({
         kind: "key",
@@ -2480,7 +2497,7 @@ export function StreamViewer({
                   </button>
                 )}
 
-                {windowsClient && (
+                {shortcutCaptureClient && (
                   <div className="grid gap-2">
                     <button
                       type="button"

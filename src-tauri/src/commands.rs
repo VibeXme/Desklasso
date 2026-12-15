@@ -4299,7 +4299,46 @@ pub async fn set_fullscreen_keyboard_capture(
         });
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    // The viewer forwards the keys itself; the window only needs the whole keyboard. Its release
+    // shortcut and double Esc are handled there too.
+    #[cfg(target_os = "linux")]
+    {
+        use crate::input::keyboard_grab_linux::{start, stop};
+        let _ = (shortcut_scan, shortcut_modifiers);
+        if !enabled {
+            return window
+                .run_on_main_thread(move || stop(capture_id))
+                .map_err(|error| error.to_string());
+        }
+        let telemetry = state
+            .telemetry
+            .lock()
+            .await
+            .clone()
+            .ok_or("No active stream")?;
+        let snapshot = telemetry.lock().await;
+        if snapshot.role != Some(SessionRole::Client)
+            || snapshot.phase != ConnectionPhase::Connected
+        {
+            return Err("Join a stream before capturing system shortcuts".into());
+        }
+        drop(snapshot);
+        let app = window.app_handle().clone();
+        let (ready, result) = tokio::sync::oneshot::channel();
+        let target = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let started = target.gtk_window().map_err(|error| error.to_string()).and_then(|gtk| {
+                    start(capture_id, gtk, move |id| {
+                        let _ = app.emit("vmax://keyboard-capture-released", id);
+                    })
+                });
+                let _ = ready.send(started);
+            })
+            .map_err(|error| error.to_string())?;
+        result.await.map_err(|error| error.to_string())?
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (
             window,
@@ -4309,7 +4348,7 @@ pub async fn set_fullscreen_keyboard_capture(
             shortcut_modifiers,
             capture_id,
         );
-        Err("System shortcut capture is available on Windows clients".into())
+        Err("System shortcut capture is available on Windows and Linux computers".into())
     }
 }
 

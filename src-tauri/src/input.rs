@@ -24,6 +24,9 @@ pub mod keyboard_capture;
 #[cfg(target_os = "windows")]
 pub mod text_focus;
 #[cfg(target_os = "linux")]
+#[path = "input/keyboard_grab_linux.rs"]
+pub mod keyboard_grab_linux;
+#[cfg(target_os = "linux")]
 #[path = "input/text_focus_linux.rs"]
 pub mod text_focus_linux;
 pub mod touch_gamepad;

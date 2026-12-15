@@ -232,7 +232,7 @@ mod tests {
     /// Needs an X server and a running accessibility bus (`at-spi-bus-launcher`), as CI sets up.
     #[test]
     #[ignore]
-    fn real_linux_tap_on_a_text_field_opens_the_phone_keyboard() {
+    fn real_gtk_tap_on_a_text_field_opens_the_phone_keyboard() {
         use gtk::prelude::*;
         gtk::init().expect("an X server");
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
