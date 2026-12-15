@@ -983,7 +983,7 @@ const mark=(n,x,y,r,colr)=>{g.strokeStyle=g.fillStyle=colr;g.lineWidth=r*.28;g.l
  else if(n==="Triangle"){g.moveTo(x,y-r*1.1);g.lineTo(x+r*1.05,y+r*.7);g.lineTo(x-r*1.05,y+r*.7);g.closePath()}
  else{g.font=`700 ${r*2.6}px Gabarito,sans-serif`;g.fillText(n,x,y);return}g.stroke()};
 /* The view leans toward the last button pressed: a little turn and pan, or a tilt that shows the top for bumpers and triggers. */
-const SX=26,SY=26,look={x:0,y:0,z:0,tip:0,yaw:0},aimAt={x:0,y:0,z:0,tip:0,yaw:0};let lastKey=null,lastAt=-1e9;
+const SX=18,SY=18,look={x:0,y:0,z:0,tip:0,yaw:0},aimAt={x:0,y:0,z:0,tip:0,yaw:0};let lastKey=null,lastAt=-1e9;
 const cells=$("read").querySelectorAll("dd");let who=0,held={},soft=Array(17).fill(0),ax=[0,0,0,0],mine=[0,0,0,0],yaw=-14,tip=0,vy=0,vt=0,grab=null,spots=[],shake=0,on=false,last=0,said="";
 function paint(t){
  const [w,h,d]=fit(c);if(!w)return;
@@ -1087,12 +1087,12 @@ function loop(t){
  for(let i=0;i<17;i++){const v=Math.max(held[i]||0,p?.buttons[i]?.value||0,tap&&demo===i?1:0);soft[i]+=(v-soft[i])*Math.min(1,dt*28)}
  for(let i=0;i<17;i++){const d=(held[i]||p?.buttons[i]?.value||0)>.5;if(d&&!was2[i])lastKey=i;if(d)lastAt=t;was2[i]=d}
  for(const [j,a0] of [[10,0],[11,2]]){const d=Math.hypot(mine[a0]||p?.axes[a0]||0,mine[a0+1]||p?.axes[a0+1]||0)>.5;if(d&&!was2[j+10])lastKey=j;if(d)lastAt=t;was2[j+10]=d}
- {const k=[...keys,...sticks].find(k=>k[0]===lastKey),live=k&&!still&&t-lastAt<1400,o={x:0,y:0,z:0,tip:0,yaw:0};
+ {const k=[...keys,...sticks].find(k=>k[0]===lastKey),live=k&&!still&&t-lastAt<1000,o={x:0,y:0,z:0,tip:0,yaw:0};
   if(live){const [i,,x,y]=k,side=Math.sign(x)||1;
-   if(i===6||i===7)Object.assign(o,{tip:62,yaw:-side*24,y:-.35,z:.6});
-   else if(i===4||i===5)Object.assign(o,{tip:56,yaw:-side*22,y:-.3,z:.55});
-   else Object.assign(o,{tip:10-y*8,yaw:-x*9,x:-x*.28,y:-y*.22,z:.55})}
-  for(const n in look)look[n]+=(o[n]-look[n])*Math.min(1,dt*5)}
+   if(i===6||i===7)Object.assign(o,{tip:42,yaw:-side*16,y:-.22,z:.35});
+   else if(i===4||i===5)Object.assign(o,{tip:36,yaw:-side*14,y:-.18,z:.3});
+   else Object.assign(o,{tip:5-y*5,yaw:-x*6,x:-x*.16,y:-y*.12,z:.3})}
+  for(const n in look)look[n]+=(o[n]-look[n])*Math.min(1,dt*3)}
  const orb=idle?[Math.sin(t/500)*.8,Math.cos(t/500)*.8,Math.cos(t/650)*.6,-Math.sin(t/650)*.6]:[0,0,0,0];
  for(let i=0;i<4;i++){const v=mine[i]||(Math.abs(p?.axes[i]||0)>.08?p.axes[i]:0)||orb[i];ax[i]+=(v-ax[i])*Math.min(1,dt*24)}
  if(!grab){vy+=(-14-yaw)*dt*9-vy*dt*3.2;vt+=-tip*dt*14-vt*dt*4.5;yaw+=vy*dt;tip+=vt*dt}
@@ -1116,7 +1116,8 @@ c.onpointerup=c.onpointercancel=()=>{const i=grab?.s?.[0];grab=null;setTimeout((
 const K={a:0,b:1,x:2,y:3,q:4,e:5,z:6,c:7},R={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[1,-1],ArrowDown:[1,1]};
 c.onkeydown=c.onkeyup=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;quiet=performance.now();const v=e.type==="keydown"?1:0,k=K[e.key.toLowerCase()],r=R[e.key];if(k!==undefined)press(k,v);else if(r)mine[r[0]]=v*r[1];else return;e.preventDefault()};
 c.onblur=()=>{held={};mine=[0,0,0,0]};
-const enter=()=>{if(!still){yaw-=70;vy=160;look.x=-1.2;look.z=-.8}};
+/* Set, not added, so clicking the switch again and again doesn't pile up spin. */
+const enter=()=>{if(!still){yaw=-14-40;vy=0;look.x=-.5;look.z=-.35}};
 picker($("kind"),MODELS.map(m=>m.name),i=>{model=i;build();enter()});
 /* Phones start on the phone model; a plugged-in controller switches to its own as soon as the browser reports it. */
 if(matchMedia("(pointer:coarse)").matches&&!pad()){model=2;build();choose($("kind"),2)}
