@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, onesh
 
 use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, MAX_PLAYERS, PlayerPresence};
 use crate::{
-    bitrate::{BitrateDecision, CongestionState, StreamRate, codec_floor},
+    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, QueueEstimate, StreamRate, codec_floor},
     net::regional,
     network::{
         ConnectionPath, ConnectionPhase, NetworkConfig, NetworkError, NetworkEvent,
@@ -98,6 +98,8 @@ trait StreamTransport: Send {
     fn take_receive_drops(&mut self) -> (u64, u64) {
         (0, 0)
     }
+    /// Drops video that is queued here and not sent yet, so a pause empties the link at once.
+    fn pause_video(&mut self) {}
 }
 
 #[derive(Clone)]
@@ -133,7 +135,81 @@ struct Player {
     rtt_window: Option<(Duration, Instant)>,
     last_relative_motion: Option<u64>,
     display: Option<crate::handshake::ClientDisplay>,
+    /// Round trips measured from the host's own probe stamps.
+    probes: Probes,
+    /// Video wire bits per second the viewer received (viewers from 7.0 report it).
+    received_bps: Option<u32>,
+    /// This viewer's link at the last tick, for the room's rate decision.
+    report: Option<LinkReport>,
+    /// Video waiting on the way to this viewer, worked out from its reports.
+    queue: Option<Duration>,
+    estimate: QueueEstimate,
+    drain: DrainGate,
 }
+
+/// Round-trip probes: each Ping carries the time it left, and the Pong echoes it.
+#[derive(Default)]
+struct Probes {
+    /// When the probes that have no answer yet left, oldest first.
+    waiting: std::collections::VecDeque<Instant>,
+    /// A sample that arrived since the last tick, and when its probe left.
+    fresh: Option<(Duration, Instant)>,
+    last: Option<Duration>,
+}
+
+impl Probes {
+    const MAX_WAITING: usize = 64;
+
+    fn stamp(&mut self) -> u64 {
+        let stamp = probe_stamp(Instant::now());
+        if self.waiting.len() == Self::MAX_WAITING {
+            self.waiting.pop_front();
+        }
+        // The stamp's own instant, rounded to the microsecond, so its answer matches it.
+        self.waiting.extend(probe_instant(stamp));
+        stamp
+    }
+
+    fn answer(&mut self, stamp: u64) {
+        let Some(left) = probe_instant(stamp) else { return };
+        // A later answer also settles probes that were lost on the way.
+        while self.waiting.front().is_some_and(|at| *at <= left) {
+            self.waiting.pop_front();
+        }
+        let rtt = left.elapsed();
+        self.fresh = Some((rtt, left));
+        self.last = Some(rtt);
+    }
+
+    /// The latest round trip, or longer while probes are overdue: on a link that is
+    /// filling up, no answer comes back for the whole time. One unanswered probe may just
+    /// have been lost, so it takes two in a row, timed from the later one.
+    fn rtt(&self, now: Instant) -> Option<Duration> {
+        let overdue = self.waiting.get(1).map(|left| now.saturating_duration_since(*left));
+        match (self.last, overdue) {
+            (Some(last), Some(overdue)) => Some(last.max(overdue)),
+            (last, _) => last,
+        }
+    }
+}
+
+/// Process-wide clock for probe stamps; 0 stays free for "no stamp" (older hosts send it).
+fn probe_epoch() -> Instant {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+fn probe_stamp(at: Instant) -> u64 {
+    at.saturating_duration_since(probe_epoch()).as_micros() as u64 + 1
+}
+
+fn probe_instant(stamp: u64) -> Option<Instant> {
+    let at = probe_epoch().checked_add(Duration::from_micros(stamp.checked_sub(1)?))?;
+    (at <= Instant::now()).then_some(at)
+}
+
+/// Bits on the wire per raw video packet, sealed and with its UDP and IP headers.
+const WIRE_PACKET_BITS: u64 = (1160 + 28) * 8;
 
 struct Slot {
     state: HostControl,
@@ -361,6 +437,12 @@ impl Room {
                 rtt_window: None,
                 last_relative_motion: None,
                 display: None,
+                probes: Probes::default(),
+                received_bps: None,
+                report: None,
+                queue: None,
+                estimate: QueueEstimate::default(),
+                drain: DrainGate::default(),
             });
             index
         };
@@ -426,13 +508,18 @@ impl Room {
         let mut last_frame: Option<u32> = None;
         let mut waiting_for_keyframe = true;
         let mut last_seen = Instant::now();
+        let mut last_tick = Instant::now();
+        // Video held back while seconds of it wait in a router on the way.
+        let mut draining = false;
         loop {
             tokio::select! {
                 incoming = link.next() => {
                     match incoming? {
                         Incoming::Keyframe => {
                             waiting_for_keyframe = true;
-                            self.request_idr(&mut last_pli);
+                            if !draining {
+                                self.request_idr(&mut last_pli);
+                            }
                         }
                         Incoming::Packet(bytes) => {
                             last_seen = Instant::now();
@@ -450,7 +537,10 @@ impl Room {
                             let rank = slots[..=index].iter().flatten().filter(|player| player.active).count() as u32;
                             ensure!(rank <= upload / codec_floor(frame.codec), "{}", crate::network::BANDWIDTH_FULL);
                         }
-                        if !frame.is_keyframe && (waiting_for_keyframe
+                        if draining {
+                            // The restart after the pause begins at a keyframe.
+                            waiting_for_keyframe = true;
+                        } else if !frame.is_keyframe && (waiting_for_keyframe
                             || last_frame.is_some_and(|last| last.wrapping_add(1) != frame.frame_id))
                         {
                             waiting_for_keyframe = true;
@@ -478,21 +568,50 @@ impl Room {
                 }
                 _ = tick.tick() => {
                     ensure!(last_seen.elapsed() < IDLE_TIMEOUT, "Viewer stopped responding");
-                    self.state.0.backlog.note_raw_packets(link.take_sent_packets());
-                    {
+                    let now = Instant::now();
+                    let elapsed = now.saturating_duration_since(last_tick).max(Duration::from_millis(50));
+                    last_tick = now;
+                    let packets = link.take_sent_packets();
+                    self.state.0.backlog.note_raw_packets(packets);
+                    let sent_bps = (packets * WIRE_PACKET_BITS) as f64 / elapsed.as_secs_f64();
+                    let (pause, stamp) = {
                         let mut slots = self.state.0.slots.lock().unwrap();
                         let player = slots[index].as_mut().unwrap();
                         let mut path = link.path();
                         path.loss = path.loss.max(player.remote_loss);
-                        if !path.rtt.is_zero() {
-                            track_min_rtt(&mut player.min_rtt, &mut player.rtt_window, path.rtt, Instant::now());
+                        // The transport's own RTT is smoothed over seconds; the probes show a
+                        // queue as it builds, including probes still waiting for an answer.
+                        if let Some(rtt) = player.probes.rtt(now) {
+                            path.rtt = rtt;
                         }
+                        if !path.rtt.is_zero() {
+                            track_min_rtt(&mut player.min_rtt, &mut player.rtt_window, path.rtt, now);
+                        }
+                        let base = player.min_rtt.unwrap_or(path.rtt);
+                        let report = LinkReport {
+                            rtt: path.rtt,
+                            base_rtt: base,
+                            received_bps: player.received_bps,
+                            sent_bps: Some(sent_bps.min(f64::from(u32::MAX)) as u32),
+                        };
+                        let queue = player.estimate.update(elapsed, &report);
+                        let probe = player.probes.fresh.take().map(|(rtt, at)| (rtt.saturating_sub(base), at));
+                        let pause = player.drain.update(now, queue, probe);
+                        player.report = (!path.rtt.is_zero()).then_some(report);
+                        player.queue = queue;
                         player.path = Some(path);
+                        (pause, player.probes.stamp())
+                    };
+                    if pause && !draining {
+                        tracing::info!(slot = index, "pausing video while the link's queue empties");
+                        link.pause_video();
+                        waiting_for_keyframe = true;
                     }
-                    if waiting_for_keyframe && !link.keyframe_in_flight() {
+                    draining = pause;
+                    if waiting_for_keyframe && !draining && !link.keyframe_in_flight() {
                         self.request_idr(&mut last_pli);
                     }
-                    link.send(ControlMessage::Ping { client_ts_us: 0 }.encode_datagram()?).await?;
+                    link.send(ControlMessage::Ping { client_ts_us: stamp }.encode_datagram()?).await?;
                 }
             }
         }
@@ -525,8 +644,13 @@ impl Room {
                     )
                     .await?;
                 }
+                ControlMessage::Pong { client_ts_us, .. } if client_ts_us != 0 => {
+                    let mut slots = self.state.0.slots.lock().unwrap();
+                    slots[slot].as_mut().unwrap().probes.answer(client_ts_us);
+                }
                 ControlMessage::RequestKeyframe { .. } => {
-                    if !link.keyframe_in_flight() {
+                    let draining = self.state.0.slots.lock().unwrap()[slot].as_ref().is_some_and(|player| player.drain.draining());
+                    if !draining && !link.keyframe_in_flight() {
                         self.request_idr(last_pli);
                     }
                 }
@@ -548,12 +672,15 @@ impl Room {
                     }
                     player.display = display;
                 }
-                ControlMessage::TelemetryFeedback { loss_pct, .. }
+                ControlMessage::TelemetryFeedback { loss_pct, received_bps, .. }
                     if (0.0..=100.0).contains(&loss_pct) =>
                 {
                     link.update_remote_loss(loss_pct);
                     let mut slots = self.state.0.slots.lock().unwrap();
-                    slots[slot].as_mut().unwrap().remote_loss = loss_pct;
+                    let player = slots[slot].as_mut().unwrap();
+                    player.remote_loss = loss_pct;
+                    // 0 means the viewer does not report it (before 7.0), not that nothing arrived.
+                    player.received_bps = (received_bps != 0).then_some(received_bps);
                 }
                 ControlMessage::Disconnect { .. } => bail!("Viewer disconnected"),
                 message @ ControlMessage::ReconnectGamepad => {
@@ -736,7 +863,7 @@ pub(crate) async fn run_host(
                 }
             }
             _ = tick.tick() => {
-                let (count, path, codecs, ceiling, congested, display) = {
+                let (count, path, codecs, ceiling, congested, display, link, queue) = {
                     let slots = room.state.0.slots.lock().unwrap();
                     let count = slots.iter().flatten().filter(|peer| peer.active).count();
                     let path = slots.iter().flatten().filter_map(|peer| peer.path)
@@ -763,13 +890,24 @@ pub(crate) async fn run_host(
                     } else {
                         None
                     };
-                    (count, path, codecs, ceiling, congested, display)
+                    let link = LinkReport::worst(slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.report));
+                    let queue = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.queue).max();
+                    let congested = congested || link.is_some_and(|link| link.overused());
+                    (count, path, codecs, ceiling, congested, display, link, queue)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
                 let sent_bits = room.state.0.sent_bits.swap(0, Ordering::Relaxed) / count.max(1) as u64;
                 let fixed = room.state.0.fixed.load(Ordering::Relaxed);
+                let mut braked = false;
                 let rate = if count == 0 || !crate::network::fixed_yields(fixed, congested, previous_rate, ceiling) { ceiling } else {
-                    abr.update(Instant::now(), previous_rate, ceiling, sent_bits, congested)
+                    let now = Instant::now();
+                    match abr.brake(now, previous_rate, ceiling, link, queue) {
+                        Some(rate) => {
+                            braked = true;
+                            rate
+                        }
+                        None => abr.update(now, previous_rate, ceiling, sent_bits, congested),
+                    }
                 };
                 room.state.0.current_rate.store(rate, Ordering::Relaxed);
                 {
@@ -792,7 +930,12 @@ pub(crate) async fn run_host(
                 }
                 if rate != previous_rate {
                     previous_rate = rate;
-                    let _ = events.send(NetworkEvent::BitrateUpdated(bitrate_decision(rate, path)));
+                    let mut decision = bitrate_decision(rate, path);
+                    if braked {
+                        decision.reason = "the link carried less than was sent".into();
+                        decision.state = CongestionState::SevereCongestion;
+                    }
+                    let _ = events.send(NetworkEvent::BitrateUpdated(decision));
                 }
                 if previous.replace(new_phase) != Some(new_phase) {
                     set_phase(new_phase, &telemetry, &events).await;
@@ -970,6 +1113,7 @@ async fn client_stream<T: StreamTransport>(
     let mut audio = 0;
     let mut window_bytes = 0u64;
     let mut window_start = Instant::now();
+    let mut last_tick = Instant::now();
     let mut relative_motion = motion::History::default();
     let mut motion_replay: Option<(Instant, Bytes)> = None;
     loop {
@@ -1062,13 +1206,22 @@ async fn client_stream<T: StreamTransport>(
             _ = tick.tick() => {
                 ensure!(last_seen.elapsed() < IDLE_TIMEOUT, "Host stopped responding");
                 let (ring_drops, missing_packets) = link.take_receive_drops();
-                packets += link.take_video_packets();
+                let arrived = link.take_video_packets();
+                packets += arrived;
                 window_bytes += link.take_video_bytes();
+                let now = Instant::now();
+                let elapsed = now.saturating_duration_since(last_tick).max(Duration::from_millis(50));
+                last_tick = now;
+                // Counted the way the host counts what it sends, so the two compare directly.
+                // At least 1, as 0 means "not reported" to the host.
+                let received_bps = ((arrived * WIRE_PACKET_BITS) as f64 / elapsed.as_secs_f64())
+                    .clamp(1.0, f64::from(u32::MAX)) as u32;
                 let path = link.path();
                 link.send(ControlMessage::TelemetryFeedback {
                     rtt_ms: path.rtt.as_secs_f64() * 1000.0, loss_pct: path.loss,
                     frames_received: frames, frames_dropped: dropped, fec_recovered: recovered,
                     target_bitrate_bps: 0,
+                    received_bps,
                 }.encode_datagram()?).await?;
                 let mut snapshot = telemetry.lock().await;
                 report_path(&mut snapshot, Some(path));
@@ -1118,6 +1271,42 @@ mod tests {
     use crate::network::{
         SessionHandle, TransportProtocol, start_client_session, start_host_session,
     };
+
+    #[test]
+    fn probes_measure_the_round_trip_and_see_a_queue_before_the_answer() {
+        let mut probes = Probes::default();
+        assert_eq!(probes.rtt(Instant::now()), None);
+        let stamp = probes.stamp();
+        assert_ne!(stamp, 0, "0 is what hosts before 7.0 send");
+        probes.answer(stamp);
+        let (rtt, _) = probes.fresh.take().unwrap();
+        assert!(rtt < Duration::from_millis(50));
+        // One lost probe is no queue.
+        probes.stamp();
+        let later = Instant::now() + Duration::from_secs(1);
+        assert!(probes.rtt(later).unwrap() < Duration::from_millis(50));
+        // Two in a row without an answer: the wait itself is the round trip so far.
+        probes.stamp();
+        assert!(probes.rtt(later).unwrap() >= Duration::from_millis(900));
+        // A later answer settles the lost ones too.
+        let last = probes.stamp();
+        probes.answer(last);
+        assert!(probes.waiting.is_empty());
+        // Stamps from a peer's own clock, or garbage, are ignored.
+        probes.answer(u64::MAX);
+        assert!(probes.fresh.is_some_and(|(rtt, _)| rtt < Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn telemetry_from_older_viewers_still_decodes() {
+        let old = br#"{"type":"telemetry_feedback","rtt_ms":12.0,"loss_pct":0.0,"frames_received":1,"frames_dropped":0,"fec_recovered":0,"target_bitrate_bps":0}"#;
+        let mut packet = vec![ChannelId::Control as u8];
+        packet.extend_from_slice(old);
+        assert!(matches!(
+            ControlMessage::decode_datagram(&packet).unwrap(),
+            ControlMessage::TelemetryFeedback { received_bps: 0, .. }
+        ));
+    }
 
     #[test]
     fn min_rtt_follows_a_lasting_base_rtt_rise_after_the_window() {

@@ -833,8 +833,17 @@ impl StreamTransport for RawLink {
         };
         if matches!(tag, ChannelId::Input | ChannelId::Control) {
             let peer = self.peer.context("ENet is not connected")?;
-            let fast = tag == ChannelId::Input
-                && InputPacket::decode(&packet).is_ok_and(|input| input.is_realtime());
+            let message = (tag == ChannelId::Control).then(|| ControlMessage::decode_datagram(&packet).ok()).flatten();
+            // Probes and reports are sent every 200 ms and only the latest counts. Sent
+            // reliably, one lost packet holds back every later one, so on a lossy link the
+            // host saw the queue seconds late, which is when it most needs to see it.
+            let periodic = matches!(
+                message,
+                Some(ControlMessage::Ping { .. } | ControlMessage::Pong { .. } | ControlMessage::TelemetryFeedback { .. })
+            );
+            let fast = periodic
+                || tag == ChannelId::Input
+                    && InputPacket::decode(&packet).is_ok_and(|input| input.is_realtime());
             let control = if fast {
                 Packet::unreliable(packet.as_ref())
             } else {
@@ -848,10 +857,7 @@ impl StreamTransport for RawLink {
             let urgent = if tag == ChannelId::Input {
                 !fast
             } else {
-                matches!(
-                    ControlMessage::decode_datagram(&packet),
-                    Ok(ControlMessage::RequestKeyframe { .. })
-                )
+                matches!(message, Some(ControlMessage::RequestKeyframe { .. }))
             };
             self.flush_enet(urgent).await
         } else {
@@ -888,6 +894,11 @@ impl StreamTransport for RawLink {
 
     fn take_sent_packets(&mut self) -> u64 {
         std::mem::take(&mut self.sent_packets)
+    }
+
+    fn pause_video(&mut self) {
+        self.video.clear();
+        self.resend.clear();
     }
 }
 
