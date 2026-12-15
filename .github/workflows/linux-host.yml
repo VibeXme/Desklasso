@@ -157,6 +157,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the frontend
         run: npm ci && npm run build
+      - name: Fetch and verify the Linux internet helper
+        run: src-tauri/linux/fetch-cloudflared.sh
       - name: Capture a virtual screen and encode it with Arch's GStreamer
         run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
       - name: Decode and draw a stream in the native viewer with Arch's GStreamer
