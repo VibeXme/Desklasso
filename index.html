@@ -209,8 +209,6 @@ button{font:inherit;color:inherit}
 .main .btn{background:var(--hot);border-color:var(--hot);color:var(--on-hot)}
 .main .btn:hover{background:var(--hot2);border-color:var(--hot2)}
 .main :focus-visible{outline-color:var(--accent)}
-.hash{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;margin-top:22px;padding-top:14px;border-top:1px solid var(--ink-line);font-size:14px;color:var(--ink-mid)}
-.hash code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:14px ui-monospace,Consolas,monospace}
 .files{list-style:none;margin:20px 0 0;padding:0}
 .files li{border-bottom:1px solid var(--line)}
 .files a{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:2px 18px;align-items:center;padding:15px 4px;text-decoration:none}
@@ -399,7 +397,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
   <div><h3>What stays up to you</h3><ul>
    <li><strong>Guard the invite link</strong>Treat it like a password. Whoever has the full link joins right away while you're hosting.</li>
    <li><strong>Use a strong account password</strong>With Always available on, your account opens your PC without a code.</li>
-   <li><strong>Check the download</strong>VmaX isn't code-signed, so Windows shows “Unknown publisher”. Compare the SHA-256 below to be sure you have the real file.</li>
+   <li><strong>Get it from here</strong>VmaX isn't code-signed, so Windows shows “Unknown publisher”. Download it only from this page or the GitHub releases page.</li>
    <li><strong>Answer Windows' own prompts at the PC</strong>Yes/No administrator prompts and the lock screen can't be controlled remotely.</li></ul></div>
  </div>
 </div></section>
@@ -409,8 +407,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
  <p class="lede">Get it on both devices. The PC you share has to run Windows or Linux.</p>
  <div class="get">
   <div>
-   <div class="main"><h3 id="mname"></h3><p id="mtext"></p><a class="btn" id="mget">Download</a>
-    <div class="hash" id="hash" hidden><span>SHA-256</span><code id="sum"></code><button class="plain" id="copysum" type="button">Copy</button></div></div>
+   <div class="main"><h3 id="mname"></h3><p id="mtext"></p><a class="btn" id="mget">Download</a></div>
    <ul class="files" id="files" aria-label="Other downloads"></ul>
    <p class="quiet" style="margin-top:18px">On Windows, VmaX asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.</p>
   </div>
@@ -600,14 +597,13 @@ fetch("https://api.github.com/repos/VibeXme/VmaX/releases/latest").then(r=>r.ok?
  const v=String(r.tag_name).replace(/^v/,""),day=new Date(r.published_at).toLocaleDateString("en",{day:"numeric",month:"long",year:"numeric"});
  $("ver").textContent=`Version ${v}, released ${day}`;$("newsh").textContent="What's new in "+v;
  for(const a of r.assets){const mb=`${Math.round(a.size/1048576)} MB`,e=document.querySelector(`[data-f="${CSS.escape(a.name)}"]`);if(e)e.textContent="Download, "+mb;
-  if(a.name===mine[2]){$("mget").textContent=`Download ${v}, ${mb}`;const h=/^sha256:([0-9a-f]{64})$/.exec(a.digest||"");if(h){$("sum").textContent=h[1];$("hash").hidden=false}}}
+  if(a.name===mine[2])$("mget").textContent=`Download ${v}, ${mb}`}
  /* The notes repeat older versions further down. Only bold openings that are whole sentences make sense on their own. */
  const notes=String(r.body).replace(/\r/g,"").split(/\n## /)[0],focus=/^Focus: (.+)$/m.exec(notes),news=[...notes.matchAll(/^- \*\*([^*]+\.)\*\*/gm)].slice(0,3).map(m=>m[1].replace(/`/g,""));
  if(focus)$("focus").textContent=focus[1][0].toUpperCase()+focus[1].slice(1);
  for(const n of news){const li=document.createElement("li");li.textContent=n;$("news").append(li)}$("news").hidden=!news.length;
 }).catch(()=>{});
 const copied=async(b,text)=>{const was=b.dataset.t||(b.dataset.t=b.textContent);try{await navigator.clipboard.writeText(text);b.textContent="Copied"}catch{b.textContent="Couldn't copy"}setTimeout(()=>b.textContent=was,2500)};
-$("copysum").onclick=()=>copied($("copysum"),$("sum").textContent);
 /* VmaX is needed on both devices, so point to the other one as soon as a download starts. */
 const next=()=>{$("both").innerHTML='<strong>Your download should start now.</strong> Next, <a href="#other">get VmaX on your other device</a>.';$("oh").textContent="Now get it on your "+(os==="and"?"PC":"other device")};
 if(os)$("get").addEventListener("click",next);$("mget").addEventListener("click",next);$("files").addEventListener("click",e=>{if(e.target.closest("a"))next()});
