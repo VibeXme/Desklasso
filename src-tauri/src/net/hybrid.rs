@@ -1114,6 +1114,9 @@ async fn client_stream<T: StreamTransport>(
     let mut window_bytes = 0u64;
     let mut window_start = Instant::now();
     let mut last_tick = Instant::now();
+    // The ping shown to the player. The transport's own RTT is smoothed over seconds, so
+    // after a hiccup it kept showing seconds of ping long after the stream was fine again.
+    let mut probes = Probes::default();
     let mut relative_motion = motion::History::default();
     let mut motion_replay: Option<(Instant, Bytes)> = None;
     loop {
@@ -1161,6 +1164,7 @@ async fn client_stream<T: StreamTransport>(
                         },
                         Some(ChannelId::Control) => match ControlMessage::decode_datagram(&bytes)? {
                             ControlMessage::Ping { client_ts_us } => link.send(ControlMessage::Pong { client_ts_us, peer_ts_us: 0 }.encode_datagram()?).await?,
+                            ControlMessage::Pong { client_ts_us, .. } if client_ts_us != 0 => probes.answer(client_ts_us),
                             ControlMessage::Disconnect { .. } => return Ok(()),
                             message => { let _ = events.send(NetworkEvent::ControlReceived(message)); }
                         },
@@ -1216,7 +1220,11 @@ async fn client_stream<T: StreamTransport>(
                 // At least 1, as 0 means "not reported" to the host.
                 let received_bps = ((arrived * WIRE_PACKET_BITS) as f64 / elapsed.as_secs_f64())
                     .clamp(1.0, f64::from(u32::MAX)) as u32;
-                let path = link.path();
+                let mut path = link.path();
+                if let Some(rtt) = probes.rtt(now) {
+                    path.rtt = rtt;
+                }
+                link.send(ControlMessage::Ping { client_ts_us: probes.stamp() }.encode_datagram()?).await?;
                 link.send(ControlMessage::TelemetryFeedback {
                     rtt_ms: path.rtt.as_secs_f64() * 1000.0, loss_pct: path.loss,
                     frames_received: frames, frames_dropped: dropped, fec_recovered: recovered,
