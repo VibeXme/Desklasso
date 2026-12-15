@@ -22,13 +22,16 @@
  <a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a>
  <nav aria-label="Guides"><a href="start.html" aria-current="page">Your first stream</a><a href="linux.html">Linux</a><a href="away.html">Away from home</a></nav>
  <a class="btn small" href="./#download">Download</a>
+ <details class="drop theme" id="theme"><summary aria-label="Theme" title="Theme"><i></i></summary><div id="themes" role="radiogroup" aria-label="Theme"></div></details>
 </div></header>
 <main id="main">
-<section class="head"><div class="ring" aria-hidden="true"></div><div class="in">
+<section class="head"><div class="ring" aria-hidden="true"></div><div class="in with3d"><div>
  <a class="crumb" href="./">← VmaX home</a>
  <h1>Your first stream</h1>
  <p class="lede">No setup needed. Install VmaX on both devices, press Host, send the invite, and the other side presses Join.</p>
  <nav class="jump" aria-label="On this page"><a href="#steps">Four steps</a><a href="#check">Check the connection</a><a href="#control">Who controls what</a></nav>
+ </div>
+ <div class="stage3d" data-label="3D monitor and phone. Click to send input to the PC."><canvas data-dist="4.9" data-scene="link" aria-hidden="true"></canvas><span class="tip"></span></div>
 </div></section>
 
 <section class="band" id="steps"><div class="in split">
@@ -69,5 +72,6 @@
  <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
 </div></footer>
 <script src="page.js"></script>
+<script src="page3d.js"></script>
 </body>
 </html>

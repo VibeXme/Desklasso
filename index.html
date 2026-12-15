@@ -756,10 +756,10 @@ function surface(f,nu,nv){
  return G3.mesh(o)}
 const pw=(v,e)=>Math.sign(v)*Math.abs(v)**e;
 /* Superellipsoid: e=1,1 is a ball, .3,1 a rounded disc, .25,.25 a rounded box. */
-const solid=(e,q,n=24)=>surface((u,v)=>{const w=u*2*Math.PI,t=(v-.5)*Math.PI,C=Math.max(1e-5,Math.cos(t)),s=Math.sin(t),x=Math.cos(w),y=Math.sin(w);
+const solid=(e,q,n=24)=>surface((u,v)=>{const w=u*2*Math.PI,t=(v-.5)*Math.PI,C=Math.max(0,Math.cos(t)),s=Math.sin(t),x=Math.cos(w),y=Math.sin(w);
  return [C**e*pw(x,q),C**e*pw(y,q),pw(s,e),C**(2-e)*pw(x,2-q),C**(2-e)*pw(y,2-q),pw(s,2-e)]},n,n);
 const M3=G3.ok()&&{ball:solid(1,1),disc:solid(.3,1),box:solid(.25,.25),
- soft:solid(.55,1),pill:solid(.5,.45),
+ soft:solid(.55,1),pill:solid(.5,.45),slab:solid(.18,.42),
  ring:surface((u,v)=>{const w=u*2*Math.PI,t=v*2*Math.PI,r=.78+.22*Math.cos(t);return [r*Math.cos(w),r*Math.sin(w),.22*Math.sin(t),Math.cos(t)*Math.cos(w),Math.cos(t)*Math.sin(w),Math.sin(t)]},40,16),
  land:surface((u,v)=>{const a=u*2*Math.PI,r=46+v**1.2*150,k=Math.min(1,v*2.2),ridge=(m,f,s)=>1-Math.abs(Math.sin(a*m+r*f+s)),
   y=-9+k*(6+13*ridge(4,.021,1)**2+10*ridge(7,-.034,2.4)**2+6*ridge(15,.06,.7)+2.5*Math.sin(a*37+r*.9));return [Math.sin(a)*r,y,-Math.cos(a)*r]},150,30),
@@ -950,36 +950,43 @@ function paint(t){
  const [w,h,d]=fit(c);if(!w)return;
  const s=t<shake?Math.sin(t)*.05:0,sway=still?0:Math.sin(t/1400)*5,bob=still?0:Math.sin(t/1100)*.07,PV=G3.begin(w,h,30,new DOMMatrix(),"#000000",1e6,"#000000",[0,1,0],still?0:t/1000);
  const M=turn(turn(turn(new DOMMatrix().translate(s,.1+bob+s*.5,-Math.max(6.6,7.9*h/w)),1,0,0,-32+tip),0,1,0,yaw+sway),0,0,1,still?0:Math.sin(t/1700)*2),col=T[players[who][1]],{grip,key:dark,stick:light}=T,V=(i,a,b)=>soft[i]>.5?b:a;
- const m=MODELS[model],ph=model===2,Z=m.z,glass="#102b35",soft2=ph?mix(glass,"#ffffff",.2):dark,lit=ph?col:"#ffffff";
+ const m=MODELS[model],ph=model===2,ps=model===1,Z=m.z,glass=mix(world[1],"#0b1720",.55),soft2=ph?mix(glass,"#ffffff",.42):dark,lit=ph?col:"#ffffff",sb=ps?"#1c1f25":dark,st=ps?"#2c3038":light;
  g.clearRect(0,0,w,h);
  g.save();g.translate(w/2,h*.9);g.scale(1-bob*.6,.13*(1-bob*.6));const o=g.createRadialGradient(0,0,0,0,0,w*.4);o.addColorStop(0,"#0b172047");o.addColorStop(1,"#0b172000");g.fillStyle=o;g.fillRect(-w/2,-w/2,w,w);g.restore();
  if(ph){ /* Phone on its side: frame, glass, camera and side buttons. */
-  G3.put(M3.box,M,[1.48,.72,.05],"#1b1f26","#1b1f26",1.1);G3.put(M3.box,M.translate(0,0,.046),[1.4,.65,.006],glass,glass,1.3);
+  const [,top,low,land,peak,sun,,water]=world,sky=mix(top,low,.55);
+  G3.put(M3.slab,M,[1.5,.74,.05],"#1b1f26","#1b1f26",1.1);G3.put(M3.slab,M.translate(0,0,.044),[1.42,.67,.006],"#05080b","#05080b",1.3);
+  G3.put(M3.box,M.translate(0,.13,.047),[1.36,.49,.004],sky,sky,1.2);G3.put(M3.box,M.translate(0,-.47,.048),[1.36,.15,.004],water,sun,1.2);
+  G3.put(M3.disc,M.translate(.42,.27,.049),[.08,.08,.003],sun,sun,.4);
+  for(const [x,k,q] of [[-.75,.42,.2],[-.15,.5,.13],[.6,.38,.17],[1.1,.3,.11]])G3.put(M3.ball,M.translate(x,-.32,.0485),[k,q,.003],mix(land,peak,.25),land,.3);
   G3.put(M3.disc,M.translate(-1.34,0,.05),[.025,.025,.01],"#05080b");
   for(const x of [.4,.62])G3.put(M3.box,M.translate(x,.73,0),[.09,.012,.018],"#2a303a");
  }else{
-  const ps=model===1,shellA=ps?"#f3f5f8":col,shellB=ps?"#e6eaf0":grip;
+  const shellA=ps?"#f3f5f8":col,shellB=ps?"#e6eaf0":grip;
   for(const b of body)G3.put(b,M,[1,1,1],shellA,shellB,.5,ps?1.2:1);
   if(ps){ /* Touchpad with the light bar along its sides, and the player lights below it. */
-   G3.put(M3.pill,M.translate(0,.43,.33),[.34,.2,.03],"#20242b","#20242b",.7);
+   G3.put(M3.pill,M.translate(0,.43,.322),[.36,.215,.03],"#20242b","#20242b",.4);G3.put(M3.pill,M.translate(0,.43,.33),[.345,.2,.03],"#eef1f5","#eef1f5",.35);
+   for(let i=0;i<7;i++){const x=-.09+i*.03,y=-.02;G3.put(M3.disc,M.translate(x,y,tall(x,y)-.004),[.008,.008,.008],"#05070a","#05070a",0)}
+   G3.put(M3.pill,M.translate(0,-.33,tall(0,-.33)),[.055,.022,.012],"#2c3038","#2c3038",.8);
    for(const x of [-.36,.36])G3.put(M3.box,turn(M.translate(x,.43,.335),0,0,1,x<0?-6:6),[.012,.17,.02],col,col,1.4);
    for(let i=0;i<4;i++){const x=-.09+i*.06,y=.2;G3.put(M3.disc,M.translate(x,y,tall(x,y)+.005),[.018,.018,.01],i<=who?"#ffffff":dark,i<=who?"#ffffff":dark,i<=who?1.4:.3)}
-  }else for(let i=0;i<4;i++){const x=-.135+i*.09,y=.27;G3.put(M3.disc,M.translate(x,y,tall(x,y)+.005),[.03,.03,.012],i<=who?col:dark,i<=who?col:dark,i<=who?1.4:.3)}
+  }else{G3.put(M3.pill,M.translate(0,.22,tall(0,.22)),[.05,.03,.015],dark,dark,.8);G3.put(M3.ring,M.translate(0,.5,.335),[.185,.185,.03],col,"#ffffff",1.6)}
  }
  for(const [i,,x,y] of keys.slice(0,4))G3.put(M3.soft,M.translate(x,y,Z-(ph?.0:.05*soft[i])),ph?[.085,.085,.02]:[.1,.1,.065],V(i,soft2,lit),soft2,.9);
  for(const [i,,x,y] of keys.slice(4,6))G3.put(ph?M3.pill:M3.disc,M.translate(x,y,Z-.02*soft[i]),ph?[.06,.028,.012]:[.06,.06,.03],V(i,soft2,lit));
  const [cx,cy]=m.pad;
- if(!ph)G3.put(M3.disc,M.translate(cx,cy,.33),[.29,.29,.03],dark);
+ if(model===0)G3.put(M3.disc,M.translate(cx,cy,.33),[.29,.29,.03],dark);
  const D=turn(turn(M.translate(cx,cy,Z),0,1,0,ph?0:9*(soft[15]-soft[14])),1,0,0,ph?0:9*(soft[13]-soft[12])),dl=ph?.17:.23,dw=ph?.055:.075,dz=ph?.012:.05;
- G3.put(M3.box,D,[dl,dw,dz],ph?soft2:light);G3.put(M3.box,D,[dw,dl,dz],ph?soft2:light);
- for(const [i,,x,y] of keys.slice(6,10))if(soft[i]>.5)G3.put(M3.disc,D.translate(x-cx,y-cy,dz-.005),[dw*.75,dw*.75,.02],lit);
+ if(ps)for(const [i,,x,y] of keys.slice(6,10)){const up=i<14;G3.put(M3.pill,M.translate(x-cx,y-cy,0).translate(cx-(x-cx)*.25,cy-(y-cy)*.25,.335-.02*soft[i]),up?[.065,.09,.035]:[.09,.065,.035],V(i,"#2c3038","#ffffff"),"#2c3038",.9)}
+ else{G3.put(M3.box,D,[dl,dw,dz],ph?soft2:light);G3.put(M3.box,D,[dw,dl,dz],ph?soft2:light)}
+ for(const [i,,x,y] of keys.slice(6,10))if(!ps&&soft[i]>.5)G3.put(M3.disc,D.translate(x-cx,y-cy,dz-.005),[dw*.75,dw*.75,.02],lit);
  if(ph)for(const [i,,x,y] of keys.slice(10,14))G3.put(M3.pill,M.translate(x,y,Z),[.13,.05,.012],V(i,soft2,lit),soft2,.6);
  else{for(const i of [4,5])G3.put(M3.pill,turn(M.translate(i<5?-.9:.9,.77-.04*soft[i],.04),0,0,1,i<5?8:-8),[.36,.09,.12],V(i,dark,"#ffffff"),dark,.8);
   for(const i of [6,7])G3.put(M3.pill,turn(M.translate(i<7?-.95:.95,.8-.06*soft[i],-.22),1,0,0,-20+25*soft[i]),[.24,.17,.14],V(i,light,"#ffffff"),light,.9)}
  for(const [i,,x,y,a] of sticks){
   if(ph){const B=M.translate(x,y,Z);G3.put(M3.ring,B,[.2,.2,.03],soft2,soft2,.5);G3.put(M3.disc,B.translate(ax[a]*.1,-ax[a+1]*.1,.01),[.1,.1,.02],V(i,mix(glass,"#ffffff",.45),lit),lit,.8);continue}
-  const B=M.translate(x,y,.33);G3.put(M3.disc,B,[.27,.27,.035],dark);
-  const S=turn(turn(B,0,1,0,ax[a]*24),1,0,0,ax[a+1]*24).translate(0,0,-.05*soft[i]);G3.put(M3.disc,S.translate(0,0,.1),[.09,.09,.12],light);G3.put(M3.disc,S.translate(0,0,.23),[.19,.19,.05],V(i,light,"#ffffff"));G3.put(M3.ring,S.translate(0,0,.27),[.19,.19,.12],V(i,dark,"#ffffff"))}
+  const B=M.translate(x,y,.33);G3.put(M3.disc,B,[.27,.27,.035],sb);
+  const S=turn(turn(B,0,1,0,ax[a]*24),1,0,0,ax[a+1]*24).translate(0,0,-.05*soft[i]);G3.put(M3.disc,S.translate(0,0,.1),[.09,.09,.12],st);G3.put(M3.disc,S.translate(0,0,.23),[.19,.19,.05],V(i,st,"#ffffff"));G3.put(M3.ring,S.translate(0,0,.27),[.19,.19,.12],V(i,sb,"#ffffff"))}
  /* Home button: the two rings of the VmaX logo on the Xbox-style pad, a plain one elsewhere. */
  const [hx,hy]=m.homeAt,H=M.translate(hx,hy,(ph?Z:.335)-.02*soft[16]);
  if(model===0){G3.put(M3.disc,H,[.155,.155,.03],V(16,"#0b1720","#ffffff"));G3.put(M3.ring,H.translate(-.034,-.026,.036),[.062,.062,.05],"#19dceb");G3.put(M3.ring,H.translate(.036,.03,.036),[.062,.062,.05],"#ff7a00")}
@@ -989,6 +996,7 @@ function paint(t){
  g.textAlign="center";g.textBaseline="middle";
  const scale=Math.abs(put(1,0,0)[0]-put(0,0,0)[0]);
  if(front)for(const k of keys.slice(0,4)){const [i,n,x,y]=k,q=put(x,y,zOf(k)-.05*soft[i]);if(q)mark(n,...q,scale*(n.length>1?.04:.05),soft[i]>.5?"#0b1720":ink[n])}
+ if(front&&ph){const q=put(0,.56,.06);if(q){const f=scale*.05,tx="40 ms · 60 FPS · Direct";g.font=`600 ${f}px Gabarito,sans-serif`;const W=g.measureText(tx).width+f*1.4;g.fillStyle="#0b1720cc";g.beginPath();g.roundRect(q[0]-W/2,q[1]-f*.8,W,f*1.6,f*.8);g.fill();g.fillStyle="#ffffff";g.fillText(tx,...q)}}
  if(front&&ph){g.font=`700 ${scale*.045}px Gabarito,sans-serif`;g.fillStyle="#ffffffaa";for(const k of keys.slice(10,14)){const q=put(k[2],k[3],.08);if(q)g.fillText(k[1],...q)}}
  /* A ring spreads out from each button as it goes down. */
  for(const k of [...keys,...sticks]){const i=k[0],downNow=soft[i]>.5;if(downNow&&!was[i]&&!still)rings.push({k,t});was[i]=downNow}

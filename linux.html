@@ -22,13 +22,16 @@
  <a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a>
  <nav aria-label="Guides"><a href="start.html">Your first stream</a><a href="linux.html" aria-current="page">Linux</a><a href="away.html">Away from home</a></nav>
  <a class="btn small" href="./#download">Download</a>
+ <details class="drop theme" id="theme"><summary aria-label="Theme" title="Theme"><i></i></summary><div id="themes" role="radiogroup" aria-label="Theme"></div></details>
 </div></header>
 <main id="main">
-<section class="head"><div class="ring" aria-hidden="true"></div><div class="in">
+<section class="head"><div class="ring" aria-hidden="true"></div><div class="in with3d"><div>
  <a class="crumb" href="./">← VmaX home</a>
  <h1>VmaX on Linux</h1>
  <p class="lede">Host or watch from Linux. Since 7.0.0 one AppImage does both on Arch, Fedora, Ubuntu and other recent 64-bit distros.</p>
  <nav class="jump" aria-label="On this page"><a href="#pick">Pick a download</a><a href="#install">Install</a><a href="#test">Self-test</a><a href="#fix">Fixes</a><a href="#known">Not yet done</a></nav>
+ </div>
+ <div class="stage3d" data-label="3D laptop running the VmaX self-test. Click to run it again."><canvas data-dist="5.2" data-scene="laptop" aria-hidden="true"></canvas><span class="tip"></span></div>
 </div></section>
 
 <section class="band" id="pick"><div class="in">
@@ -93,5 +96,6 @@
  <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
 </div></footer>
 <script src="page.js"></script>
+<script src="page3d.js"></script>
 </body>
 </html>
