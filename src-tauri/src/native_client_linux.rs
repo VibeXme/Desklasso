@@ -310,6 +310,13 @@ mod tests {
                 payload: buffer.map_readable().unwrap().to_vec().into(),
                 meta: Default::default(),
             };
+            // A live stream arrives paced while GTK draws; a burst would trip the backlog rule.
+            while viewer.source.property::<u64>("current-level-buffers") >= 8 {
+                while gtk::events_pending() {
+                    gtk::main_iteration();
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
             assert!(viewer.offer(&frame));
             sent += 1;
         }
