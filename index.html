@@ -769,6 +769,7 @@ const rr=(W,H,r)=>u=>{const a=W-r,b=H-r,seg=[[2*b,(s)=>[W,-b+s,1,0]],[Math.PI*r/
  let s=(u%1)*seg.reduce((q,[l])=>q+l,0);for(const [l,f] of seg){if(s<=l)return f(s);s-=l}return seg[0][1](0)};
 const M3=G3.ok()&&{ball:solid(1,1),disc:solid(.3,1),box:solid(.25,.25),
  soft:solid(.55,1),pill:solid(.5,.45),slab:solid(.18,.42),
+ tube:surface((u,v)=>{const w=u*2*Math.PI;return [Math.cos(w),Math.sin(w),v,Math.cos(w),Math.sin(w),0]},36,1),
  ring:surface((u,v)=>{const w=u*2*Math.PI,t=v*2*Math.PI,r=.78+.22*Math.cos(t);return [r*Math.cos(w),r*Math.sin(w),.22*Math.sin(t),Math.cos(t)*Math.cos(w),Math.cos(t)*Math.sin(w),Math.sin(t)]},40,16),
  land:surface((u,v)=>{const a=u*2*Math.PI,r=46+v**1.2*150,k=Math.min(1,v*2.2),ridge=(m,f,s)=>1-Math.abs(Math.sin(a*m+r*f+s)),
   y=-9+k*(6+13*ridge(4,.021,1)**2+10*ridge(7,-.034,2.4)**2+6*ridge(15,.06,.7)+2.5*Math.sin(a*37+r*.9));return [Math.sin(a)*r,y,-Math.cos(a)*r]},150,30),
@@ -944,7 +945,7 @@ const MODELS=[
 let model=0,keys=[],sticks=[];
 /* Real Xbox One and DualSense meshes (3DControllerModels by CasperH2O, CC0), loaded when the section first shows.
    Each part is matched to a button by its name, so it moves when that button is pressed. Until they arrive, the built model shows. */
-const REAL=[null,null],FILES=["models/xbox.bin","models/dualsense.bin"];
+const REAL=[null,null],FILES=["models/xbox.bin?v=3","models/dualsense.bin?v=3"];
 const ROLE=[
  [[/^A(-|$)/,0],[/^B(-|$)/,1],[/^X(-|$)/,2],[/^Y(-|$)/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^Start/,9],[/^LeftThumb/,10],[/^RightThumb/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Logo/,16]],
  [[/^B1/,0],[/^B2/,1],[/^B3/,2],[/^B4/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^(Start|Menu)/,9],[/^LeftThumb/,10],[/^RightThumb/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Special/,16]]];
@@ -1013,7 +1014,10 @@ function paint(t){
    else if(i===6||i===7){const P=[q.c[0],q.hi[1],q.hi[2]];X=turn(M.translate(...P),1,0,0,-22*soft[i]).translate(-P[0],-P[1],-P[2])}
    else if(i===4||i===5)X=M.translate(0,-.03*soft[i],-.01*soft[i]);
    else if(i>=0)X=M.translate(0,0,-.028*soft[i]);
-   G3.put(q.m,X,[1,1,1],a,b??a,sh)}
+   G3.put(q.m,X,[1,1,1],a,b??a,sh);
+   /* The source model leaves an open gap between each stick's collar and the hole in the shell, so a dark well closes it. */
+   if(/^Joystick-(Left|Right)-Ring$/.test(n)){const r=(q.hi[0]-q.lo[0])/2*1.04,z0=q.lo[2]-.26,W=M.translate(q.c[0],q.c[1],z0);
+    G3.put(M3.tube,W,[r,r,q.lo[2]-z0+.02],"#0b0d10","#0b0d10",.2);G3.put(M3.disc,W,[r,r,.01],"#0b0d10","#0b0d10",.2)}}
  }else{
  if(ph){ /* Phone on its side: frame, glass, camera and side buttons. */
   const [,top,low,land,peak,sun,,water]=world,sky=mix(top,low,.55);
