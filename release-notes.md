@@ -16,6 +16,9 @@ Focus: streams that stay live when the network slows down, and a clearer stream 
 - **Warning dot.** With the stats bar hidden, the V button shows a yellow or red dot when the stream has trouble.
 - **Copy diagnostics** now includes the bitrate cap you set.
 
+**Linux**
+- **The AppImage can host now.** It carries the GStreamer plugins it needs, so one AppImage hosts and joins on Arch, Fedora, Ubuntu and other recent x86_64 distros. Run it with `--self-test` to check that capture, encoding and decoding work on your PC.
+
 **Other**
 - Plainer wording in settings, hosting and presets.
 
