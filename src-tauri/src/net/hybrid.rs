@@ -147,6 +147,36 @@ struct Player {
     drain: DrainGate,
 }
 
+impl Player {
+    fn new(
+        id: EndpointId,
+        control: mpsc::Sender<ControlMessage>,
+        rumble: watch::Sender<crate::haptics::Rumble>,
+        codecs: Vec<VideoCodec>,
+    ) -> Self {
+        Self {
+            id,
+            active: false,
+            control,
+            rumble,
+            path: None,
+            limit: None,
+            codecs,
+            remote_loss: 0.0,
+            min_rtt: None,
+            rtt_window: None,
+            last_relative_motion: None,
+            display: None,
+            probes: Probes::default(),
+            received_bps: None,
+            report: None,
+            queue: None,
+            estimate: QueueEstimate::default(),
+            drain: DrainGate::default(),
+        }
+    }
+}
+
 /// Round-trip probes: each Ping carries the time it left, and the Pong echoes it.
 #[derive(Default)]
 struct Probes {
@@ -424,26 +454,7 @@ impl Room {
                 !slots.iter().flatten().any(|player| player.id == id),
                 "Viewer already connected"
             );
-            slots[index] = Some(Player {
-                id,
-                active: false,
-                control,
-                rumble,
-                path: None,
-                limit: None,
-                codecs,
-                remote_loss: 0.0,
-                min_rtt: None,
-                rtt_window: None,
-                last_relative_motion: None,
-                display: None,
-                probes: Probes::default(),
-                received_bps: None,
-                report: None,
-                queue: None,
-                estimate: QueueEstimate::default(),
-                drain: DrainGate::default(),
-            });
+            slots[index] = Some(Player::new(id, control, rumble, codecs));
             index
         };
         let slot = Slot {

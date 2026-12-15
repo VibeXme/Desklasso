@@ -1740,20 +1740,8 @@ mod tests {
         let state = HostControl::new(&config);
         let (control, control_rx) = mpsc::channel(8);
         let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble { large: 0, small: 0, pad: 0 });
-        state.0.slots.lock().unwrap()[0] = Some(Player {
-            id: iroh::SecretKey::generate().public(),
-            active: false,
-            control,
-            rumble,
-            path: None,
-            limit: None,
-            codecs: vec![VideoCodec::Hevc],
-            remote_loss: 0.0,
-            min_rtt: None,
-            rtt_window: None,
-            last_relative_motion: None,
-            display: None,
-        });
+        state.0.slots.lock().unwrap()[0] =
+            Some(Player::new(iroh::SecretKey::generate().public(), control, rumble, vec![VideoCodec::Hevc]));
         let (host_events, mut host_seen) = mpsc::unbounded_channel();
         let slot = Slot { state: state.clone(), index: 0, events: host_events.clone(), _permit: Arc::clone(&state.0.permits).acquire_owned().await? };
         let (frames, frames_rx) = watch::channel(None);
