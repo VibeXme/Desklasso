@@ -173,7 +173,7 @@ impl Viewer {
         } else if shared.awaiting_keyframe {
             shared.playback.dropped += 1;
             return true;
-        } else if self.source.current_level_buffers() >= MAX_BACKLOG {
+        } else if self.source.property::<u64>("current-level-buffers") >= MAX_BACKLOG {
             shared.playback.dropped += 1;
             shared.awaiting_keyframe = true;
             shared.playback.needs_keyframe = true;
