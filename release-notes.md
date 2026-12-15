@@ -1,3 +1,20 @@
+## VmaX 7.0.1
+
+Focus: a sharp, steady picture on fast home networks, and updates that reach every device.
+
+**Smoother streams**
+- **No more blurry picture on a good network.** On 7.0.0 a fast, clean link could be mistaken for a slow one whenever a keyframe arrived, so the host paused video and dropped to 1 Mbps. It now keeps the full bitrate, with no pauses or frame-rate swings.
+- **Back to full quality within seconds.** After the bitrate drops, a clean link climbs back to 10 Mbps in a few seconds, even when the screen isn't moving.
+- 7.0.0 hosts and viewers still connect to 7.0.1. The fix is on the host side, so update the PC you stream from.
+
+**Updates**
+- **Hosts left on Always available now update.** A PC that was hosting and waiting for viewers used to skip updates. It now updates whenever nobody is watching.
+- **Update errors stay visible.** If an automatic update check fails, Settings shows why.
+
+**Other**
+- The stream overlay shows the VmaX logo instead of a letter V.
+- Each release page now lists only that version's notes.
+
 ## VmaX 7.0.0
 
 Focus: streams that stay live when the network slows down, and a clearer stream panel.
