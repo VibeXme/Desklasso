@@ -903,7 +903,7 @@ pub(crate) async fn run_host(
                     };
                     let link = LinkReport::worst(slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.report));
                     let queue = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.queue).max();
-                    let congested = congested || link.is_some_and(|link| link.overused());
+                    let congested = congested || link.is_some_and(|link| link.congested(queue));
                     (count, path, codecs, ceiling, congested, display, link, queue)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
