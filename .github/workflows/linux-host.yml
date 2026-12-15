@@ -152,7 +152,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust nodejs npm cmake clang \
             webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib systemd-libs dbus openssl xdotool \
-            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-va gst-plugin-gtk mesa \
+            gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-va gst-plugin-gtk gst-plugin-pipewire mesa \
             xdg-desktop-portal xorg-server-xvfb xorg-xauth
       - uses: actions/checkout@v4
       - name: Build the frontend
