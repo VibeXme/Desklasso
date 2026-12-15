@@ -256,7 +256,7 @@ function NvencControls({ settings, onChange }: { settings: NvencSettings; onChan
             onChangeValue={(value) => onChange({ ...settings, preset: Number(value) })} />
         </SettingRow>
         <SettingRow title="Encoder rate control" hint="CBR without filler data."><span>CBR</span></SettingRow>
-        <SettingRow title="Quarter-resolution multipass" hint="Run an additional low-resolution pass to improve bit allocation.">
+        <SettingRow title="Quarter-resolution multipass" hint="Runs a quick low-resolution pass first so bits go where they are needed. Costs some encoder time.">
           <ToggleSwitch ariaLabel="Quarter-resolution multipass" checked={settings.quarterPass}
             onToggle={() => onChange({ ...settings, quarterPass: !settings.quarterPass })} />
         </SettingRow>
@@ -697,16 +697,16 @@ export function SettingsModal({
 
                   <SettingRow
                     title="Automatic configuration"
-                    hint="Negotiate the codec, adapt bandwidth, and keep your selected FPS and resolution ceiling."
+                    hint="Picks the codec and follows the available bandwidth, without going over your frame rate and resolution."
                   >
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className="vmax-secondary" onClick={onAutomaticConfig}>Auto configure</button>
-                      <button type="button" className="vmax-secondary" onClick={onLongDistanceConfig}>Unstable or long-distance link</button>
+                      <button type="button" className="vmax-secondary" onClick={onLongDistanceConfig}>Weak or distant connection</button>
                     </div>
                   </SettingRow>
 
                   <SettingRow
-                    title="Target Framerate"
+                    title="Frame rate"
                     hint="Maximum frames encoded per second"
                   >
                     <SelectControl
@@ -841,7 +841,7 @@ export function SettingsModal({
                 >
                   <span className="text-sm text-zinc-200">{graphicsCaps?.effective ?? "—"}</span>
                 </SettingRow>
-                <SettingRow title="Viewer sharpening" hint="Contrast-adaptive sharpening for the WebCodecs viewer. 0% disables the filter.">
+                <SettingRow title="Viewer sharpening" hint="Sharpens the picture on this device. 0% turns it off.">
                   <div className="flex items-center gap-2 text-xs text-white">
                     <input type="range" aria-label="Viewer sharpening" min={0} max={100} step={5}
                       value={config.video.viewerSharpness} className="w-24 accent-white"
@@ -1074,7 +1074,7 @@ export function SettingsModal({
                       ariaLabel="Transport protocol"
                       value={config.network.protocol}
                       options={[
-                        { value: "auto", label: "Auto (Best Connection)" },
+                        { value: "auto", label: "Auto" },
                         { value: "quic", label: "Legacy QUIC" },
                         { value: "raw_udp", label: "Legacy Raw UDP" },
                       ]}
@@ -1167,7 +1167,7 @@ export function SettingsModal({
                         className="w-full h-2.5 sm:h-1.5 rounded-lg bg-zinc-800 accent-white cursor-pointer touch-manipulation"
                       />
                       <div className="flex justify-between text-[10px] font-mono text-zinc-500 mt-2">
-                        <span>0% · Zero Overhead</span>
+                        <span>0% · off</span>
                         <span>10%</span>
                         <span>20%</span>
                       </div>
@@ -1214,8 +1214,8 @@ export function SettingsModal({
                   )}
 
                   <SettingRow
-                    title="AI Noise Suppression"
-                    hint="Real-time RNNoise voice isolation on capture"
+                    title="Noise suppression"
+                    hint="Filters background noise out of the audio the host sends."
                     icon={<Sparkles className="h-4 w-4" />}
                   >
                     <ToggleSwitch
@@ -1225,13 +1225,13 @@ export function SettingsModal({
                           aiNoiseSuppression: !config.audio.aiNoiseSuppression,
                         })
                       }
-                      ariaLabel="Toggle AI noise suppression"
+                      ariaLabel="Noise suppression"
                     />
                   </SettingRow>
 
                   <SettingRow
-                    title="Hardware Cursor"
-                    hint="Host draws the pointer into the stream. Off keeps this device's pointer (instant, but only follows local input)"
+                    title="Host cursor"
+                    hint="The host draws the pointer into the video. Turn it off to use this device's pointer, which moves instantly but only follows your own input."
                     icon={<MousePointer className="h-4 w-4" />}
                   >
                     <ToggleSwitch
@@ -1323,7 +1323,7 @@ export function SettingsModal({
                   <input aria-label="Host upload speed in Mbps" type="number" min={1} max={1000} value={config.video.hostUploadMbps}
                     onChange={e => onUpdateVideo({ hostUploadMbps: Math.max(1, Math.min(1000, Math.round(Number(e.target.value)))) })} className="w-20 rounded bg-zinc-800 p-2" />
                 </SettingRow>
-                <SettingRow title="Enforce Minimum Quality (Limit Players)" hint="Reserve 10 Mbps for HEVC or 12 Mbps for H.264 per viewer.">
+                <SettingRow title="Keep a minimum quality per viewer" hint="Reserves 10 Mbps (HEVC) or 12 Mbps (H.264) for each viewer, so fewer people can join on a slow upload.">
                   <ToggleSwitch ariaLabel="Enforce minimum quality" checked={config.video.strictQuality}
                     onToggle={() => onUpdateVideo({ strictQuality: !config.video.strictQuality })} />
                 </SettingRow>

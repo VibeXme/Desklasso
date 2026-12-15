@@ -20,6 +20,8 @@ export interface StreamDiagnostics {
   displayHeight?: number;
   fps?: number | null;
   bitrateMbps?: number | null;
+  /** The viewer's own bitrate cap; null means the host's limit applies. */
+  bitrateCapMbps?: number | null;
   rttMs?: number | null;
   networkMs?: number | null;
   packetLossPct?: number | null;
@@ -130,6 +132,7 @@ export function buildDiagnosticsReport(
     line("decoded", size(snapshot.decodedWidth, snapshot.decodedHeight)),
     line("fps", typeof snapshot.fps === "number" ? String(snapshot.fps) : UNKNOWN),
     line("bitrate", bps(snapshot.bitrateMbps)),
+    snapshot.bitrateCapMbps !== undefined ? line("cap", snapshot.bitrateCapMbps === null ? "host limit" : bps(snapshot.bitrateCapMbps)) : null,
     "",
     "[network]",
     line("path", text(snapshot.transport)),

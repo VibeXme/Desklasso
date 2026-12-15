@@ -44,7 +44,7 @@ export function SpeedometerSvg({
       viewBox="0 0 220 112"
       className={className}
       role="img"
-      aria-label="Dynamic bitrate speedometer"
+      aria-label="Bitrate"
     >
       {ticks.map((t) => {
         const angle = Math.PI * (1 - t);

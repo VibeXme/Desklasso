@@ -101,7 +101,7 @@ export function ControllerEditor({ initial, opacity, size, onSave, onClose }: {
       }} />
       <header className="controller-editor-header">
         <button type="button" aria-label="Cancel editing" onClick={onClose}><ChevronLeft size={20} /></button>
-        <h2><Gamepad2 size={18} /> <span>Controller Editor</span></h2>
+        <h2><Gamepad2 size={18} /> <span>Controller editor</span></h2>
         <div className="controller-editor-actions">
           <button type="button" aria-label="Undo" disabled={!history.past.length} onClick={() => step(false)}><Undo2 size={18} /></button>
           <button type="button" aria-label="Redo" disabled={!history.future.length} onClick={() => step(true)}><Redo2 size={18} /></button>

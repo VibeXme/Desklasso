@@ -44,7 +44,7 @@ export function diagnose(sample: StreamSample): StreamHealth {
     && (captureFps === null || short(receivedFps, captureFps));
 
   if (receivedFps === 0 && expected !== null && expected >= 20) {
-    return { level: "poor", label: "No data", text: "Nothing is arriving from the host.", fix: "The connection dropped for a moment. Check the Wi-Fi or mobile signal on both devices." };
+    return { level: "poor", label: "No data", text: "Nothing is arriving from the host.", fix: "Check the Wi-Fi or mobile signal on both devices. If this keeps happening, lower the bitrate.", network: true };
   }
   if (hostBusy) {
     return { level: "poor", label: "Host is busy", text: `The host PC needs ${encodeMs.toFixed(0)} ms to encode each frame, which is too slow for this frame rate.`, fix: "Limit the game’s FPS, or lower the resolution on the host." };
