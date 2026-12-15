@@ -271,5 +271,9 @@ jobs:
             Write-Output "Release $tag already exists."
             exit 0
           }
-          gh release create $tag VmaX.exe VmaX-Android-arm64.apk VmaX-Relay-Linux-x86_64.tar.gz VmaX-Linux-x86_64.AppImage VmaX-Linux-amd64.deb VmaX-Linux-x86_64.rpm PKGBUILD vmax.install --target $env:GITHUB_SHA --title "VmaX $version" --notes-file release-notes.md --latest --repo VibeXme/VmaX
+          # Only this version's section of release-notes.md, not every older one below it.
+          $notes = (Get-Content release-notes.md -Raw) -split '(?m)^(?=## )' | Where-Object { $_ -match "^## VmaX $([regex]::Escape($version))\s" } | Select-Object -First 1
+          if (-not $notes) { throw "release-notes.md has no '## VmaX $version' section." }
+          Set-Content -Path current-notes.md -Value $notes.Trim() -NoNewline
+          gh release create $tag VmaX.exe VmaX-Android-arm64.apk VmaX-Relay-Linux-x86_64.tar.gz VmaX-Linux-x86_64.AppImage VmaX-Linux-amd64.deb VmaX-Linux-x86_64.rpm PKGBUILD vmax.install --target $env:GITHUB_SHA --title "VmaX $version" --notes-file current-notes.md --latest --repo VibeXme/VmaX
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
