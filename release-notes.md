@@ -1,3 +1,17 @@
+## VmaX 6.3.9
+
+Focus: a clearer stream panel, and quicker fixes when a stream goes bad.
+
+**Stream panel**
+- **Tidier layout.** The panel under the stats bar is split into status, stream settings, and problems. It fits on short screens, and it no longer repeats the numbers the bar already shows.
+- **Bitrate in one tap.** Pick 5, 10, 20 or 40 Mbps, or Max for the host's limit. "Other" takes any value.
+- **Lower bitrate when nothing arrives.** The "Lower bitrate" button now also shows when the picture stops, based on what worked earlier in the session.
+- **Warning dot.** With the stats bar hidden, the V button shows a yellow or red dot when the stream has trouble.
+- **Copy diagnostics** now includes the bitrate cap you set.
+
+**Other**
+- Plainer wording in settings, hosting and presets.
+
 ## VmaX 6.3.8
 
 Focus: smoother video on Linux viewers, and clearer Linux install steps.
