@@ -21,7 +21,11 @@ use crate::{
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 // Mobile data needs time for STUN and for both sides to open their NAT before falling back to relay.
 const STUN_PROBE: Duration = Duration::from_millis(1000);
-const DIRECT_PROBE: Duration = Duration::from_millis(1000);
+// A path that answers ends the wait at once; only a stream that falls back waits it all.
+// 1 s often ended before a 5G radio woke from idle and opened its side, so it fell to the relay.
+const DIRECT_PROBE: Duration = Duration::from_millis(2500);
+/// After an IPv4 answer, how long the host still waits for IPv6, which needs no NAT.
+const IPV6_GRACE: Duration = Duration::from_millis(250);
 const MAX_MESSAGE: usize = 32 * 1024;
 
 pub(super) async fn write<T: Serialize>(send: &mut SendStream, message: &T) -> Result<()> {
@@ -147,6 +151,9 @@ pub(super) async fn negotiate(
         UdpSocket::from_std(bound)
     };
     let mut socket = bind()?;
+    // Host addresses the client saw on authenticated probes, which a symmetric NAT can make
+    // differ from the address the host advertised.
+    let seen = std::sync::Mutex::new(Vec::new());
     let stun = signaling
         .turn()
         .map(|grant| vec![format!("{}:{}", grant.domain, grant.udp_port)]);
@@ -174,7 +181,7 @@ pub(super) async fn negotiate(
         let direct = if relay_only {
             None
         } else {
-            probe(&socket, &current, &remote, true).await?
+            probe(&socket, &current, &remote, true, &seen).await?
         };
         signaling.send(&direct).await?;
         direct
@@ -183,7 +190,7 @@ pub(super) async fn negotiate(
     } else {
         // Answers the host's probes until the host has decided.
         let probes = async {
-            match probe(&socket, &current, &remote, false).await {
+            match probe(&socket, &current, &remote, false, &seen).await {
                 Err(error) => error,
                 Ok(_) => std::future::pending().await,
             }
@@ -196,10 +203,14 @@ pub(super) async fn negotiate(
     if let Some(direct) = decided {
         let peer = if host { direct.client } else { direct.host };
         let local_addr = if host { direct.host } else { direct.client };
-        // Both participants validate the addresses from the encrypted exchange.
-        // The client's own address may be peer-reflexive (symmetric/carrier NAT), learned by the host
-        // from HMAC-authenticated probes, so the client checks the host address the host advertised instead.
-        let own = if host { current.direct.contains(&local_addr) } else { remote.direct.contains(&peer) };
+        // Both participants validate the addresses from the encrypted exchange. Either address may be
+        // peer-reflexive (symmetric/carrier NAT): the host learns the client's from authenticated probes,
+        // and the client accepts a host address only if the host advertised it or probed from it.
+        let own = if host {
+            valid_candidate(local_addr)
+        } else {
+            remote.direct.contains(&peer) || seen.lock().unwrap().contains(&peer)
+        };
         let valid = valid_candidate(peer) && own;
         signaling.send(&valid).await?;
         let remote_valid: bool = signaling.recv().await?;
@@ -245,6 +256,7 @@ async fn probe(
     local: &Candidates,
     remote: &Candidates,
     host: bool,
+    seen: &std::sync::Mutex<Vec<SocketAddr>>,
 ) -> Result<Option<Direct>> {
     let outgoing = hmac::Key::new(hmac::HMAC_SHA256, &local.key);
     let incoming = hmac::Key::new(hmac::HMAC_SHA256, &remote.key);
@@ -254,6 +266,10 @@ async fn probe(
     let mut ticks = interval(Duration::from_millis(25));
     let deadline = tokio::time::sleep(DIRECT_PROBE);
     tokio::pin!(deadline);
+    // Prefer IPv6 when both sides have it: an IPv4 answer waits a moment for one.
+    let has_ipv6 = |list: &[SocketAddr]| list.iter().any(|addr| is_global(addr.ip()));
+    let both_ipv6 = has_ipv6(&local.direct) && has_ipv6(&remote.direct);
+    let mut ipv4: Option<Direct> = None;
     let mut nonce = [0; 8];
     getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     // Host only: client addresses seen on authenticated probes but not advertised (peer-reflexive),
@@ -261,7 +277,7 @@ async fn probe(
     let mut learned: Vec<SocketAddr> = Vec::new();
     loop {
         tokio::select! {
-            _ = &mut deadline => return Ok(None),
+            _ = &mut deadline => return Ok(ipv4),
             _ = ticks.tick() => {
                 for (index, &target) in remote.direct.iter().enumerate() {
                     if !valid_candidate(target) { continue; }
@@ -278,6 +294,12 @@ async fn probe(
                 if size != buf.len() || hmac::verify(&incoming, &buf[..PROBE_DATA], &buf[PROBE_DATA..]).is_err() { continue; }
                 let from = canonical_addr(from);
                 if buf[0] == 1 {
+                    if !host {
+                        let mut seen = seen.lock().unwrap();
+                        if seen.len() < 8 && !seen.contains(&from) {
+                            seen.push(from);
+                        }
+                    }
                     let msg = probe_packet(&outgoing, 2, buf[1], buf[2..10].try_into()?, Some(from));
                     let _ = socket.send_to(&msg, socket_target(from, ipv6)).await;
                     if host && learned.len() < 4 && valid_candidate(from) && !remote.direct.contains(&from) && !learned.contains(&from) {
@@ -287,13 +309,29 @@ async fn probe(
                     if buf[1] != LEARNED && remote.direct.get(usize::from(buf[1])).is_none() { continue; }
                     let ip = std::net::Ipv6Addr::from(<[u8; 16]>::try_from(&buf[10..26])?);
                     let host_addr = canonical_addr(SocketAddr::new(ip.into(), u16::from_be_bytes(buf[26..28].try_into()?)));
-                    if local.direct.contains(&host_addr) {
-                        return Ok(Some(Direct { host: host_addr, client: from }));
+                    // The client reports where this host's probe came from. Behind a symmetric NAT that is
+                    // not the advertised address, and it is the one the client must send to.
+                    if !valid_candidate(host_addr) { continue; }
+                    let found = Direct { host: host_addr, client: from };
+                    if from.is_ipv6() || !both_ipv6 {
+                        return Ok(Some(found));
+                    }
+                    if ipv4.is_none() {
+                        ipv4 = Some(found);
+                        let grace = tokio::time::Instant::now() + IPV6_GRACE;
+                        if grace < deadline.deadline() {
+                            deadline.as_mut().reset(grace);
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/// A public IPv6 address (2000::/3), not link-local, unique-local or loopback.
+fn is_global(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(ip) if ip.segments()[0] & 0xe000 == 0x2000)
 }
 
 /// Probe index for a peer-reflexive target the host learned; candidate lists hold at most 16.
@@ -333,14 +371,45 @@ mod peer_reflexive_tests {
         let host_c = Candidates { direct: vec![host.local_addr().unwrap()], key: [1; 32], relay_only: false };
         // The client advertised a wrong port, as a symmetric NAT's STUN answer would give.
         let client_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [2; 32], relay_only: false };
+        let (host_seen, client_seen) = Default::default();
         let started = std::time::Instant::now();
         let selected = tokio::select! {
-            found = probe(&host, &host_c, &client_c, true) => found,
-            _ = probe(&client, &client_c, &host_c, false) => panic!("the host waited for the whole probe window"),
+            found = probe(&host, &host_c, &client_c, true, &host_seen) => found,
+            _ = probe(&client, &client_c, &host_c, false, &client_seen) => panic!("the host waited for the whole probe window"),
         };
         assert!(started.elapsed() < DIRECT_PROBE / 2);
         let selected = selected.unwrap().expect("host should pick the learned client address");
         assert_eq!(selected.host, host.local_addr().unwrap());
         assert_eq!(selected.client, client.local_addr().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_host_behind_a_symmetric_nat_is_reached_at_the_address_the_client_saw() {
+        let host = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        // The host's STUN answer named a port its NAT does not use toward this client.
+        let host_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [1; 32], relay_only: false };
+        let client_c = Candidates { direct: vec![client.local_addr().unwrap()], key: [2; 32], relay_only: false };
+        let seen = std::sync::Mutex::new(Vec::new());
+        // The host is told the client's address, and the client learns the host's from its probes.
+        let host_seen = Default::default();
+        let host_probe = probe(&host, &host_c, &client_c, true, &host_seen);
+        let client_probe = probe(&client, &client_c, &host_c, false, &seen);
+        let selected = tokio::select! {
+            found = host_probe => found,
+            _ = client_probe => panic!("the host gave up"),
+        };
+        let selected = selected.unwrap().expect("the host should accept the address the client saw");
+        assert_eq!(selected.host, host.local_addr().unwrap());
+        assert!(seen.lock().unwrap().contains(&selected.host), "the client would refuse it");
+    }
+
+    #[test]
+    fn only_public_ipv6_counts_for_the_preference() {
+        assert!(is_global("2409:4060::1".parse().unwrap()));
+        assert!(!is_global("fe80::1".parse().unwrap()));
+        assert!(!is_global("fd00::1".parse().unwrap()));
+        assert!(!is_global("::1".parse().unwrap()));
+        assert!(!is_global("49.36.1.1".parse().unwrap()));
     }
 }
