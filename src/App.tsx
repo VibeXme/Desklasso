@@ -562,7 +562,7 @@ export function App() {
   async function handleToggleRelay() {
     setUiError(null);
     if (!hasTauriRuntime()) {
-      setUiError("Local signaling relay requires the Tauri desktop runtime.");
+      setUiError("The local relay only runs in the VmaX desktop app.");
       return;
     }
     try {
@@ -629,7 +629,7 @@ export function App() {
       return;
     }
     if (!hasTauriRuntime()) {
-      setUiError("Hosting requires the Tauri desktop runtime.");
+      setUiError("Hosting only works in the VmaX desktop app.");
       return;
     }
 
@@ -684,7 +684,7 @@ export function App() {
       return;
     }
     if (!hasTauriRuntime()) {
-      setUiError("Joining a stream requires the Tauri desktop runtime.");
+      setUiError("Joining only works in the VmaX desktop app.");
       return;
     }
 
@@ -1400,8 +1400,8 @@ export function App() {
                     <input type="checkbox" checked={alwaysAvailable} onChange={(event) => setAlwaysOn(event.target.checked)} />
                   </label>
                   {displayError && <p className="vmax-error" role="alert">{displayError}</p>}
-                  <button type="button" aria-label="Start Hosting" className="vmax-tile vmax-tile-primary" disabled={busy || isSessionActive} onClick={() => void handleStartHost()}>
-                    <Globe size={20} /><span>Start Hosting<small>Works on your network and over the internet</small></span><ArrowRight size={16} />
+                  <button type="button" aria-label="Start hosting" className="vmax-tile vmax-tile-primary" disabled={busy || isSessionActive} onClick={() => void handleStartHost()}>
+                    <Globe size={20} /><span>Start hosting<small>Works on your network and over the internet</small></span><ArrowRight size={16} />
                   </button>
                 </>
               ) : (
@@ -1427,7 +1427,7 @@ export function App() {
                           </select>
                         </label>
                       )}
-                      <button type="submit" className="vmax-primary" disabled={busy || isSessionActive || !inviteInput.trim()}><ArrowRight size={17} /> Join Stream</button>
+                      <button type="submit" className="vmax-primary" disabled={busy || isSessionActive || !inviteInput.trim()}><ArrowRight size={17} /> Join</button>
                     </form>
                   ) : (
                     <div className="vmax-form">

@@ -58,7 +58,7 @@ export function PingGraph({ samples, currentMs, minMs }: PingGraphProps) {
           viewBox={`0 0 ${width} ${height}`}
           className="w-full h-24 overflow-visible"
           role="img"
-          aria-label="Live ping telemetry sparkline"
+          aria-label="Recent ping"
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
