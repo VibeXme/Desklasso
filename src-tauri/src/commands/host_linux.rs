@@ -96,6 +96,13 @@ fn desktop_area(part: Rect, monitors: &[Rect]) -> DesktopArea {
 }
 
 type CastSession = ashpd::desktop::Session<ashpd::desktop::screencast::Screencast>;
+type RemoteSession = ashpd::desktop::Session<ashpd::desktop::remote_desktop::RemoteDesktop>;
+
+/// The portal's screen share, with keyboard control when the desktop gave it.
+enum PortalSession {
+    Cast(CastSession),
+    Remote(Arc<RemoteSession>),
+}
 
 /// What to capture. Dropping it ends the portal's screen share.
 struct Screen {
@@ -104,14 +111,19 @@ struct Screen {
 }
 
 enum Source {
-    Portal { session: CastSession, fd: OwnedFd, node: u32 },
+    Portal { session: PortalSession, fd: OwnedFd, node: u32 },
     X11 { x: i32, y: i32, width: u32, height: u32 },
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
         if let Source::Portal { session, .. } = &self.source {
-            let _ = tauri::async_runtime::block_on(session.close());
+            let _ = tauri::async_runtime::block_on(async {
+                match session {
+                    PortalSession::Cast(session) => session.close().await,
+                    PortalSession::Remote(session) => session.close().await,
+                }
+            });
         }
     }
 }
@@ -157,19 +169,85 @@ impl Screen {
         })
     }
 
+    /// Shares the screen through the desktop's portal. Asks for keyboard control in the same
+    /// dialog where the desktop offers it, so text typed on a phone works in any layout.
     async fn open_portal(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
+        match Self::open_remote(monitors, pointer).await {
+            Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
+                Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled))
+            }
+            Err(error) => {
+                tracing::info!(%error, "remote control portal unavailable, sharing the screen only");
+                Self::open_cast(monitors, pointer).await
+            }
+            opened => opened,
+        }
+    }
+
+    async fn open_remote(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
         use ashpd::desktop::PersistMode;
-        use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
+        use ashpd::desktop::remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions};
+        use ashpd::desktop::screencast::{Screencast, SelectSourcesOptions, SourceType};
+        static TOKEN: StdMutex<Option<String>> = StdMutex::new(None);
+
+        let remote = Arc::new(RemoteDesktop::new().await?);
+        if !remote.available_device_types().await?.contains(DeviceType::KEYBOARD) {
+            return Err(ashpd::Error::NoResponse);
+        }
+        let cast = Screencast::new().await?;
+        let cursor = cursor_mode(&cast, pointer).await;
+        let session = Arc::new(remote.create_session(Default::default()).await?);
+        let token = TOKEN.lock().ok().and_then(|token| token.clone());
+        let opened: ashpd::Result<(OwnedFd, u32, DesktopArea)> = async {
+            remote
+                .select_devices(
+                    &session,
+                    SelectDevicesOptions::default()
+                        .set_devices(DeviceType::KEYBOARD)
+                        .set_persist_mode(PersistMode::Application)
+                        .set_restore_token(token.as_deref()),
+                )
+                .await?
+                .response()?;
+            cast.select_sources(
+                &session,
+                SelectSourcesOptions::default()
+                    .set_cursor_mode(cursor)
+                    .set_sources(SourceType::MONITOR)
+                    .set_multiple(false),
+            )
+            .await?
+            .response()?;
+            let started = remote.start(&session, None, Default::default()).await?.response()?;
+            if let Ok(mut token) = TOKEN.lock() {
+                *token = started.restore_token().map(str::to_owned);
+            }
+            let stream = started.streams().first().ok_or(ashpd::Error::NoResponse)?;
+            let area = stream_area(stream, monitors);
+            let fd = cast.open_pipe_wire_remote(&*session, Default::default()).await?;
+            Ok((fd, stream.pipe_wire_node_id(), area))
+        }
+        .await;
+        match opened {
+            Ok((fd, node, area)) => {
+                crate::input::type_linux::attach_portal(remote, &session);
+                Ok(Self { source: Source::Portal { session: PortalSession::Remote(session), fd, node }, area })
+            }
+            Err(error) => {
+                let _ = session.close().await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn open_cast(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
+        use ashpd::desktop::PersistMode;
+        use ashpd::desktop::screencast::{Screencast, SelectSourcesOptions, SourceType};
         // Asks once per app start, so restarting VmaX lets a person pick another screen.
         static TOKEN: StdMutex<Option<String>> = StdMutex::new(None);
 
         let proxy = Screencast::new().await?;
-        let wanted = if pointer { CursorMode::EMBEDDED } else { CursorMode::HIDDEN };
-        let cursor = proxy
-            .available_cursor_modes()
-            .await
-            .is_ok_and(|modes| modes.contains(wanted))
-            .then_some(wanted);
+        let cursor = cursor_mode(&proxy, pointer).await;
         let session = proxy.create_session(Default::default()).await?;
         let token = TOKEN.lock().ok().and_then(|token| token.clone());
         let opened: ashpd::Result<(OwnedFd, u32, DesktopArea)> = async {
@@ -190,23 +268,40 @@ impl Screen {
                 *token = streams.restore_token().map(str::to_owned);
             }
             let stream = streams.streams().first().ok_or(ashpd::Error::NoResponse)?;
-            let area = match (stream.position(), stream.size()) {
-                (Some((x, y)), Some((w, h))) if monitors.len() > 1 => {
-                    desktop_area((x.into(), y.into(), w.into(), h.into()), monitors)
-                }
-                _ => DesktopArea::default(),
-            };
+            let area = stream_area(stream, monitors);
             let fd = proxy.open_pipe_wire_remote(&session, Default::default()).await?;
             Ok((fd, stream.pipe_wire_node_id(), area))
         }
         .await;
         match opened {
-            Ok((fd, node, area)) => Ok(Self { source: Source::Portal { session, fd, node }, area }),
+            Ok((fd, node, area)) => Ok(Self { source: Source::Portal { session: PortalSession::Cast(session), fd, node }, area }),
             Err(error) => {
                 let _ = session.close().await;
                 Err(error)
             }
         }
+    }
+}
+
+async fn cursor_mode(
+    proxy: &ashpd::desktop::screencast::Screencast,
+    pointer: bool,
+) -> Option<ashpd::desktop::screencast::CursorMode> {
+    use ashpd::desktop::screencast::CursorMode;
+    let wanted = if pointer { CursorMode::EMBEDDED } else { CursorMode::HIDDEN };
+    proxy
+        .available_cursor_modes()
+        .await
+        .is_ok_and(|modes| modes.contains(wanted))
+        .then_some(wanted)
+}
+
+fn stream_area(stream: &ashpd::desktop::screencast::Stream, monitors: &[Rect]) -> DesktopArea {
+    match (stream.position(), stream.size()) {
+        (Some((x, y)), Some((w, h))) if monitors.len() > 1 => {
+            desktop_area((x.into(), y.into(), w.into(), h.into()), monitors)
+        }
+        _ => DesktopArea::default(),
     }
 }
 

@@ -10,6 +10,9 @@ pub mod gamepad;
 #[cfg(target_os = "linux")]
 #[path = "input/host_linux.rs"]
 pub mod host_linux;
+#[cfg(target_os = "linux")]
+#[path = "input/type_linux.rs"]
+pub mod type_linux;
 pub mod gamepad_client;
 #[cfg(target_os = "linux")]
 mod gamepad_linux;

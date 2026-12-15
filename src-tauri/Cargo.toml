@@ -76,8 +76,10 @@ gstreamer-video = "0.21"
 # The native viewer puts its picture under the WebView; both are already in Tauri's tree.
 gtk = "0.18"
 webkit2gtk = "2.0"
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"] }
 evdev = "0.13"
+# Typing phone text on X11 in any keyboard layout, and seeing when a game hides the pointer.
+x11rb = { version = "0.13", features = ["xtest", "xfixes"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

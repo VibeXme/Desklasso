@@ -123,7 +123,6 @@ fn key_code(scan: u32) -> Option<KeyCode> {
 }
 
 /// Key and Shift state that type `character` on a US layout.
-// shortcut: text typed on a phone needs a US layout on the host, use a virtual keymap for others.
 fn typed_key(character: char) -> Option<(KeyCode, bool)> {
     const ROWS: [(&str, &str, u16); 4] = [
         ("1234567890-=", "!@#$%^&*()_+", 2),
@@ -173,6 +172,24 @@ fn wheel(delta: i32, axis: usize, hi_res: RelativeAxisCode, notch: RelativeAxisC
     vec![rel(hi_res, delta), rel(notch, total / 120)]
 }
 
+/// Types `character` on the virtual keyboard, as a US layout would. The last resort for text.
+pub(super) fn type_us(character: char) {
+    let Some((code, shift)) = typed_key(character) else {
+        return;
+    };
+    let _ = with_devices(|devices| {
+        if shift {
+            devices.keyboard.emit(&[key(KeyCode::KEY_LEFTSHIFT, true)])?;
+        }
+        devices.keyboard.emit(&[key(code, true)])?;
+        devices.keyboard.emit(&[key(code, false)])?;
+        if shift {
+            devices.keyboard.emit(&[key(KeyCode::KEY_LEFTSHIFT, false)])?;
+        }
+        Ok(())
+    });
+}
+
 pub(super) fn inject(event: &InputEvent, area: Option<DesktopArea>) -> bool {
     with_devices(|devices| match *event {
         InputEvent::MouseMoveRel { dx, dy } => devices.mouse.emit(&[
@@ -215,16 +232,8 @@ pub(super) fn inject(event: &InputEvent, area: Option<DesktopArea>) -> bool {
             None => Ok(()),
         },
         InputEvent::Unicode { codepoint } => {
-            let Some((code, shift)) = char::from_u32(codepoint).and_then(typed_key) else {
-                return Ok(());
-            };
-            if shift {
-                devices.keyboard.emit(&[key(KeyCode::KEY_LEFTSHIFT, true)])?;
-            }
-            devices.keyboard.emit(&[key(code, true)])?;
-            devices.keyboard.emit(&[key(code, false)])?;
-            if shift {
-                devices.keyboard.emit(&[key(KeyCode::KEY_LEFTSHIFT, false)])?;
+            if let Some(character) = char::from_u32(codepoint) {
+                super::type_linux::type_char(character);
             }
             Ok(())
         }

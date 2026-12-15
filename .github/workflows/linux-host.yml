@@ -45,7 +45,7 @@ jobs:
         run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
       - name: Decode and draw a stream in the native viewer
         run: GST_DEBUG=2 xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked native_client -- --ignored --nocapture --test-threads=1
-      - name: Virtual keyboard, mouse, controller and computer sound
+      - name: Virtual keyboard, mouse, controller, rumble, typing and computer sound
         run: |
           sudo modprobe uinput || sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe uinput
           sudo chmod 666 /dev/uinput
@@ -57,7 +57,8 @@ jobs:
           pactl set-default-sink vmax_test
           gst-launch-1.0 -q audiotestsrc ! pulsesink &
           sleep 2
-          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
+          # A virtual screen too, for typing characters the keyboard layout lacks.
+          xvfb-run -a -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
       - name: Build and inspect the packages
         if: matrix.os == 'ubuntu-22.04'
         env:
