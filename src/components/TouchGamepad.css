@@ -248,16 +248,7 @@
 }
 
 .stream-brand { font-weight: 750; }
-.stream-brand b {
-  display: grid;
-  width: 23px;
-  height: 23px;
-  place-items: center;
-  border-radius: 5px;
-  background: #137cff;
-  color: white;
-  font-size: 15px;
-}
+.stream-logo { border-radius: 6px; }
 
 .stream-toolbar { padding: 5px 9px; flex-wrap: wrap; }
 .stream-toolbar > .stream-brand { margin-inline: 4px; }

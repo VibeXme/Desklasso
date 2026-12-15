@@ -51,6 +51,7 @@ import { useStreamHealth } from "../lib/useStreamHealth";
 import { measureRefreshHz } from "../lib/displayRefresh";
 import { MAX_STREAM_BITRATE_MBPS } from "../config/defaults";
 import { TouchGamepad } from "./TouchGamepad";
+import { VmaXLogo } from "./VmaXLogo";
 import { ControllerEditor } from "./ControllerEditor";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { useTouchFirst } from "./useTouchFirst";
@@ -2131,7 +2132,7 @@ export function StreamViewer({
               </>
             )}
             {(gaming || !showTelemetryPill) && <>
-              <span aria-hidden="true">V</span>
+              <VmaXLogo size={22} className="stream-logo" />
               {/* With the stats hidden, still show that something is wrong. */}
               {health.level !== "good" && (
                 <span className="stream-health" data-level={health.level} role="img" aria-label={`Stream: ${health.label}`} title={health.text} />
@@ -2148,7 +2149,7 @@ export function StreamViewer({
               aria-label="Stream controls"
             >
               <span className="stream-brand">
-                <b>V</b> VmaX
+                <VmaXLogo size={24} className="stream-logo" /> VmaX
               </span>
               <button
                 type="button"

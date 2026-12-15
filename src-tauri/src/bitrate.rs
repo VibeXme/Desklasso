@@ -822,6 +822,9 @@ pub fn codec_floor(codec: crate::protocol::VideoCodec) -> u32 {
     }
 }
 
+/// A clean link climbs to this without waiting for the picture to use the rate.
+const CLEAN_LINK_RATE: u32 = 10_000_000;
+
 #[derive(Default)]
 pub struct StreamRate {
     /// Congestion verdicts of the last second.
@@ -879,6 +882,15 @@ impl LinkReport {
         }
     }
 
+    /// A queue is building, for the stepper: the probes show one, or what arrived has
+    /// fallen short for more than one report (`estimate`, from [`QueueEstimate`]). A single
+    /// short report is often a keyframe the viewer has not counted yet, so it does not
+    /// count here; it held every climb back for two seconds after each keyframe.
+    pub fn congested(&self, estimate: Option<Duration>) -> bool {
+        let bar = OVERUSE_QUEUE.max(self.base_rtt);
+        self.queue() >= bar || estimate.is_some_and(|queue| queue >= bar)
+    }
+
     /// The viewer's longest queue and smallest received rate decide for a room.
     pub fn worst(reports: impl IntoIterator<Item = LinkReport>) -> Option<LinkReport> {
         reports.into_iter().reduce(|a, b| LinkReport {
@@ -920,6 +932,11 @@ impl StreamRate {
         // A still screen sends almost nothing, so a clean link proves nothing about a higher
         // rate. Climbing anyway floods the upload as soon as input makes the picture move.
         let used = self.sent.iter().map(|(_, bits)| bits).sum::<u64>() >= u64::from(current) / 2;
+        // Below this a link that has been clean for a while climbs even on a still screen,
+        // and faster: text at 1 Mbps is a blur. A link that was congested lately is slow
+        // for real, and climbing fast would only fill it again.
+        let low = current < CLEAN_LINK_RATE.min(ceiling)
+            && self.last_congested.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(10));
         // Majority over the last second: a flickering signal still steps down, one jitter spike does not.
         let bad = self.recent.iter().filter(|(_, c)| *c).count();
         let step_down = congested
@@ -927,11 +944,11 @@ impl StreamRate {
             && bad * 2 > self.recent.len()
             && now.saturating_duration_since(last_step) >= Duration::from_millis(500);
         let step_up = !congested
-            && used
+            && (used || low)
             && self
                 .last_congested
                 .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(2))
-            && now.saturating_duration_since(last_step) >= Duration::from_secs(2);
+            && now.saturating_duration_since(last_step) >= Duration::from_secs(if low { 1 } else { 2 });
         if !step_down && !step_up {
             return current;
         }
@@ -941,7 +958,7 @@ impl StreamRate {
         // above a quarter of the ceiling, so a lasting RTT rise does not race to the floor.
         let percent = if step_down && bad >= 5 && bad == self.recent.len() && current > ceiling / 4 {
             65
-        } else if step_down { 85 } else if current < ceiling / 2 { 125 } else { 110 };
+        } else if step_down { 85 } else if low { 150 } else if current < ceiling / 2 { 125 } else { 110 };
         (u64::from(current) * percent / 100).clamp(u64::from(floor), u64::from(ceiling)) as u32
     }
 
@@ -997,6 +1014,8 @@ impl StreamRate {
 #[derive(Debug, Default)]
 pub struct QueueEstimate {
     bits: f64,
+    /// Reports in a row where much less arrived than left.
+    short: u8,
 }
 
 /// A probe this close to the base RTT shows an empty queue.
@@ -1007,12 +1026,18 @@ impl QueueEstimate {
     /// rate that arrives, or `None` without both rates.
     pub fn update(&mut self, elapsed: Duration, report: &LinkReport) -> Option<Duration> {
         let (received, sent) = (report.received_bps?, report.sent_bps?);
-        let sending = sent >= MIN_VIDEO_BITRATE_BPS;
-        if sending && report.queue() < EMPTY_QUEUE && !report.short_delivery() {
-            // Radio loss also goes missing without queueing: a clean probe clears it.
+        self.short = if report.short_delivery() { self.short.saturating_add(1) } else { 0 };
+        self.bits = (self.bits + (f64::from(sent) - f64::from(received)) * elapsed.as_secs_f64()).max(0.0);
+        // The two rates cover 200 ms windows that do not line up: a keyframe that left in
+        // one window arrives in the viewer's next one, so a single short report is timing.
+        // A probe that came back at the base RTT went through an empty queue, so with no
+        // lasting gap nothing is waiting (what went missing was radio loss).
+        let clean = report.queue() < EMPTY_QUEUE;
+        if clean && self.short == 0 {
             self.bits = 0.0;
-        } else {
-            self.bits = (self.bits + (f64::from(sent) - f64::from(received)) * elapsed.as_secs_f64()).max(0.0);
+        }
+        if clean && self.short < 2 {
+            return Some(Duration::ZERO);
         }
         let drain_rate = f64::from(received.max(MIN_VIDEO_BITRATE_BPS / 4));
         Some(Duration::from_secs_f64((self.bits / drain_rate).min(30.0)))
@@ -1116,6 +1141,28 @@ mod brake_tests {
     }
 
     #[test]
+    fn a_clean_link_climbs_back_from_1_mbps_quickly_even_on_a_still_screen() {
+        let start = Instant::now();
+        let mut rate = StreamRate::default();
+        let mut current = MIN_VIDEO_BITRATE_BPS;
+        let mut seconds = 0;
+        for tick in 1..=100u64 {
+            // A still desktop: the encoder sends a tenth of the rate.
+            current = rate.update(start + Duration::from_millis(tick * 200), current, 50_000_000, u64::from(current) / 50, false);
+            if current >= CLEAN_LINK_RATE {
+                seconds = tick / 5;
+                break;
+            }
+        }
+        assert!(current >= CLEAN_LINK_RATE && seconds <= 8, "{current} after {seconds} s");
+        // Above it, a still screen proves nothing, so the rate holds.
+        for tick in 101..150u64 {
+            current = rate.update(start + Duration::from_millis(tick * 200), current, 50_000_000, u64::from(current) / 50, false);
+        }
+        assert!(current < 16_000_000, "{current}");
+    }
+
+    #[test]
     fn a_long_base_rtt_needs_a_longer_queue() {
         // 120 ms mobile link: 80 ms of jitter is not overuse, 130 ms of queue is.
         assert!(!report(200, 120, None).unwrap().overused());
@@ -1182,8 +1229,10 @@ mod brake_tests {
         let mut gate = DrainGate::default();
         // 34 Mbps sent, 3 Mbps arrives; the probe still shows the queue from before.
         let mut link = LinkReport { rtt: Duration::from_millis(25), base_rtt: Duration::from_millis(20), received_bps: Some(3_000_000), sent_bps: Some(34_000_000) };
+        // One short report may be a keyframe the viewer has not counted yet.
+        assert_eq!(queue.update(tick, &link), Some(Duration::ZERO));
         let estimate = queue.update(tick, &link);
-        assert!(estimate.unwrap() > Duration::from_secs(2));
+        assert!(estimate.unwrap() > Duration::from_secs(4));
         assert!(gate.update(start, estimate, None));
         // Paused: nothing leaves and 3 Mbps keeps arriving until the queue is empty.
         link.sent_bps = Some(0);
@@ -1195,10 +1244,39 @@ mod brake_tests {
             gate.update(at, estimate, None);
         }
         let paused = at - start;
-        assert!(paused >= Duration::from_secs(2) && paused <= Duration::from_secs(3), "{paused:?}");
+        assert!(paused >= Duration::from_secs(4) && paused <= Duration::from_secs(6), "{paused:?}");
     }
 
     /// A link that suddenly carries far less than the stream: the screenshot's case.
+    /// A fast link with no queue: each keyframe leaves in one tick and the viewer's report
+    /// of it comes a tick later. The rates disagree, but the probes come back at once.
+    #[test]
+    fn keyframes_on_a_clean_link_neither_pause_nor_brake() {
+        let start = Instant::now();
+        let mut rate = StreamRate::default();
+        let mut gate = DrainGate::default();
+        let mut estimate = QueueEstimate::default();
+        let tick = Duration::from_millis(200);
+        let mut current = 12_000_000;
+        let mut previous = 0u32;
+        for n in 0..50u64 {
+            let now = start + tick * n as u32;
+            // A keyframe every 5th tick triples what leaves in it.
+            let sent = if n % 5 == 0 { 36_000_000 } else { 9_000_000 };
+            let report = LinkReport {
+                rtt: Duration::from_micros(400),
+                base_rtt: Duration::from_micros(200),
+                received_bps: Some(previous.max(1)),
+                sent_bps: Some(sent),
+            };
+            previous = sent;
+            let queue = estimate.update(tick, &report);
+            assert!(!gate.update(now, queue, Some((Duration::ZERO, now))), "paused at tick {n}: {queue:?}");
+            assert_eq!(rate.brake(now, current, 50_000_000, Some(report), queue), None, "braked at tick {n}");
+            current = rate.update(now, current, 50_000_000, u64::from(sent) / 5, false);
+        }
+    }
+
     /// Prints how long the picture is late with the old stepper and with the brake.
     #[test]
     fn bufferbloat_sim() {
