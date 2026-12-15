@@ -27,6 +27,7 @@
   },
   "plugins": {"deep-link": {"desktop": {"schemes": ["vmax"]}, "mobile": [{"scheme": ["vmax"], "host": "join"}, {"scheme": ["vmax"], "host": "auth"}]}},
   "bundle": {
+    "category": "Utility",
     "active": true,
     "targets": "all",
     "android": {
