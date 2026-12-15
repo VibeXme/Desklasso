@@ -319,6 +319,14 @@ mod tests {
             }
             assert!(viewer.offer(&frame));
             sent += 1;
+            // Paced like a live 60 fps stream; a burst of 40+ is treated as a stalled decoder.
+            let next = Instant::now() + Duration::from_millis(16);
+            while Instant::now() < next {
+                while gtk::events_pending() {
+                    gtk::main_iteration();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         assert_eq!(sent, 90);
 
