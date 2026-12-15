@@ -180,7 +180,8 @@ pub(super) struct RawLink {
     /// Host: sent packets by frame, and the ones a viewer asked for again.
     history: VecDeque<(u32, Vec<Bytes>)>,
     history_packets: usize,
-    resend: VecDeque<Bytes>,
+    /// When each was asked for: a viewer gives up on a frame after `MAX_HOLD`.
+    resend: VecDeque<(Instant, Bytes)>,
     spacing: Duration,
     lossy_until: Option<Instant>,
     /// Viewer: whether the host answers resend requests; unknown until its first delta.
@@ -299,8 +300,12 @@ impl RawLink {
 
     /// Sends requested packets ahead of new video, inside the same pacing budget.
     fn send_due_resends(&mut self) -> Result<()> {
-        while let Some(packet) = self.resend.front().cloned() {
+        while let Some((asked, packet)) = self.resend.front().cloned() {
             let now = Instant::now();
+            if now.duration_since(asked) >= MAX_HOLD {
+                self.resend.pop_front();
+                continue;
+            }
             if self.next_video_slot > now + VIDEO_PACING_WINDOW {
                 break;
             }
@@ -334,7 +339,8 @@ impl RawLink {
             nack.chunks.is_empty()
                 || usize::from(number(8)) < GROUP && nack.chunks.contains(&(number(6) * GROUP as u16 + number(8)))
         };
-        self.resend.extend(sent.iter().filter(wanted).take(room).cloned());
+        let now = Instant::now();
+        self.resend.extend(sent.iter().filter(wanted).take(room).map(|packet| (now, packet.clone())));
     }
 
     fn remember(&mut self, frame: u32, shard: Bytes) {
@@ -1474,6 +1480,80 @@ mod tests {
         Ok(())
     }
 
+    fn delta(id: u32, packets: usize) -> Result<Vec<Bytes>> {
+        shards(OutboundVideoFrame {
+            meta: FrameTelemetry::full_range_hardware(2, 1920, 1080),
+            codec: VideoCodec::H264,
+            frame_id: id,
+            timestamp_us: 0,
+            captured_at: Instant::now(),
+            fps: 60,
+            is_keyframe: false,
+            payload: Bytes::from(vec![7; packets * BODY - FRAME_INFO]),
+        }, false)
+    }
+
+    fn place(packet: &Bytes) -> (usize, usize) {
+        let number = |at: usize| usize::from(u16::from_be_bytes([packet[at], packet[at + 1]]));
+        (number(6), number(8))
+    }
+
+    #[tokio::test]
+    async fn a_repaired_group_counts_each_lost_packet_once() -> Result<()> {
+        let (_host, mut viewer) = loopback_pair().await?;
+        viewer.broken = false;
+        let packets = delta(1, 16)?;
+        // Three data packets of one group lost: the two repair packets fix two, a resend the third.
+        let lost = |packet: &Bytes| matches!(place(packet), (0, 3 | 5 | 9));
+        for packet in packets.iter().filter(|packet| !lost(packet)) {
+            viewer.collect(packet)?;
+        }
+        let lost_at = Instant::now();
+        viewer.assembly.get_mut(&1).unwrap().overtake(1, lost_at);
+        let now = lost_at + REORDER;
+        let asked = viewer.assembly.get_mut(&1).unwrap().request(now, Duration::from_millis(50)).unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        let resent = packets.iter().find(|packet| place(packet) == (0, usize::from(asked[0]))).unwrap();
+        let frame = viewer.assembly.remove(&1).map(|mut frame| {
+            frame.put(0, 16, usize::from(asked[0]), &resent[HEADER..]).map(|()| frame)
+        }).unwrap()?;
+        assert!(frame.finished());
+        assert_eq!(frame.recovered as usize + frame.resent, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_whole_frame_resend_is_not_asked_for_again_while_it_arrives() {
+        let asked = Instant::now() - Duration::from_millis(70);
+        let mut frame = Assembly::lost();
+        frame.overtake(usize::MAX, asked);
+        assert_eq!(frame.request(asked + REORDER, Duration::from_millis(60)), Some(vec![]));
+        // The resend is paced: its first packet shows the frame's size 70 ms later.
+        let arrived = Instant::now();
+        frame.identify(40, false);
+        assert_eq!(frame.request(arrived, Duration::from_millis(60)), None, "asked again for packets still on their way");
+        assert!(frame.request(arrived + Duration::from_millis(61), Duration::from_millis(60)).is_some());
+    }
+
+    #[tokio::test]
+    async fn the_host_drops_resends_the_viewer_no_longer_waits_for() -> Result<()> {
+        let (mut host, _viewer) = loopback_pair().await?;
+        for packet in delta(1, 4)? {
+            host.remember(1, packet);
+        }
+        host.queue_resend(&VideoNack { frame_id: 1, chunks: vec![] });
+        let queued = host.resend.len();
+        assert!(queued >= 4);
+        for (at, _) in &mut host.resend {
+            *at -= MAX_HOLD;
+        }
+        let sent = host.sent_packets;
+        host.send_due_resends()?;
+        assert!(host.resend.is_empty());
+        assert_eq!(host.sent_packets, sent, "stale resends went out");
+        Ok(())
+    }
+
     #[test]
     fn an_eight_packet_frame_survives_any_two_losses() -> Result<()> {
         let payload = Bytes::from(vec![9; BODY * 8 - FRAME_INFO]);
@@ -1546,7 +1626,8 @@ mod tests {
         let _timer = crate::capture::WindowsTimerPeriod::new();
         let mut runs = tokio::task::JoinSet::new();
         for (rtt, mbps) in [(10, 12), (40, 4), (40, 12), (40, 24), (100, 12), (180, 12)] {
-            for loss in [0.0, 0.001, 0.005, 0.02] {
+            // LOSS=0.005 runs one loss level: all of them at once overload a debug build.
+            for loss in std::env::var("LOSS").map_or(vec![0.0, 0.001, 0.005, 0.02], |l| vec![l.parse().unwrap()]) {
                 runs.spawn(async move { ((rtt, mbps), loss, lossy_session(rtt, mbps, loss, 30).await) });
             }
         }
@@ -1756,7 +1837,9 @@ impl Assembly {
     }
 
     fn identify(&mut self, data: usize, keyframe: bool) {
-        let loss = self.losses[0];
+        // The whole frame is on its way, paced: ask again only a retry after it started
+        // arriving. The give-up clock keeps running from the first loss.
+        let loss = self.losses[0].map(|loss| Loss { asked: Some(Instant::now()), ..loss });
         *self = Self { started: self.started, ..Self::new(data, keyframe) };
         self.losses.fill(loss);
     }

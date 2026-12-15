@@ -1,3 +1,19 @@
+## VmaX 6.3.5
+
+Focus: two fixes for the packet resending added in 6.3.4.
+
+**Connection**
+- **A frame that was lost completely is no longer asked for twice.** While the host was still resending it, the viewer could ask for it again, wasting data and sometimes giving up on it too early.
+- **The host no longer resends packets the viewer has stopped waiting for.** On a slow, lossy connection these could add delay.
+
+**Known issues**
+- A packet that is asked for again and then also arrives late on its own is counted as lost, which can lower the bitrate slightly more than needed.
+- Intel graphics and touchscreen PCs have not been tested yet.
+
+**Update both devices** to get the connection fixes.
+
+**Android:** if the update is refused because of a different key, uninstall VmaX and install this version once.
+
 ## VmaX 6.3.4
 
 Focus: fewer frozen pictures on direct connections, graphics card choice for the host, and window and picture shape.
