@@ -22,13 +22,16 @@
  <a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a>
  <nav aria-label="Guides"><a href="start.html">Your first stream</a><a href="linux.html">Linux</a><a href="away.html" aria-current="page">Away from home</a></nav>
  <a class="btn small" href="./#download">Download</a>
+ <details class="drop theme" id="theme"><summary aria-label="Theme" title="Theme"><i></i></summary><div id="themes" role="radiogroup" aria-label="Theme"></div></details>
 </div></header>
 <main id="main">
-<section class="head"><div class="ring" aria-hidden="true"></div><div class="in">
+<section class="head"><div class="ring" aria-hidden="true"></div><div class="in with3d"><div>
  <a class="crumb" href="./">← VmaX home</a>
  <h1>Play away from home</h1>
  <p class="lede">VmaX works over the internet with no setup. For long distances, a free relay account on the host makes it steadier, and takes about three minutes.</p>
  <nav class="jump" aria-label="On this page"><a href="#how">How it connects</a><a href="#relay">Add a free relay</a><a href="#data">How much data</a></nav>
+ </div>
+ <div class="stage3d" data-label="3D globe with a direct path and a relay. Click to cut the direct path."><canvas data-dist="5" data-scene="globe" aria-hidden="true"></canvas><span class="tip"></span></div>
 </div></section>
 
 <section class="band" id="how"><div class="in split">
@@ -67,5 +70,6 @@
  <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
 </div></footer>
 <script src="page.js"></script>
+<script src="page3d.js"></script>
 </body>
 </html>
