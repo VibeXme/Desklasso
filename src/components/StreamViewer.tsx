@@ -185,6 +185,12 @@ async function av1HardwareDecodeAvailable(): Promise<boolean> {
   }
 }
 
+// On Linux the WebView decodes through GStreamer, whose H.264/H.265 plugins most distros leave out.
+const NO_DECODER_NOTICE = /linux/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
+  && !/android/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
+  ? "No video decoder found. Install the GStreamer plugins (Arch: gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va; Ubuntu/Debian: gstreamer1.0-libav gstreamer1.0-plugins-bad), then reconnect."
+  : "This WebView has no video decoder. Update the system WebView to connect.";
+
 async function probeDecoder(candidates: string[]): Promise<VideoDecoderConfig | null> {
   if (typeof VideoDecoder === "undefined") {
     return null;
@@ -1213,6 +1219,8 @@ export function StreamViewer({
         // so it takes three.
         h264Config = { ...h264Config, hardwareAcceleration: "prefer-software" };
       }
+      // Software decode failing too means the system has no H.264 decoder at all.
+      if (codec === CODEC_H264 && failures >= 6) setStreamNotice(NO_DECODER_NOTICE);
       if (codec === CODEC_AV1 && failures >= 2) {
         if (rejectedCodecs.has(codec)) return;
         rejectedCodecs.add(codec);
@@ -1347,8 +1355,8 @@ export function StreamViewer({
       if (h264) h264Config = h264;
 
       void reportCapabilities(isAndroid).catch(() => {});
-      if (!isAndroid && !hevc && !h264 && typeof VideoDecoder === "undefined") {
-        setStreamNotice("This WebView has no video decoder. Update the system WebView to connect.");
+      if (!isAndroid && !hevc && !h264) {
+        setStreamNotice(NO_DECODER_NOTICE);
       }
 
       const onFrame = new Channel<ArrayBuffer>();

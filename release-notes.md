@@ -1,3 +1,16 @@
+## VmaX 6.3.6
+
+Focus: a clear message instead of an endless "Awaiting keyframe" on Linux viewers.
+
+**Linux**
+- **VmaX now says when your PC can't decode video.** On Linux, the picture is decoded by GStreamer plugins that many distributions, Arch among them, don't install by default. Without them, the viewer used to sit on "Awaiting keyframe". It now names the packages to install:
+  - Arch: `sudo pacman -S gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va` (add `intel-media-driver` for Intel graphics)
+  - Ubuntu/Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad`
+- **The .deb package now recommends `gstreamer1.0-libav`**, so Ubuntu and Debian install the decoder with VmaX.
+
+**Known issues**
+- Intel graphics and touchscreen PCs have not been tested yet.
+
 ## VmaX 6.3.5
 
 Focus: two fixes for the packet resending added in 6.3.4.
