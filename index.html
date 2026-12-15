@@ -169,7 +169,7 @@ button{font:inherit;color:inherit}
 .padrow{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,64px);align-items:center}
 #pad{display:block;width:100%;height:clamp(290px,38vw,480px);touch-action:pan-y;cursor:grab;border-radius:20px}
 #pad:active{cursor:grabbing}
-#who{margin:28px 0 18px}
+#kind{margin:28px 0 0}#who{margin:10px 0 18px}
 #who button{padding:8px 10px;gap:7px;font-size:15px}
 #who i{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 1px var(--edge)}
 .read{display:grid;grid-template-columns:1fr 1fr;gap:0 32px;margin:0 0 22px;max-width:440px}
@@ -459,7 +459,8 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 
 <section class="band" id="pads"><div class="in padrow">
  <div><h2>Bring your controller</h2>
-  <p class="lede">Plug one in and press a button to test it here. Without one, press the buttons on the model, push its sticks, or drag to turn it.</p>
+  <p class="lede">Plug one in and press a button to test it here. An Xbox or PlayStation controller shows up as itself, and on a phone you get on-screen controls. Without one, press the buttons on the model, push its sticks, or drag to turn it.</p>
+  <div class="seg" id="kind" role="group" aria-label="Controller model"></div>
   <div class="seg" id="who" role="group" aria-label="Player"></div>
   <dl class="read" id="read" aria-hidden="true"><div><dt>Left stick</dt><dd></dd></div><div><dt>Right stick</dt><dd></dd></div><div><dt>Left trigger</dt><dd></dd></div><div><dt>Right trigger</dt><dd></dd></div></dl>
   <div class="row"><button class="btn line small" id="rumble" type="button">Test rumble</button><p id="pressed" role="status"></p></div></div>
@@ -726,7 +727,8 @@ if(kind>1.5){float k=1./(1.+length(W)*.03);n=normalize(vec3((sin(W.x*.9+W.z*.5+t
  vec3 w=mix(A,mix(F,T,smoothstep(0.,.6,r.y)),f)+B*pow(max(dot(normalize(r),Q),0.),140.)*.8;gl_FragColor=vec4(mix(w,F,fog),1.);return;}
 if(kind>.5){float t=abs(O.x)*.55-O.y,s=smoothstep(.945,.955,t);a=mix(A,B,s);gloss*=1.-.75*s;
  a*=1.-.55*(1.-smoothstep(.004,.014,abs(O.z)))-.5*(1.-smoothstep(.004,.012,abs(t-.95)));
- a*=1.-.16*s*step(.2,sin(O.x*95.)*sin(O.y*95.));if(O.z>0.){float w=length(O.xy-vec2(.88,.31))-.37;a*=1.-.22*smoothstep(.006,-.006,w)-.3*(1.-smoothstep(0.,.01,abs(w)));}
+ a*=1.-.16*s*step(.2,sin(O.x*95.)*sin(O.y*95.));float ps=step(1.1,kind);a=mix(a,vec3(.07,.08,.1),ps*(1.-s)*step(0.,O.z)*smoothstep(.05,-.03,length(max(vec2(abs(O.x)-.5,O.y+.05),0.))-.12));
+ if(O.z>0.&&ps<.5){float w=length(O.xy-vec2(.88,.31))-.37;a*=1.-.22*smoothstep(.006,-.006,w)-.3*(1.-smoothstep(0.,.01,abs(w)));}
  if(time>0.)gloss+=.5*(1.-s)*smoothstep(.09,0.,abs(O.x*.7+O.y*.4-mod(time*.6,9.)+4.));}
 vec3 r=reflect(-v,n);float e=pow(1.-max(dot(n,v),0.),5.),box=smoothstep(.35,.85,r.y)*smoothstep(1.,.3,abs(r.x)),side=smoothstep(.7,.95,-r.x)*.5;
 vec3 c=a*(.4+.2*n.y+.64*max(dot(n,l),0.))+gloss*((box+side)*(.1+.8*e)+.45*pow(max(dot(r,l),0.),50.));
@@ -919,47 +921,88 @@ const cols=new Map(),slice=x=>cols.get(x)||(cols.set(x,[side(x,0),side(x,1)]),co
 const shell=s=>surface((u,v)=>{const x=-Math.cos(u*Math.PI)*wide*s,[a,b]=slice(x),y=a+(b-a)*(.5-Math.cos(v*Math.PI)/2),e=.012,z=tall(x,y);
  return [x,y,z*s,(tall(x-e,y)-tall(x+e,y))/(2*e),(tall(x,y-e)-tall(x,y+e))/(2*e),s]},70,34);
 const body=[shell(1),shell(-1)];
-/* [button number, name, x, y]: numbers follow the browser's standard gamepad layout. */
-const keys=[[0,"A",.88,.1],[1,"B",1.1,.31],[2,"X",.66,.31],[3,"Y",.88,.52],[8,"Back",-.24,.32],[9,"Start",.24,.32],[12,"Up",-.4,.06],[13,"Down",-.4,-.3],[14,"Left",-.58,-.12],[15,"Right",-.22,-.12],[4,"Left bumper",-.9,.84],[5,"Right bumper",.9,.84],[6,"Left trigger",-1,.98],[7,"Right trigger",1,.98],[16,"Home",0,.5]];
-const sticks=[[10,"Left stick",-.88,.31,0],[11,"Right stick",.42,-.12,2]],players=[["Player 1","accent"],["Player 2","hot"],["Player 3","sun"],["Player 4","pale"]];
-const ink={A:"#7ee08f",B:"#ff8a80",X:"#8cc4ff",Y:"#ffe07a"};let rings=[],was={};
+/* Three models: an Xbox-style pad, a PlayStation-style pad and a phone showing on-screen controls.
+   Entries are [button number, name, x, y]; numbers follow the browser's standard gamepad layout. */
+const cross=(x,y,d=.18)=>[[12,x,y+d],[13,x,y-d],[14,x-d,y],[15,x+d,y]];
+const MODELS=[
+ {name:"Xbox",face:["A","B","X","Y"],small:["View","Menu"],bump:["LB","RB","LT","RT"],home:"Xbox",pad:[-.4,-.12],sticks:[[-.88,.31],[.42,-.12]],btn:[[.88,.1],[1.1,.31],[.66,.31],[.88,.52]],mid:[[-.24,.32],[.24,.32]],homeAt:[0,.5],z:.37},
+ {name:"PlayStation",face:["Cross","Circle","Square","Triangle"],small:["Create","Options"],bump:["L1","R1","L2","R2"],home:"PS",pad:[-.88,.31],sticks:[[-.42,-.16],[.42,-.16]],btn:[[.88,.1],[1.1,.31],[.66,.31],[.88,.52]],mid:[[-.5,.56],[.5,.56]],homeAt:[0,-.17],z:.37},
+ {name:"Phone",face:["A","B","X","Y"],small:["Back","Start"],bump:["LB","RB","LT","RT"],home:"Home",pad:[-.52,-.36],sticks:[[-.98,-.08],[.5,-.36]],btn:[[1,-.26],[1.17,-.09],[.83,-.09],[1,.08]],mid:[[-.17,.5],[.17,.5]],homeAt:[0,.5],z:.06}];
+let model=0,keys=[],sticks=[];
+const build=()=>{const m=MODELS[model],[px,py]=m.pad,ph=model===2,dp=ph?.13:.18;
+ keys=[...m.btn.map(([x,y],i)=>[i,m.face[i],x,y]),...m.mid.map(([x,y],i)=>[8+i,m.small[i],x,y]),
+  ...cross(px,py,dp).map(([i,x,y],n)=>[i,["Up","Down","Left","Right"][n],x,y]),
+  ...(ph?[[4,m.bump[0],-1.08,.5],[5,m.bump[1],1.08,.5],[6,m.bump[2],-.76,.5],[7,m.bump[3],.76,.5]]:[[4,m.bump[0],-.9,.84],[5,m.bump[1],.9,.84],[6,m.bump[2],-1,.98],[7,m.bump[3],1,.98]]),
+  [16,m.home,...m.homeAt]];
+ sticks=[[10,"Left stick",...m.sticks[0],0],[11,"Right stick",...m.sticks[1],2]];
+ c.setAttribute("aria-label",`3D ${m.name==="Phone"?"phone with on-screen controls":m.name+" controller"}. Arrow keys push the left stick. The A, B, X and Y keys press the four face buttons.`)};
+const players=[["Player 1","accent"],["Player 2","hot"],["Player 3","sun"],["Player 4","pale"]];
+const ink={A:"#7ee08f",B:"#ff8a80",X:"#8cc4ff",Y:"#ffe07a",Cross:"#8cc4ff",Circle:"#ff8a80",Square:"#f5a3d0",Triangle:"#7ee08f"};let rings=[],was={};
+/* How high above the body a button's label or touch spot sits. */
+const zOf=k=>model===2?.08:k[0]===6||k[0]===7?-.2:k[4]>=0?.5:k[0]<4?.44:.4;
+const mark=(n,x,y,r,colr)=>{g.strokeStyle=g.fillStyle=colr;g.lineWidth=r*.28;g.lineCap=g.lineJoin="round";g.beginPath();
+ if(n==="Cross"){g.moveTo(x-r,y-r);g.lineTo(x+r,y+r);g.moveTo(x+r,y-r);g.lineTo(x-r,y+r)}
+ else if(n==="Circle")g.arc(x,y,r,0,7);else if(n==="Square")g.rect(x-r*.9,y-r*.9,r*1.8,r*1.8);
+ else if(n==="Triangle"){g.moveTo(x,y-r*1.1);g.lineTo(x+r*1.05,y+r*.7);g.lineTo(x-r*1.05,y+r*.7);g.closePath()}
+ else{g.font=`700 ${r*2.6}px Gabarito,sans-serif`;g.fillText(n,x,y);return}g.stroke()};
 const cells=$("read").querySelectorAll("dd");let who=0,held={},soft=Array(17).fill(0),ax=[0,0,0,0],mine=[0,0,0,0],yaw=-14,tip=0,vy=0,vt=0,grab=null,spots=[],shake=0,on=false,last=0,said="";
 function paint(t){
  const [w,h,d]=fit(c);if(!w)return;
  const s=t<shake?Math.sin(t)*.05:0,sway=still?0:Math.sin(t/1400)*5,bob=still?0:Math.sin(t/1100)*.07,PV=G3.begin(w,h,30,new DOMMatrix(),"#000000",1e6,"#000000",[0,1,0],still?0:t/1000);
  const M=turn(turn(turn(new DOMMatrix().translate(s,.1+bob+s*.5,-Math.max(6.6,7.9*h/w)),1,0,0,-32+tip),0,1,0,yaw+sway),0,0,1,still?0:Math.sin(t/1700)*2),col=T[players[who][1]],{grip,key:dark,stick:light}=T,V=(i,a,b)=>soft[i]>.5?b:a;
+ const m=MODELS[model],ph=model===2,Z=m.z,glass="#102b35",soft2=ph?mix(glass,"#ffffff",.2):dark,lit=ph?col:"#ffffff";
  g.clearRect(0,0,w,h);
  g.save();g.translate(w/2,h*.9);g.scale(1-bob*.6,.13*(1-bob*.6));const o=g.createRadialGradient(0,0,0,0,0,w*.4);o.addColorStop(0,"#0b172047");o.addColorStop(1,"#0b172000");g.fillStyle=o;g.fillRect(-w/2,-w/2,w,w);g.restore();
- for(const b of body)G3.put(b,M,[1,1,1],col,grip,.5,1);
- for(const [i,,x,y] of keys.slice(0,4))G3.put(M3.soft,M.translate(x,y,.37-.05*soft[i]),[.1,.1,.065],V(i,dark,"#ffffff"),dark,.9);
- for(const [i,,x,y] of keys.slice(4,6))G3.put(M3.disc,M.translate(x,y,.35-.02*soft[i]),[.06,.06,.03],V(i,dark,"#ffffff"));
- G3.put(M3.disc,M.translate(-.4,-.12,.33),[.29,.29,.03],dark);
- const D=turn(turn(M.translate(-.4,-.12,.37),0,1,0,9*(soft[15]-soft[14])),1,0,0,9*(soft[13]-soft[12]));
- G3.put(M3.box,D,[.23,.075,.05],light);G3.put(M3.box,D,[.075,.23,.05],light);
- for(const [i,,x,y] of keys.slice(6,10))if(soft[i]>.5)G3.put(M3.disc,D.translate(x+.4,y+.12,.045),[.055,.055,.02],"#ffffff");
- for(const i of [4,5])G3.put(M3.pill,turn(M.translate(i<5?-.9:.9,.77-.04*soft[i],.04),0,0,1,i<5?8:-8),[.36,.09,.12],V(i,dark,"#ffffff"),dark,.8);
- for(const i of [6,7])G3.put(M3.pill,turn(M.translate(i<7?-.95:.95,.8-.06*soft[i],-.22),1,0,0,-20+25*soft[i]),[.24,.17,.14],V(i,light,"#ffffff"),light,.9);
- for(const [i,,x,y,a] of sticks){const B=M.translate(x,y,.33);G3.put(M3.disc,B,[.27,.27,.035],dark);
+ if(ph){ /* Phone on its side: frame, glass, camera and side buttons. */
+  G3.put(M3.box,M,[1.48,.72,.05],"#1b1f26","#1b1f26",1.1);G3.put(M3.box,M.translate(0,0,.046),[1.4,.65,.006],glass,glass,1.3);
+  G3.put(M3.disc,M.translate(-1.34,0,.05),[.025,.025,.01],"#05080b");
+  for(const x of [.4,.62])G3.put(M3.box,M.translate(x,.73,0),[.09,.012,.018],"#2a303a");
+ }else{
+  const ps=model===1,shellA=ps?"#f3f5f8":col,shellB=ps?"#e6eaf0":grip;
+  for(const b of body)G3.put(b,M,[1,1,1],shellA,shellB,.5,ps?1.2:1);
+  if(ps){ /* Touchpad with the light bar along its sides, and the player lights below it. */
+   G3.put(M3.pill,M.translate(0,.43,.33),[.34,.2,.03],"#20242b","#20242b",.7);
+   for(const x of [-.36,.36])G3.put(M3.box,turn(M.translate(x,.43,.335),0,0,1,x<0?-6:6),[.012,.17,.02],col,col,1.4);
+   for(let i=0;i<4;i++){const x=-.09+i*.06,y=.2;G3.put(M3.disc,M.translate(x,y,tall(x,y)+.005),[.018,.018,.01],i<=who?"#ffffff":dark,i<=who?"#ffffff":dark,i<=who?1.4:.3)}
+  }else for(let i=0;i<4;i++){const x=-.135+i*.09,y=.27;G3.put(M3.disc,M.translate(x,y,tall(x,y)+.005),[.03,.03,.012],i<=who?col:dark,i<=who?col:dark,i<=who?1.4:.3)}
+ }
+ for(const [i,,x,y] of keys.slice(0,4))G3.put(M3.soft,M.translate(x,y,Z-(ph?.0:.05*soft[i])),ph?[.085,.085,.02]:[.1,.1,.065],V(i,soft2,lit),soft2,.9);
+ for(const [i,,x,y] of keys.slice(4,6))G3.put(ph?M3.pill:M3.disc,M.translate(x,y,Z-.02*soft[i]),ph?[.06,.028,.012]:[.06,.06,.03],V(i,soft2,lit));
+ const [cx,cy]=m.pad;
+ if(!ph)G3.put(M3.disc,M.translate(cx,cy,.33),[.29,.29,.03],dark);
+ const D=turn(turn(M.translate(cx,cy,Z),0,1,0,ph?0:9*(soft[15]-soft[14])),1,0,0,ph?0:9*(soft[13]-soft[12])),dl=ph?.17:.23,dw=ph?.055:.075,dz=ph?.012:.05;
+ G3.put(M3.box,D,[dl,dw,dz],ph?soft2:light);G3.put(M3.box,D,[dw,dl,dz],ph?soft2:light);
+ for(const [i,,x,y] of keys.slice(6,10))if(soft[i]>.5)G3.put(M3.disc,D.translate(x-cx,y-cy,dz-.005),[dw*.75,dw*.75,.02],lit);
+ if(ph)for(const [i,,x,y] of keys.slice(10,14))G3.put(M3.pill,M.translate(x,y,Z),[.13,.05,.012],V(i,soft2,lit),soft2,.6);
+ else{for(const i of [4,5])G3.put(M3.pill,turn(M.translate(i<5?-.9:.9,.77-.04*soft[i],.04),0,0,1,i<5?8:-8),[.36,.09,.12],V(i,dark,"#ffffff"),dark,.8);
+  for(const i of [6,7])G3.put(M3.pill,turn(M.translate(i<7?-.95:.95,.8-.06*soft[i],-.22),1,0,0,-20+25*soft[i]),[.24,.17,.14],V(i,light,"#ffffff"),light,.9)}
+ for(const [i,,x,y,a] of sticks){
+  if(ph){const B=M.translate(x,y,Z);G3.put(M3.ring,B,[.2,.2,.03],soft2,soft2,.5);G3.put(M3.disc,B.translate(ax[a]*.1,-ax[a+1]*.1,.01),[.1,.1,.02],V(i,mix(glass,"#ffffff",.45),lit),lit,.8);continue}
+  const B=M.translate(x,y,.33);G3.put(M3.disc,B,[.27,.27,.035],dark);
   const S=turn(turn(B,0,1,0,ax[a]*24),1,0,0,ax[a+1]*24).translate(0,0,-.05*soft[i]);G3.put(M3.disc,S.translate(0,0,.1),[.09,.09,.12],light);G3.put(M3.disc,S.translate(0,0,.23),[.19,.19,.05],V(i,light,"#ffffff"));G3.put(M3.ring,S.translate(0,0,.27),[.19,.19,.12],V(i,dark,"#ffffff"))}
- /* Four player lights under the home button: the first ones light up to the chosen player. */
- for(let i=0;i<4;i++){const x=-.135+i*.09,y=.27;G3.put(M3.disc,M.translate(x,y,tall(x,y)+.005),[.03,.03,.012],i<=who?col:dark,i<=who?col:dark,i<=who?1.4:.3)}
- /* Home button with the two rings of the VmaX logo. */
- const H=M.translate(0,.5,.335-.02*soft[16]);G3.put(M3.disc,H,[.155,.155,.03],V(16,"#0b1720","#ffffff"));
- G3.put(M3.ring,H.translate(-.034,-.026,.036),[.062,.062,.05],"#19dceb");G3.put(M3.ring,H.translate(.036,.03,.036),[.062,.062,.05],"#ff7a00");
+ /* Home button: the two rings of the VmaX logo on the Xbox-style pad, a plain one elsewhere. */
+ const [hx,hy]=m.homeAt,H=M.translate(hx,hy,(ph?Z:.335)-.02*soft[16]);
+ if(model===0){G3.put(M3.disc,H,[.155,.155,.03],V(16,"#0b1720","#ffffff"));G3.put(M3.ring,H.translate(-.034,-.026,.036),[.062,.062,.05],"#19dceb");G3.put(M3.ring,H.translate(.036,.03,.036),[.062,.062,.05],"#ff7a00")}
+ else G3.put(M3.disc,H,ph?[.05,.05,.012]:[.07,.07,.03],V(16,ph?soft2:"#20242b",lit),"#20242b",.8);
  G3.copy(g,w,h);
  const A=PV.multiply(M),front=M.m33>.25,put=(x,y,z)=>onto(A,[x,y,z],w,h);
  g.textAlign="center";g.textBaseline="middle";
  const scale=Math.abs(put(1,0,0)[0]-put(0,0,0)[0]);
- if(front)for(const [i,n,x,y] of keys.slice(0,4)){const q=put(x,y,.44-.05*soft[i]);g.font=`700 ${scale*.13}px Gabarito,sans-serif`;g.fillStyle=soft[i]>.5?"#0b1720":ink[n];g.fillText(n,...q)}
+ if(front)for(const k of keys.slice(0,4)){const [i,n,x,y]=k,q=put(x,y,zOf(k)-.05*soft[i]);if(q)mark(n,...q,scale*(n.length>1?.04:.05),soft[i]>.5?"#0b1720":ink[n])}
+ if(front&&ph){g.font=`700 ${scale*.045}px Gabarito,sans-serif`;g.fillStyle="#ffffffaa";for(const k of keys.slice(10,14)){const q=put(k[2],k[3],.08);if(q)g.fillText(k[1],...q)}}
  /* A ring spreads out from each button as it goes down. */
  for(const k of [...keys,...sticks]){const i=k[0],downNow=soft[i]>.5;if(downNow&&!was[i]&&!still)rings.push({k,t});was[i]=downNow}
  rings=rings.filter(r=>t-r.t<450);
- if(front)for(const r of rings){const f=(t-r.t)/450,q=put(r.k[2],r.k[3],.42);if(!q)continue;g.globalAlpha=(1-f)*.9;g.strokeStyle=col;g.lineWidth=scale*.025*(1-f)+1;g.beginPath();g.arc(q[0],q[1],scale*(.1+.22*f),0,7);g.stroke()}
+ if(front)for(const r of rings){const f=(t-r.t)/450,q=put(r.k[2],r.k[3],zOf(r.k));if(!q)continue;g.globalAlpha=(1-f)*.9;g.strokeStyle=col;g.lineWidth=scale*.025*(1-f)+1;g.beginPath();g.arc(q[0],q[1],scale*(.1+.22*f),0,7);g.stroke()}
  g.globalAlpha=1;
- spots=front?[...keys,...sticks].map(k=>{const q=put(k[2],k[3],k[0]===6||k[0]===7?-.2:k[4]>=0?.5:.4);return {k,x:q[0]/d,y:q[1]/d,r:scale/d*(k[4]>=0?.24:k[0]>3&&k[0]<8?.16:.125)}}):[];
+ spots=front?[...keys,...sticks].map(k=>{const q=put(k[2],k[3],zOf(k));return {k,x:q[0]/d,y:q[1]/d,r:scale/d*(k[4]>=0?(ph?.2:.24):k[0]>3&&k[0]<8?.16:.125)}}):[];
 }
+let padId="";
 function loop(t){
  if(!on)return;const dt=Math.min(.05,(t-last)/1000),p=pad();last=t;
+ /* A plugged-in controller picks its own model, going by the maker in its name. */
+ if(p&&p.id!==padId){padId=p.id;const id=p.id.toLowerCase(),k=/054c|dualsense|dualshock|playstation/.test(id)?1:/045e|xbox|xinput/.test(id)?0:-1;
+  if(k>=0&&k!==model){model=k;build();choose($("kind"),k);if(!still){yaw-=360;vy=250}}}
  /* Left alone for a few seconds, it plays by itself: stick circles and a run of button taps. */
  const idle=!still&&!p&&!grab&&t-quiet>5000,beat=(t-quiet-5000)/420|0,demo=[0,1,3,2,0,12,15,13,14,5,7,4,6,16][beat%17],tap=idle&&(t-quiet-5000)%420<200;
  for(let i=0;i<17;i++){const v=Math.max(held[i]||0,p?.buttons[i]?.value||0,tap&&demo===i?1:0);soft[i]+=(v-soft[i])*Math.min(1,dt*28)}
@@ -967,7 +1010,7 @@ function loop(t){
  for(let i=0;i<4;i++){const v=mine[i]||(Math.abs(p?.axes[i]||0)>.08?p.axes[i]:0)||orb[i];ax[i]+=(v-ax[i])*Math.min(1,dt*24)}
  if(!grab){vy+=(-14-yaw)*dt*9-vy*dt*3.2;vt+=-tip*dt*14-vt*dt*4.5;yaw+=vy*dt;tip+=vt*dt}
  const down=[...keys,...sticks].filter(k=>(held[k[0]]||p?.buttons[k[0]]?.value||0)>.5).map(k=>k[1]),
-  text=down.length?down.join(" + "):idle?"Showing itself off. Press anything to take over.":ax.some(v=>Math.abs(v)>.3)?"Stick moving":p?"Your controller is connected. Press anything.":"";
+  text=down.length?down.join(" + "):idle?"Showing itself off. Press anything to take over.":ax.some(v=>Math.abs(v)>.3)?"Stick moving":p?`Your ${MODELS[model].name} controller is connected. Press anything.`:"";
  if(text!==said){said=text;$("pressed").textContent=text}
  const n=v=>(Math.abs(v)<.005?0:v).toFixed(2).replace("-","−"),q=v=>Math.round(v*100)+"%";
  [n(ax[0])+", "+n(ax[1]),n(ax[2])+", "+n(ax[3]),q(soft[6]),q(soft[7])].forEach((v,i)=>{if(cells[i].textContent!==v)cells[i].textContent=v});
@@ -986,6 +1029,8 @@ c.onpointerup=c.onpointercancel=()=>{const i=grab?.s?.[0];grab=null;setTimeout((
 const K={a:0,b:1,x:2,y:3},R={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[1,-1],ArrowDown:[1,1]};
 c.onkeydown=c.onkeyup=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;quiet=performance.now();const v=e.type==="keydown"?1:0,k=K[e.key.toLowerCase()],r=R[e.key];if(k!==undefined)press(k,v);else if(r)mine[r[0]]=v*r[1];else return;e.preventDefault()};
 c.onblur=()=>{held={};mine=[0,0,0,0]};
+picker($("kind"),MODELS.map(m=>m.name),i=>{model=i;build();if(!still){yaw-=360;vy=250}});
+if(matchMedia("(pointer:coarse)").matches&&!matchMedia("(hover:hover)").matches){model=2;choose($("kind"),2)}build();
 picker($("who"),players.map(p=>`<i style="background:var(--${p[1]})"></i>${p[0]}`),i=>{who=i;if(!still){yaw-=360;vy=250}beep(300+i*90,.15)});
 $("rumble").onclick=()=>{if(!still)shake=performance.now()+500;pad()?.vibrationActuator?.playEffect?.("dual-rumble",{duration:500,strongMagnitude:1,weakMagnitude:1})?.catch(()=>{});navigator.vibrate?.(300);beep(70,.5,"sawtooth",50)};
 }
