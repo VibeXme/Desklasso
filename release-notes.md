@@ -1,3 +1,16 @@
+## VmaX 7.0.7
+
+Focus: smooth frame pacing on every device, with no stutter when the network bunches frames up.
+
+**Steady frames on phones**
+- **No more frames lost on Android.** When Wi-Fi or 5G delivered two frames close together, Android showed only one of them, which looked like a stutter and was reported as "This device is slow". Each frame now gets its own screen refresh.
+- **Catching up without a jump.** After a network hiccup, late frames play on the next refreshes, and VmaX skips at most one frame in four to get back on time, instead of jumping several frames at once. A delay of over 100 ms is still cut at once.
+
+**Steadier on Windows too**
+- The Windows viewer uses the same rule, so a burst after a stall no longer turns into a skip.
+
+In a simulator of bad Wi-Fi and 5G links, stutters per minute on a 60 Hz phone fell from about 290 to 330 to 40 to 65. On 60 Hz screens this can add up to one refresh of delay; 120 Hz screens add none.
+
 ## VmaX 7.0.6
 
 Focus: a sharp picture that holds at 5 Mbps or more on 5G and the internet.
