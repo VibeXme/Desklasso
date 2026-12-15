@@ -2052,6 +2052,10 @@ fn register_session<'a>(
             let remote_taps = (ctx.role == SessionRole::Host).then(|| {
                 crate::input::text_focus::watch_remote_taps(session_tx.control_tx.clone())
             });
+            #[cfg(target_os = "linux")]
+            let remote_taps = (ctx.role == SessionRole::Host).then(|| {
+                crate::input::text_focus_linux::watch_remote_taps(session_tx.control_tx.clone())
+            });
             let mut client_gamepad: Option<ClientGamepad> = None;
             let mut client_fps_frames: u32 = 0;
             let mut last_client_telemetry = Instant::now();
@@ -2405,7 +2409,6 @@ fn register_session<'a>(
                             last_pad_reconnect = None;
                             if !is_live {
                                 held_inputs = HeldRemoteInputs::default();
-                                #[cfg(target_os = "windows")]
                                 if let Some(ref taps) = remote_taps {
                                     taps.send_replace(None);
                                 }
@@ -2758,6 +2761,20 @@ fn register_session<'a>(
                                 {
                                     last_input_rejection = Some(Instant::now());
                                     emit_packet_log(&ctx.app, "INPUT", "WARN", crate::input::host_linux::PERMISSION_HELP.into());
+                                }
+                                if let (
+                                    Some(taps),
+                                    InputEvent::TouchPointer {
+                                        x_norm,
+                                        y_norm,
+                                        tap_id,
+                                        action: crate::protocol::TouchAction::Tap,
+                                    },
+                                ) = (&remote_taps, pkt.event)
+                                    && accepted
+                                {
+                                    let point = crate::input::tapped_pixel(x_norm, y_norm, bounds);
+                                    taps.send_replace(Some((tap_id, point)));
                                 }
                             }
                             #[cfg(any(target_os = "windows", target_os = "linux"))]

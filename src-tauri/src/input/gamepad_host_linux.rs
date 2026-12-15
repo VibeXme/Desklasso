@@ -133,7 +133,7 @@ impl Motors {
                 small = small.max(s);
             }
         }
-        let scale = |v: u16| ((u32::from(v) * u32::from(self.gain) / 65535) >> 8) as u8;
+        let scale = |v: u16| (u32::from(v) * u32::from(self.gain) / 65535 * 255 / 65535) as u8;
         Rumble { large: scale(large), small: scale(small), pad: 0 }
     }
 }
