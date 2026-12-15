@@ -874,7 +874,7 @@ pub(crate) async fn run_host(
                 }
             }
             _ = tick.tick() => {
-                let (count, path, codecs, ceiling, congested, display, link, queue) = {
+                let (count, path, codecs, ceiling, congested, display, link, queue, fixed) = {
                     let slots = room.state.0.slots.lock().unwrap();
                     let count = slots.iter().flatten().filter(|peer| peer.active).count();
                     let path = slots.iter().flatten().filter_map(|peer| peer.path)
@@ -883,8 +883,10 @@ pub(crate) async fn run_host(
                         .all(|peer| peer.codecs.contains(&VideoCodec::Hevc));
                     let codecs = if hevc { vec![VideoCodec::Hevc, VideoCodec::H264] } else { vec![VideoCodec::H264] };
                     let mut ceiling = room.ceiling(&slots);
+                    // Fixed never lowers the picture for the link: only the pause answers a queue.
+                    let fixed = room.state.0.fixed.load(Ordering::Relaxed);
                     // A relayed path measures its own capacity: follow a drop at once, not in 15% steps.
-                    if let Some(estimate) = slots.iter().flatten().filter(|peer| peer.active)
+                    if !fixed && let Some(estimate) = slots.iter().flatten().filter(|peer| peer.active)
                         .filter_map(|peer| peer.path?.estimate).min()
                         .filter(|&estimate| estimate < previous_rate * 9 / 10)
                     {
@@ -892,7 +894,11 @@ pub(crate) async fn run_host(
                     }
                     let congested = slots.iter().flatten().filter(|peer| peer.active).any(|peer| {
                         peer.path.is_some_and(|path| {
-                            path.loss > REPAIRED_LOSS_PCT || peer.min_rtt.is_some_and(|min| path.rtt > min + Duration::from_millis(25))
+                            // No rule on the round trip alone: each probe's own round trip
+                            // swings by 20 to 40 ms on 5G and Wi-Fi with no queue at all, and
+                            // reading that as congestion held the rate at a few Mbps. A real
+                            // queue shows in `LinkReport::congested` below.
+                            path.loss > REPAIRED_LOSS_PCT
                             || path.estimate.is_some_and(|estimate| estimate < previous_rate * 9 / 10)
                         })
                     });
@@ -904,13 +910,12 @@ pub(crate) async fn run_host(
                     let link = LinkReport::worst(slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.report));
                     let queue = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.queue).max();
                     let congested = congested || link.is_some_and(|link| link.congested(queue));
-                    (count, path, codecs, ceiling, congested, display, link, queue)
+                    (count, path, codecs, ceiling, congested, display, link, queue, fixed)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
                 let sent_bits = room.state.0.sent_bits.swap(0, Ordering::Relaxed) / count.max(1) as u64;
-                let fixed = room.state.0.fixed.load(Ordering::Relaxed);
                 let mut braked = false;
-                let rate = if count == 0 || !crate::network::fixed_yields(fixed, congested, previous_rate, ceiling) { ceiling } else {
+                let rate = if count == 0 || fixed { ceiling } else {
                     let now = Instant::now();
                     match abr.brake(now, previous_rate, ceiling, link, queue) {
                         Some(rate) => {

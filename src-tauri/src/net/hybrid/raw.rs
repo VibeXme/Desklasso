@@ -37,6 +37,8 @@ const MAX_PARITY: usize = 4;
 const INTERLEAVE: usize = 4;
 /// How long a link that needed a resend keeps getting `MAX_PARITY`.
 const LOSSY_FOR: Duration = Duration::from_secs(10);
+/// Loss the viewer reports (in percent) that gives every group `MAX_PARITY` at once.
+const REPORTED_LOSS_PCT: f64 = 0.5;
 const MAX_SHARDS: usize = 4096;
 const KEYFRAME_AGE: Duration = Duration::from_secs(5);
 const KEYFRAME_PACING_MARGIN: Duration = Duration::from_millis(350);
@@ -328,6 +330,15 @@ impl RawLink {
             }
         }
         Ok(())
+    }
+
+    /// Whether every group gets `MAX_PARITY` repair packets. A resend costs a round trip
+    /// (40 to 80 ms on 5G), past the frame's deadline, while a repair packet fixes a loss as
+    /// soon as it arrives. So the extra repair starts as soon as the viewer reports loss,
+    /// not only after the first frame that already needed a resend.
+    fn lossy(&self) -> bool {
+        self.lossy_until.is_some_and(|until| Instant::now() < until)
+            || self.remote_loss.is_some_and(|loss| loss >= REPORTED_LOSS_PCT)
     }
 
     fn queue_resend(&mut self, nack: &VideoNack) {
@@ -771,7 +782,7 @@ impl StreamTransport for RawLink {
         if self.video.len() >= VIDEO_QUEUE || frame.payload.len() + FRAME_INFO > BODY * MAX_SHARDS {
             return Ok(false);
         }
-        let lossy = self.lossy_until.is_some_and(|until| Instant::now() < until);
+        let lossy = self.lossy();
         let mut wire_rate = crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }).max(1);
         let path = self.path();
         if !frame.is_keyframe

@@ -835,7 +835,37 @@ pub struct StreamRate {
     last_congested: Option<Instant>,
     /// Updates in a row whose link report showed a growing queue.
     overuse_streak: u8,
+    /// Reports in a row where almost nothing arrived: the radio stalled.
+    stall_streak: u8,
+    /// The highest rate the link carried with a clean queue for a while. A rate cut by a
+    /// short dip returns straight here instead of climbing back in small steps.
+    good: Option<u32>,
+    /// The rate being proven, and since when it has run with no congestion.
+    proving: Option<(Instant, u32)>,
+    /// When the rate last jumped back to `good`.
+    restored_at: Option<Instant>,
+    /// A `good` that did not hold, tried again from the given time: a drop that lasts a few
+    /// seconds then still ends at full quality, while a link that lost its speed for good is
+    /// only tried ever more rarely.
+    retry: Option<(Instant, u32)>,
+    /// How long the next failed jump back waits before its retry.
+    backoff: Option<Duration>,
 }
+
+/// A rate that ran this long without congestion is one the link carries.
+const PROVEN_CLEAN: Duration = Duration::from_secs(3);
+/// A dip is over once the link has been clean this long.
+const DIP_OVER: Duration = Duration::from_secs(1);
+/// A brake this soon after jumping back to `good` means the link no longer carries it.
+const RESTORE_FAILED: Duration = Duration::from_secs(5);
+/// The first wait before a jump back that failed is tried again; it doubles each time.
+const RETRY_AFTER: Duration = Duration::from_secs(4);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(32);
+/// Reports in a row a radio stall may last before it counts as the link's new speed.
+const STALL_REPORTS: u8 = 3;
+/// Below this share of what was sent arriving, the radio stalled rather than slowed: a
+/// link that really carries less still delivers something every report.
+const STALL_PERCENT: u64 = 2;
 
 /// Queueing delay that means the stream sends more than the link carries.
 const OVERUSE_QUEUE: Duration = Duration::from_millis(60);
@@ -923,8 +953,42 @@ impl StreamRate {
         self.recent
             .retain(|(at, _)| now.saturating_duration_since(*at) < Duration::from_secs(1));
         self.recent.push_back((now, congested));
+        if self.restored_at.is_some_and(|at| now.saturating_duration_since(at) >= RESTORE_FAILED) {
+            self.restored_at = None;
+            self.backoff = None;
+        }
         if congested {
+            self.restore_failed(now);
             self.last_congested = Some(now);
+            self.proving = None;
+        } else {
+            let (since, rate) = *self.proving.get_or_insert((now, current));
+            if rate != current {
+                self.proving = Some((now, current));
+            } else if now.saturating_duration_since(since) >= PROVEN_CLEAN {
+                self.good = Some(self.good.unwrap_or(0).max(current));
+            }
+        }
+        // After a short dip (a handover, a radio stall, a burst of traffic) the link carries
+        // what it did before, so go straight back rather than spending half a minute climbing.
+        if self.good.is_none()
+            && let Some((at, good)) = self.retry
+            && now >= at
+        {
+            self.retry = None;
+            self.good = Some(good);
+        }
+        // At most double per step: a link that collapsed for good (30 Mbps to 3) is then
+        // only overfilled by a little, while a 5G dip is back to full within two seconds.
+        if let Some(good) = self.good.map(|good| good.min(ceiling).min(current.saturating_mul(2)))
+            && current < good
+            && !congested
+            && self.last_congested.is_none_or(|at| now.saturating_duration_since(at) >= DIP_OVER)
+            && now.saturating_duration_since(last_step) >= DIP_OVER
+        {
+            self.last_step = Some(now);
+            self.restored_at = Some(now);
+            return good;
         }
         self.sent
             .retain(|(at, _)| now.saturating_duration_since(*at) < Duration::from_secs(1));
@@ -962,6 +1026,18 @@ impl StreamRate {
         (u64::from(current) * percent / 100).clamp(u64::from(floor), u64::from(ceiling)) as u32
     }
 
+    /// Congestion soon after jumping back to `good`: the link no longer carries it. Climb in
+    /// the usual steps, and try `good` again later.
+    fn restore_failed(&mut self, now: Instant) {
+        if self.restored_at.take().is_some_and(|at| now.saturating_duration_since(at) < RESTORE_FAILED)
+            && let Some(good) = self.good.take()
+        {
+            let wait = self.backoff.unwrap_or(RETRY_AFTER);
+            self.retry = Some((now + wait, good));
+            self.backoff = Some((wait * 2).min(MAX_RETRY_AFTER));
+        }
+    }
+
     /// The fast answer to a queue that builds up: drop to just under what the viewer
     /// actually received, at once, as WebRTC's congestion control does. The stepped
     /// `update` needs seconds to come down from a high rate, and every one of those
@@ -977,6 +1053,27 @@ impl StreamRate {
         report: Option<LinkReport>,
         queue: Option<Duration>,
     ) -> Option<u32> {
+        // A radio that stalls for a moment (a 5G handover) delivers next to nothing, then
+        // everything at once. What arrived during the stall says nothing about the link's
+        // speed, so it must not set the rate; the drain gate keeps the delay down meanwhile.
+        // The report after a stall holds part of it, so it is skipped too.
+        // A paused stream sends nothing, so the rate it runs at is the reference too.
+        if let Some(report) = report
+            && let (Some(received), Some(sent)) = (report.received_bps, report.sent_bps)
+            && let reference = sent.max(current)
+            && reference >= MIN_VIDEO_BITRATE_BPS
+        {
+            if u64::from(received) * 100 < u64::from(reference) * STALL_PERCENT {
+                self.stall_streak = self.stall_streak.saturating_add(1);
+                if self.stall_streak <= STALL_REPORTS {
+                    self.overuse_streak = 0;
+                    return None;
+                }
+            } else if std::mem::take(&mut self.stall_streak) > 0 {
+                self.overuse_streak = 0;
+                return None;
+            }
+        }
         let long_queue = queue.is_some_and(|queue| queue >= DRAIN_QUEUE);
         let Some(report) = report.filter(|report| {
             long_queue || report.overused() || queue.is_some_and(|queue| queue >= OVERUSE_QUEUE.max(report.base_rtt))
@@ -999,8 +1096,11 @@ impl StreamRate {
         if next >= current {
             return None;
         }
+        // Jumping back to `good` filled the link again: it no longer carries that rate.
+        self.restore_failed(now);
         self.last_step = Some(now);
         self.last_congested = Some(now);
+        self.proving = None;
         self.recent.clear();
         Some(next)
     }
@@ -1016,6 +1116,10 @@ pub struct QueueEstimate {
     bits: f64,
     /// Reports in a row where much less arrived than left.
     short: u8,
+    /// What arrived in the last report before the radio stalled.
+    carried: Option<u32>,
+    /// Reports in a row where almost nothing arrived.
+    stalled: u8,
 }
 
 /// A probe this close to the base RTT shows an empty queue.
@@ -1026,8 +1130,28 @@ impl QueueEstimate {
     /// rate that arrives, or `None` without both rates.
     pub fn update(&mut self, elapsed: Duration, report: &LinkReport) -> Option<Duration> {
         let (received, sent) = (report.received_bps?, report.sent_bps?);
-        self.short = if report.short_delivery() { self.short.saturating_add(1) } else { 0 };
-        self.bits = (self.bits + (f64::from(sent) - f64::from(received)) * elapsed.as_secs_f64()).max(0.0);
+        // A radio that stalls for a moment delivers next to nothing, then the waiting video
+        // at the link's usual speed. Draining at the stalled rate read a 300 ms stall as a
+        // 30 s queue and paused the stream; for a few reports, assume the usual speed.
+        // A paused stream sends nothing, so what usually arrives is the reference too.
+        let reference = sent.max(self.carried.unwrap_or(0));
+        let stalled = reference >= MIN_VIDEO_BITRATE_BPS && u64::from(received) * 100 < u64::from(reference) * STALL_PERCENT;
+        self.stalled = if stalled { self.stalled.saturating_add(1) } else { 0 };
+        let usual = match self.carried {
+            Some(carried) if stalled && self.stalled <= STALL_REPORTS => carried,
+            _ => received,
+        };
+        if !stalled && sent >= MIN_VIDEO_BITRATE_BPS {
+            self.carried = Some(received);
+        }
+        // What waits in the radio during a short stall arrives in a burst once it is over, at
+        // the link's usual speed, so it is not a queue to pause for: pausing then only added a
+        // wait for a keyframe to the stall. A stall that lasts counts in full from then on.
+        let passing = stalled && self.stalled <= STALL_REPORTS && self.carried.is_some();
+        self.short = if report.short_delivery() && !passing { self.short.saturating_add(1) } else { 0 };
+        if !passing {
+            self.bits = (self.bits + (f64::from(sent) - f64::from(received)) * elapsed.as_secs_f64()).max(0.0);
+        }
         // The two rates cover 200 ms windows that do not line up: a keyframe that left in
         // one window arrives in the viewer's next one, so a single short report is timing.
         // A probe that came back at the base RTT went through an empty queue, so with no
@@ -1039,7 +1163,7 @@ impl QueueEstimate {
         if clean && self.short < 2 {
             return Some(Duration::ZERO);
         }
-        let drain_rate = f64::from(received.max(MIN_VIDEO_BITRATE_BPS / 4));
+        let drain_rate = f64::from(usual.max(MIN_VIDEO_BITRATE_BPS / 4));
         Some(Duration::from_secs_f64((self.bits / drain_rate).min(30.0)))
     }
 }
@@ -1361,5 +1485,191 @@ mod brake_tests {
             assert!(new.late_seconds < old.late_seconds / 2.0, "{old:?} vs {new:?}");
             assert!(new.recovered_after_s < old.recovered_after_s, "{old:?} vs {new:?}");
         }
+    }
+
+    #[test]
+    fn a_short_radio_stall_neither_brakes_nor_pauses() {
+        let start = Instant::now();
+        let tick = Duration::from_millis(200);
+        let (mut rate, mut estimate, mut gate) = (StreamRate::default(), QueueEstimate::default(), DrainGate::default());
+        let link = |rtt_ms, received| LinkReport {
+            rtt: Duration::from_millis(rtt_ms),
+            base_rtt: Duration::from_millis(30),
+            received_bps: Some(received),
+            sent_bps: Some(23_000_000),
+        };
+        // Clean, then 400 ms with nothing arriving, then the waiting video in a burst.
+        for (n, report) in [link(35, 23_000_000), link(35, 23_000_000), link(250, 0), link(430, 0), link(150, 46_000_000), link(35, 23_000_000)]
+            .into_iter()
+            .enumerate()
+        {
+            let now = start + tick * n as u32;
+            let queue = estimate.update(tick, &report);
+            assert!(!gate.update(now, queue, None), "paused at report {n}: {queue:?}");
+            assert_eq!(rate.brake(now, 20_000_000, 20_000_000, Some(report), queue), None, "braked at report {n}");
+        }
+        // One that lasts is the link's speed: it brakes as before.
+        let mut braked = None;
+        for n in 6..12u32 {
+            let report = link(900, 0);
+            let queue = estimate.update(tick, &report);
+            braked = braked.or(rate.brake(start + tick * n, 20_000_000, 20_000_000, Some(report), queue));
+        }
+        assert_eq!(braked, Some(MIN_VIDEO_BITRATE_BPS));
+    }
+
+    #[test]
+    fn after_a_short_dip_the_rate_returns_to_what_the_link_carried() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut rate = StreamRate::default();
+        let ceiling = 20_000_000;
+        let mut current = ceiling;
+        for ms in (0..4000).step_by(200) {
+            current = rate.update(at(ms), current, ceiling, u64::from(current) / 5, false);
+        }
+        assert_eq!(current, ceiling);
+        // A dip: the brake drops to what arrived.
+        current = rate.brake(at(4000), current, ceiling, report(500, 30, Some(10_000_000)), Some(Duration::from_millis(300))).unwrap();
+        assert!(current < ceiling / 2);
+        // Clean again: within two seconds the rate is back to 20 Mbps, not half a minute.
+        for ms in (4200..6400).step_by(200) {
+            current = rate.update(at(ms), current, ceiling, u64::from(current) / 5, false);
+        }
+        assert_eq!(current, ceiling);
+        // The jump back fills the link again: a later retry, and steps meanwhile.
+        current = rate.brake(at(6400), current, ceiling, report(500, 30, Some(10_000_000)), Some(Duration::from_millis(300))).unwrap();
+        let low = current;
+        for ms in (6600..8000).step_by(200) {
+            current = rate.update(at(ms), current, ceiling, u64::from(current) / 5, false);
+        }
+        assert!(current < ceiling && current >= low, "{current}");
+        for ms in (8000..12000).step_by(200) {
+            current = rate.update(at(ms), current, ceiling, u64::from(current) / 5, false);
+        }
+        assert_eq!(current, ceiling);
+    }
+
+    /// A phone on 5G: the radio's speed swings every few seconds, it stalls for a few hundred
+    /// milliseconds at handovers, probes jitter by up to 30 ms, and twice the link really
+    /// carries less than the stream. Prints how often the picture lost quality and how long
+    /// video waited in the network.
+    #[derive(Debug)]
+    pub(crate) struct FiveG {
+        pub mean_mbps: f64,
+        /// Seconds below three quarters of the target, outside the two real drops.
+        pub soft_seconds: f64,
+        /// Seconds below three quarters of the target in all.
+        pub low_seconds: f64,
+        pub lowest_mbps: f64,
+        /// Seconds where video waited more than 40 ms in the network, stalls included.
+        pub late_seconds: f64,
+        pub pauses: u32,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub(crate) enum Rules {
+        /// The current stepper, brake and pause, with the 25 ms rule on each probe (as in 7.0).
+        ProbeJitter,
+        /// The current rules.
+        Adaptive,
+        /// Hold quality: the rate stays at the target; only the pause answers a queue.
+        Hold,
+    }
+
+    pub(crate) fn five_g(rules: Rules) -> FiveG {
+        const STEP: f64 = 0.01;
+        const TICK: usize = 20; // steps per 200 ms report
+        let ceiling = 20_000_000u32;
+        let base = 0.03;
+        let mut seed = 0x5eed_u64;
+        let mut random = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let stalls = [(6.0, 0.15), (13.0, 0.3), (21.0, 0.12), (29.0, 0.4), (37.0, 0.25), (52.0, 0.2), (61.0, 0.35), (70.0, 0.15), (79.0, 0.3)];
+        let drops = [(45.0, 48.0, 12e6), (65.0, 66.5, 8e6)];
+        let mut swing = 80e6;
+        let start = Instant::now();
+        let (mut rate, mut gate, mut estimate) = (StreamRate::default(), DrainGate::default(), QueueEstimate::default());
+        let mut current = ceiling;
+        let (mut queue_bits, mut min_rtt) = (0.0f64, None::<Duration>);
+        let mut out = FiveG { mean_mbps: 0.0, soft_seconds: 0.0, low_seconds: 0.0, lowest_mbps: f64::MAX, late_seconds: 0.0, pauses: 0 };
+        let (mut tick_sent, mut tick_delivered, mut was_draining) = (0.0, 0.0, false);
+        let total = 9000usize;
+        for step in 0..total {
+            let t = step as f64 * STEP;
+            if step % 200 == 0 {
+                swing = 40e6 + random() * 100e6;
+            }
+            let stall = stalls.iter().find(|(at, long)| t >= *at && t < at + long).map(|(at, long)| at + long - t);
+            let drop = drops.iter().find(|(from, to, _)| t >= *from && t < *to).map(|(_, _, cap)| *cap);
+            let capacity = if stall.is_some() { 0.0 } else { drop.unwrap_or(swing) };
+            let wire = if gate.draining() { 0.0 } else { f64::from(current) * 1.15 };
+            queue_bits += wire * STEP;
+            let delivered = queue_bits.min(capacity * STEP);
+            queue_bits -= delivered;
+            queue_bits = queue_bits.min(3_000_000.0 * 8.0);
+            let flow = drop.unwrap_or(swing);
+            let wait = queue_bits / flow + stall.unwrap_or(0.0);
+            if wait > 0.04 { out.late_seconds += STEP; }
+            tick_sent += wire * STEP;
+            tick_delivered += delivered;
+            let real_drop = drop.is_some() || drops.iter().any(|(from, to, _)| t >= *to && t < to + 2.0 && *from > 0.0);
+            if f64::from(current) < f64::from(ceiling) * 0.75 {
+                out.low_seconds += STEP;
+                if !real_drop { out.soft_seconds += STEP; }
+            }
+            out.mean_mbps += f64::from(current) / 1e6 / total as f64;
+            out.lowest_mbps = out.lowest_mbps.min(f64::from(current) / 1e6);
+            if step % TICK != TICK - 1 {
+                continue;
+            }
+            let now = start + Duration::from_secs_f64(t);
+            let rtt = Duration::from_secs_f64(base + random() * 0.03 + wait);
+            min_rtt = Some(min_rtt.map_or(rtt, |min| min.min(rtt)));
+            let report = LinkReport {
+                rtt,
+                base_rtt: min_rtt.unwrap(),
+                received_bps: Some((tick_delivered / 0.2) as u32),
+                sent_bps: Some((tick_sent / 0.2) as u32),
+            };
+            let sent_bits = (tick_sent / 1.15) as u64;
+            tick_sent = 0.0;
+            tick_delivered = 0.0;
+            let queue = estimate.update(Duration::from_secs_f64(0.2), &report);
+            gate.update(now, queue, Some((report.queue(), now)));
+            if gate.draining() && !was_draining { out.pauses += 1; }
+            was_draining = gate.draining();
+            let min = min_rtt.unwrap();
+            let congested = match rules {
+                Rules::ProbeJitter => rtt > min + Duration::from_millis(25) || report.congested(queue),
+                Rules::Adaptive | Rules::Hold => report.congested(queue),
+            };
+            current = match rules {
+                Rules::Hold => ceiling,
+                Rules::ProbeJitter | Rules::Adaptive => rate
+                    .brake(now, current, ceiling, Some(report), queue)
+                    .unwrap_or_else(|| rate.update(now, current, ceiling, sent_bits, congested)),
+            };
+        }
+        out
+    }
+
+    #[test]
+    fn five_g_sim() {
+        let jitter = five_g(Rules::ProbeJitter);
+        let adaptive = five_g(Rules::Adaptive);
+        let hold = five_g(Rules::Hold);
+        println!("probe jitter: {jitter:?}\n    adaptive: {adaptive:?}\n        hold: {hold:?}");
+        // Outside the two real drops the picture stays at full quality, and only those
+        // drops pause the stream (one at each, and one failed jump back in the first).
+        assert!(adaptive.soft_seconds < 2.0, "{adaptive:?}");
+        assert!(adaptive.mean_mbps > 18.5, "{adaptive:?}");
+        assert!(adaptive.pauses <= 3, "{adaptive:?}");
+        assert!(adaptive.mean_mbps > jitter.mean_mbps + 3.0, "{jitter:?} vs {adaptive:?}");
+        // Holding quality never lowers the rate; a real drop shows as pauses instead.
+        assert_eq!(hold.low_seconds, 0.0);
+        assert!(hold.pauses > adaptive.pauses);
     }
 }
