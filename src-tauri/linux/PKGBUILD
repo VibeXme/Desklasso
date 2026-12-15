@@ -11,7 +11,7 @@ provides=('vmax')
 conflicts=('vmax')
 depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'dbus' 'openssl' 'systemd-libs' 'xdotool'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly' 'gst-libav'
-         'gst-plugin-va' 'xdg-desktop-portal')
+         'gst-plugin-va' 'gst-plugin-gtk' 'xdg-desktop-portal')
 optdepends=('intel-media-driver: hardware video on Intel graphics (Broadwell and newer)'
             'libva-mesa-driver: hardware video on AMD graphics'
             'gst-plugin-pipewire: screen sharing on Wayland'

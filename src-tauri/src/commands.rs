@@ -19,7 +19,7 @@ use crate::input::gamepad_client::ClientGamepad;
 use crate::input::touch_gamepad::{TouchGamepad, TouchGamepadInput};
 use crate::input::{FrontendInputPayload, build_input_packet};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::native_client;
 
 use crate::network::{
@@ -619,8 +619,8 @@ pub struct AppState {
     pub(crate) session_lifecycle: Mutex<()>,
     active_forwarder: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     video_channel: Arc<StdMutex<Option<VideoDelivery>>>,
-    #[cfg(target_os = "windows")]
-    windows_viewer: StdMutex<Option<native_client::Viewer>>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    native_viewer: StdMutex<Option<native_client::Viewer>>,
     client_codecs: Arc<StdMutex<Vec<VideoCodec>>>,
     client_display: Arc<StdMutex<Option<crate::handshake::ClientDisplay>>>,
     audio_denoise_flag: Arc<AtomicBool>,
@@ -655,8 +655,8 @@ impl Default for AppState {
             session_lifecycle: Mutex::new(()),
             active_forwarder: Mutex::new(None),
             video_channel: Arc::new(StdMutex::new(None)),
-            #[cfg(target_os = "windows")]
-            windows_viewer: StdMutex::new(None),
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            native_viewer: StdMutex::new(None),
             client_codecs: Arc::new(StdMutex::new(vec![VideoCodec::H264])),
             client_display: Arc::default(),
             audio_denoise_flag: Arc::new(AtomicBool::new(true)),
@@ -1945,9 +1945,9 @@ pub struct NativeVideoState {
 
 #[tauri::command]
 pub fn native_video_state(_state: State<'_, AppState>) -> NativeVideoState {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        windows_native_state(windows_playback(&_state))
+        native_route_state(native_playback(&_state))
     }
     #[cfg(target_os = "android")]
     {
@@ -1961,7 +1961,7 @@ pub fn native_video_state(_state: State<'_, AppState>) -> NativeVideoState {
             height,
         }
     }
-    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
     {
         NativeVideoState {
             active: false,
@@ -1971,14 +1971,14 @@ pub fn native_video_state(_state: State<'_, AppState>) -> NativeVideoState {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn windows_playback(state: &AppState) -> native_client::Playback {
-    state.windows_viewer.lock().unwrap().as_ref()
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn native_playback(state: &AppState) -> native_client::Playback {
+    state.native_viewer.lock().unwrap().as_ref()
         .map(native_client::Viewer::playback).unwrap_or_default()
 }
 
-#[cfg(target_os = "windows")]
-fn windows_native_state(playback: native_client::Playback) -> NativeVideoState {
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn native_route_state(playback: native_client::Playback) -> NativeVideoState {
     let size = playback.size.filter(|_| !playback.failed);
     NativeVideoState {
         active: size.is_some(),
@@ -1990,7 +1990,7 @@ fn windows_native_state(playback: native_client::Playback) -> NativeVideoState {
 #[cfg(target_os = "windows")]
 #[tauri::command]
 pub fn native_d3d11_backend_state(state: State<'_, AppState>) -> crate::native_d3d11::NativeD3D11BackendState {
-    crate::native_d3d11::state(windows_native_state(windows_playback(&state)).active)
+    crate::native_d3d11::state(native_route_state(native_playback(&state)).active)
 }
 
 fn register_session<'a>(
@@ -2046,10 +2046,10 @@ fn register_session<'a>(
                 crate::capture::reset_client_decode_latency();
             }
             let mut client_has_video = false;
-            #[cfg(target_os = "windows")]
-            let mut last_windows_playback = native_client::Playback::default();
-            #[cfg(target_os = "windows")]
-            let mut windows_sample = (Instant::now(), 0u64, last_windows_playback, 0u64);
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let mut last_native_playback = native_client::Playback::default();
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let mut native_sample = (Instant::now(), 0u64, last_native_playback, 0u64);
             #[cfg(target_os = "android")]
             let mut native_video_route: Option<bool> = None;
             #[cfg(target_os = "android")]
@@ -2218,47 +2218,47 @@ fn register_session<'a>(
                                 .unwrap_or(0);
                             #[cfg(target_os = "android")]
                             let decoder_drops = bridge_drops.saturating_add(crate::android_jni::backlog_drops());
-                            #[cfg(target_os = "windows")]
-                            let decoder_drops = bridge_drops.saturating_add(windows_playback(&ctx.app.state::<AppState>()).dropped);
-                            #[cfg(not(any(target_os = "android", target_os = "windows")))]
+                            #[cfg(any(target_os = "windows", target_os = "linux"))]
+                            let decoder_drops = bridge_drops.saturating_add(native_playback(&ctx.app.state::<AppState>()).dropped);
+                            #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
                             let decoder_drops = bridge_drops;
                             let _ = ctx.app.emit("vmax://decoder-queue-drops", decoder_drops);
                             let elapsed = last_client_telemetry.elapsed().as_secs_f32().max(0.001);
                             #[allow(unused_mut)]
                             let mut displayed_frames = client_fps_frames;
-                            #[cfg(target_os = "windows")]
+                            #[cfg(any(target_os = "windows", target_os = "linux"))]
                             {
-                                let playback = windows_playback(&ctx.app.state::<AppState>());
-                                let native = windows_native_state(playback);
-                                if native != windows_native_state(last_windows_playback) {
+                                let playback = native_playback(&ctx.app.state::<AppState>());
+                                let native = native_route_state(playback);
+                                if native != native_route_state(last_native_playback) {
                                     let _ = ctx.app.emit("vmax://native-video", native);
                                 }
-                                if playback.failed && !last_windows_playback.failed {
+                                if playback.failed && !last_native_playback.failed {
                                     let _ = session_tx.control_tx.try_send(ControlMessage::RequestKeyframe {
                                         last_good_frame_id: None,
-                                        reason: "Windows decoder switched to WebCodecs".into(),
+                                        reason: "Native decoder switched to WebCodecs".into(),
                                     });
                                 }
                                 if native.active {
-                                    displayed_frames = playback.presented.saturating_sub(last_windows_playback.presented) as u32;
-                                    let seconds = windows_sample.0.elapsed().as_secs_f64();
+                                    displayed_frames = playback.presented.saturating_sub(last_native_playback.presented) as u32;
+                                    let seconds = native_sample.0.elapsed().as_secs_f64();
                                     if seconds >= 1.0 {
-                                        let decoded = playback.decoded.saturating_sub(windows_sample.2.decoded);
-                                        let attempts = playback.render_attempts.saturating_sub(windows_sample.2.render_attempts);
+                                        let decoded = playback.decoded.saturating_sub(native_sample.2.decoded);
+                                        let attempts = playback.render_attempts.saturating_sub(native_sample.2.render_attempts);
                                         tracing::info!(
-                                            recv_pkts = snapshot.video_packets_rx.saturating_sub(windows_sample.1),
-                                            recv_fps = (snapshot.video_frames_rx.saturating_sub(windows_sample.3) as f64 / seconds).round() as u32,
+                                            recv_pkts = snapshot.video_packets_rx.saturating_sub(native_sample.1),
+                                            recv_fps = (snapshot.video_frames_rx.saturating_sub(native_sample.3) as f64 / seconds).round() as u32,
                                             dec_fps = (decoded as f64 / seconds).round() as u32,
-                                            decode_ms = playback.decode_us.saturating_sub(windows_sample.2.decode_us) as f64 / (1000.0 * decoded.max(1) as f64),
-                                            render_submit_ms = playback.render_submit_us.saturating_sub(windows_sample.2.render_submit_us) as f64 / (1000.0 * attempts.max(1) as f64),
-                                            render_fps = (playback.presented.saturating_sub(windows_sample.2.presented) as f64 / seconds).round() as u32,
+                                            decode_ms = playback.decode_us.saturating_sub(native_sample.2.decode_us) as f64 / (1000.0 * decoded.max(1) as f64),
+                                            render_submit_ms = playback.render_submit_us.saturating_sub(native_sample.2.render_submit_us) as f64 / (1000.0 * attempts.max(1) as f64),
+                                            render_fps = (playback.presented.saturating_sub(native_sample.2.presented) as f64 / seconds).round() as u32,
                                             net_rtt_ms = snapshot.rtt_ms, path = ?snapshot.connection_path, "CLIENT");
-                                        windows_sample = (Instant::now(), snapshot.video_packets_rx, playback, snapshot.video_frames_rx);
+                                        native_sample = (Instant::now(), snapshot.video_packets_rx, playback, snapshot.video_frames_rx);
                                     }
                                 } else {
-                                    windows_sample = (Instant::now(), snapshot.video_packets_rx, playback, snapshot.video_frames_rx);
+                                    native_sample = (Instant::now(), snapshot.video_packets_rx, playback, snapshot.video_frames_rx);
                                 }
-                                last_windows_playback = playback;
+                                last_native_playback = playback;
                             }
                             #[cfg(target_os = "android")]
                             {
@@ -2490,16 +2490,16 @@ fn register_session<'a>(
                         }
 
                         let native_video = {
-                            #[cfg(target_os = "windows")]
+                            #[cfg(any(target_os = "windows", target_os = "linux"))]
                             {
                                 let state = ctx.app.state::<AppState>();
-                                let viewer = state.windows_viewer.lock().unwrap();
+                                let viewer = state.native_viewer.lock().unwrap();
                                 ctx.role == SessionRole::Client && viewer.as_ref().is_some_and(|viewer| {
                                     let accepted = viewer.offer(&frame);
                                     if accepted && viewer.take_keyframe_request() {
                                         let _ = session_tx.control_tx.try_send(ControlMessage::RequestKeyframe {
                                             last_good_frame_id: None,
-                                            reason: "Windows decoder lost a reference frame".into(),
+                                            reason: "Native decoder lost a reference frame".into(),
                                         });
                                     }
                                     accepted
@@ -2531,7 +2531,7 @@ fn register_session<'a>(
                                     false
                                 }
                             }
-                            #[cfg(not(any(target_os = "android", target_os = "windows")))]
+                            #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
                             {
                                 false
                             }
@@ -3627,8 +3627,8 @@ async fn stop_active_internal(state: &AppState) {
         forwarder.abort();
         let _ = forwarder.await;
     }
-    #[cfg(target_os = "windows")]
-    state.windows_viewer.lock().unwrap().take();
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    state.native_viewer.lock().unwrap().take();
     #[cfg(target_os = "android")]
     {
         crate::android_jni::reset_route();
@@ -4745,7 +4745,7 @@ pub async fn send_probe_packet(
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[tauri::command]
 pub async fn layout_native_video(
     window: tauri::WebviewWindow,
@@ -4762,11 +4762,14 @@ pub async fn layout_native_video(
     window.run_on_main_thread(move || {
         let result: Result<bool, String> = (|| {
             let state = app.state::<AppState>();
-            let mut slot = state.windows_viewer.lock().unwrap();
+            let mut slot = state.native_viewer.lock().unwrap();
             let mut created = false;
             if layout.visible && slot.is_none() {
-                let hwnd = main.hwnd().map_err(|e| e.to_string())?;
-                *slot = Some(native_client::Viewer::new(HWND(hwnd.0))?);
+                #[cfg(target_os = "windows")]
+                let parent = HWND(main.hwnd().map_err(|e| e.to_string())?.0);
+                #[cfg(target_os = "linux")]
+                let parent = main.default_vbox().map_err(|e| e.to_string())?;
+                *slot = Some(native_client::Viewer::new(parent)?);
                 created = true;
             }
             if let Some(viewer) = slot.as_ref() {
@@ -4782,7 +4785,7 @@ pub async fn layout_native_video(
     if result.await.map_err(|e| e.to_string())?? {
         let _ = tx.control_tx.try_send(ControlMessage::RequestKeyframe {
             last_good_frame_id: None,
-            reason: "Windows native viewer attached".into(),
+            reason: "Native viewer attached".into(),
         });
     }
     Ok(())
