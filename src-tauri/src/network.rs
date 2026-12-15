@@ -3365,6 +3365,7 @@ async fn run_quic_multiplex_loop(
                     frames_dropped: frames_drop,
                     fec_recovered: fec_rec,
                     target_bitrate_bps: decision.target_bitrate_bps,
+                    received_bps: 0,
                 }).await;
 
                 publish_telemetry_snapshot(&decision, &counters, &telemetry, &event_tx).await;
@@ -3671,6 +3672,7 @@ async fn run_raw_udp_loop(
                     frames_dropped: frames_drop,
                     fec_recovered: fec_rec,
                     target_bitrate_bps: decision.target_bitrate_bps,
+                    received_bps: 0,
                 }).encode_datagram() {
                     let _ = socket.send(&fb).await;
                 }

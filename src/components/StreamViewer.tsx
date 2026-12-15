@@ -93,6 +93,9 @@ interface StreamViewerProps {
   onDisconnect: () => void;
 }
 
+/** One-tap bitrate caps in the stream panel. The last one means "whatever the host allows". */
+const BITRATE_PICKS = [5, 10, 20, 40, MAX_STREAM_BITRATE_MBPS];
+
 const CHECKING: StreamHealth = { level: "good", label: "Checking", text: "Checking the stream…", fix: "" };
 
 const RESOLUTION_DIMENSIONS: Record<
@@ -438,6 +441,8 @@ export function StreamViewer({
   const [bitrateLimit, setBitrateLimit] = useState(MAX_STREAM_BITRATE_MBPS);
   const [bitrateFeedback, setBitrateFeedback] = useState<string | null>(null);
   const [diagnosticsFeedback, setDiagnosticsFeedback] = useState<string | null>(null);
+  /** Highest bitrate this session reached while the stream was steady. */
+  const [steadyMbps, setSteadyMbps] = useState(0);
 
   useEffect(() => {
     if (!hasTauriRuntime()) return;
@@ -548,7 +553,7 @@ export function StreamViewer({
     else if (nativeFps > 0) nativeFrameSeen.current = true;
   }, [connected, nativeFps, nativeVideo]);
   const webviewDecoderReset = useRef<(() => void) | null>(null);
-  const [streamNotice, setStreamNotice] = useState<string>("Awaiting keyframe");
+  const [streamNotice, setStreamNotice] = useState<string>("Waiting for the first picture…");
   const [streamSize, setStreamSize] = useState<{ w: number; h: number } | null>(null);
   const [playback, setPlayback] = useState<{
     fps: number;
@@ -1234,7 +1239,7 @@ export function StreamViewer({
       if (codec === CODEC_AV1 && failures >= 2) {
         if (rejectedCodecs.has(codec)) return;
         rejectedCodecs.add(codec);
-        setStreamNotice("AV1 is struggling here — switching codec…");
+        setStreamNotice("AV1 isn’t working on this device. Switching codec…");
         void reportCapabilities(false).then(() => requestSyncKeyframe(reason)).catch(() => {
           setStreamNotice("Couldn’t switch away from AV1. Reconnect to retry.");
         });
@@ -1256,7 +1261,7 @@ export function StreamViewer({
     const ensureDecoderForCodec = (codecByte: number): VideoDecoder | null => {
       if (rejectedCodecs.has(codecByte)) return null;
       if (typeof VideoDecoder === "undefined") {
-        setStreamNotice("WebCodecs unavailable in this WebView");
+        setStreamNotice("This device can’t decode video in the app. Update the system WebView.");
         return null;
       }
       if (decoder && activeDecoderConfig && activeCodecByte === codecByte) {
@@ -1794,11 +1799,12 @@ export function StreamViewer({
     event.preventDefault();
   }, []);
 
-  async function applyBitrateLimit(mbps: number) {
+  async function chooseBitrate(mbps: number) {
+    setBitrateLimit(mbps);
     setBitrateFeedback(null);
     try {
       await invoke("set_stream_bitrate_limit", { mbps });
-      setBitrateFeedback(mbps === MAX_STREAM_BITRATE_MBPS ? "Using the host’s limit" : `Requested up to ${mbps} Mbps`);
+      setBitrateFeedback(mbps >= MAX_STREAM_BITRATE_MBPS ? "Back to the host’s limit." : `Asked the host for at most ${mbps} Mbps.`);
     } catch (error) {
       setBitrateFeedback(String(error));
     }
@@ -1829,6 +1835,7 @@ export function StreamViewer({
         displayHeight: canvas?.clientHeight,
         fps: displayFps ?? null,
         bitrateMbps: displayBitrateMbps,
+        bitrateCapMbps: bitrateLimit >= MAX_STREAM_BITRATE_MBPS ? null : bitrateLimit,
         rttMs: pingMs,
         networkMs: displayNetworkMs,
         packetLossPct,
@@ -1860,7 +1867,7 @@ export function StreamViewer({
     "inline-flex min-h-11 items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800";
   const pathLabel = connectionPathLabel(connectionPath, relayed, activePeerAddr);
 
-  // Parsec-exact 2-decimal-place telemetry calculations
+  // Latency parts, in ms with two decimals.
   const displayDecodeMs =
     (nativeVideo ? null : playback?.decodeMs) ?? (parsecTelemetry && parsecTelemetry.decodeMs > 0 ? parsecTelemetry.decodeMs : null);
   const displayEncodeMs =
@@ -1898,7 +1905,14 @@ export function StreamViewer({
     webFps: nativeVideo ? null : playback?.fps ?? null,
   });
   const health = measuredHealth ?? CHECKING;
-  const calmerMbps = Math.max(3, Math.round(displayBitrateMbps * 0.6));
+  const steadyNow = measuredHealth?.level === "good" && displayBitrateMbps >= 1 ? Math.round(displayBitrateMbps) : null;
+  useEffect(() => {
+    if (!connected) setSteadyMbps(0);
+    else if (steadyNow !== null) setSteadyMbps((best) => Math.max(best, steadyNow));
+  }, [connected, steadyNow]);
+  // When nothing arrives the measured bitrate is near zero, so base the suggestion on what worked earlier.
+  const currentCapMbps = Math.min(bitrateLimit, steadyMbps || displayBitrateMbps || bitrateLimit);
+  const calmerMbps = Math.max(3, Math.round(currentCapMbps * 0.6));
   const displayFps = averageFps ?? (nativeVideo ? nativeFps : playback?.fps);
   const ms = (value: number | null, digits = 1) => (value !== null ? `${value.toFixed(digits)} ms` : "—");
   const row = (label: string, value: ReactNode, title?: string) => (
@@ -2116,7 +2130,13 @@ export function StreamViewer({
                 <span className="stream-stat stream-stat-extra">{activeResolution} · {pathLabel}</span>
               </>
             )}
-            {(gaming || !showTelemetryPill) && <span aria-hidden="true">V</span>}
+            {(gaming || !showTelemetryPill) && <>
+              <span aria-hidden="true">V</span>
+              {/* With the stats hidden, still show that something is wrong. */}
+              {health.level !== "good" && (
+                <span className="stream-health" data-level={health.level} role="img" aria-label={`Stream: ${health.label}`} title={health.text} />
+              )}
+            </>}
             <ChevronDown size={20} className={overlayVisible ? "rotate-180" : ""} />
           </button>
 
@@ -2266,23 +2286,18 @@ export function StreamViewer({
           <div
             id="stream-overlay-panel"
             aria-label={touchFirst ? "Connection details" : "Stream controls"}
-            className={
-              overlayVisible && (!touchFirst || connectionOpen)
-                ? "flex max-h-[min(78dvh,40rem)] w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur"
-                : "hidden"
-            }
+            className={overlayVisible && (!touchFirst || connectionOpen) ? "stream-panel" : "hidden"}
           >
-            <div className="space-y-3 border-b border-zinc-800 px-4 py-3">
+            <section className="stream-panel-section">
               <div className="flex items-start gap-2.5">
                 <span className="stream-health mt-1.5" data-level={health.level} aria-hidden="true" />
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm text-zinc-100">{health.text}</p>
                   {health.fix && <p className="mt-1 text-xs text-zinc-400">{health.fix}</p>}
-                  {health.network && health.level === "poor" && calmerMbps < displayBitrateMbps && (
-                    <button type="button" className="vmax-secondary mt-2" onClick={() => {
-                      setBitrateLimit(calmerMbps);
-                      void applyBitrateLimit(calmerMbps);
-                    }}>Limit bitrate to {calmerMbps} Mbps</button>
+                  {health.network && health.level === "poor" && calmerMbps < currentCapMbps && (
+                    <button type="button" className="vmax-secondary mt-2" onClick={() => void chooseBitrate(calmerMbps)}>
+                      Lower bitrate to {calmerMbps} Mbps
+                    </button>
                   )}
                 </div>
                 {touchFirst && (
@@ -2291,12 +2306,15 @@ export function StreamViewer({
                   </button>
                 )}
               </div>
-              <dl className="stream-tiles">
-                {row("FPS", displayFps ?? "—", "Frames drawn per second")}
-                {row("Ping", pingMs > 0 ? ms(pingMs, 0) : "—", "Time to the host and back")}
-                {row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
-                {row("Loss", packetLossPct !== undefined ? `${packetLossPct.toFixed(1)}%` : "—", "Packets lost on the way, including the ones VmaX repaired")}
-              </dl>
+              {/* The bar above already shows these four unless it is hidden or compact. */}
+              {(gaming || !showTelemetryPill) && (
+                <dl className="stream-tiles">
+                  {row("FPS", displayFps ?? "—", "Frames drawn per second")}
+                  {row("Ping", pingMs > 0 ? ms(pingMs, 0) : "—", "Time to the host and back")}
+                  {row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
+                  {row("Loss", packetLossPct !== undefined ? `${packetLossPct.toFixed(1)}%` : "—", "Packets lost on the way, including the ones VmaX repaired")}
+                </dl>
+              )}
               <dl className="stream-details">
                 {row("Picture", parsecFormatString)}
                 {row("Connection", pathLabel)}
@@ -2306,11 +2324,75 @@ export function StreamViewer({
                   "Median interval between presented frames and the 95th-percentile deviation from it")}
               </dl>
               {pathLabel === "Relay" && <p className="text-xs text-amber-300">
-                TCP relay: lost packets stall video. For steady 60 FPS, the host can add a UDP relay (TURN) in Settings → Network &amp; Audio, or enable UPnP on its router.
+                This session goes through a TCP relay, so lost packets freeze the video for a moment. For a steadier stream, add a UDP relay on the host in Settings → Network &amp; Audio, or turn on UPnP on its router.
               </p>}
+            </section>
+
+            <section className="stream-panel-section">
+              <h3 className="stream-panel-label">Stream</h3>
+              <div className="stream-setting">
+                <span id="stream-bitrate-label">Bitrate cap</span>
+                <span className="text-zinc-400">{bitrateLimit >= MAX_STREAM_BITRATE_MBPS ? "Host’s limit" : `${bitrateLimit} Mbps`}</span>
+              </div>
+              <div className="stream-chips" role="group" aria-labelledby="stream-bitrate-label">
+                {BITRATE_PICKS.map((mbps) => (
+                  <button key={mbps} type="button" aria-pressed={bitrateLimit === mbps} onClick={() => void chooseBitrate(mbps)}>
+                    {mbps >= MAX_STREAM_BITRATE_MBPS ? "Max" : mbps}
+                  </button>
+                ))}
+              </div>
+              <form className="stream-setting" onSubmit={(event) => {
+                event.preventDefault();
+                const mbps = Math.round(Number(new FormData(event.currentTarget).get("mbps")));
+                if (mbps >= 1) void chooseBitrate(Math.min(mbps, MAX_STREAM_BITRATE_MBPS));
+              }}>
+                <label htmlFor="stream-bitrate-custom">Other</label>
+                <span className="flex items-center gap-1.5">
+                  <input id="stream-bitrate-custom" name="mbps" className="stream-number" type="number" inputMode="numeric"
+                    min={1} max={MAX_STREAM_BITRATE_MBPS} placeholder="Mbps" required />
+                  <button type="submit" className="vmax-secondary stream-small-button">Set</button>
+                </span>
+              </form>
+              {bitrateFeedback && <p role="status" className="text-xs text-zinc-400">{bitrateFeedback}</p>}
+              <label className="stream-setting">
+                Picture
+                <select value={pictureFit} onChange={(event) => {
+                  const fit = event.target.value === "stretch" ? "stretch" : "fit";
+                  localStorage.setItem("vmax.picture-fit", fit);
+                  setPictureFit(fit);
+                }}>
+                  <option value="fit">Keep host shape</option>
+                  <option value="stretch">Stretch to fill</option>
+                </select>
+              </label>
+              {fullscreen === false && onToggleFullscreen && pictureFit === "fit" && (
+                <button type="button" className="vmax-secondary stream-small-button w-full" onClick={() => {
+                  setWindowSizeError(false);
+                  if (canvasRef.current) void matchWindowToPicture(canvasRef.current).catch(() => setWindowSizeError(true));
+                }}>Match window to host</button>
+              )}
+              {windowSizeError && <p role="alert" className="text-xs text-red-300">Could not resize the window.</p>}
+              <div className="stream-setting">
+                <span>Controller port {gamepadPort ?? "—"}</span>
+                <button
+                  type="button"
+                  className="vmax-secondary stream-small-button"
+                  disabled={gamepadPort === null}
+                  onClick={() => {
+                    setGamepadError(null);
+                    void invoke("reconnect_stream_gamepad").catch((error) => setGamepadError(String(error)));
+                  }}
+                >
+                  Reconnect controller
+                </button>
+              </div>
+              {gamepadError && <p role="alert" className="text-xs text-red-300">{gamepadError}</p>}
+            </section>
+
+            <section className="stream-panel-section">
               <details className="vmax-disclosure">
                 <summary>Recent problems ({problems.length}) <ChevronDown size={15} /></summary>
-                {problems.length === 0 ? <p className="vmax-status">None in this session.</p> : (
+                {problems.length === 0 ? <p className="vmax-status pb-2">None in this session.</p> : (
                   <ul className="stream-problems">{problems.map((problem) => (
                     <li key={problem.at.getTime()}>
                       <time dateTime={problem.at.toISOString()}>{problem.at.toLocaleTimeString()}</time>
@@ -2321,7 +2403,7 @@ export function StreamViewer({
               </details>
               <details className="vmax-disclosure">
                 <summary>All measurements <ChevronDown size={15} /></summary>
-                <dl className="stream-details">
+                <dl className="stream-details pb-2">
                   {row("Encode (host)", ms(displayEncodeMs, 2))}
                   {row("Network, one way", ms(displayNetworkMs, 2), "Estimated from the ping")}
                   {row("Decode", ms(displayDecodeMs, 2))}
@@ -2339,74 +2421,18 @@ export function StreamViewer({
               </details>
               <button
                 type="button"
-                className="vmax-secondary mt-1 inline-flex w-full items-center justify-center gap-1.5"
+                className="vmax-secondary inline-flex w-full items-center justify-center gap-1.5"
                 onClick={() => void copyStreamDiagnostics()}
               >
                 <ClipboardCopy className="h-3.5 w-3.5" /> Copy diagnostics
               </button>
               {diagnosticsFeedback && (
-                <p role="status" className="font-mono text-[10px] text-zinc-400">
-                  {diagnosticsFeedback}
-                </p>
+                <p role="status" className="text-xs text-zinc-400">{diagnosticsFeedback}</p>
               )}
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                <label className="flex items-center gap-2">
-                  Picture shape
-                  <select value={pictureFit} className="rounded bg-zinc-900 p-2" onChange={(event) => {
-                    const fit = event.target.value === "stretch" ? "stretch" : "fit";
-                    localStorage.setItem("vmax.picture-fit", fit);
-                    setPictureFit(fit);
-                  }}>
-                    <option value="fit">Keep host shape</option>
-                    <option value="stretch">Stretch to fill</option>
-                  </select>
-                </label>
-                {fullscreen === false && onToggleFullscreen && pictureFit === "fit" && (
-                  <button type="button" className="vmax-secondary" onClick={() => {
-                    setWindowSizeError(false);
-                    if (canvasRef.current) void matchWindowToPicture(canvasRef.current).catch(() => setWindowSizeError(true));
-                  }}>Match window to host</button>
-                )}
-                {windowSizeError && <span role="alert">Could not resize the window.</span>}
-              </div>
-              <form className="mt-2 flex flex-wrap items-center gap-2 text-xs" onSubmit={(event) => {
-                event.preventDefault();
-                void applyBitrateLimit(bitrateLimit);
-              }}>
-                <label className="flex items-center gap-2">
-                  Viewer bitrate limit
-                  <input type="number" min={1} max={MAX_STREAM_BITRATE_MBPS} required
-                    value={bitrateLimit} onChange={(event) => setBitrateLimit(Number(event.target.value))} />
-                  Mbps
-                </label>
-                <button type="submit" className="vmax-secondary">Apply</button>
-                <button type="button" className="vmax-secondary" onClick={() => {
-                  setBitrateLimit(MAX_STREAM_BITRATE_MBPS);
-                  void applyBitrateLimit(MAX_STREAM_BITRATE_MBPS);
-                }}>Use host limit</button>
-                {bitrateFeedback && <span role="status">{bitrateFeedback}</span>}
-              </form>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span>Host controller port: {gamepadPort ?? "—"}</span>
-                <button
-                  type="button"
-                  className="vmax-secondary"
-                  disabled={gamepadPort === null}
-                  onClick={() => {
-                    setGamepadError(null);
-                    void invoke("reconnect_stream_gamepad").catch((error) =>
-                      setGamepadError(String(error)),
-                    );
-                  }}
-                >
-                  Reconnect controller
-                </button>
-                {gamepadError && <p role="alert">{gamepadError}</p>}
-              </div>
-            </div>
+            </section>
 
             {!touchFirst && (
-              <div className="flex flex-col gap-2 p-3">
+              <div className="stream-panel-section">
                 {touchControllerAvailable && (
                   <div className="grid grid-cols-2 gap-2">
                     <button type="button" aria-pressed={gaming} className={touchButton} onClick={toggleController}>
@@ -2420,7 +2446,7 @@ export function StreamViewer({
                 <button
                   type="button"
                   onClick={handleTogglePointerLock}
-                  title="Toggle Relative FPS Mouse Lock"
+                  title="Lock the mouse to the stream for games that turn the camera with it"
                   aria-label="Toggle FPS mouse lock"
                   className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                     pointerLocked
@@ -2429,7 +2455,7 @@ export function StreamViewer({
                   }`}
                 >
                   <Crosshair className="h-3.5 w-3.5" />
-                  <span>{pointerLocked ? "Locked" : "FPS Lock"}</span>
+                  <span>{pointerLocked ? "Unlock mouse" : "Lock mouse"}</span>
                 </button>
 
                 <button
@@ -2439,7 +2465,7 @@ export function StreamViewer({
                   className={touchButton}
                 >
                   <Gauge className="h-4 w-4" />
-                  <span>Stall recovery {recoverStalls ? "ON" : "OFF"}</span>
+                  <span>Stall recovery: {recoverStalls ? "on" : "off"}</span>
                 </button>
 
                 {fullscreen !== undefined && onToggleFullscreen && (
@@ -2504,7 +2530,7 @@ export function StreamViewer({
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    title="Stream Settings"
+                    title="Settings"
                     aria-label="Open settings"
                     className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800 hover:text-white transition-colors cursor-pointer"
                   >
@@ -2514,7 +2540,7 @@ export function StreamViewer({
                   <button
                     type="button"
                     onClick={onDisconnect}
-                    title="Disconnect session"
+                    title="Disconnect"
                     aria-label="Disconnect"
                     className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-red-900 hover:bg-zinc-800 transition-colors cursor-pointer"
                   >

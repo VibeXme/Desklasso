@@ -613,6 +613,9 @@ pub enum ControlMessage {
         frames_dropped: u64,
         fec_recovered: u64,
         target_bitrate_bps: u32,
+        /// Video wire bits per second that arrived. 0 from viewers before 7.0.
+        #[serde(default)]
+        received_bps: u32,
     },
     ClientCapabilities {
         preferred_codecs: Vec<VideoCodec>,

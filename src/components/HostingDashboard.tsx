@@ -36,7 +36,7 @@ export interface GuestPermissions {
 const PHASE_LABEL: Record<ConnectionPhase, string> = {
   idle: "Starting",
   discovering_nat: "Starting",
-  waiting_for_peer: "Awaiting Client",
+  waiting_for_peer: "Waiting for a viewer",
   hole_punching: "Connecting",
   quic_handshake: "Connecting",
   connected: "Live",
@@ -111,7 +111,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
               setInputError("");
               void onToggleHostOnly().catch((err) => setInputError(String(err)));
             }}>
-            {hostOnlyInput ? "Restore guest permissions" : "Take exclusive input"}
+            {hostOnlyInput ? "Give guests control back" : "Only I control this PC"}
           </button>
           </fieldset>
         )}
