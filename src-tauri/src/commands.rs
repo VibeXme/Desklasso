@@ -3027,7 +3027,9 @@ pub fn list_host_displays(app: AppHandle) -> Result<serde_json::Value, String> {
 pub async fn list_encoder_gpus() -> serde_json::Value {
     #[cfg(target_os = "windows")]
     return serde_json::json!(crate::capture::win::list_gpus());
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    return serde_json::json!(host_linux::list_gpus());
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     serde_json::json!([])
 }
 

@@ -605,6 +605,11 @@ fn load_library(path: &std::path::Path, global: bool) -> bool {
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
+        // NVIDIA's encoder counts graphics cards in slot order, as the GPU picker lists them.
+        if std::env::var_os("CUDA_DEVICE_ORDER").is_none() {
+            // SAFETY: first in `run`, before any other thread exists.
+            unsafe { std::env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID") };
+        }
         prepare_appimage_environment();
         if std::env::args_os().any(|arg| arg == "--self-test") {
             std::process::exit(commands::linux_self_test());
