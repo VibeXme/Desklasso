@@ -224,8 +224,24 @@ fn page_assets(tag: &str, html: &str) -> Vec<Asset> {
     }).collect()
 }
 
-/// Stops as soon as a session starts: streaming needs the bandwidth.
-async fn download<T>(client: &reqwest::Client, asset: &Asset, session: &Mutex<Option<T>>) -> Result<Vec<u8>, String> {
+/// A viewer is watching or joining. A host that only waits for viewers (Always available
+/// keeps one waiting all day) still updates, or it would never get one.
+async fn streaming(state: &AppState) -> bool {
+    if state.active_tx.lock().await.is_none() {
+        return false;
+    }
+    let Some(telemetry) = state.telemetry.lock().await.clone() else { return true };
+    let snapshot = telemetry.lock().await;
+    !only_waiting(snapshot.role, snapshot.phase)
+}
+
+fn only_waiting(role: Option<crate::network::SessionRole>, phase: crate::network::ConnectionPhase) -> bool {
+    use crate::network::{ConnectionPhase, SessionRole};
+    role == Some(SessionRole::Host) && phase == ConnectionPhase::WaitingForPeer
+}
+
+/// Stops as soon as a viewer joins: streaming needs the bandwidth.
+async fn download(client: &reqwest::Client, asset: &Asset, state: Option<&AppState>) -> Result<Vec<u8>, String> {
     if !asset.browser_download_url.starts_with(DOWNLOADS) || asset.size > MAX_BYTES {
         return Err("The update has an unexpected address or size.".into());
     }
@@ -234,7 +250,7 @@ async fn download<T>(client: &reqwest::Client, asset: &Asset, session: &Mutex<Op
     let limit = if asset.size == 0 { MAX_BYTES } else { asset.size };
     let mut bytes = Vec::with_capacity(asset.size);
     while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
-        if session.lock().await.is_some() {
+        if let Some(state) = state && streaming(state).await {
             return Err("A session started, so the update waits.".into());
         }
         bytes.extend_from_slice(&chunk);
@@ -280,7 +296,7 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
             update.installable = true;
             return Ok(Some(update));
         };
-        let bytes = download(&client, asset, &state.active_tx).await?;
+        let bytes = download(&client, asset, Some(state.inner())).await?;
         match swap_in(&program, &bytes) {
             Ok(()) => {
                 update.ready = true;
@@ -314,7 +330,7 @@ pub async fn install_update(
     let release = latest(&client).await?;
     let version = newer(&release.tag_name, &app.package_info().version).ok_or("VmaX is already up to date.")?;
     let asset = release.assets.iter().find(|asset| asset.name == name).ok_or("This release has no file for this device yet.")?;
-    let bytes = download(&client, asset, &state.active_tx).await?;
+    let bytes = download(&client, asset, Some(state.inner())).await?;
 
     let folder = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("update");
     let file = folder.join(name);
@@ -394,6 +410,15 @@ mod tests {
     }
 
     #[test]
+    fn a_host_waiting_for_viewers_still_updates() {
+        use crate::network::{ConnectionPhase, SessionRole};
+        assert!(only_waiting(Some(SessionRole::Host), ConnectionPhase::WaitingForPeer));
+        assert!(!only_waiting(Some(SessionRole::Host), ConnectionPhase::Connected));
+        // A viewer waits for the host while it joins.
+        assert!(!only_waiting(Some(SessionRole::Client), ConnectionPhase::WaitingForPeer));
+    }
+
+    #[test]
     fn the_release_page_gives_each_file_and_its_digest() {
         let digest = format!("sha256:{}", "ab".repeat(32));
         let html = format!(
@@ -421,7 +446,7 @@ mod tests {
         }
         // The smallest file, end to end: downloaded without a known size, checked by its digest.
         let relay = release.assets.iter().find(|asset| asset.name == "VmaX-Relay-Linux-x86_64.tar.gz").unwrap();
-        download(&client().unwrap(), relay, &Mutex::new(None::<()>)).await.unwrap();
+        download(&client().unwrap(), relay, None).await.unwrap();
     }
 
     /// The real thing: downloads the published VmaX.exe and swaps it in for a running program.
@@ -440,8 +465,7 @@ mod tests {
         let client = client().unwrap();
         let release = latest(&client).await.unwrap();
         let asset = release.assets.iter().find(|asset| asset.name == "VmaX.exe").unwrap();
-        assert!(download(&client, asset, &Mutex::new(Some(()))).await.is_err(), "a session stops the download");
-        let bytes = download(&client, asset, &Mutex::new(None::<()>)).await.unwrap();
+        let bytes = download(&client, asset, None).await.unwrap();
         swap_in(&program, &bytes).unwrap();
 
         assert!(running.try_wait().unwrap().is_none(), "the old program keeps running");

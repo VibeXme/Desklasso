@@ -339,7 +339,11 @@ export function App() {
     telemetry.phase !== "disconnected" &&
     telemetry.phase !== "failed";
 
-  // Looks for a new version at start and every 6 hours, but never during a session.
+  // A host that only waits for viewers (Always available keeps one waiting all day) still
+  // looks for updates; a viewer watching or joining does not.
+  const isStreaming = isSessionActive && !(telemetry.role === "host" && telemetry.phase === "waiting_for_peer");
+
+  // Looks for a new version at start and every 6 hours, but never while streaming.
   const [update, setUpdate] = useState<AppUpdate | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
@@ -356,8 +360,10 @@ export function App() {
       setUpdateCheckedAt(new Date());
       setUpdateDismissed(false);
     } catch (error) {
-      // Offline or a session started: the next automatic round tries again.
-      if (!automatic) setUpdateError(String(error));
+      // Offline or a session started: the next automatic round tries again. Settings still
+      // shows why, so a check that keeps failing (on a phone, say) can be reported.
+      const message = String(error);
+      if (!automatic || !message.includes("session started")) setUpdateError(message);
     } finally {
       setUpdateChecking(false);
     }
@@ -378,14 +384,14 @@ export function App() {
   }
   const restartToUpdate = () => void invoke("restart_to_update").catch((error) => setUiError(String(error)));
   useEffect(() => {
-    if (!hasTauriRuntime() || import.meta.env.DEV || isSessionActive || !autoUpdate) return;
+    if (!hasTauriRuntime() || import.meta.env.DEV || isStreaming || !autoUpdate) return;
     const check = () => {
       if (performance.now() - lastUpdateCheck.current >= 6 * 60 * 60_000) void checkForUpdate(true);
     };
     const first = window.setTimeout(check, 10_000);
     const timer = window.setInterval(check, 30 * 60_000);
     return () => { window.clearTimeout(first); window.clearInterval(timer); };
-  }, [isSessionActive, autoUpdate]);
+  }, [isStreaming, autoUpdate]);
 
   useEffect(() => {
     if (!canHost || !hasTauriRuntime() || !saved.devices.some((friend) => friend.role === "client")) return;
@@ -1171,7 +1177,7 @@ export function App() {
           </div>
         ))}
       </div>
-      {update && !updateDismissed && !isSessionActive && !busy && !settingsOpen && (
+      {update && !updateDismissed && !isStreaming && !busy && !settingsOpen && (
         <aside role="status" className="fixed z-[60] bottom-4 left-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">VmaX {update.version} is {update.ready ? "ready" : "available"}</h2>
           {update.ready ? <p>It starts the next time you open VmaX.</p> : update.installable && <p>{INSTALL_NOTE}</p>}
