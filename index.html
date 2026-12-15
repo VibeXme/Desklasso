@@ -7,7 +7,7 @@
 <meta name="description" content="VmaX is a free remote desktop and game streaming app. Play and control your Windows or Linux PC from an Android phone or another PC. Download it or try the demo.">
 <link rel="canonical" href="https://vibexme.github.io/VmaX/">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"VmaX","url":"https://vibexme.github.io/VmaX/","image":"https://vibexme.github.io/VmaX/img/vmax-icon.png","description":"Free remote desktop and game streaming app for Windows, Android and Linux.","operatingSystem":"Windows, Android, Linux","applicationCategory":"UtilitiesApplication","downloadUrl":"https://github.com/VibeXme/VmaX/releases/latest","author":{"@type":"Organization","name":"VibeXme","url":"https://github.com/VibeXme"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
-<meta name="theme-color" content="#19dceb">
+<meta name="theme-color" content="#0c1116">
 <meta property="og:title" content="VmaX: play your PC from your phone">
 <meta property="og:description" content="Stream your Windows or Linux PC to another PC or an Android phone. Try the demo in your browser.">
 <meta property="og:image" content="https://vibexme.github.io/VmaX/img/banner.png">
@@ -19,20 +19,21 @@
 <link rel="icon" href="img/vmax-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;700&family=Instrument+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
 <link rel="stylesheet" href="theme.css">
 <script src="theme.js"></script>
 <style>
-:root{--app:#0f0f11;--r:12px;
- --head:Gabarito,"Segoe UI",system-ui,sans-serif;--body:"Instrument Sans",system-ui,sans-serif}
+:root{--app:#0f0f11;--r:10px;
+ --head:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;--body:"Instrument Sans",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html{scroll-behavior:smooth;scroll-padding-top:84px}
 body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 var(--body);overflow-x:clip;-webkit-font-smoothing:antialiased}
 h1,h2,h3{font-family:var(--head);text-wrap:balance;margin:0}
-h1{font-weight:700;font-size:clamp(42px,5.1vw,74px);line-height:1;letter-spacing:-.025em}
-h2{font-weight:700;font-size:clamp(30px,3.3vw,46px);line-height:1.08;letter-spacing:-.018em}
-h3{font-weight:600;font-size:20px;line-height:1.3}
+h1{font-weight:800;font-size:clamp(44px,5.6vw,84px);line-height:.95;letter-spacing:-.035em}
+h1 span{color:var(--hot)}
+h2{font-weight:700;font-size:clamp(32px,3.6vw,52px);line-height:1.02;letter-spacing:-.028em}
+h3{font-weight:600;font-size:20px;line-height:1.25;letter-spacing:-.01em}
 p{margin:0;max-width:62ch;text-wrap:pretty}
 a{color:inherit;text-underline-offset:3px;text-decoration-thickness:1px}
 img{max-width:100%;height:auto;display:block}
@@ -42,14 +43,20 @@ button{font:inherit;color:inherit}
 .skip{position:absolute;left:16px;top:-60px;background:var(--ink);color:var(--on-ink);padding:12px 18px;border-radius:var(--r);z-index:20}
 .skip:focus{top:12px}
 .in{max-width:1200px;margin:0 auto}
-.band{padding:clamp(64px,8vw,120px) max(5vw,20px)}
+.band{padding:clamp(72px,9vw,136px) max(5vw,20px)}
 .soft{background:var(--soft)}
 .ink{background:var(--ink);color:var(--on-ink)}
-.lede{margin-top:16px;font-size:19px;color:var(--mid)}
+.lede{margin-top:18px;font-size:19px;color:var(--mid)}
+/* Small numbered label above each section heading */
+.kicker{display:flex;align-items:center;gap:12px;margin:0 0 18px;font:500 13px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mid)}
+.kicker b{font-weight:500;color:var(--hot-ink)}
+.ink .kicker b{color:var(--hot)}
+.kicker::after{content:"";flex:0 1 72px;height:1px;background:currentColor;opacity:.4}
+.ink .kicker{color:var(--ink-mid)}
 .quiet{color:var(--mid);font-size:15px}
 .ink .lede,.ink .quiet{color:var(--ink-mid)}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 24px;border-radius:var(--r);border:2px solid var(--btn);background:var(--btn);color:var(--on-btn);font:600 18px/1.2 var(--head);text-decoration:none;cursor:pointer;transition:background .15s,color .15s}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 24px;border-radius:var(--r);border:2px solid var(--btn);background:var(--btn);color:var(--on-btn);font:600 17px/1.2 var(--body);text-decoration:none;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
 .btn:hover{background:var(--btn2);border-color:var(--btn2)}
 .btn:active{transform:translateY(1px)}
 .btn.line{background:none;color:var(--fg);border-color:var(--fg)}
@@ -58,24 +65,28 @@ button{font:inherit;color:inherit}
 .btn:disabled{opacity:.5;cursor:default}
 .ink .btn{border-color:var(--edge);background:none;color:var(--on-ink)}
 .ink .btn:hover{background:var(--ink2)}
-.plain{min-height:44px;border:0;background:none;font:600 16px var(--head);text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:0 4px}
+.plain{min-height:44px;border:0;background:none;font:600 16px var(--body);text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:0 4px}
 /* One choice out of a few */
-.seg{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:14px;background:var(--track)}
-.seg button{min-height:44px;padding:8px 18px;border:0;border-radius:10px;background:none;font:600 16px var(--head);cursor:pointer;display:inline-flex;align-items:center;gap:9px}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:12px;background:var(--track)}
+.seg button{min-height:44px;padding:8px 18px;border:0;border-radius:8px;background:none;font:600 15px var(--body);cursor:pointer;display:inline-flex;align-items:center;gap:9px}
 .seg button:hover{background:var(--track2)}
 .seg button[aria-pressed=true]{background:var(--pick);box-shadow:0 1px 3px #0b172033}
 
 /* Header */
-.top{position:sticky;top:0;z-index:10;background:var(--hero);padding:0 max(5vw,20px);transition:background .2s,box-shadow .2s}
-.top.stuck{background:var(--bg);box-shadow:0 1px 0 var(--line)}
+.top{position:sticky;top:0;z-index:10;background:var(--ink);color:var(--on-ink);padding:0 max(5vw,20px);transition:background .2s,box-shadow .2s,color .2s}
+.top.stuck{background:var(--bg);color:var(--fg);box-shadow:0 1px 0 var(--line)}
+.top:not(.stuck) .btn{background:var(--hot);border-color:var(--hot);color:var(--on-hot)}
+.top:not(.stuck) .btn:hover{background:var(--hot2);border-color:var(--hot2)}
+.top:not(.stuck) :focus-visible{outline-color:var(--accent)}
 .top .in{display:flex;align-items:center;gap:4px 26px;min-height:68px}
-.brand{display:inline-flex;align-items:center;gap:10px;font:700 23px var(--head);text-decoration:none;margin-right:auto;min-height:44px}
+.brand{display:inline-flex;align-items:center;gap:10px;font:800 24px var(--head);letter-spacing:-.02em;text-decoration:none;margin-right:auto;min-height:44px}
 .top nav{display:flex;gap:26px}
-.top nav a{font-weight:600;font-size:16px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+.top nav a{font-weight:500;font-size:15px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
 .top nav a:hover{text-decoration:underline}
 .top nav a[aria-current]{box-shadow:inset 0 -3px 0 var(--hot)}
 .drop{position:relative}
-.drop summary{list-style:none;cursor:pointer;min-width:44px;min-height:44px;padding:0 13px;display:flex;align-items:center;font:600 16px var(--head);border:2px solid var(--fg);border-radius:var(--r)}
+.drop summary{list-style:none;cursor:pointer;min-width:44px;min-height:44px;padding:0 13px;display:flex;align-items:center;font:600 15px var(--body);border:1px solid currentColor;border-radius:var(--r)}
+.drop>div{color:var(--fg)}
 .drop summary::-webkit-details-marker{display:none}
 .drop>div{position:absolute;right:0;top:54px;background:var(--card);border-radius:16px;box-shadow:0 12px 40px #0b172040,0 0 0 1px var(--line);padding:10px;min-width:240px;display:grid}
 .drop a,.drop label{padding:10px 14px;min-height:44px;text-decoration:none;font-weight:600;font-size:16px;border-radius:10px}
@@ -83,7 +94,7 @@ button{font:inherit;color:inherit}
 .menu{display:none}
 /* Each sample carries its own data-theme, so it shows that theme's colours. */
 .theme summary{padding:0 10px}
-.theme summary i{width:20px;height:20px;border-radius:50%;border:2px solid var(--fg);background:linear-gradient(90deg,var(--fg) 50%,transparent 50%)}
+.theme summary i{width:18px;height:18px;border-radius:50%;border:2px solid currentColor;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
 .theme label{display:flex;align-items:center;gap:11px;cursor:pointer}
 .theme input{margin:0;width:18px;height:18px;accent-color:var(--btn);cursor:pointer}
 .theme label i{margin-left:auto;width:54px;height:26px;border-radius:8px;box-shadow:0 0 0 1px var(--edge);background:radial-gradient(circle at 17px 13px,var(--accent) 6.5px,transparent 7px),radial-gradient(circle at 37px 13px,var(--hot) 6.5px,transparent 7px),var(--bg)}
@@ -91,16 +102,28 @@ button{font:inherit;color:inherit}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 
 /* Hero */
-.hero{background:var(--hero);padding-top:clamp(24px,3vw,44px);padding-bottom:clamp(48px,5vw,80px);overflow:hidden;position:relative}
+.hero{background:var(--ink);color:var(--on-ink);padding-top:clamp(28px,3.5vw,52px);padding-bottom:clamp(56px,6vw,96px);overflow:hidden;position:relative}
+.hero .btn{background:var(--hot);border-color:var(--hot);color:var(--on-hot)}
+.hero .btn:hover{background:var(--hot2);border-color:var(--hot2)}
+.hero .btn.line{background:none;border-color:var(--ink-line);color:var(--on-ink)}
+.hero .btn.line:hover{border-color:var(--on-ink);background:none}
+.hero :focus-visible{outline-color:var(--accent)}
+/* Plain facts under the hero, set like a spec sheet */
+.specs{list-style:none;margin:clamp(40px,5vw,72px) auto 0;padding:20px 0 0;border-top:1px solid var(--ink-line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px 28px;position:relative}
+.specs li{display:grid;gap:4px}
+.specs b{font:700 clamp(22px,2.2vw,30px)/1.1 var(--head);letter-spacing:-.02em}
+.specs span{font:500 12px/1.3 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-mid)}
 .hero .in{position:relative}
-.ring{position:absolute;width:min(720px,96vw);aspect-ratio:1;border-radius:50%;border:clamp(56px,8vw,108px) solid var(--hot);right:max(-8vw,50vw - 840px);top:20px;transform:perspective(1300px) rotateX(calc(var(--rx,0)*-2deg)) rotateY(calc(var(--ry,0)*-2deg));transition:transform .35s ease-out}
+.ring{position:absolute;width:min(720px,96vw);aspect-ratio:1;border-radius:50%;border:clamp(34px,4.5vw,64px) solid var(--hot);opacity:.92;right:max(-8vw,50vw - 840px);top:20px;transform:perspective(1300px) rotateX(calc(var(--rx,0)*-2deg)) rotateY(calc(var(--ry,0)*-2deg));transition:transform .35s ease-out}
 .cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,4.5vw,72px);align-items:center}
-.hero .lede{color:var(--fg);font-size:19px;margin:22px 0 28px}
-.facts{margin:22px 0 0;font-size:15px}
+.hero .lede{color:var(--ink-mid);font-size:19px;margin:26px 0 32px}
+.hero .lede b{color:var(--on-ink);font-weight:500}
+.facts{margin:24px 0 0;font-size:15px;color:var(--ink-mid)}
+.facts strong{color:var(--on-ink);font-weight:600}
 .facts+.facts{margin-top:6px}
 .stage{perspective:1400px}
 .rig{position:relative;padding-bottom:16%;transform-style:preserve-3d;transform:rotateX(calc(var(--rx,0)*1deg)) rotateY(calc(var(--ry,0)*1deg));transition:transform .25s ease-out}
-.mon{background:#0b1418;border-radius:16px;padding:10px 10px 16px;position:relative;box-shadow:calc(var(--ry,0)*-1.2px) calc(var(--rx,0)*1.2px) 0 #2b4650}
+.mon{background:#0b1418;border-radius:16px;padding:10px 10px 16px;position:relative;border:1px solid #33434d;box-shadow:calc(var(--ry,0)*-1.2px) calc(var(--rx,0)*1.2px) 0 #2b4650}
 .mon::before{content:"";position:absolute;left:43%;right:43%;top:100%;height:54px;background:linear-gradient(#1a2e37,#2b4650)}
 .mon::after{content:"";position:absolute;left:33%;right:33%;top:calc(100% + 50px);height:12px;border-radius:8px 8px 3px 3px;background:#2b4650}
 .mon canvas,.phone canvas{display:block;width:100%;background:#0a3d49}
@@ -112,9 +135,12 @@ button{font:inherit;color:inherit}
 .fire:active{background:var(--hot);color:var(--on-hot)}
 .tag{position:absolute;left:20px;top:20px;background:#0b1720cc;color:#fff;border-radius:8px;padding:3px 10px;font-size:14px;font-weight:600;pointer-events:none}
 .phone .tag{left:28px;top:17px}
-.dock{margin-top:24px;background:var(--card);border-radius:18px;padding:12px 20px 10px;position:relative}
-.dock label{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;font:600 17px var(--head)}
-.dock output{font:700 24px var(--head);min-width:4.2em;text-align:right;font-variant-numeric:tabular-nums}
+.dock{margin-top:24px;background:var(--card);color:var(--fg);border-radius:14px;padding:14px 20px 12px;position:relative;box-shadow:0 0 0 1px var(--ink-line)}
+.dock .btn{background:var(--btn);border-color:var(--btn);color:var(--on-btn)}
+.dock .btn:hover{background:var(--btn2);border-color:var(--btn2)}
+.dock :focus-visible{outline-color:var(--fg)}
+.dock label{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;font:500 13px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.dock output{font:500 24px var(--mono);letter-spacing:-.02em;text-transform:none;min-width:4.2em;text-align:right;font-variant-numeric:tabular-nums}
 .dock input{width:100%;height:44px;accent-color:var(--hot);margin:0;cursor:pointer}
 #feel{font-size:15px;color:var(--mid);margin:0 0 12px}
 .dock .last{justify-content:space-between;margin-top:6px;min-height:44px}
@@ -123,7 +149,7 @@ button{font:inherit;color:inherit}
 .worlds button{width:44px;height:44px;border:0;background:none;cursor:pointer;padding:6px;border-radius:50%}
 .worlds i{display:block;height:100%;border-radius:50%;box-shadow:0 0 0 1px var(--edge)}
 .worlds [aria-pressed=true] i{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--fg)}
-.snd{min-height:44px;padding:0 14px;border-radius:var(--r);border:2px solid var(--edge);background:none;font:600 16px var(--head);cursor:pointer;margin-left:auto}
+.snd{min-height:44px;padding:0 14px;border-radius:var(--r);border:1px solid var(--edge);background:none;font:600 15px var(--body);cursor:pointer;margin-left:auto}
 .snd:hover{border-color:var(--fg)}
 .snd::after{content:" off"}.snd[aria-pressed=true]::after{content:" on"}
 .bit{position:fixed;width:10px;height:15px;z-index:30;pointer-events:none}
@@ -132,13 +158,13 @@ button{font:inherit;color:inherit}
 .how{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(32px,5vw,80px);align-items:start;margin-top:40px}
 .how ol{list-style:none;margin:28px 0 24px;padding:0;counter-reset:s}
 .how li{counter-increment:s;display:grid;grid-template-columns:34px 1fr;gap:14px;padding:13px 0;color:var(--mid);border-top:1px solid var(--line);transition:color .2s}
-.how li::before{content:counter(s);width:32px;height:32px;border-radius:50%;border:2px solid currentColor;display:grid;place-items:center;font:600 15px var(--head)}
+.how li::before{content:counter(s,decimal-leading-zero);width:32px;height:32px;border-radius:50%;border:1px solid currentColor;display:grid;place-items:center;font:500 12px var(--mono)}
 .how li[aria-current]{color:var(--fg);font-weight:600}
 .how li[aria-current]::before{background:var(--hot);border-color:var(--hot);color:var(--on-hot)}
 .how li.ok::before{content:"✓";background:var(--fg);border-color:var(--fg);color:var(--bg)}
 .note{border-left:3px solid var(--hot);padding:2px 0 2px 16px;font-size:16px}
 .walk{position:relative;padding-bottom:26px}
-.win{position:relative;width:78%;aspect-ratio:8/7;background:var(--app);border-radius:12px;overflow:hidden;box-shadow:0 24px 60px #0b172038,0 0 0 1px var(--line);transition:filter .3s}
+.win{position:relative;width:78%;aspect-ratio:8/7;background:var(--app);border-radius:12px;overflow:hidden;box-shadow:0 30px 60px -30px #14171a66,0 0 0 1px var(--line);transition:filter .3s}
 .handset{position:absolute;right:0;bottom:0;width:27%;background:#0b1418;border-radius:30px;padding:8px;border:2px solid #5d7681;box-shadow:0 24px 60px #0b17204d;transition:filter .3s}
 .screen{position:relative;aspect-ratio:1/2;border-radius:21px;overflow:hidden;background:var(--app)}
 .handset.wide{width:56%}
@@ -158,11 +184,12 @@ button{font:inherit;color:inherit}
 /* Features */
 .feat{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,5vw,80px);align-items:start}
 .feat figure{margin:36px 0 0}
-.feat figure img{border-radius:12px;box-shadow:0 20px 50px #0b172030,0 0 0 1px var(--line)}
+.feat figure img{border-radius:12px;box-shadow:0 30px 60px -30px #14171a59,0 0 0 1px var(--line)}
 .feat figcaption{margin-top:14px}
-.spec{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:0 44px}
-.spec div{padding:22px 0;border-top:1px solid var(--line)}
-.spec dt{font:600 20px/1.3 var(--head);margin-bottom:6px}
+.spec{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:0 44px;counter-reset:f}
+.spec div{padding:22px 0;border-top:1px solid var(--line);counter-increment:f}
+.spec dt{font:600 20px/1.25 var(--head);letter-spacing:-.01em;margin-bottom:6px}
+.spec dt::before{content:counter(f,decimal-leading-zero);display:block;margin-bottom:10px;font:500 12px var(--mono);letter-spacing:.06em;color:var(--hot-ink)}
 .spec dd{margin:0;color:var(--mid);font-size:16px}
 
 /* Controller */
@@ -189,10 +216,10 @@ button{font:inherit;color:inherit}
 .proof{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,5vw,80px);margin-top:clamp(56px,7vw,96px);align-items:center}
 .proof h3{font-size:26px;font-weight:700;margin-bottom:12px}
 .bars{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 18px;align-items:center}
-.bars b{grid-column:1/-1;font:600 17px var(--head)}
+.bars b{grid-column:1/-1;font:500 13px var(--mono);letter-spacing:.08em;text-transform:uppercase}
 .bars b:nth-of-type(2){margin-top:18px}
 .bars span{color:var(--ink-mid);font-size:15px}
-.bar{height:30px;border-radius:6px;background:var(--bar);display:flex;align-items:center;justify-content:flex-end;padding-right:12px;font:700 17px var(--head);min-width:48px}
+.bar{height:30px;border-radius:4px;background:var(--bar);display:flex;align-items:center;justify-content:flex-end;padding-right:12px;font:500 15px var(--mono);min-width:48px}
 .bar.now{background:var(--accent);color:var(--on-accent)}
 
 /* Security */
@@ -203,8 +230,8 @@ button{font:inherit;color:inherit}
 
 /* Download */
 .get{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(28px,4vw,56px);margin-top:40px;align-items:start}
-.main{background:var(--ink);color:var(--on-ink);border-radius:20px;padding:clamp(22px,3vw,36px)}
-.main h3{font-size:28px;font-weight:700}
+.main{background:var(--ink);color:var(--on-ink);border-radius:16px;padding:clamp(24px,3vw,40px)}
+.main h3{font-size:30px;font-weight:700;letter-spacing:-.02em}
 .main p{color:var(--ink-mid);margin:6px 0 20px}
 .main .btn{background:var(--hot);border-color:var(--hot);color:var(--on-hot)}
 .main .btn:hover{background:var(--hot2);border-color:var(--hot2)}
@@ -213,9 +240,9 @@ button{font:inherit;color:inherit}
 .files li{border-bottom:1px solid var(--line)}
 .files a{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:2px 18px;align-items:center;padding:15px 4px;text-decoration:none}
 .files a:hover strong{text-decoration:underline}
-.files strong{font:600 18px var(--head)}
+.files strong{font:600 17px var(--body)}
 .files span{color:var(--mid);font-size:15px}
-.files em{font-style:normal;font-weight:600;font-size:15px;white-space:nowrap}
+.files em{font-style:normal;font:500 13px var(--mono);white-space:nowrap}
 .side>div+div{margin-top:32px;padding-top:28px;border-top:1px solid var(--line)}
 .other{display:flex;gap:20px;align-items:center}
 .other img{width:132px;flex:none;border-radius:10px}
@@ -228,8 +255,8 @@ button{font:inherit;color:inherit}
 .stats{display:flex;flex-wrap:wrap;gap:4px;background:var(--ink);color:var(--on-ink);border-radius:14px;padding:6px;margin-top:32px}
 .stats button{flex:1 1 130px;text-align:left;border:0;background:none;border-radius:10px;padding:10px 16px;cursor:pointer;min-height:60px}
 .stats button:hover{background:var(--ink2)}
-.stats small{display:block;color:var(--ink-mid);font-size:14px}
-.stats b{font:600 18px var(--head);font-variant-numeric:tabular-nums}
+.stats small{display:block;color:var(--ink-mid);font:500 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
+.stats b{font:500 17px var(--mono);font-variant-numeric:tabular-nums}
 .stats [aria-pressed=true]{background:var(--hot);color:var(--on-hot)}
 .stats [aria-pressed=true] small{color:var(--on-hot)}
 .stats :focus-visible{outline-color:var(--accent)}
@@ -238,7 +265,7 @@ button{font:inherit;color:inherit}
 .faq{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:24px clamp(32px,5vw,80px);margin-top:clamp(64px,8vw,112px)}
 .faq details{border-top:1px solid var(--line)}
 .faq details:last-child{border-bottom:1px solid var(--line)}
-.faq summary{list-style:none;font:600 19px/1.35 var(--head);padding:19px 44px 19px 0;cursor:pointer;position:relative}
+.faq summary{list-style:none;font:600 19px/1.35 var(--head);letter-spacing:-.01em;padding:19px 44px 19px 0;cursor:pointer;position:relative}
 .faq summary::-webkit-details-marker{display:none}
 .faq summary::before,.faq summary::after{content:"";position:absolute;right:8px;top:50%;width:16px;height:2px;background:currentColor;transition:transform .2s}
 .faq summary::after{transform:rotate(90deg)}
@@ -247,7 +274,7 @@ button{font:inherit;color:inherit}
 
 footer{padding:56px max(5vw,20px) 40px}
 footer .in{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:32px}
-footer h2{font-size:16px;font-weight:600;letter-spacing:0;margin-bottom:8px}
+footer h2{font:500 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink-mid);margin-bottom:12px}
 footer ul{list-style:none;margin:0;padding:0}
 footer a{display:inline-flex;min-height:36px;align-items:center;color:var(--ink-mid);text-decoration:none;font-size:16px}
 footer a:hover{color:var(--on-ink);text-decoration:underline}
@@ -258,6 +285,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 @media(max-width:1040px){.top nav{display:none}.menu{display:block}.top .btn{margin-right:-12px}}
 @media(max-width:860px){
  .cols,.how,.feat,.padrow,.proof,.get,.faq,.safe{grid-template-columns:minmax(0,1fr)}
+ .specs{grid-template-columns:repeat(3,minmax(0,1fr))}
  .net{grid-template-columns:minmax(0,1fr);gap:26px}
  .hero .ring{top:auto;bottom:120px;right:-30vw}
  .rig{padding-bottom:32%}.phone{width:78%;transform:none}
@@ -274,6 +302,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
  .handset{position:static;width:min(270px,76%);margin:0 auto}
  .walk[data-on=pc] .handset,.walk[data-on=ph] .win{display:none}
  .handset.wide{width:100%;margin-top:16px}
+ .specs{grid-template-columns:1fr 1fr}.specs li:last-child{grid-column:1/-1}
  .files a{grid-template-columns:1fr auto}.files span{grid-row:2;grid-column:1/-1}
  .other{align-items:flex-start;flex-direction:column}
  .read{gap:0 20px}
@@ -308,7 +337,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 <main id="main">
 <section class="band hero"><div class="ring" aria-hidden="true"></div><div class="in cols">
  <div>
-  <h1>Play your PC from your phone</h1>
+  <h1>Play your PC <span>from your phone</span></h1>
   <p class="lede">VmaX streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller.</p>
   <div class="row"><a class="btn" id="get" href="#download">Download VmaX</a><a class="btn line" href="#how">See how it works</a></div>
   <p class="facts" id="both"><strong>Install VmaX on both devices:</strong> the PC you share, and the one you watch on.</p>
@@ -326,9 +355,17 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
    <div class="row last"><p id="result" role="status">Play the same round at two pings and compare your scores.</p><button class="plain" id="dare" type="button" hidden>Challenge a friend</button></div>
   </div>
  </div>
-</div></section>
+</div>
+<ul class="in specs" aria-label="VmaX at a glance">
+ <li><b>1080p60</b><span>Default stream</span></li>
+ <li><b>1440p120</b><span>Top preset</span></li>
+ <li><b>4</b><span>Players on one PC</span></li>
+ <li><b>3</b><span>Windows, Linux, Android</span></li>
+ <li><b>Free</b><span>No ads, no account</span></li>
+</ul></section>
 
 <section class="band" id="how"><div class="in">
+ <p class="kicker"><b>01</b>How it works</p>
  <h2>Three steps from PC to phone</h2>
  <p class="lede">These are VmaX's real screens. Press the marked buttons to walk through it.</p>
  <div class="how">
@@ -344,7 +381,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 </div></section>
 
 <section class="band soft" id="features"><div class="in feat">
- <div><h2>Made for games, good for work</h2>
+ <div><p class="kicker"><b>02</b>Features</p><h2>Made for games, good for work</h2>
   <p class="lede">One app on both devices. It picks sensible settings by itself, and you can change them.</p>
   <figure><img src="img/app/settings.webp" width="1600" height="1400" alt="VmaX settings for resolution, frame rate and bitrate" loading="lazy"><figcaption class="quiet">Host settings in VmaX</figcaption></figure></div>
  <dl class="spec">
@@ -360,7 +397,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 </div></section>
 
 <section class="band" id="pads"><div class="in padrow">
- <div><h2>Bring your controller</h2>
+ <div><p class="kicker"><b>03</b>Controllers</p><h2>Bring your controller</h2>
   <p class="lede">Plug one in and press a button to test it here. Without one, press the buttons on the model, push its sticks, or drag to turn it.</p>
   <div class="seg" id="who" role="group" aria-label="Player"></div>
   <dl class="read" id="read" aria-hidden="true"><div><dt>Left stick</dt><dd></dd></div><div><dt>Right stick</dt><dd></dd></div><div><dt>Left trigger</dt><dd></dd></div><div><dt>Right trigger</dt><dd></dd></div></dl>
@@ -369,6 +406,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 </div></section>
 
 <section class="band ink" id="connection"><div class="in">
+ <p class="kicker"><b>04</b>Connection</p>
  <h2>Built for Wi-Fi that isn't perfect</h2>
  <p class="lede">Try to break this connection. Tap the moving packets to knock them out, or use the buttons.</p>
  <canvas id="link" aria-hidden="true"></canvas>
@@ -386,6 +424,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 </div></section>
 
 <section class="band" id="security"><div class="in">
+ <p class="kicker"><b>05</b>Security</p>
  <h2>Who can reach your PC</h2>
  <p class="lede">Letting someone control your computer takes trust. Here is what VmaX does, and what stays up to you.</p>
  <div class="safe">
@@ -403,6 +442,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 </div></section>
 
 <section class="band soft" id="download"><div class="in">
+ <p class="kicker"><b>06</b>Download</p>
  <h2>Download VmaX</h2>
  <p class="lede">Get it on both devices. The PC you share has to run Windows or Linux.</p>
  <div class="get">
@@ -420,6 +460,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 </div></section>
 
 <section class="band" id="help"><div class="in">
+ <p class="kicker"><b>07</b>Help</p>
  <h2>Why does it stutter?</h2>
  <p class="lede">VmaX shows a stats bar at the top of the stream. Pick the reading that looks like yours.</p>
  <div class="stats" id="seen" role="group" aria-label="Reading in the stats bar"></div>
