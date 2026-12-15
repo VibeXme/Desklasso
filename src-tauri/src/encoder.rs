@@ -172,9 +172,9 @@ pub mod win {
         D3D11_UNORDERED_ACCESS_VIEW_DESC1, D3D11_UNORDERED_ACCESS_VIEW_DESC1_0,
         ID3D11ComputeShader, ID3D11Device, ID3D11Device3, ID3D11DeviceContext,
         ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11UnorderedAccessView,
-        D3D11_TEXTURE2D_DESC,
+        D3D11_TEXTURE2D_DESC, ID3D11Multithread,
     };
-    use crate::capture::win::open_nvidia_d3d11_device;
+    use crate::capture::win::{Gpu, list_gpus, open_nvidia_d3d11_device};
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_AYUV, DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_FORMAT_R8_UNORM,
         DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16_UNORM,
@@ -199,7 +199,9 @@ pub mod win {
         MFT_ENUM_HARDWARE_URL_Attribute,
         MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
         MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_REGISTER_TYPE_INFO,
-        MFTEnumEx, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
+        IMF2DBuffer, IMFAttributes, IMFDXGIDeviceManager, MF_SA_D3D11_AWARE, MFCreateAttributes,
+        MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFT_ENUM_ADAPTER_LUID, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, MFT_FRIENDLY_NAME_Attribute,
+        MFT_MESSAGE_SET_D3D_MANAGER, MFTEnum2, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
         MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
         MFVideoTransferMatrix_BT709,
     };
@@ -372,15 +374,17 @@ pub mod win {
         ) -> Result<Option<EncodedAccessUnit>, String>;
     }
 
+    /// `gpu` is the name of the graphics card the host picked; empty or not in this PC
+    /// means automatic. A picked card that cannot encode falls back to the automatic order.
     pub fn create_encoder(
         capturer: &DxgiCapturer,
         mode: EncoderModePreference,
+        gpu: &str,
         preferred_codecs: &[VideoCodec],
         fps: u16,
         bitrate_bps: u32,
         frame_pacing: FramePacing,
         nvenc: crate::nvenc::NvencSettings,
-        require_zero_copy: bool,
     ) -> Result<Box<dyn WinVideoEncoder>, String> {
         let codecs = if preferred_codecs.is_empty() {
             vec![VideoCodec::Hevc, VideoCodec::H264]
@@ -389,62 +393,97 @@ pub mod win {
         };
         let quality_first = frame_pacing == FramePacing::Detail;
 
-        if require_zero_copy || mode == EncoderModePreference::Hardware {
-            let p4 = preset_p4_guid();
-            let presets = match nvenc.preset {
-                2 => [NV_ENC_PRESET_P2_GUID, NV_ENC_PRESET_P3_GUID, p4],
-                4 => [p4, NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P2_GUID],
-                _ => [NV_ENC_PRESET_P3_GUID, p4, NV_ENC_PRESET_P2_GUID],
-            };
-            for &codec in &codecs {
-                for preset in presets {
-                    match NvencD3d11Encoder::new(capturer, codec, fps, bitrate_bps, preset, nvenc) {
-                        Ok(enc) => return Ok(Box::new(enc)),
-                        Err(e) => {
-                            warn!(?codec, error = %e, "NVENC init failed, trying next option")
-                        }
-                    }
+        if mode == EncoderModePreference::Hardware {
+            for choice in encoder_order(&list_gpus(), gpu, capturer.adapter_luid) {
+                let encoder = match &choice {
+                    EncoderChoice::Nvenc => try_nvenc(capturer, &codecs, fps, bitrate_bps, nvenc),
+                    EncoderChoice::Vendor(gpu) => codecs.iter().find_map(|&codec| {
+                        MftVideoEncoder::new(capturer, gpu.as_ref(), fps, bitrate_bps, codec, false, quality_first)
+                            .inspect_err(|e| warn!(?codec, gpu = gpu.as_ref().map(|gpu| gpu.name.as_str()), error = %e, "HW MFT init failed"))
+                            .ok()
+                            .map(|encoder| Box::new(encoder) as Box<dyn WinVideoEncoder>)
+                    }),
+                };
+                if let Some(encoder) = encoder {
+                    return Ok(encoder);
                 }
             }
-            if require_zero_copy {
-                // AMD and Intel GPUs have no NVENC: use their Media Foundation encoder
-                // (AMF / Quick Sync) instead of refusing to host.
-                warn!("NVENC unavailable; trying the GPU's Media Foundation encoder (AMD AMF, Intel Quick Sync)");
-            }
-            for &codec in &codecs {
-                match MftVideoEncoder::new(
-                    capturer.encode_width,
-                    capturer.encode_height,
-                    fps,
-                    bitrate_bps,
-                    codec,
-                    false,
-                    quality_first,
-                ) {
-                    Ok(enc) => return Ok(Box::new(enc)),
-                    Err(e) => warn!(?codec, error = %e, "HW MFT init failed"),
-                }
-            }
+            warn!("No graphics card could encode; using the CPU");
         }
 
         let mut ordered = codecs;
         ordered.sort_by_key(|codec| *codec != VideoCodec::H264);
         for codec in ordered {
-            match MftVideoEncoder::new(
-                capturer.encode_width,
-                capturer.encode_height,
-                fps,
-                bitrate_bps,
-                codec,
-                true,
-                quality_first,
-            ) {
+            match MftVideoEncoder::new(capturer, None, fps, bitrate_bps, codec, true, quality_first) {
                 Ok(enc) => return Ok(Box::new(enc)),
                 Err(e) => warn!(?codec, error = %e, "SW MFT init failed"),
             }
         }
 
         Err("no hardware or software video encoder could initialize".to_string())
+    }
+
+    #[derive(Clone)]
+    enum EncoderChoice {
+        Nvenc,
+        /// AMD AMF or Intel Quick Sync on this card; `None` asks Windows for any.
+        Vendor(Option<Gpu>),
+    }
+
+    /// The encoders to try, best first: the picked card, then NVENC, then the card that
+    /// drives the display (its frames need no copy), then every other one.
+    fn encoder_order(gpus: &[Gpu], picked: &str, display_luid: i64) -> Vec<EncoderChoice> {
+        let mut cards: Vec<&Gpu> = gpus.iter().collect();
+        cards.sort_by_key(|gpu| (gpu.name != picked, gpu.luid != display_luid));
+        let picked_other = cards.first().is_some_and(|gpu| gpu.name == picked && gpu.vendor_id != NVIDIA_VENDOR_ID);
+        let mut order: Vec<_> = cards.into_iter().map(|gpu| EncoderChoice::Vendor(Some(gpu.clone()))).collect();
+        order.insert(usize::from(picked_other), EncoderChoice::Nvenc);
+        order.push(EncoderChoice::Vendor(None));
+        order
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn the_picked_gpu_is_tried_first_and_the_display_gpu_next() {
+        let gpu = |name: &str, vendor_id, luid| Gpu { name: name.into(), vendor_id, luid };
+        let gpus = [gpu("RTX 3050", NVIDIA_VENDOR_ID, 1), gpu("Intel UHD", 0x8086, 2), gpu("Radeon", 0x1002, 3)];
+        let names = |picked| {
+            encoder_order(&gpus, picked, 3)
+                .into_iter()
+                .map(|choice| match choice {
+                    EncoderChoice::Nvenc => "NVENC".to_string(),
+                    EncoderChoice::Vendor(gpu) => gpu.map_or("any".into(), |gpu| gpu.name),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(""), ["NVENC", "Radeon", "RTX 3050", "Intel UHD", "any"]);
+        assert_eq!(names("a card from another PC"), names(""));
+        assert_eq!(names("RTX 3050"), ["NVENC", "RTX 3050", "Radeon", "Intel UHD", "any"]);
+        assert_eq!(names("Intel UHD"), ["Intel UHD", "NVENC", "Radeon", "RTX 3050", "any"]);
+    }
+
+    fn try_nvenc(
+        capturer: &DxgiCapturer,
+        codecs: &[VideoCodec],
+        fps: u16,
+        bitrate_bps: u32,
+        nvenc: crate::nvenc::NvencSettings,
+    ) -> Option<Box<dyn WinVideoEncoder>> {
+        let p4 = preset_p4_guid();
+        let presets = match nvenc.preset {
+            2 => [NV_ENC_PRESET_P2_GUID, NV_ENC_PRESET_P3_GUID, p4],
+            4 => [p4, NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P2_GUID],
+            _ => [NV_ENC_PRESET_P3_GUID, p4, NV_ENC_PRESET_P2_GUID],
+        };
+        for &codec in codecs {
+            for preset in presets {
+                match NvencD3d11Encoder::new(capturer, codec, fps, bitrate_bps, preset, nvenc) {
+                    Ok(enc) => return Some(Box::new(enc)),
+                    Err(e) => warn!(?codec, error = %e, "NVENC init failed, trying next option"),
+                }
+            }
+        }
+        None
     }
 
     pub struct NvencD3d11Encoder {
@@ -1003,7 +1042,7 @@ pub mod win {
             };
             let chroma = if full_chroma { "4:4:4" } else { "4:2:0" };
             let pipeline_label = format!(
-                "Hardware {codec_label} {}x{} {chroma} Full Range (Opus Audio)",
+                "NVIDIA Hardware {codec_label} {}x{} {chroma} Full Range (Opus Audio)",
                 capturer.encode_width, capturer.encode_height
             );
 
@@ -1325,6 +1364,44 @@ pub mod win {
         ((hi as u64) << 32) | (lo as u64)
     }
 
+    /// Keeps the host's GPU work ahead of the game while an AMD or Intel encoder runs. Under a
+    /// full GPU load on a Radeon, p95 encode time fell from 30-34 to 24 ms; the lower HIGH
+    /// class changed nothing. Not used with NVENC, which can
+    /// freeze at this class when Windows' hardware GPU scheduling is on.
+    struct GpuPriority;
+
+    static GPU_PRIORITY_USERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    impl GpuPriority {
+        const NORMAL: i32 = 2;
+        const REALTIME: i32 = 5;
+
+        fn set(class: i32) {
+            windows_core::link!("gdi32.dll" "system" fn D3DKMTSetProcessSchedulingPriorityClass(process: windows::Win32::Foundation::HANDLE, class: i32) -> i32);
+            let status = unsafe {
+                D3DKMTSetProcessSchedulingPriorityClass(windows::Win32::System::Threading::GetCurrentProcess(), class)
+            };
+            if status != 0 {
+                tracing::debug!(status, class, "GPU priority not changed");
+            }
+        }
+
+        fn raise() -> Self {
+            if GPU_PRIORITY_USERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0 {
+                Self::set(Self::REALTIME);
+            }
+            Self
+        }
+    }
+
+    impl Drop for GpuPriority {
+        fn drop(&mut self) {
+            if GPU_PRIORITY_USERS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
+                Self::set(Self::NORMAL);
+            }
+        }
+    }
+
     pub struct MftVideoEncoder {
         transform: IMFTransform,
         codec_api: Option<ICodecAPI>,
@@ -1341,6 +1418,13 @@ pub mod win {
         sequence_header: Vec<u8>,
         cpu_bgra: Vec<u8>,
         nv12_buf: Vec<u8>,
+        /// Set when the encoder runs on the capture GPU and takes its textures directly.
+        zero_copy: Option<IMFDXGIDeviceManager>,
+        /// AMD reads the rate settings its own way: see `MftRateControl::for_stream`.
+        amd: bool,
+        _gpu_priority: Option<GpuPriority>,
+        /// Frame rate the bitrate is shared over; the encoder itself keeps counting in `fps`.
+        rate_fps: u16,
         /// BGRA->NV12 on the capture GPU; the CPU converter cost ~40 ms per 1080p frame.
         gpu_nv12: Option<GpuNv12>,
         gpu_nv12_failed: bool,
@@ -1354,11 +1438,19 @@ pub mod win {
     }
 
     fn friendly_name(activate: &IMFActivate) -> String {
-        use windows::Win32::Media::MediaFoundation::MFT_FRIENDLY_NAME_Attribute;
+        activate_text(activate, &MFT_FRIENDLY_NAME_Attribute)
+    }
+
+    /// The PCI vendor of a hardware encoder, like `VEN_1002`; empty for software.
+    fn hardware_vendor(activate: &IMFActivate) -> String {
+        activate_text(activate, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute)
+    }
+
+    fn activate_text(activate: &IMFActivate, attribute: &GUID) -> String {
         let mut name = windows_core::PWSTR::null();
         let mut len = 0;
-        if unsafe { activate.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut name, &mut len) }.is_err() {
-            return String::from("unnamed");
+        if unsafe { activate.GetAllocatedString(attribute, &mut name, &mut len) }.is_err() {
+            return String::new();
         }
         let text = unsafe { name.to_string() }.unwrap_or_default();
         unsafe { CoTaskMemFree(Some(name.0.cast())) };
@@ -1412,8 +1504,7 @@ pub mod win {
                 eprintln!("no capturable display; skipping");
                 return;
             };
-            let (w, h) = (capturer.encode_width, capturer.encode_height);
-            let Ok(mut encoder) = MftVideoEncoder::new(w, h, 60, 20_000_000, VideoCodec::Hevc, false, false) else {
+            let Ok(mut encoder) = MftVideoEncoder::new(&capturer, None, 60, 20_000_000, VideoCodec::Hevc, false, false) else {
                 eprintln!("no Media Foundation GPU encoder; skipping");
                 return;
             };
@@ -1436,16 +1527,43 @@ pub mod win {
             assert!(sent > 50 && waiting <= 1);
         }
 
-        /// Benchmark: every GPU's own encoder at 1080p60. Run with --ignored --nocapture.
+        /// Every choice in Settings starts that encoder. Run with --ignored --nocapture.
+        #[test]
+        #[ignore]
+        fn every_gpu_choice_starts_its_own_encoder() {
+            let capturer = DxgiCapturer::new(1920, 1080, None).unwrap();
+            let label = |mode, gpu: &str| {
+                let encoder = create_encoder(&capturer, mode, gpu, &[], 60, 12_000_000, FramePacing::Motion, Default::default()).unwrap();
+                eprintln!("{gpu:?} -> {}", encoder.pipeline_label());
+                encoder.pipeline_label().to_string()
+            };
+            let automatic = label(EncoderModePreference::Hardware, "");
+            assert_eq!(automatic, label(EncoderModePreference::Hardware, "a card from another PC"));
+            for gpu in list_gpus() {
+                let picked = label(EncoderModePreference::Hardware, &gpu.name);
+                assert!(gpu.vendor_id == NVIDIA_VENDOR_ID || picked.starts_with(&gpu.name));
+            }
+            assert!(label(EncoderModePreference::Software, "").starts_with("Software"));
+        }
+
+        /// Benchmark: every GPU's own encoder on every monitor at 1080p60, next to NVENC.
+        /// Run with --ignored --nocapture.
         #[test]
         #[ignore]
         fn gpu_encoders_1080p60_in_real_time() {
-            let Ok(mut capturer) = DxgiCapturer::new(1920, 1080, None) else {
-                eprintln!("no capturable display; skipping");
-                return;
-            };
+            for display in crate::capture::win::list_displays().unwrap() {
+                match DxgiCapturer::new(1920, 1080, Some(&display.id)) {
+                    Ok(mut capturer) => bench_encoders(&mut capturer),
+                    Err(error) => eprintln!("{}: {error}", display.id),
+                }
+            }
+        }
+
+        fn bench_encoders(capturer: &mut DxgiCapturer) {
+            // AMD's encoder sleeps between steps, which takes 15 ms on the default timer.
+            let _timer = crate::capture::WindowsTimerPeriod::new();
             let (w, h) = (capturer.encode_width as usize, capturer.encode_height as usize);
-            eprintln!("display on {}", capturer.adapter_name);
+            eprintln!("== {w}x{h} display on {}", capturer.adapter_name);
             let pictures: Vec<Vec<u8>> = (0..30usize)
                 .map(|n| {
                     (0..w * h)
@@ -1457,45 +1575,79 @@ pub mod win {
                 })
                 .collect();
             for codec in [VideoCodec::Hevc, VideoCodec::H264, VideoCodec::Av1] {
-                let mut encoder = match MftVideoEncoder::new(w as u32, h as u32, 60, 20_000_000, codec, false, false) {
-                    Ok(encoder) => encoder,
-                    Err(error) => {
-                        eprintln!("{codec:?}: {error}");
-                        continue;
+                if let Some(encoder) = try_nvenc(capturer, &[codec], 60, 20_000_000, Default::default()) {
+                    bench(capturer, &pictures, encoder, "NVENC");
+                }
+                if let Ok(encoder) = MftVideoEncoder::new(capturer, None, 60, 20_000_000, codec, true, false) {
+                    bench(capturer, &pictures, Box::new(encoder), "CPU");
+                }
+                for gpu in list_gpus() {
+                    for zero_copy in [true, false] {
+                        if zero_copy && gpu.luid != capturer.adapter_luid {
+                            continue;
+                        }
+                        let encoder = MftVideoEncoder::candidates(codec, false, Some(&gpu)).and_then(|found| {
+                            let activate = found.first().ok_or("no encoder")?;
+                            MftVideoEncoder::start(activate, capturer, Some(&gpu), zero_copy, 60, 20_000_000, codec, false)
+                        });
+                        match encoder {
+                            Ok(encoder) => bench(capturer, &pictures, Box::new(encoder), if zero_copy { "on the GPU" } else { "through memory" }),
+                            Err(error) => eprintln!("{} {codec:?}: {error}", gpu.name),
+                        }
                     }
-                };
-                eprintln!("{}", encoder.pipeline_label());
-                let (mut frames, mut keys, mut bytes, mut times) = (0, 0, 0, Vec::new());
-                let started = Instant::now();
-                for n in 0..300u32 {
-                    let due = started + std::time::Duration::from_micros(16_667) * n;
+                }
+            }
+        }
+
+        /// 60 fps at 20, 8 and 24 Mbps, then 30 fps at 8 Mbps. NVENC and the vendor encoders
+        /// must follow every change without bursts a home upload cannot carry; the CPU may not.
+        fn bench(capturer: &mut DxgiCapturer, pictures: &[Vec<u8>], mut encoder: Box<dyn WinVideoEncoder>, path: &str) {
+            eprintln!("{} | {path}", encoder.pipeline_label());
+            let (mut frames, mut key, mut sizes, mut times) = (0, 0, Vec::new(), Vec::new());
+            let report = |sizes: &mut Vec<usize>, key: usize, asked: u32, fps: u32| {
+                let mean = sizes.iter().sum::<usize>() as f32 / sizes.len().max(1) as f32;
+                let mbps = mean * 8.0 * fps as f32 / 1e6;
+                let biggest = sizes.iter().copied().max().unwrap_or(0) as f32 * 8.0 * fps as f32 / (asked as f32 * 1e6);
+                eprintln!(
+                    "   asked {asked} Mbps at {fps} fps: {mbps:.1} Mbps, biggest frame {biggest:.1}x its share, keyframe {:.1}x",
+                    key as f32 * 8.0 * fps as f32 / (asked as f32 * 1e6)
+                );
+                sizes.clear();
+                // NVIDIA's vendor encoder keeps its first buffer size: 20 / 8 = 2.5.
+                assert!(path == "CPU" || (mbps < asked as f32 * 1.15 && biggest < 3.0), "{path}: over budget");
+            };
+            let mut due = Instant::now();
+            for (phase, (asked, fps)) in [(20u32, 60u32), (8, 60), (24, 60), (8, 30)].into_iter().enumerate() {
+                if phase > 0 {
+                    encoder.reconfigure_bitrate(asked * 1_000_000, fps).unwrap();
+                }
+                for n in 0..105usize {
                     std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                    due += std::time::Duration::from_secs(1) / fps;
                     unsafe {
-                        capturer.context.UpdateSubresource(capturer.texture(), 0, None, pictures[n as usize % 30].as_ptr().cast(), (w * 4) as u32, 0)
+                        capturer.context.UpdateSubresource(capturer.texture(), 0, None, pictures[n % 30].as_ptr().cast(), (capturer.encode_width * 4) as u32, 0)
                     };
-                    if n == 150 {
+                    if n == 50 {
                         encoder.force_keyframe();
-                        encoder.set_bitrate_bps(8_000_000).unwrap();
-                        eprintln!("first half: {:.1} Mbps", bytes as f32 * 8.0 / 2.5 / 1e6);
-                        bytes = 0;
                     }
                     let t = Instant::now();
-                    if let Some(unit) = encoder.encode(&mut capturer, 0).unwrap() {
+                    if let Some(unit) = encoder.encode(capturer, times.len() as u64 * 16_667).unwrap() {
                         frames += 1;
-                        bytes += unit.payload.len();
                         if unit.is_keyframe {
-                            keys += 1;
-                            eprintln!("keyframe at {n}, {} KB", unit.payload.len() / 1024);
+                            key = unit.payload.len();
+                        } else {
+                            sizes.push(unit.payload.len());
                         }
                     }
                     times.push(t.elapsed().as_secs_f32() * 1000.0);
                 }
-                times.sort_by(f32::total_cmp);
-                eprintln!(
-                    "{frames}/300 frames, {keys} keyframes, second half {:.1} Mbps, encode median {:.1} ms, p95 {:.1} ms, worst {:.1} ms, waiting outputs {}",
-                    bytes as f32 * 8.0 / 2.5 / 1e6, times[150], times[285], times[299], encoder.have_output
-                );
+                report(&mut sizes, key, asked, fps);
             }
+            times.sort_by(f32::total_cmp);
+            eprintln!(
+                "   {frames}/420 frames, encode median {:.1} ms, p95 {:.1} ms, worst {:.1} ms",
+                times[210], times[399], times[419]
+            );
         }
 
         /// Benchmark: 1080p30 moving frames through the MF encoder. Run with --ignored --nocapture.
@@ -1511,7 +1663,7 @@ pub mod win {
                 Ok(nvenc) => Box::new(nvenc),
                 Err(err) => {
                     eprintln!("NVENC unavailable: {err}");
-                    Box::new(MftVideoEncoder::new(w as u32, h as u32, 30, 15_000_000, VideoCodec::Hevc, false, false).unwrap())
+                    Box::new(MftVideoEncoder::new(&capturer, None, 30, 15_000_000, VideoCodec::Hevc, false, false).unwrap())
                 }
             };
             eprintln!("{}", encoder.pipeline_label());
@@ -1556,12 +1708,16 @@ pub mod win {
         }
     }
 
-    /// Converts the captured frame to NV12 on its own GPU and reads back only NV12.
+    /// Converts the captured frame to NV12 on its own GPU. The encoder gets that texture when
+    /// it runs on the same GPU, or a system-memory copy of it when it does not.
     struct GpuNv12 {
         source: ID3D11Texture2D,
         nv12: ID3D11Texture2D,
         staging: ID3D11Texture2D,
         converter: YuvConverter,
+        /// The encoder may still read a frame after the next one arrives, so each gets its own.
+        ring: Vec<ID3D11Texture2D>,
+        next: usize,
     }
 
     impl GpuNv12 {
@@ -1582,7 +1738,22 @@ pub mod win {
                     }
                 };
             let staging = create_capture_texture(&capturer.device, w, h, true, DXGI_FORMAT_NV12)?;
-            Ok(Self { source, nv12, staging, converter })
+            Ok(Self { source, nv12, staging, converter, ring: Vec::new(), next: 0 })
+        }
+
+        /// The frame as a texture on the capture GPU.
+        fn texture(&mut self, capturer: &DxgiCapturer) -> Result<ID3D11Texture2D, String> {
+            const FRAMES: usize = 4;
+            let (w, h) = (capturer.encode_width, capturer.encode_height);
+            if self.ring.len() < FRAMES {
+                self.ring.push(create_capture_texture(&capturer.device, w, h, false, DXGI_FORMAT_NV12)?);
+                self.next = self.ring.len() - 1;
+            }
+            let frame = self.ring[self.next].clone();
+            self.next = (self.next + 1) % FRAMES;
+            self.converter.convert(&capturer.context, &self.source, w, h)?;
+            unsafe { capturer.context.CopyResource(&frame, &self.nv12) };
+            Ok(frame)
         }
 
         fn read(&self, capturer: &DxgiCapturer, out: &mut Vec<u8>) -> Result<(), String> {
@@ -1609,131 +1780,165 @@ pub mod win {
     unsafe impl Send for MftVideoEncoder {}
 
     impl MftVideoEncoder {
+        /// `gpu` is the card to encode on; `None` takes the first encoder Windows offers.
         pub fn new(
-            width: u32,
-            height: u32,
+            capturer: &DxgiCapturer,
+            gpu: Option<&Gpu>,
             fps: u16,
             bitrate_bps: u32,
             codec: VideoCodec,
             software_only: bool,
             quality_first: bool,
         ) -> Result<Self, String> {
+            let shares_gpu = gpu.is_some_and(|gpu| gpu.luid == capturer.adapter_luid);
+            let mut last_error = format!("no Media Foundation encoder found for {codec:?}");
+            for zero_copy in [true, false] {
+                if zero_copy && !shares_gpu {
+                    continue;
+                }
+                for activate in Self::candidates(codec, software_only, gpu)? {
+                    match Self::start(&activate, capturer, gpu, zero_copy, fps, bitrate_bps, codec, quality_first) {
+                        Ok(encoder) => return Ok(encoder),
+                        Err(error) => {
+                            warn!(encoder = %friendly_name(&activate), zero_copy, ?codec, %error, "Media Foundation encoder refused");
+                            let _ = unsafe { activate.ShutdownObject() };
+                            last_error = error;
+                        }
+                    }
+                }
+            }
+            Err(last_error)
+        }
+
+        fn candidates(codec: VideoCodec, software_only: bool, gpu: Option<&Gpu>) -> Result<Vec<IMFActivate>, String> {
             ensure_mf_started();
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-
-            if matches!(codec, VideoCodec::HevcMain10 | VideoCodec::Hevc444) {
-                return Err("Main10 requires the NVENC path".to_string());
-            }
-            let out_subtype = match codec {
-                VideoCodec::H264 => MFVideoFormat_H264,
-                VideoCodec::Hevc | VideoCodec::HevcMain10 | VideoCodec::Hevc444 => {
-                    MFVideoFormat_HEVC
-                }
-                VideoCodec::Av1 => MFVideoFormat_AV1,
-            };
             let output_info = MFT_REGISTER_TYPE_INFO {
                 guidMajorType: MFMediaType_Video,
-                guidSubtype: out_subtype,
+                guidSubtype: Self::subtype(codec)?,
             };
-
             // Vendor hardware encoders (AMD AMF, Intel Quick Sync) are asynchronous
             // MFTs; `encode` drives them through their event queue.
-            let flags = if software_only {
-                MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER
-            } else {
-                MFT_ENUM_FLAG_HARDWARE
+            let flags = match (software_only, gpu) {
+                (true, _) => MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                // The card filter is only for hardware encoders.
+                (false, Some(_)) => MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                (false, None) => MFT_ENUM_FLAG_HARDWARE
                     | MFT_ENUM_FLAG_SYNCMFT
                     | MFT_ENUM_FLAG_ASYNCMFT
-                    | MFT_ENUM_FLAG_SORTANDFILTER
+                    | MFT_ENUM_FLAG_SORTANDFILTER,
             };
-
-            let mut activates_ptr: *mut Option<IMFActivate> = core::ptr::null_mut();
-            let mut count: u32 = 0;
+            let mut on_gpu: Option<IMFAttributes> = None;
+            let mut list: *mut Option<IMFActivate> = core::ptr::null_mut();
+            let mut count = 0u32;
             unsafe {
-                MFTEnumEx(
-                    MFT_CATEGORY_VIDEO_ENCODER,
-                    flags,
-                    None,
-                    Some(&output_info),
-                    &mut activates_ptr,
-                    &mut count,
-                )
-            }
-            .map_err(|e| format!("MFTEnumEx failed: {e}"))?;
-
-            if count == 0 || activates_ptr.is_null() {
-                return Err(format!("no Media Foundation encoder found for {codec:?}"));
-            }
-
-            let mut chosen: Option<(IMFTransform, bool, bool, Option<IMFMediaEventGenerator>)> = None;
-            let activates_slice =
-                unsafe { core::slice::from_raw_parts(activates_ptr, count as usize) };
-            for maybe_act in activates_slice {
-                let Some(act) = maybe_act else {
-                    continue;
-                };
-                let Ok(mft) = (unsafe { act.ActivateObject::<IMFTransform>() }) else {
-                    continue;
-                };
-                let attributes = unsafe { mft.GetAttributes() }.ok();
-                let is_async = attributes.as_ref().is_some_and(|attributes| {
-                    unsafe { attributes.GetUINT32(&MF_TRANSFORM_ASYNC) }.is_ok_and(|v| v != 0)
-                });
-                // An async MFT rejects every call until it is unlocked; then it is
-                // driven through its event queue instead of synchronously.
-                let events = if is_async {
-                    let unlocked = attributes.as_ref().is_some_and(|attributes| {
-                        unsafe { attributes.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1) }.is_ok()
-                    });
-                    match mft.cast::<IMFMediaEventGenerator>() {
-                        Ok(events) if unlocked => Some(events),
-                        _ => {
-                            let _ = unsafe { act.ShutdownObject() };
-                            continue;
-                        }
-                    }
-                } else {
-                    None
-                };
-                // The low-latency attribute belongs to the transform and is
-                // only read before the media types are negotiated, so it is
-                // requested here rather than inside `configure_mft`.
-                let low_latency_attribute = attributes.as_ref().is_some_and(|attributes| {
-                    unsafe { attributes.SetUINT32(&MF_LOW_LATENCY, 1) }.is_ok()
-                });
-                // Before the media types: AMD's H.264 encoder otherwise budgets for 30 fps
-                // and sends twice the bitrate at 60.
-                let plan = crate::encoder_quality::MftRateControl::for_stream(bitrate_bps, fps, quality_first);
-                if let Ok(api) = mft.cast::<ICodecAPI>() {
-                    let _ = Self::apply_rate_control(&api, plan, codec);
+                if let Some(gpu) = gpu {
+                    MFCreateAttributes(&mut on_gpu, 1)
+                        .and_then(|()| on_gpu.as_ref().map_or(Ok(()), |a| a.SetBlob(&MFT_ENUM_ADAPTER_LUID, &gpu.luid.to_le_bytes())))
+                        .map_err(|e| format!("GPU filter failed: {e}"))?;
                 }
-                if Self::configure_mft(&mft, width, height, fps, bitrate_bps, out_subtype).is_ok() {
-                    let is_hardware =
-                        unsafe { act.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok();
-                    tracing::info!(
-                        encoder = %friendly_name(act),
-                        hardware = is_hardware,
-                        asynchronous = is_async,
-                        ?codec,
-                        "Media Foundation encoder selected"
-                    );
-                    chosen = Some((mft, is_hardware, low_latency_attribute, events));
-                    break;
+                MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER, flags, None, Some(&output_info), on_gpu.as_ref(), &mut list, &mut count)
+                    .map_err(|e| format!("MFTEnum2 failed: {e}"))?;
+                if list.is_null() {
+                    return Ok(Vec::new());
                 }
-                let _ = unsafe { act.ShutdownObject() };
+                let found = core::slice::from_raw_parts_mut(list, count as usize).iter_mut().filter_map(Option::take).collect();
+                CoTaskMemFree(Some(list.cast()));
+                Ok(found)
             }
+        }
 
-            unsafe {
-                CoTaskMemFree(Some(activates_ptr.cast()));
+        fn subtype(codec: VideoCodec) -> Result<GUID, String> {
+            match codec {
+                VideoCodec::H264 => Ok(MFVideoFormat_H264),
+                VideoCodec::Hevc => Ok(MFVideoFormat_HEVC),
+                VideoCodec::Av1 => Ok(MFVideoFormat_AV1),
+                VideoCodec::HevcMain10 | VideoCodec::Hevc444 => Err("Main10 and 4:4:4 require the NVENC path".to_string()),
             }
+        }
 
-            let Some((transform, is_hardware, low_latency_attribute, events)) = chosen else {
-                return Err(format!(
-                    "all MFT encoder candidates failed setup for {codec:?}"
-                ));
+        /// Gives the encoder the capture GPU, so frames reach it as textures.
+        fn share_device(
+            mft: &IMFTransform,
+            attributes: Option<&IMFAttributes>,
+            capturer: &DxgiCapturer,
+        ) -> Result<IMFDXGIDeviceManager, String> {
+            if !attributes.is_some_and(|a| unsafe { a.GetUINT32(&MF_SA_D3D11_AWARE) }.is_ok_and(|v| v != 0)) {
+                return Err("encoder does not take Direct3D 11 textures".to_string());
+            }
+            let share = || unsafe {
+                let _ = capturer.context.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+                let (mut token, mut manager) = (0, None);
+                MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+                let manager: IMFDXGIDeviceManager = manager.ok_or_else(windows_core::Error::empty)?;
+                manager.ResetDevice(&capturer.device, token)?;
+                mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+                Ok(manager)
             };
+            share().map_err(|e: windows_core::Error| format!("sharing the capture GPU failed: {e}"))
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn start(
+            activate: &IMFActivate,
+            capturer: &DxgiCapturer,
+            gpu: Option<&Gpu>,
+            zero_copy: bool,
+            fps: u16,
+            bitrate_bps: u32,
+            codec: VideoCodec,
+            quality_first: bool,
+        ) -> Result<Self, String> {
+            let (width, height) = (capturer.encode_width, capturer.encode_height);
+            let vendor = hardware_vendor(activate);
+            let amd = vendor.contains("1002");
+            if amd && codec == VideoCodec::Hevc && !width.is_multiple_of(8) {
+                // 1366x768, or an ultrawide scaled to 1080p; its H.264 encoder is fine.
+                return Err(format!("AMD's H.265 encoder leaves a black strip at width {width}"));
+            }
+            let transform = unsafe { activate.ActivateObject::<IMFTransform>() }.map_err(|e| format!("ActivateObject: {e}"))?;
+            let attributes = unsafe { transform.GetAttributes() }.ok();
+            let is_async = attributes.as_ref().is_some_and(|attributes| {
+                unsafe { attributes.GetUINT32(&MF_TRANSFORM_ASYNC) }.is_ok_and(|v| v != 0)
+            });
+            // An async MFT rejects every call until it is unlocked; then it is
+            // driven through its event queue instead of synchronously.
+            let events = if is_async {
+                attributes
+                    .as_ref()
+                    .ok_or("async encoder has no attributes")
+                    .and_then(|a| unsafe { a.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1) }.map_err(|_| "async encoder stayed locked"))?;
+                Some(transform.cast::<IMFMediaEventGenerator>().map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            // The low-latency attribute belongs to the transform and is
+            // only read before the media types are negotiated, so it is
+            // requested here rather than inside `configure_mft`.
+            let low_latency_attribute = attributes
+                .as_ref()
+                .is_some_and(|attributes| unsafe { attributes.SetUINT32(&MF_LOW_LATENCY, 1) }.is_ok());
+            let zero_copy = zero_copy
+                .then(|| Self::share_device(&transform, attributes.as_ref(), capturer))
+                .transpose()?;
+            // Before the media types: AMD's H.264 encoder otherwise budgets for 30 fps
+            // and sends twice the bitrate at 60.
+            let plan = crate::encoder_quality::MftRateControl::for_stream(bitrate_bps, fps, quality_first, amd);
+            if let Ok(api) = transform.cast::<ICodecAPI>() {
+                let _ = Self::apply_rate_control(&api, plan, codec);
+            }
+            Self::configure_mft(&transform, width, height, fps, bitrate_bps, Self::subtype(codec)?)?;
+            let is_hardware = unsafe { activate.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok();
+            tracing::info!(
+                encoder = %friendly_name(activate),
+                hardware = is_hardware,
+                asynchronous = is_async,
+                zero_copy = zero_copy.is_some(),
+                ?codec,
+                "Media Foundation encoder selected"
+            );
 
             let codec_api: Option<ICodecAPI> = transform.cast().ok();
             let mut latency = crate::encoder_quality::MftLatencyReport {
@@ -1755,15 +1960,7 @@ pub mod win {
                     latency.no_b_frames =
                         set_codec_u32(api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
                 }
-                latency.rate_control = Self::apply_rate_control(
-                    api,
-                    crate::encoder_quality::MftRateControl::for_stream(
-                        bitrate_bps,
-                        fps,
-                        quality_first,
-                    ),
-                    codec,
-                )?;
+                latency.rate_control = Self::apply_rate_control(api, plan, codec)?;
             }
 
             let sequence_header = Self::read_sequence_header(&transform);
@@ -1785,7 +1982,8 @@ pub mod win {
             };
             let mode_label = if is_hardware { "Hardware" } else { "Software" };
             let pipeline_label = format!(
-                "{mode_label} {codec_label} {width}x{height} 4:2:0 Full Range (Opus Audio) - {}",
+                "{}{mode_label} {codec_label} {width}x{height} 4:2:0 Full Range (Opus Audio) - {}",
+                gpu.map_or(String::new(), |gpu| format!("{} ", gpu.name)),
                 latency.label()
             );
             if latency.is_complete() {
@@ -1820,6 +2018,10 @@ pub mod win {
                 sequence_header,
                 cpu_bgra: Vec::new(),
                 nv12_buf: Vec::new(),
+                zero_copy,
+                amd,
+                _gpu_priority: (amd || vendor.contains("8086")).then(GpuPriority::raise),
+                rate_fps: fps,
                 gpu_nv12: None,
                 gpu_nv12_failed: false,
                 provides_samples,
@@ -1829,7 +2031,7 @@ pub mod win {
                 have_output: 0,
             };
             if encoder.events.is_some() {
-                encoder.prove()?;
+                encoder.prove(capturer)?;
             }
             Ok(encoder)
         }
@@ -1877,7 +2079,7 @@ pub mod win {
             // Order matters: the rate-control mode decides how the bitrate
             // values are validated.
             let mut accepted = set_codec_u32(api, &CODECAPI_AVEncCommonRateControlMode, plan.mode);
-            if !accepted {
+            if !accepted && plan.mode != crate::encoder_quality::RC_CBR {
                 // A CBR-only encoder still produces a usable stream, but the
                 // log should say why the picture is softer than it needs to be.
                 if set_codec_u32(
@@ -1915,11 +2117,14 @@ pub mod win {
             api: &ICodecAPI,
             plan: crate::encoder_quality::MftRateControl,
         ) -> Result<(), String> {
+            // Encoders may refuse an average above the peak: raise the peak first, and set it
+            // again afterwards for a drop.
+            let _ = set_codec_u32(api, &CODECAPI_AVEncCommonMaxBitRate, plan.max_bitrate_bps);
             let mean = make_variant_u32(plan.mean_bitrate_bps);
             unsafe { api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &mean) }
                 .map_err(|e| format!("ICodecAPI bitrate update failed: {e}"))?;
             let _ = set_codec_u32(api, &CODECAPI_AVEncCommonMaxBitRate, plan.max_bitrate_bps);
-            let _ = set_codec_u32(api, &CODECAPI_AVEncCommonBufferSize, plan.buffer_size_bits);
+            let _ = set_codec_u32(api, &CODECAPI_AVEncCommonBufferSize, plan.buffer_size);
             Ok(())
         }
 
@@ -2054,13 +2259,19 @@ pub mod win {
                 Self::apply_bitrate(
                     api,
                     crate::encoder_quality::MftRateControl::for_stream(
-                        bitrate_bps,
+                        crate::encoder_quality::bitrate_at(bitrate_bps, self.fps, self.rate_fps),
                         self.fps,
                         self.quality_first,
+                        self.amd,
                     ),
                 )?;
             }
             Ok(())
+        }
+
+        fn reconfigure_bitrate(&mut self, bitrate_bps: u32, fps: u32) -> Result<(), String> {
+            let previous = std::mem::replace(&mut self.rate_fps, fps.clamp(1, u32::from(self.fps.max(1))) as u16);
+            self.set_bitrate_bps(bitrate_bps).inspect_err(|_| self.rate_fps = previous)
         }
 
         fn force_keyframe(&mut self) {
@@ -2096,6 +2307,11 @@ pub mod win {
                     .ok();
                 self.gpu_nv12_failed = self.gpu_nv12.is_none();
             }
+            if self.zero_copy.is_some() {
+                let gpu = self.gpu_nv12.as_mut().ok_or("GPU NV12 conversion unavailable")?;
+                let frame = gpu.texture(capturer)?;
+                return self.submit(Self::texture_sample(&frame)?, t_encode_start);
+            }
             let on_gpu = match self.gpu_nv12.as_ref().map(|gpu| gpu.read(capturer, &mut self.nv12_buf)) {
                 Some(Ok(())) => true,
                 Some(Err(err)) => {
@@ -2115,7 +2331,7 @@ pub mod win {
                     &mut self.nv12_buf,
                 );
             }
-            self.encode_nv12(t_encode_start)
+            self.submit(self.memory_sample()?, t_encode_start)
         }
     }
 
@@ -2126,15 +2342,19 @@ pub mod win {
 
         /// Encodes a few blank frames, so a driver that accepts every setting but never
         /// delivers is replaced by the next encoder instead of streaming nothing.
-        fn prove(&mut self) -> Result<(), String> {
-            let pixels = self.width as usize * self.height as usize;
-            self.nv12_buf = vec![128; pixels * 3 / 2];
+        fn prove(&mut self, capturer: &DxgiCapturer) -> Result<(), String> {
+            let blank = if self.zero_copy.is_some() {
+                Self::texture_sample(&GpuNv12::new(capturer)?.texture(capturer)?)?
+            } else {
+                self.nv12_buf = vec![128; self.width as usize * self.height as usize * 3 / 2];
+                self.memory_sample()?
+            };
             for _ in 0..8 {
                 self.pump_events(Instant::now() + std::time::Duration::from_millis(250), |enc| enc.need_input > 0)?;
                 if self.need_input == 0 {
                     break;
                 }
-                if self.encode_nv12(Instant::now())?.is_some() {
+                if self.submit(blank.clone(), Instant::now())?.is_some() {
                     self.force_keyframe_next = true;
                     return Ok(());
                 }
@@ -2142,16 +2362,19 @@ pub mod win {
             Err("hardware encoder delivered no picture".to_string())
         }
 
-        /// Submits `nv12_buf`. An asynchronous encoder must have asked for input already.
-        fn encode_nv12(&mut self, t_encode_start: Instant) -> Result<Option<EncodedAccessUnit>, String> {
-            if self.force_keyframe_next
-                && let Some(ref api) = self.codec_api
-            {
-                let v = make_variant_u32(1);
-                let _ = unsafe { api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &v) };
-                self.force_keyframe_next = false;
-            }
+        fn texture_sample(frame: &ID3D11Texture2D) -> Result<IMFSample, String> {
+            let wrap = || unsafe {
+                let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, frame, 0, false)?;
+                buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
+                let sample = MFCreateSample()?;
+                sample.AddBuffer(&buffer)?;
+                Ok(sample)
+            };
+            wrap().map_err(|e: windows_core::Error| format!("texture sample failed: {e}"))
+        }
 
+        /// `nv12_buf` as an encoder input.
+        fn memory_sample(&self) -> Result<IMFSample, String> {
             let sample: IMFSample =
                 unsafe { MFCreateSample() }.map_err(|e| format!("MFCreateSample failed: {e}"))?;
             let buffer: IMFMediaBuffer =
@@ -2169,7 +2392,21 @@ pub mod win {
                 sample
                     .AddBuffer(&buffer)
                     .map_err(|e| format!("AddBuffer failed: {e}"))?;
-                let dur_100ns = 10_000_000i64 / (self.fps.max(1) as i64);
+            }
+            Ok(sample)
+        }
+
+        /// Encodes one frame. An asynchronous encoder must have asked for input already.
+        fn submit(&mut self, sample: IMFSample, t_encode_start: Instant) -> Result<Option<EncodedAccessUnit>, String> {
+            if self.force_keyframe_next
+                && let Some(ref api) = self.codec_api
+            {
+                let v = make_variant_u32(1);
+                let _ = unsafe { api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &v) };
+                self.force_keyframe_next = false;
+            }
+            let dur_100ns = 10_000_000i64 / (self.fps.max(1) as i64);
+            unsafe {
                 let _ = sample.SetSampleTime(self.frame_idx as i64 * dur_100ns);
                 let _ = sample.SetSampleDuration(dur_100ns);
             }

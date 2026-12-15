@@ -189,7 +189,7 @@ pub enum NetworkError {
         source: SignalingError,
     },
     #[error(
-        "No host found for that room code on your local network. On the host PC, use Start internet hosting for a client on a different network. Then copy the full invite link and paste it into Join Stream."
+        "No host found for that room code on your local network. If the host is on a different network, press Start Hosting there, copy the full invite link and paste it into Join Stream."
     )]
     LocalRoomNotFound,
     #[error("protocol error: {0}")]

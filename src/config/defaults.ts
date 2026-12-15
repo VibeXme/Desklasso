@@ -51,6 +51,7 @@ export const DEFAULT_VMAX_CONFIG: VmaXConfig = {
     hostUploadMbps: 30,
     strictQuality: false,
     encoder: "hardware",
+    encoderGpu: "",
     codec: "hevc",
     chroma: "420",
     framePacing: "motion",
@@ -309,6 +310,7 @@ export function parseConfig(raw: string | null): VmaXConfig {
         strictQuality: asBoolean(v.strictQuality, false),
         bitrateMbps: asClampedNumber(v.bitrateMbps, 1, MAX_STREAM_BITRATE_MBPS, DEFAULT_VMAX_CONFIG.video.bitrateMbps),
         encoder: asEncoder(v.encoder, DEFAULT_VMAX_CONFIG.video.encoder),
+        encoderGpu: typeof v.encoderGpu === "string" ? v.encoderGpu.slice(0, 128) : "",
         chroma: v.chroma === "444" ? "444" : "420",
         codec:
           v.codec === "h264" || v.codec === "hevc" || v.codec === "hevc_main10" || v.codec === "av1"

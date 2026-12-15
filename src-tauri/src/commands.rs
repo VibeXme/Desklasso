@@ -301,6 +301,9 @@ pub struct StartSessionParams {
     pub congestion_sensitivity: CongestionSensitivity,
     #[serde(default)]
     pub nvenc: crate::nvenc::NvencSettings,
+    /// Graphics card to encode on, by name; empty picks one automatically.
+    #[serde(default)]
+    pub encoder_gpu: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -365,6 +368,9 @@ pub struct VideoSettingsPayload {
     pub unlimited_bitrate: bool,
     #[serde(default)]
     pub nvenc: crate::nvenc::NvencSettings,
+    /// Graphics card to encode on, by name; empty picks one automatically.
+    #[serde(default)]
+    pub encoder_gpu: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -424,6 +430,7 @@ impl Default for VmaXSettingsPayload {
                 // less instead of drowning in retransmission-free datagram loss.
                 unlimited_bitrate: false,
                 nvenc: Default::default(),
+                encoder_gpu: String::new(),
             },
             audio: AudioSettingsPayload {
                 ai_noise_suppression: true,
@@ -471,6 +478,7 @@ struct HostRuntimeControls {
     desired_max_h: Arc<AtomicU32>,
     desired_fps: Arc<AtomicU16>,
     desired_encoder_mode: Arc<AtomicU8>,
+    desired_encoder_gpu: Arc<StdMutex<String>>,
     sharpness: Arc<AtomicU8>,
     /// Composite the host pointer into captured frames. When off, the client
     /// paints its own pointer from local input instead.
@@ -999,7 +1007,7 @@ async fn spawn_host_capture_thread(
     let active_max_h = controls.desired_max_h.load(Ordering::Relaxed);
     let mut target_fps = controls.desired_fps.load(Ordering::Relaxed).clamp(30, 144);
     let frame_pacing = params.frame_pacing;
-    let best_connection = parse_transport_protocol(&params.protocol) == TransportProtocol::Auto;
+    let mut encoder_gpu = params.encoder_gpu.clone();
     let nvenc = params.nvenc;
     let preferred_codec = match params.codec.as_str() {
         "h264" => Some(VideoCodec::H264),
@@ -1119,12 +1127,12 @@ async fn spawn_host_capture_thread(
                     match create_encoder(
                         cap_ref,
                         encoder_mode,
+                        &encoder_gpu,
                         &preferred_codecs,
                         target_fps,
                         current_bitrate,
                         frame_pacing,
                         nvenc,
-                        best_connection,
                     ) {
                         Ok(enc) => enc,
                         Err(err) => {
@@ -1398,6 +1406,7 @@ async fn spawn_host_capture_thread(
                     let next_mode = encoder_mode_from_u8(
                         controls.desired_encoder_mode.load(Ordering::Relaxed),
                     );
+                    let next_gpu = controls.desired_encoder_gpu.lock().map_or_else(|_| encoder_gpu.clone(), |gpu| gpu.clone());
 
                     let dims_changed = if retry_capture {
                         true
@@ -1412,7 +1421,7 @@ async fn spawn_host_capture_thread(
                     } else {
                         false
                     };
-                    let fps_or_mode_changed = next_fps != target_fps || next_mode != encoder_mode;
+                    let fps_or_mode_changed = next_fps != target_fps || next_mode != encoder_mode || next_gpu != encoder_gpu;
 
                     if dims_changed {
                         drop(encoder.take());
@@ -1444,17 +1453,19 @@ async fn spawn_host_capture_thread(
                     if dims_changed || fps_or_mode_changed || encoder.is_none() {
                         target_fps = next_fps;
                         encoder_mode = next_mode;
+                        encoder_gpu = next_gpu;
+                        encode_fps_limit = EncodeFpsLimit::default();
                         drop(encoder.take());
                         if let Some(cap_ref) = capturer.as_ref() {
                             match create_encoder(
                                 cap_ref,
                                 encoder_mode,
+                                &encoder_gpu,
                                 &preferred_codecs,
                                 target_fps,
                                 current_bitrate,
                                 frame_pacing,
                                 nvenc,
-                                best_connection,
                             ) {
                                 Ok(mut new_enc) => {
                                     new_enc.force_keyframe();
@@ -1516,12 +1527,12 @@ async fn spawn_host_capture_thread(
                         match create_encoder(
                             cap,
                             encoder_mode,
+                            &encoder_gpu,
                             &preferred_codecs,
                             target_fps,
                             current_bitrate,
                             frame_pacing,
                             nvenc,
-                            best_connection,
                         ) {
                             Ok(mut new_enc) => {
                                 new_enc.force_keyframe();
@@ -2986,6 +2997,15 @@ pub fn list_host_displays(app: AppHandle) -> Result<serde_json::Value, String> {
     }
 }
 
+/// The graphics cards this PC can be asked to encode with.
+#[tauri::command]
+pub async fn list_encoder_gpus() -> serde_json::Value {
+    #[cfg(target_os = "windows")]
+    return serde_json::json!(crate::capture::win::list_gpus());
+    #[cfg(not(target_os = "windows"))]
+    serde_json::json!([])
+}
+
 #[tauri::command]
 pub async fn prepare_internet(
     app: AppHandle,
@@ -3363,6 +3383,7 @@ async fn start_host_session_internal(
         desired_encoder_mode: Arc::new(AtomicU8::new(encoder_mode_to_u8(parse_encoder_mode(
             &params.encoder,
         )))),
+        desired_encoder_gpu: Arc::new(StdMutex::new(params.encoder_gpu.clone())),
         sharpness: Arc::new(AtomicU8::new(params.sharpness.min(100))),
         hardware_cursor: Arc::new(AtomicBool::new(params.hardware_cursor)),
         upscaling: Arc::new(AtomicU8::new(
@@ -4582,6 +4603,9 @@ pub async fn update_settings(
             ctrl.desired_max_h.store(max_h, Ordering::Relaxed);
             ctrl.desired_fps.store(clamped_fps, Ordering::Relaxed);
             ctrl.desired_encoder_mode.store(enc_mode, Ordering::Relaxed);
+            if let Ok(mut gpu) = ctrl.desired_encoder_gpu.lock() {
+                gpu.clone_from(&settings.video.encoder_gpu);
+            }
             ctrl.sharpness
                 .store(settings.video.sharpness.min(100), Ordering::Relaxed);
             ctrl.hardware_cursor
@@ -4610,6 +4634,7 @@ pub async fn update_settings(
         cfg.params.constant_fps = settings.video.constant_fps;
         cfg.params.unlimited_bitrate = settings.video.unlimited_bitrate;
         cfg.params.nvenc = settings.video.nvenc;
+        cfg.params.encoder_gpu = settings.video.encoder_gpu.clone();
         cfg.params.sharpness = settings.video.sharpness;
         cfg.params.upscaling = settings.video.upscaling.clone();
         cfg.params.frame_pacing = settings.video.frame_pacing;

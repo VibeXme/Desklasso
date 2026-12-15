@@ -1,3 +1,30 @@
+## VmaX 6.3.4
+
+Focus: fewer frozen pictures on direct connections, graphics card choice for the host, and window and picture shape.
+
+**Connection**
+- **Lost packets are asked for again on direct connections.** Before, a short burst of loss froze the picture until the next keyframe. The viewer now asks for the missing packets, and the host sends them again.
+- **Repair data grows only when needed.** It adds about 20% for 10 seconds after a resend request and nothing on a clean link.
+- Slow hosts and links recover from brief stalls more smoothly.
+
+**Graphics cards**
+- **"Encode with" in host settings.** Choose Automatic, a specific graphics card by name, or the CPU. Automatic keeps the old order: NVIDIA first, then AMD or Intel, then the processor.
+- Choosing the CPU now really uses the CPU, even with the default protocol.
+
+**Picture and window**
+- **Picture shape:** keep the host's shape (default) or stretch to fill the window.
+- **Match window to host** shrinks a windowed stream to the host's screen shape.
+- Fixed the black box that could appear over the stream video next to the stats panel.
+
+**Known issues in this release**
+- Resend bookkeeping can count some lost packets twice, which may make the bitrate drop more than needed on a lossy link.
+- Resends for frames the viewer already gave up on are still sent, which can add delay under heavy loss.
+- Intel graphics and touchscreen PCs have not been tested yet.
+
+**Update both devices** to get the connection fixes.
+
+**Android:** if the update is refused because of a different key, uninstall VmaX and install this version once.
+
 ## VmaX 6.3.3
 
 Focus: host with AMD and Intel graphics, better tablets and touchscreens, and a steadier connection.

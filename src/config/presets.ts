@@ -278,6 +278,8 @@ export function applyPresetToConfig(config: VmaXConfig, preset: SettingsPreset):
       nvenc: { ...preset.video.nvenc },
       // A stored preset may predate a new option; keep the live value then.
       renderer: config.video.renderer,
+      // Names a card in this PC, not a quality choice.
+      encoderGpu: config.video.encoderGpu,
       bitrateMbps: clamp(preset.video.bitrateMbps, 1, 200, config.video.bitrateMbps),
     },
     network: {

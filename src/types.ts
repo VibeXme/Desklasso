@@ -189,6 +189,8 @@ export interface StreamVideoSettings {
   framerate: FramerateOption;
   bitrateMbps: number;
   encoder: EncoderMode;
+  /** Name of the graphics card the host encodes on; empty picks one automatically. */
+  encoderGpu: string;
   framePacing: FramePacing;
   /** Hardware sharpening after scaling, 0-100. */
   sharpness: number;

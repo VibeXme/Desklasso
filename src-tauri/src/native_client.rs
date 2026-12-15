@@ -443,6 +443,27 @@ pub(crate) fn replay_playout(frames: &[(Instant, u64)], interval: Duration) -> (
 #[cfg(test)]
 mod decoder_tests {
     use super::*;
+
+    fn read_nv12(device: &ID3D11Device, sample: &IMFSample, w: usize, h: usize) -> Vec<u8> {
+        unsafe {
+            let buffer: IMFDXGIBuffer = sample.GetBufferByIndex(0).unwrap().cast().unwrap();
+            let mut raw = std::ptr::null_mut();
+            buffer.GetResource(&ID3D11Texture2D::IID, &mut raw).unwrap();
+            let texture = ID3D11Texture2D::from_raw(raw);
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            texture.GetDesc(&mut desc);
+            let staging =
+                crate::capture::win::create_capture_texture(device, desc.Width, desc.Height, true, desc.Format).unwrap();
+            let context = device.GetImmediateContext().unwrap();
+            context.CopySubresourceRegion(&staging, 0, 0, 0, 0, &texture, buffer.GetSubresourceIndex().unwrap(), None);
+            let mut mapped = Default::default();
+            context.Map(&staging, 0, windows::Win32::Graphics::Direct3D11::D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+            let (data, pitch) = (mapped.pData as *const u8, mapped.RowPitch as usize);
+            let row = |at: usize| std::slice::from_raw_parts(data.add(at * pitch), w);
+            let uv = desc.Height as usize;
+            (0..h).chain(uv..uv + h / 2).flat_map(|y| row(y).to_vec()).collect()
+        }
+    }
     use crate::encoder::win::{MftVideoEncoder, WinVideoEncoder};
 
     /// Every GPU in this PC decodes what the AMD/Intel encoder path makes.
@@ -451,19 +472,50 @@ mod decoder_tests {
     #[ignore]
     fn every_gpu_decodes_the_vendor_encoder() {
         let _mf = MediaFoundation::start().unwrap();
-        let mut capturer = crate::capture::win::DxgiCapturer::new(1920, 1080, None).unwrap();
+        for display in crate::capture::win::list_displays().unwrap() {
+            let mut capturer = crate::capture::win::DxgiCapturer::new(1920, 1080, Some(&display.id)).unwrap();
+            eprintln!("== display on {}", capturer.adapter_name);
+            check_every_gpu(&mut capturer);
+        }
+    }
+
+    fn check_every_gpu(capturer: &mut crate::capture::win::DxgiCapturer) {
         let format = |codec| Format {
             codec,
             width: capturer.encode_width,
             height: capturer.encode_height,
             full_range: true,
         };
-        for format in [format(VideoCodec::Hevc), format(VideoCodec::H264)] {
-            let mut encoder =
-                MftVideoEncoder::new(format.width, format.height, 60, 20_000_000, format.codec, false, false).unwrap();
+        // A picture with every tone, so a wrong plane, range or stale texture shows up.
+        let (w, h) = (capturer.encode_width as usize, capturer.encode_height as usize);
+        let bgra: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                [(x * 255 / w) as u8, (y * 255 / h) as u8, ((x + y) * 255 / (w + h)) as u8, 255]
+            })
+            .collect();
+        let inverted: Vec<u8> = bgra.iter().map(|value| !value).collect();
+        let mut expected = Vec::new();
+        crate::encoder::bgra_to_nv12(&bgra, w, h, &mut expected);
+        let formats = [format(VideoCodec::Hevc), format(VideoCodec::H264)];
+        for (gpu, format) in crate::capture::win::list_gpus().into_iter().flat_map(|gpu| formats.map(|format| (gpu.clone(), format))) {
+            let mut encoder = match MftVideoEncoder::new(capturer, Some(&gpu), 60, 20_000_000, format.codec, false, false) {
+                Ok(encoder) => encoder,
+                Err(error) => {
+                    eprintln!("{} {:?}: {error}", gpu.name, format.codec);
+                    assert!(format.codec == VideoCodec::Hevc && format.width % 8 != 0);
+                    continue;
+                }
+            };
+            eprintln!("{}", encoder.pipeline_label());
             let frames: Vec<_> = (0..60u32)
                 .filter_map(|n| {
-                    let unit = encoder.encode(&mut capturer, 0).unwrap()?;
+                    // A different first half, so a frame the encoder read too late shows up too.
+                    let picture = if n < 30 { &inverted } else { &bgra };
+                    unsafe {
+                        capturer.context.UpdateSubresource(capturer.texture(), 0, None, picture.as_ptr().cast(), (w * 4) as u32, 0)
+                    };
+                    let unit = encoder.encode(capturer, 0).unwrap()?;
                     Some(ReassembledFrame {
                         frame_id: n,
                         codec: 0,
@@ -504,7 +556,8 @@ mod decoder_tests {
                 }
                 let decoder = Decoder::new(&device, format).unwrap();
                 let started = Instant::now();
-                let decoded = frames.iter().filter(|frame| decoder.decode(frame).unwrap().is_some()).count();
+                let mut last = None;
+                let decoded = frames.iter().filter(|frame| decoder.decode(frame).unwrap().map(|sample| last = Some(sample)).is_some()).count();
                 eprintln!(
                     "{}: {decoded}/{} frames, {:.1} ms each",
                     name.trim_end_matches('\0'),
@@ -512,6 +565,14 @@ mod decoder_tests {
                     started.elapsed().as_secs_f32() * 1000.0 / frames.len() as f32
                 );
                 assert_eq!(decoded, frames.len());
+                let picture = read_nv12(&device, &last.unwrap(), w, h);
+                let off = |range: std::ops::Range<usize>| {
+                    let len = range.len() as f32;
+                    range.map(|i| f32::from(picture[i].abs_diff(expected[i]))).sum::<f32>() / len
+                };
+                let (luma, chroma) = (off(0..w * h), off(w * h..w * h * 3 / 2));
+                eprintln!("   off by {luma:.2} luma, {chroma:.2} chroma");
+                assert!(luma < 0.3 && chroma < 1.0);
             }
         }
     }

@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   Activity,
@@ -285,7 +286,9 @@ function getVideoBounds(canvas: HTMLCanvasElement) {
   let offsetX = 0;
   let offsetY = 0;
 
-  if (containerAspect > videoAspect) {
+  if (canvas.dataset.pictureFit === "stretch") {
+    // The picture covers the whole canvas.
+  } else if (containerAspect > videoAspect) {
     drawWidth = rect.height * videoAspect;
     offsetX = (rect.width - drawWidth) / 2;
   } else {
@@ -294,6 +297,23 @@ function getVideoBounds(canvas: HTMLCanvasElement) {
   }
 
   return { x: offsetX, y: offsetY, width: drawWidth, height: drawHeight, rect };
+}
+
+/** Shrinks the window along its black bars, so it takes the shape of the host's screen. */
+async function matchWindowToPicture(canvas: HTMLCanvasElement) {
+  const appWindow = getCurrentWindow();
+  if (await appWindow.isMaximized()) {
+    await appWindow.unmaximize();
+    await new Promise((resolve) => window.setTimeout(resolve, 200));
+  }
+  const rect = canvas.getBoundingClientRect();
+  if (rect.height <= 0 || canvas.height <= 0) return;
+  const aspect = canvas.width / canvas.height;
+  const width = Math.min(rect.width, rect.height * aspect);
+  await appWindow.setSize(new LogicalSize(
+    Math.round(window.innerWidth - rect.width + width),
+    Math.round(window.innerHeight - rect.height + width / aspect),
+  ));
 }
 
 function mapCanvasPointerNormalized(
@@ -350,6 +370,8 @@ export function StreamViewer({
   // Phones and tablets get the touch toolbar; a touch-screen PC keeps the desktop controls.
   const touchFirst = useTouchFirst();
   const [overlayVisible, setOverlayVisible] = useState(false);
+  const [pictureFit, setPictureFit] = useState(() => localStorage.getItem("vmax.picture-fit") === "stretch" ? "stretch" : "fit");
+  const [windowSizeError, setWindowSizeError] = useState(false);
   const [captureFps, setCaptureFps] = useState<number | null>(null);
   const [dropsPerSecond, setDropsPerSecond] = useState(0);
   const [decoderDropsPerSecond, setDecoderDropsPerSecond] = useState<number | null>(null);
@@ -636,7 +658,7 @@ export function StreamViewer({
         return pixels(left, top, Math.ceil(rect.right / 4) * 4 - left, Math.ceil(rect.bottom / 4) * 4 - top);
       };
       const controls = windowsClient
-        ? Array.from(document.querySelectorAll("[data-stream-controls], [data-native-video-overlay]"))
+        ? Array.from(document.querySelectorAll("[data-stream-controls]:not([data-native-video-group]), [data-native-video-group] > *, [data-native-video-overlay]"))
             .map((element) => element.getBoundingClientRect())
             .filter((rect) => rect.width > 0 && rect.height > 0)
             .map(snapped)
@@ -667,7 +689,7 @@ export function StreamViewer({
       document.removeEventListener("visibilitychange", update);
     };
     // Re-run on overlay changes so the hole opens with the overlay, not up to 100 ms later.
-  }, [windowsClient, androidClient, connected, inputBlocked, viewerSharpness, overlayVisible, connectionOpen]);
+  }, [windowsClient, androidClient, connected, inputBlocked, viewerSharpness, overlayVisible, connectionOpen, pictureFit]);
 
   useEffect(() => {
     if (!connected || inputBlocked) releaseKeyboardCapture();
@@ -1892,6 +1914,7 @@ export function StreamViewer({
           id="stream-canvas"
           ref={canvasRef}
           tabIndex={-1}
+          data-picture-fit={pictureFit}
           onPointerMove={handleCanvasPointerMove}
           onPointerDown={handleCanvasPointerDown}
           onMouseDown={handleMouseDown}
@@ -1907,11 +1930,11 @@ export function StreamViewer({
           onWheel={handleCanvasWheel}
           onContextMenu={handleContextMenu}
           aria-label="Remote stream video canvas"
-          className={`w-full h-full max-w-full max-h-full object-contain block touch-none outline-none ${nativeVideo ? "opacity-0" : ""} ${hideCursor ? "cursor-none" : "cursor-default"}`}
+          className={`w-full h-full max-w-full max-h-full ${pictureFit === "stretch" ? "object-fill" : "object-contain"} block touch-none outline-none ${nativeVideo ? "opacity-0" : ""} ${hideCursor ? "cursor-none" : "cursor-default"}`}
         />
 
         <canvas ref={fallbackCanvasRef} hidden aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${nativeVideo ? "opacity-0" : ""}`} />
+          className={`pointer-events-none absolute inset-0 h-full w-full ${pictureFit === "stretch" ? "object-fill" : "object-contain"} ${nativeVideo ? "opacity-0" : ""}`} />
         {desktopTouchEnabled && hardwareCursor && (
           <div
             ref={touchCursorRef}
@@ -2036,6 +2059,8 @@ export function StreamViewer({
       {connected && !editingController && (
         <div
           data-stream-controls
+          // One hole per child: the bar is wider than the panel, and a shared hole blacked out the video beside it.
+          data-native-video-group
           onPointerDown={(event) => {
             if (
               document.activeElement === keyboardRef.current &&
@@ -2044,7 +2069,7 @@ export function StreamViewer({
             )
               event.preventDefault();
           }}
-          className="absolute top-1 left-3 z-40 flex w-max max-w-[calc(100vw-1.5rem)] flex-col items-start gap-2 pt-[env(safe-area-inset-top)]"
+          className="pointer-events-none absolute top-1 left-3 z-40 flex w-max *:pointer-events-auto max-w-[calc(100vw-1.5rem)] flex-col items-start gap-2 pt-[env(safe-area-inset-top)]"
         >
           <button
             type="button"
@@ -2305,6 +2330,26 @@ export function StreamViewer({
                   {diagnosticsFeedback}
                 </p>
               )}
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-2">
+                  Picture shape
+                  <select value={pictureFit} className="rounded bg-zinc-900 p-2" onChange={(event) => {
+                    const fit = event.target.value === "stretch" ? "stretch" : "fit";
+                    localStorage.setItem("vmax.picture-fit", fit);
+                    setPictureFit(fit);
+                  }}>
+                    <option value="fit">Keep host shape</option>
+                    <option value="stretch">Stretch to fill</option>
+                  </select>
+                </label>
+                {fullscreen === false && onToggleFullscreen && pictureFit === "fit" && (
+                  <button type="button" className="vmax-secondary" onClick={() => {
+                    setWindowSizeError(false);
+                    if (canvasRef.current) void matchWindowToPicture(canvasRef.current).catch(() => setWindowSizeError(true));
+                  }}>Match window to host</button>
+                )}
+                {windowSizeError && <span role="alert">Could not resize the window.</span>}
+              </div>
               <form className="mt-2 flex flex-wrap items-center gap-2 text-xs" onSubmit={(event) => {
                 event.preventDefault();
                 void applyBitrateLimit(bitrateLimit);

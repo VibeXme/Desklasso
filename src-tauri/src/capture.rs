@@ -282,7 +282,7 @@ pub mod win {
     };
     use windows::Win32::Graphics::Direct3D11::{
         D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ,
-        D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+        D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
         D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
         D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
         D3D11_VIDEO_PROCESSOR_FILTER, D3D11_VIDEO_PROCESSOR_FILTER_RANGE,
@@ -620,20 +620,23 @@ pub mod win {
         let mut context: Option<ID3D11DeviceContext> = None;
         let mut level = D3D_FEATURE_LEVEL::default();
 
-        unsafe {
+        // AMD's and Intel's encoders share this device and may need its video half.
+        let mut create = |flags| unsafe {
             D3D11CreateDevice(
                 adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 Default::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 Some(&levels),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 Some(&mut level),
                 Some(&mut context),
             )
-        }
-        .map_err(|e| format!("D3D11CreateDevice failed: {e}"))?;
+        };
+        create(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+            .or_else(|_| create(D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+            .map_err(|e| format!("D3D11CreateDevice failed: {e}"))?;
 
         let device = device.ok_or_else(|| "D3D11CreateDevice returned null device".to_string())?;
         crate::graphics::apply_d3d11_latency_policy(&device);
@@ -728,9 +731,40 @@ pub mod win {
         Err("no NVIDIA DXGI adapter found".to_string())
     }
 
+    /// A graphics card the host can encode with.
+    #[derive(Clone, serde::Serialize)]
+    pub struct Gpu {
+        pub name: String,
+        pub vendor_id: u32,
+        #[serde(skip)]
+        pub luid: i64,
+    }
+
+    pub fn list_gpus() -> Vec<Gpu> {
+        const MICROSOFT_SOFTWARE_ADAPTER: u32 = 0x1414;
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+            return Vec::new();
+        };
+        let mut gpus: Vec<Gpu> = Vec::new();
+        for index in 0.. {
+            let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else { break };
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else { continue };
+            let luid = luid_to_i64(desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
+            if desc.VendorId != MICROSOFT_SOFTWARE_ADAPTER && gpus.iter().all(|gpu| gpu.luid != luid) {
+                let name = String::from_utf16_lossy(&desc.Description);
+                gpus.push(Gpu {
+                    name: name.trim_end_matches('\0').trim().to_string(),
+                    vendor_id: desc.VendorId,
+                    luid,
+                });
+            }
+        }
+        gpus
+    }
+
     #[derive(serde::Serialize)]
     pub struct CaptureDisplay {
-        id: String,
+        pub(crate) id: String,
         width: i32,
         height: i32,
         x: i32,

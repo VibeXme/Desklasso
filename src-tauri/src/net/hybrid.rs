@@ -45,6 +45,8 @@ const BUFFER: usize = 32;
 // The link's parity and resends hide this much loss, and a lower bitrate does not cure radio loss.
 const REPAIRED_LOSS_PCT: f64 = 8.0;
 const RTT_WINDOW: Duration = Duration::from_secs(10);
+// Per window, so a queue that never drains is not taken for the new base RTT at once.
+const MAX_BASE_RTT_RISE: Duration = Duration::from_millis(100);
 
 type Events = mpsc::UnboundedSender<NetworkEvent>;
 type Telemetry = Arc<Mutex<NetworkTelemetry>>;
@@ -619,11 +621,12 @@ impl Room {
 
 /// Keeps the lowest RTT of the last one or two windows as the congestion baseline.
 fn track_min_rtt(min: &mut Option<Duration>, window: &mut Option<(Duration, Instant)>, rtt: Duration, now: Instant) {
-    *min = Some(min.map_or(rtt, |min| min.min(rtt)));
+    let base = min.map_or(rtt, |min| min.min(rtt));
+    *min = Some(base);
     let (low, start) = window.get_or_insert((rtt, now));
     *low = (*low).min(rtt);
     if now.duration_since(*start) >= RTT_WINDOW {
-        *min = Some(*low);
+        *min = Some((*low).min(base + MAX_BASE_RTT_RISE));
         *window = Some((rtt, now));
     }
 }
@@ -1128,6 +1131,18 @@ mod tests {
         track_min_rtt(&mut min, &mut window, ms(50), start + RTT_WINDOW);
         track_min_rtt(&mut min, &mut window, ms(52), start + RTT_WINDOW * 2);
         assert_eq!(min, Some(ms(50)));
+    }
+
+    #[test]
+    fn a_standing_queue_does_not_become_the_base_rtt() {
+        let start = Instant::now();
+        let (mut min, mut window) = (None, None);
+        track_min_rtt(&mut min, &mut window, Duration::from_millis(50), start);
+        // A minute on a link slower than the lowest bitrate: the queue never drains.
+        for tick in 1..=300u64 {
+            track_min_rtt(&mut min, &mut window, Duration::from_secs(2), start + Duration::from_millis(200 * tick));
+        }
+        assert!(min.unwrap() < Duration::from_secs(1), "a 2 s queue reads as a healthy link: {min:?}");
     }
 
     fn config(relay_only: bool) -> NetworkConfig {

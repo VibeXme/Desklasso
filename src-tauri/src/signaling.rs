@@ -445,7 +445,7 @@ pub(crate) fn ensure_rustls_provider() {
 }
 
 /// A private address only answers on the host's own network, so say what to do instead.
-const PRIVATE_ENDPOINT_HINT: &str = ". That is a private network address, so it only works when both devices are on the same Wi-Fi or Ethernet. For someone on another network, the host can use Start internet hosting and share the new invite link.";
+const PRIVATE_ENDPOINT_HINT: &str = ". That is a private network address, so it only works when both devices are on the same Wi-Fi or Ethernet. For someone on another network, the host should update VmaX, set Protocol to Auto in Settings → Network & Audio, press Start Hosting and share the new invite link.";
 
 pub(crate) async fn connect_signaling(url: &str) -> Result<ClientSocket, SignalingError> {
     ensure_rustls_provider();

@@ -4,8 +4,7 @@
 
 /// `eAVEncCommonRateControlMode` values.
 pub const RC_CBR: u32 = 0;
-/// Peak-constrained VBR: the average is held, individual frames may spend up to
-/// `max_bitrate`.
+/// Peak-constrained VBR.
 pub const RC_PEAK_CONSTRAINED_VBR: u32 = 1;
 
 /// Seconds between periodic IDRs. The client can always request a keyframe, so a
@@ -29,8 +28,8 @@ pub struct MftRateControl {
     pub mean_bitrate_bps: u32,
     /// `CODECAPI_AVEncCommonMaxBitRate`, bits per second.
     pub max_bitrate_bps: u32,
-    /// `CODECAPI_AVEncCommonBufferSize`, in bits.
-    pub buffer_size_bits: u32,
+    /// `CODECAPI_AVEncCommonBufferSize`, in the unit this encoder reads.
+    pub buffer_size: u32,
     /// `CODECAPI_AVEncCommonQualityVsSpeed`, 0 (speed) to 100 (quality).
     pub quality_vs_speed: u32,
     /// `CODECAPI_AVEncMPVGOPSize`, in frames.
@@ -41,51 +40,37 @@ impl MftRateControl {
     /// Rate control for a stream at `bitrate_bps` and `fps`.
     ///
     /// Detail pacing requests a more thorough search from the MFT.
-    pub fn for_stream(bitrate_bps: u32, fps: u16, detail: bool) -> Self {
+    ///
+    /// Measured on real hardware (`gpu_encoders_1080p60_in_real_time`): AMD pads every CBR
+    /// frame with filler up to the full rate and reads the buffer in bytes. NVIDIA's and
+    /// Microsoft's encoders follow live bitrate changes only in CBR and read bits; reading
+    /// them too few made the picture mushy. Intel is untested and gets the latter, where a
+    /// wrong unit only means larger bursts.
+    pub fn for_stream(bitrate_bps: u32, fps: u16, detail: bool, amd: bool) -> Self {
         let fps = u32::from(fps.max(1));
         let mean = bitrate_bps.max(1);
         Self {
-            mode: RC_PEAK_CONSTRAINED_VBR,
+            mode: if amd { RC_PEAK_CONSTRAINED_VBR } else { RC_CBR },
             mean_bitrate_bps: mean,
-            max_bitrate_bps: peak_for(mean),
-            buffer_size_bits: buffer_for(mean, fps),
+            max_bitrate_bps: mean,
+            buffer_size: buffer_for(mean, fps) / if amd { 8 } else { 1 },
             quality_vs_speed: if detail { 85 } else { 50 },
             gop_length: gop_for(fps),
         }
     }
-
-    /// Same policy after a congestion-driven bitrate change.
-    ///
-    /// Note what does *not* change: the mode, the quality/speed bias and the
-    /// GOP. A bitrate drop must not silently make the encoder thriftier on the
-    /// frames that remain — that is how a temporary dip turns into a permanent
-    /// one.
-    pub fn with_bitrate(self, bitrate_bps: u32, fps: u16) -> Self {
-        let fps = u32::from(fps.max(1));
-        let mean = bitrate_bps.max(1);
-        Self {
-            mean_bitrate_bps: mean,
-            max_bitrate_bps: peak_for(mean),
-            buffer_size_bits: buffer_for(mean, fps),
-            ..self
-        }
-    }
-
-    /// True when this plan asks for something other than plain CBR.
-    pub fn is_vbr(self) -> bool {
-        self.mode != RC_CBR
-    }
 }
 
-/// Peak-constrained MFTs may spend twice their average rate on detailed frames.
-fn peak_for(mean: u32) -> u32 {
-    mean.saturating_mul(2).max(mean.saturating_add(1))
+/// Media Foundation fixes the frame rate when streaming starts, and the encoder shares the
+/// bitrate over that many frames. At a lower real rate each frame gets a larger share.
+pub fn bitrate_at(bitrate_bps: u32, configured_fps: u16, fps: u16) -> u32 {
+    let scaled = u64::from(bitrate_bps) * u64::from(configured_fps.max(1)) / u64::from(fps.max(1));
+    scaled.min(u64::from(u32::MAX)) as u32
 }
 
-/// Two frame-times of rate budget: enough for a peak frame without adding a
-/// reorder queue (there are no B-frames on this path either).
+/// One frame time of rate budget, like the NVENC path. A larger one lets a single busy
+/// frame take several frame times to send, which the viewer sees as a hitch.
 fn buffer_for(bitrate_bps: u32, fps: u32) -> u32 {
-    (bitrate_bps / fps.max(1)).max(1).saturating_mul(2)
+    (bitrate_bps / fps.max(1)).max(8)
 }
 
 fn gop_for(fps: u32) -> u32 {
@@ -185,6 +170,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lower_frame_rate_gives_each_frame_more_bits() {
+        assert_eq!(bitrate_at(12_000_000, 60, 60), 12_000_000);
+        assert_eq!(bitrate_at(12_000_000, 60, 30), 24_000_000);
+        assert_eq!(bitrate_at(u32::MAX, 144, 30), u32::MAX);
+    }
+
+    #[test]
     fn a_fully_applied_latency_report_needs_no_caveat() {
         let report = MftLatencyReport {
             hardware: true,
@@ -253,30 +245,16 @@ mod tests {
     }
 
     #[test]
-    fn stream_plan_is_peak_constrained_vbr_not_cbr() {
-        let plan = MftRateControl::for_stream(20_000_000, 60, false);
-        assert_eq!(plan.mode, RC_PEAK_CONSTRAINED_VBR);
-        assert!(plan.is_vbr());
-        assert_ne!(plan.mode, RC_CBR);
-    }
-
-    #[test]
-    fn busy_frames_can_spend_twice_the_average() {
-        let plan = MftRateControl::for_stream(20_000_000, 60, false);
-        assert_eq!(plan.mean_bitrate_bps, 20_000_000);
-        assert_eq!(plan.max_bitrate_bps, 40_000_000);
-        // Degenerate input must not produce a zero or overflowing ceiling.
-        let tiny = MftRateControl::for_stream(0, 60, false);
-        assert!(tiny.max_bitrate_bps > tiny.mean_bitrate_bps);
-        let huge = MftRateControl::for_stream(u32::MAX, 60, false);
-        assert!(huge.max_bitrate_bps >= u32::MAX);
-    }
-
-    #[test]
-    fn buffer_spans_two_frame_times() {
-        assert_eq!(buffer_for(24_000_000, 60), 800_000);
-        // A zero frame rate must not divide by zero.
-        assert!(buffer_for(24_000_000, 0) > 0);
+    fn a_busy_frame_cannot_outgrow_its_share_of_the_bitrate() {
+        let amd = MftRateControl::for_stream(24_000_000, 60, false, true);
+        assert_eq!((amd.mode, amd.buffer_size), (RC_PEAK_CONSTRAINED_VBR, 50_000));
+        let other = MftRateControl::for_stream(24_000_000, 60, false, false);
+        assert_eq!((other.mode, other.buffer_size), (RC_CBR, 400_000));
+        assert_eq!(amd.mean_bitrate_bps, 24_000_000);
+        assert_eq!(amd.max_bitrate_bps, 24_000_000);
+        // Degenerate input must not divide by zero or produce a zero ceiling.
+        let tiny = MftRateControl::for_stream(0, 0, false, true);
+        assert!(tiny.max_bitrate_bps > 0 && tiny.buffer_size > 0);
     }
 
     #[test]
@@ -289,25 +267,10 @@ mod tests {
 
     #[test]
     fn detail_pacing_asks_for_the_slower_search() {
-        let balanced = MftRateControl::for_stream(20_000_000, 60, false);
-        let detail = MftRateControl::for_stream(20_000_000, 60, true);
+        let balanced = MftRateControl::for_stream(20_000_000, 60, false, false);
+        let detail = MftRateControl::for_stream(20_000_000, 60, true, false);
         assert!(detail.quality_vs_speed > balanced.quality_vs_speed);
         // Effort is not allowed to exceed the documented 0-100 range.
         assert!(detail.quality_vs_speed <= 100);
-    }
-
-    #[test]
-    fn a_bitrate_change_keeps_the_policy_and_rescales_the_peaks() {
-        let plan = MftRateControl::for_stream(20_000_000, 60, true);
-        let reduced = plan.with_bitrate(8_000_000, 60);
-        assert_eq!(reduced.mode, plan.mode);
-        assert_eq!(reduced.quality_vs_speed, plan.quality_vs_speed);
-        assert_eq!(reduced.gop_length, plan.gop_length);
-        assert_eq!(reduced.mean_bitrate_bps, 8_000_000);
-        assert_eq!(reduced.max_bitrate_bps, 16_000_000);
-        // The buffer follows the frame rate, not the old bitrate.
-        assert_eq!(reduced.buffer_size_bits, buffer_for(8_000_000, 60));
-        let faster = reduced.with_bitrate(8_000_000, 120);
-        assert!(faster.buffer_size_bits < reduced.buffer_size_bits);
     }
 }

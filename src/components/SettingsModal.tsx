@@ -198,50 +198,6 @@ function ToggleSwitch({ checked, onToggle, ariaLabel }: ToggleSwitchProps) {
   );
 }
 
-interface BinaryToggleProps {
-  checked: boolean;
-  offLabel: string;
-  onLabel: string;
-  onToggle: () => void;
-  ariaLabel: string;
-}
-
-function BinaryToggle({
-  checked,
-  offLabel,
-  onLabel,
-  onToggle,
-  ariaLabel,
-}: BinaryToggleProps) {
-  return (
-    <div className="inline-flex items-center gap-3 min-h-[44px] sm:min-h-0">
-      <button
-        type="button"
-        onClick={() => {
-          if (checked) onToggle();
-        }}
-        className={`font-mono text-xs sm:text-[11px] py-1.5 px-1 transition-colors cursor-pointer touch-manipulation ${
-          !checked ? "text-white font-semibold" : "text-zinc-500"
-        }`}
-      >
-        {offLabel}
-      </button>
-      <ToggleSwitch checked={checked} onToggle={onToggle} ariaLabel={ariaLabel} />
-      <button
-        type="button"
-        onClick={() => {
-          if (!checked) onToggle();
-        }}
-        className={`font-mono text-xs sm:text-[11px] py-1.5 px-1 transition-colors cursor-pointer touch-manipulation ${
-          checked ? "text-white font-semibold" : "text-zinc-500"
-        }`}
-      >
-        {onLabel}
-      </button>
-    </div>
-  );
-}
-
 interface SelectControlProps {
   id: string;
   ariaLabel: string;
@@ -276,6 +232,10 @@ function SelectControl({
     </div>
   );
 }
+
+/** Select value for CPU encoding; graphics cards are listed by name. */
+const CPU_ENCODER = "cpu";
+const NVIDIA_VENDOR_ID = 0x10de;
 
 function hasTauriRuntime(): boolean {
   return (
@@ -405,6 +365,15 @@ export function SettingsModal({
     }
   }
   const [audioOutputs, setAudioOutputs] = useState<{ id: string; name: string }[]>([]);
+  const [encoderGpus, setEncoderGpus] = useState<{ name: string; vendor_id: number }[]>([]);
+  useEffect(() => {
+    if (!open || !hasTauriRuntime()) return;
+    void invoke<typeof encoderGpus>("list_encoder_gpus")
+      // Two identical cards share a name, and the name is the choice.
+      .then((gpus) => setEncoderGpus(gpus.filter((gpu, index) => gpus.findIndex(({ name }) => name === gpu.name) === index)))
+      .catch(() => setEncoderGpus([]));
+  }, [open]);
+  const pickedGpu = encoderGpus.find(({ name }) => name === config.video.encoderGpu);
   const [graphicsCaps, setGraphicsCaps] = useState<{
     d3d11: boolean;
     d3d12: boolean;
@@ -838,26 +807,22 @@ export function SettingsModal({
                       onChangeValue={(value) => onUpdateVideo({ codec: value as StreamVideoSettings["codec"] })} />
                   </SettingRow>
 
-                  {/* Hardware Encoder Toggle: GPU / CPU Fallback */}
                   <SettingRow
-                    title="Hardware Encoder"
-                    hint="Uses your NVIDIA, AMD or Intel graphics. The CPU is slower."
+                    title="Encode with"
+                    hint="The graphics card that compresses the stream. Automatic picks the fastest one. The CPU is slower."
                     icon={<Cpu className="h-4 w-4" />}
                   >
-                    <BinaryToggle
-                      checked={config.video.encoder === "hardware"}
-                      offLabel="CPU Fallback"
-                      onLabel="GPU"
-                      ariaLabel="Toggle encoder between GPU and CPU fallback"
-                      onToggle={() =>
-                        onUpdateVideo({
-                          encoder:
-                            config.video.encoder === "hardware"
-                              ? "software"
-                              : "hardware",
-                        })
-                      }
-                    />
+                    <SelectControl id="vmax-encoder-gpu" ariaLabel="Encode with"
+                      value={video.encoder === "software" ? CPU_ENCODER : video.encoderGpu}
+                      options={[
+                        { value: "", label: "Automatic" },
+                        ...encoderGpus.map(({ name }) => ({ value: name, label: name })),
+                        ...(video.encoderGpu && !encoderGpus.some(({ name }) => name === video.encoderGpu)
+                          ? [{ value: video.encoderGpu, label: `${video.encoderGpu} · not in this PC` }] : []),
+                        { value: CPU_ENCODER, label: "CPU · slower" },
+                      ]}
+                      onChangeValue={(value) => onUpdateVideo(value === CPU_ENCODER
+                        ? { encoder: "software" } : { encoder: "hardware", encoderGpu: value })} />
                   </SettingRow>
                 </div>
               </>
@@ -1377,7 +1342,7 @@ export function SettingsModal({
                     onChangeValue={(value) => onUpdateVideo({ unlimitedBitrate: value === "fixed" })}
                   />
                 </SettingRow>
-                {config.video.encoder === "hardware" && (
+                {config.video.encoder === "hardware" && (!pickedGpu || pickedGpu.vendor_id === NVIDIA_VENDOR_ID) && (
                   <NvencControls settings={config.video.nvenc} onChange={(nvenc) => onUpdateVideo({ nvenc })} />
                 )}
               </div>

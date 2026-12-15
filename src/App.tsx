@@ -600,6 +600,7 @@ export function App() {
       nvenc: config.video.nvenc,
       jitter_window_ms: config.network.packetWindowMs,
       encoder: config.video.encoder,
+      encoder_gpu: config.video.encoderGpu,
       codec: config.video.codec,
       chroma: config.video.chroma,
       ai_noise_suppression: config.audio.aiNoiseSuppression,
@@ -1095,7 +1096,7 @@ export function App() {
   }, [saved, autoSuspended, automaticAttempts, settingsOpen, qrOpen, busy, friendAction, friendAccess, requestedFriends, isSessionActive, view, config, enableStun, relayOnly, canHost]);
 
   useEffect(() => {
-    if (dropRetries === null || dropRetries >= 3 || !lastJoin || settingsOpen || qrOpen || busy || isSessionActive || view !== "lobby") return;
+    if (dropRetries === null || dropRetries >= 5 || !lastJoin || settingsOpen || qrOpen || busy || isSessionActive || view !== "lobby") return;
     // Saved hosts marked automatic are already retried by the effect above.
     if ("fingerprint" in lastJoin && saved.devices.some((device) => device.role === "host"
       && device.fingerprint === lastJoin.fingerprint && device.automatic)) return;

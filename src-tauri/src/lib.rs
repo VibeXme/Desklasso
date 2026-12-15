@@ -661,6 +661,7 @@ pub fn run() {
             set_stream_immersive,
             commands::start_host_session,
             commands::list_host_displays,
+            commands::list_encoder_gpus,
             commands::list_host_audio_outputs,
             commands::prepare_internet,
             commands::controller_driver_status,
