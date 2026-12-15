@@ -16,6 +16,7 @@ use crate::commands::AppState;
 
 const LATEST: &str = "https://api.github.com/repos/VibeXme/VmaX/releases/latest";
 const DOWNLOADS: &str = "https://github.com/VibeXme/VmaX/releases/download/";
+const RELEASES: &str = "https://github.com/VibeXme/VmaX/releases/";
 const MAX_BYTES: usize = 500 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -36,6 +37,7 @@ struct Release {
 #[derive(Clone, Deserialize)]
 struct Asset {
     name: String,
+    /// 0 when only the release page was reachable, which shows no exact size.
     size: usize,
     digest: Option<String>,
     browser_download_url: String,
@@ -52,7 +54,7 @@ fn verify(asset: &Asset, bytes: &[u8]) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     let expected = asset.digest.as_deref().and_then(|digest| digest.strip_prefix("sha256:"));
     let actual = format!("{:x}", Sha256::digest(bytes));
-    if bytes.len() == asset.size && expected.is_some_and(|expected| expected.eq_ignore_ascii_case(&actual)) {
+    if (asset.size == 0 || bytes.len() == asset.size) && expected.is_some_and(|expected| expected.eq_ignore_ascii_case(&actual)) {
         Ok(())
     } else {
         Err("The downloaded update is damaged or was changed, so it was not used.".into())
@@ -178,10 +180,48 @@ async fn install_package(_: &tauri::WebviewWindow, _: &Path) -> Result<(), Strin
     Err("VmaX updates itself here.".into())
 }
 
+/// GitHub's API answers 60 requests an hour per address, which people sharing a mobile
+/// network's address run out of. The release page has no such limit and shows the same digests.
 async fn latest(client: &reqwest::Client) -> Result<Release, String> {
-    client.get(LATEST).timeout(Duration::from_secs(20)).send().await
-        .and_then(reqwest::Response::error_for_status).map_err(|error| error.to_string())?
-        .json().await.map_err(|error| error.to_string())
+    let api = async {
+        client.get(LATEST).timeout(Duration::from_secs(20)).send().await
+            .and_then(reqwest::Response::error_for_status).map_err(|error| error.to_string())?
+            .json().await.map_err(|error| error.to_string())
+    };
+    match api.await {
+        Ok(release) => Ok(release),
+        Err(error) => from_release_page(client).await.map_err(|_| error),
+    }
+}
+
+async fn from_release_page(client: &reqwest::Client) -> Result<Release, String> {
+    let get = |url: String| async move {
+        client.get(url).timeout(Duration::from_secs(20)).send().await
+            .and_then(reqwest::Response::error_for_status).map_err(|error| error.to_string())
+    };
+    // releases/latest redirects to releases/tag/<tag>.
+    let page = get(format!("{RELEASES}latest")).await?;
+    let tag = page.url().path().rsplit_once("/tag/").map(|(_, tag)| tag.to_owned())
+        .filter(|tag| !tag.is_empty() && !tag.contains(['/', '?']))
+        .ok_or("The release page has no version.")?;
+    let html = get(format!("{RELEASES}expanded_assets/{tag}")).await?.text().await.map_err(|error| error.to_string())?;
+    Ok(Release { assets: page_assets(&tag, &html), tag_name: tag })
+}
+
+/// Files and their SHA-256 digests from the release page's asset list.
+fn page_assets(tag: &str, html: &str) -> Vec<Asset> {
+    html.split("Copy to clipboard digest for ").skip(1).filter_map(|rest| {
+        let (name, rest) = rest.split_once('"')?;
+        let digest = rest.split_once("value=\"")?.1.split_once('"')?.0;
+        let valid = name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+            && digest.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64);
+        valid.then(|| Asset {
+            name: name.to_owned(),
+            size: 0,
+            digest: Some(digest.to_owned()),
+            browser_download_url: format!("{DOWNLOADS}{tag}/{name}"),
+        })
+    }).collect()
 }
 
 /// Stops as soon as a session starts: streaming needs the bandwidth.
@@ -191,13 +231,14 @@ async fn download<T>(client: &reqwest::Client, asset: &Asset, session: &Mutex<Op
     }
     let mut response = client.get(&asset.browser_download_url).send().await
         .and_then(reqwest::Response::error_for_status).map_err(|error| error.to_string())?;
+    let limit = if asset.size == 0 { MAX_BYTES } else { asset.size };
     let mut bytes = Vec::with_capacity(asset.size);
     while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
         if session.lock().await.is_some() {
             return Err("A session started, so the update waits.".into());
         }
         bytes.extend_from_slice(&chunk);
-        if bytes.len() > asset.size {
+        if bytes.len() > limit {
             break;
         }
     }
@@ -350,6 +391,37 @@ mod tests {
         assert_eq!(std::fs::read(&program).unwrap(), b"new");
         assert_eq!(std::fs::metadata(&program).unwrap().permissions().mode() & 0o777, 0o755);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_release_page_gives_each_file_and_its_digest() {
+        let digest = format!("sha256:{}", "ab".repeat(32));
+        let html = format!(
+            r#"<a href="/x">VmaX.exe</a><clipboard-copy aria-label="Copy to clipboard digest for VmaX.exe" type="button" value="{digest}">
+            <clipboard-copy aria-label="Copy to clipboard digest for ../evil" type="button" value="{digest}">
+            <clipboard-copy aria-label="Copy to clipboard digest for short.apk" type="button" value="sha256:12">"#
+        );
+        let assets = page_assets("v9.0.0", &html);
+        assert_eq!(assets.len(), 1, "odd names and short digests are skipped");
+        assert_eq!(assets[0].name, "VmaX.exe");
+        assert_eq!(assets[0].digest.as_deref(), Some(digest.as_str()));
+        assert_eq!(assets[0].browser_download_url, format!("{DOWNLOADS}v9.0.0/VmaX.exe"));
+        assert_eq!(assets[0].size, 0);
+    }
+
+    /// The fallback against the live release page, which has no hourly limit.
+    #[tokio::test]
+    #[ignore = "reads the latest release page on GitHub"]
+    async fn the_live_release_page_lists_every_download_with_a_digest() {
+        crate::signaling::ensure_rustls_provider();
+        let release = from_release_page(&client().unwrap()).await.unwrap();
+        assert!(newer(&release.tag_name, &Version::new(6, 0, 0)).is_some(), "{}", release.tag_name);
+        for name in ["VmaX.exe", "VmaX-Android-arm64.apk", "VmaX-Linux-x86_64.AppImage", "VmaX-Linux-amd64.deb", "VmaX-Linux-x86_64.rpm"] {
+            assert!(release.assets.iter().any(|asset| asset.name == name), "{name} missing");
+        }
+        // The smallest file, end to end: downloaded without a known size, checked by its digest.
+        let relay = release.assets.iter().find(|asset| asset.name == "VmaX-Relay-Linux-x86_64.tar.gz").unwrap();
+        download(&client().unwrap(), relay, &Mutex::new(None::<()>)).await.unwrap();
     }
 
     /// The real thing: downloads the published VmaX.exe and swaps it in for a running program.

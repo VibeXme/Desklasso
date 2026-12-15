@@ -17,6 +17,9 @@ use gstreamer_video::UpstreamForceKeyUnitEvent;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Condvar;
 
+const HARDWARE_HELP: &str = "Encoding in software, which costs CPU and adds delay. For your graphics chip, install \
+     GStreamer's VA plugin and its driver (Arch: gst-plugin-va plus intel-media-driver or libva-mesa-driver; \
+     Ubuntu/Debian: gstreamer1.0-plugins-bad plus intel-media-va-driver or mesa-va-drivers).";
 const INSTALL_HELP: &str =
     "Install your distribution's GStreamer \"good\", \"bad\" and \"ugly\" plugin packages.";
 
@@ -604,6 +607,10 @@ pub(super) async fn spawn(
     match started.await {
         Ok(Ok(label)) => {
             emit_packet_log(&log, "CAPTURE", "INIT", format!("Initialized {label}"));
+            // A graphics chip is present but its encoder is not reachable through GStreamer.
+            if label.starts_with("Software") && std::path::Path::new("/dev/dri/renderD128").exists() {
+                emit_packet_log(&log, "CAPTURE", "WARN", HARDWARE_HELP.into());
+            }
             Ok(thread)
         }
         other => {
@@ -963,7 +970,7 @@ mod tests {
             let encoder =
                 Encoder::start(&sample, (640, 360), &codecs, mode, 60, 4_000_000).unwrap();
             assert_eq!(encoder.size, (640, 360));
-            let (mut units, mut slowest) = (0, Duration::ZERO);
+            let (mut units, mut slowest) = (Vec::new(), Duration::ZERO);
             for frame in 1..=120u64 {
                 let sample = sink.pull_sample().unwrap();
                 if frame == 60 {
@@ -976,12 +983,41 @@ mod tests {
                 if frame == 60 {
                     assert!(out.iter().any(|unit| unit.keyframe), "a key frame must come at once");
                 }
-                units += out.len();
+                units.extend(out.into_iter().map(|unit| unit.payload));
             }
-            println!("{}: {units} pictures, slowest {slowest:?}", encoder.label());
-            assert_eq!(units, 120, "a held-back picture is added delay");
+            println!("{}: {} pictures, slowest {slowest:?}", encoder.label(), units.len());
+            assert_eq!(units.len(), 120, "a held-back picture is added delay");
+            assert_eq!(decoded_pictures(encoder.kind.codec, &units), 120, "{} output must decode", encoder.label());
         }
         pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    /// Decodes a stream the way a Linux viewer does: GStreamer picks whatever decoder is installed.
+    fn decoded_pictures(codec: VideoCodec, units: &[Vec<u8>]) -> usize {
+        let (media, parser) = match codec {
+            VideoCodec::Hevc => ("video/x-h265", "h265parse"),
+            _ => ("video/x-h264", "h264parse"),
+        };
+        let pipeline = launch(&format!(
+            "appsrc name=in format=time caps=\"{media},stream-format=byte-stream,alignment=au\" \
+             ! {parser} ! decodebin ! appsink name=out sync=false"
+        ))
+        .unwrap();
+        let source = pipeline.by_name("in").unwrap().downcast::<AppSrc>().unwrap();
+        let sink = pipeline.by_name("out").unwrap().downcast::<AppSink>().unwrap();
+        play(&pipeline).unwrap();
+        for (index, unit) in units.iter().enumerate() {
+            let mut buffer = gst::Buffer::from_slice(unit.clone());
+            buffer.get_mut().unwrap().set_pts(gst::ClockTime::from_useconds(index as u64 * 16_667));
+            source.push_buffer(buffer).unwrap();
+        }
+        source.end_of_stream().unwrap();
+        let mut pictures = 0;
+        while sink.try_pull_sample(gst::ClockTime::from_seconds(5)).is_some() {
+            pictures += 1;
+        }
+        pipeline.set_state(gst::State::Null).unwrap();
+        pictures
     }
 
     /// Needs an X server, for example Xvfb (`--ignored`).
