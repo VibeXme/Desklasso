@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VmaX on Linux: install, host and fix</title>
+<meta name="description" content="Host or watch from Linux with the VmaX AppImage, .deb, .rpm or Arch package. Install steps, the self-test and fixes for common problems.">
+<link rel="canonical" href="https://vibexme.github.io/VmaX/linux.html">
+<meta name="theme-color" content="#19dceb">
+<link rel="icon" href="img/vmax-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;700&family=Instrument+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="page.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" aria-hidden="true"></div>
+<header class="top"><div class="in">
+ <a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a>
+ <nav aria-label="Guides"><a href="start.html">Your first stream</a><a href="linux.html" aria-current="page">Linux</a><a href="away.html">Away from home</a></nav>
+ <a class="btn small" href="./#download">Download</a>
+ <details class="drop theme" id="theme"><summary aria-label="Theme" title="Theme"><i></i></summary><div id="themes" role="radiogroup" aria-label="Theme"></div></details>
+</div></header>
+<main id="main">
+<section class="head"><div class="ring" aria-hidden="true"></div><div class="in with3d"><div>
+ <a class="crumb" href="./">← VmaX home</a>
+ <h1>VmaX on Linux</h1>
+ <p class="lede">Host or watch from Linux. Since 7.0.0 one AppImage does both on Arch, Fedora, Ubuntu and other recent 64-bit distros.</p>
+ <nav class="jump" aria-label="On this page"><a href="#pick">Pick a download</a><a href="#install">Install</a><a href="#test">Self-test</a><a href="#fix">Fixes</a><a href="#known">Not yet done</a></nav>
+ </div>
+ <div class="stage3d" data-label="3D laptop running the VmaX self-test. Click to run it again."><canvas data-dist="5.2" data-scene="laptop" aria-hidden="true"></canvas><span class="tip"></span></div>
+</div></section>
+
+<section class="band" id="pick"><div class="in">
+ <h2>Pick a download</h2>
+ <p class="lede">Every Linux download can host and view. The AppImage is the quickest to try.</p>
+ <div class="grid">
+  <div class="tile"><h3>AppImage</h3><p>One file that runs without installing. Since 7.0.0 it carries the video plugins it needs, so it hosts too. It updates itself.</p><p><a href="https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage">Download the AppImage</a></p></div>
+  <div class="tile"><h3>.deb or .rpm</h3><p>For Ubuntu, Debian and Fedora. The package also sets up the virtual keyboard, mouse and controller. Updates ask you first.</p><p><a href="https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb">.deb</a> · <a href="https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.rpm">.rpm</a></p></div>
+  <div class="tile"><h3>Arch package</h3><p>Built on your PC with <code>makepkg</code>. It installs every plugin VmaX needs.</p><p><a href="https://github.com/VibeXme/VmaX/releases/latest/download/PKGBUILD">PKGBUILD</a> · <a href="https://github.com/VibeXme/VmaX/releases/latest/download/vmax.install">vmax.install</a></p></div>
+ </div>
+</div></section>
+
+<section class="band soft" id="install"><div class="in split">
+ <div><h2>Install</h2><p class="lede">Pick your download. The commands go in a terminal in the folder you downloaded to.</p></div>
+ <div data-tabs>
+  <div class="tabs" role="tablist" aria-label="Download type"><button role="tab" id="t1" aria-controls="p1">AppImage</button><button role="tab" id="t2" aria-controls="p2">Ubuntu or Debian</button><button role="tab" id="t3" aria-controls="p3">Fedora</button><button role="tab" id="t4" aria-controls="p4">Arch</button></div>
+  <div role="tabpanel" id="p1" aria-labelledby="t1"><p>Make it runnable, then open it.</p><pre><code>chmod +x VmaX-Linux-x86_64.AppImage
+./VmaX-Linux-x86_64.AppImage</code></pre></div>
+  <div role="tabpanel" id="p2" aria-labelledby="t2"><pre><code>sudo apt install ./VmaX-Linux-amd64.deb</code></pre></div>
+  <div role="tabpanel" id="p3" aria-labelledby="t3"><pre><code>sudo dnf install ./VmaX-Linux-x86_64.rpm</code></pre></div>
+  <div role="tabpanel" id="p4" aria-labelledby="t4"><p>Put <code>PKGBUILD</code> and <code>vmax.install</code> in one folder, then:</p><pre><code>makepkg -si</code></pre></div>
+ </div>
+</div></section>
+
+<section class="band" id="test"><div class="in split">
+ <div><h2>Check it works</h2><p class="lede">The AppImage has a self-test for screen capture, video encoding and decoding on your PC.</p></div>
+ <div><pre><code>./VmaX-Linux-x86_64.AppImage --self-test</code></pre>
+ <ol class="steps"><li><div><strong>Start hosting</strong>Open <b>Host</b> and press <b>Start Hosting</b>. On Wayland, your desktop asks which screen to share.</div></li>
+ <li><div><strong>Join from another device</strong>Send the invite and press <b>Join Stream</b> there. The <a href="start.html">first stream guide</a> has the details.</div></li></ol></div>
+</div></section>
+
+<section class="band ink" id="fix"><div class="in">
+ <h2>Fixes</h2>
+ <p class="lede">The common problems, and what clears them.</p>
+ <ul class="list">
+  <li><strong>Viewers can watch but not control the PC</strong>Press <b>Install controller driver</b> on the Host page, then sign out and back in.</li>
+  <li><strong>The viewer is stuck on “Awaiting keyframe”</strong>Your PC is missing the H.264 decoder. Install it for your distro below.</li>
+  <li><strong>Text typed on a phone comes out wrong</strong>Phone typing needs a US keyboard layout on the PC for now.</li>
+ </ul>
+ <div data-tabs>
+  <div class="tabs" role="tablist" aria-label="Distro"><button role="tab" id="d1" aria-controls="q1">Arch</button><button role="tab" id="d2" aria-controls="q2">Ubuntu or Debian</button><button role="tab" id="d3" aria-controls="q3">Fedora</button></div>
+  <div role="tabpanel" id="q1" aria-labelledby="d1"><pre><code>sudo pacman -S gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va gst-plugin-gtk</code></pre><p class="note">On Intel graphics, add <code>intel-media-driver</code>.</p></div>
+  <div role="tabpanel" id="q2" aria-labelledby="d2"><pre><code>sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3</code></pre></div>
+  <div role="tabpanel" id="q3" aria-labelledby="d3"><pre><code>sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free</code></pre></div>
+ </div>
+</div></section>
+
+<section class="band" id="known"><div class="in split">
+ <div><h2>Not yet done</h2><p class="lede">Hosting on Linux is new. Here is what still differs from Windows.</p></div>
+ <ul class="list">
+  <li><strong>No rumble</strong>Controllers don't rumble on a Linux host yet.</li>
+  <li><strong>US layout for phone typing</strong>Text typed on a phone needs a US keyboard layout on the PC.</li>
+  <li><strong>Over the internet</strong>Hosting far away needs a direct connection or a relay from Settings. See <a href="away.html">Play away from home</a>.</li>
+ </ul>
+</div></section>
+<section class="band soft"><div class="in"><h2>Keep going</h2><div class="next"><a href="start.html"><b>Your first stream</b><span>Host, invite and join</span></a><a href="away.html"><b>Play away from home</b><span>Add a free relay</span></a><a href="https://github.com/VibeXme/VmaX/issues"><b>Report a problem</b><span>Tell us what broke on your distro</span></a></div></div></section>
+</main>
+<footer class="ink"><div class="in">
+ <div><a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a><p>Remote desktop and game streaming for Windows, Linux and Android. Made by VibeXme.</p></div>
+ <div><h2>Guides</h2><ul><li><a href="start.html">Your first stream</a></li><li><a href="linux.html">VmaX on Linux</a></li><li><a href="away.html">Play away from home</a></li></ul></div>
+ <div><h2>Support</h2><ul><li><a href="./#help">Fix stutter</a></li><li><a href="https://github.com/VibeXme/VmaX/releases">All versions</a></li><li><a href="https://github.com/VibeXme/VmaX/issues">Report a problem</a></li><li><a href="https://github.com/VibeXme/VmaX">Source on GitHub</a></li></ul></div>
+ <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
+</div></footer>
+<script src="page.js"></script>
+<script src="page3d.js"></script>
+</body>
+</html>
