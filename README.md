@@ -21,6 +21,7 @@
 | **Windows 10 or 11** | [VmaX.exe](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX.exe) | Host or view. One file, no installer |
 | **Android 8 or later** | [VmaX-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Android-arm64.apk) | View and control, with a touch mouse and controller |
 | **Linux, 64-bit** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage), [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb) or [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.rpm) | Host or view with the .deb or .rpm. The AppImage only views |
+| **Arch Linux** | [PKGBUILD](https://github.com/VibeXme/VmaX/releases/latest/download/PKGBUILD) and [vmax.install](https://github.com/VibeXme/VmaX/releases/latest/download/vmax.install) | Host or view. Put both in one folder and run `makepkg -si` |
 
 > [!NOTE]
 > VmaX isn't code-signed, so Windows shows "Unknown publisher". It also asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
@@ -28,11 +29,17 @@
 VmaX keeps itself up to date. Windows and the AppImage update on their own. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version. You can turn this off in Settings.
 
 <details>
-<summary><b>Host from Linux</b></summary>
+<summary><b>Host or view from Linux</b></summary>
 
-1. Install the .deb or .rpm package. It also sets up the virtual keyboard, mouse and controller.
+1. Install the .deb, .rpm or Arch package (not the AppImage: it can't host). The package also sets up the virtual keyboard, mouse and controller.
 2. Open **Host** and press **Start Hosting**. On Wayland, your desktop asks which screen to share.
 3. If viewers can watch but not control the PC, press **Install controller driver** on the Host page, then sign out and back in.
+
+If the viewer is stuck on **Awaiting keyframe**, your PC is missing the H.264 decoder:
+
+- Arch: `sudo pacman -S gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va gst-plugin-gtk` (add `intel-media-driver` for Intel graphics)
+- Ubuntu/Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
+- Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
 
 Linux hosting is new. Controllers don't rumble yet, text typed on a phone needs a US keyboard layout on the PC, and hosting over the internet needs a direct connection or a relay from Settings.
 
