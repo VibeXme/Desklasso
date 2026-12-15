@@ -1,6 +1,13 @@
-## VmaX 6.3.9
+## VmaX 7.0.0
 
-Focus: a clearer stream panel, and quicker fixes when a stream goes bad.
+Focus: streams that stay live when the network slows down, and a clearer stream panel.
+
+**Smoother streams**
+- **No more seconds-long freezes when the network slows.** The host now drops straight to the bitrate that actually reaches the viewer, instead of stepping down slowly while video piles up on the way. On a very slow link it can now go down to 1 Mbps.
+- **Clears a backed-up link.** If video has already piled up, the host pauses for a moment until it clears, then restarts with a fresh frame, instead of sending ever-later video.
+- **Accurate ping.** The ping in the stats bar is measured directly, so it no longer stays high long after a hiccup.
+- **Steadier reports.** Pings and stream reports no longer wait behind lost packets, so the host reacts on lossy Wi-Fi and mobile links too.
+- Hosts and viewers on 6.x still connect to 7.0.0. The new speed handling works fully when both sides have 7.0.0.
 
 **Stream panel**
 - **Tidier layout.** The panel under the stats bar is split into status, stream settings, and problems. It fits on short screens, and it no longer repeats the numbers the bar already shows.
