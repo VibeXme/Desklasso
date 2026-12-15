@@ -973,7 +973,8 @@ mod tests {
             let (mut units, mut slowest) = (Vec::new(), Duration::ZERO);
             for frame in 1..=120u64 {
                 let sample = sink.pull_sample().unwrap();
-                if frame == 60 {
+                // The live host does the same on its first picture (`fresh`).
+                if frame == 1 || frame == 60 {
                     encoder.force_keyframe();
                     encoder.set_bitrate(2_000_000);
                 }
