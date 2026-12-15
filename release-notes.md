@@ -1,3 +1,16 @@
+## VmaX 6.3.8
+
+Focus: smoother video on Linux viewers, and clearer Linux install steps.
+
+**Linux**
+- **Linux viewers decode video natively.** The .deb, .rpm and Arch package now decode H.264 with GStreamer (VA-API on Intel and AMD graphics) and draw it with OpenGL, like the Windows viewer does with Direct3D. If that can't start, VmaX falls back to the old WebView decoder by itself.
+- **The AppImage still views through the WebView and can't host.** It carries its own copy of GStreamer that doesn't match your system's plugins. To host, or for the native viewer, install the .deb, .rpm or the Arch package.
+- **Arch Linux:** download `PKGBUILD` and `vmax.install` from the release into one folder and run `makepkg -si`. It installs every plugin VmaX needs.
+
+**Known issues**
+- Intel graphics and touchscreen PCs have not been tested yet.
+- The native Linux viewer has passed automated tests only, not a real session yet.
+
 ## VmaX 6.3.7
 
 Focus: steadier video on Linux viewers.

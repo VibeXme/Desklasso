@@ -48,6 +48,10 @@ pub struct Viewer {
 impl Viewer {
     // Must be called on the window's UI thread, with the window's default vbox.
     pub fn new(window_box: gtk::Box) -> Result<Self, String> {
+        // Its bundled GStreamer core does not match the system's plugins (see host_linux::spawn).
+        if std::env::var_os("APPIMAGE").is_some() {
+            return Err("The AppImage decodes video in the WebView".into());
+        }
         gst::init().map_err(|e| e.to_string())?;
         prefer_hardware_decoder();
         let area = video_area(&window_box)?;
