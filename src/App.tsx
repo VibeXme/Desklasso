@@ -1234,6 +1234,7 @@ export function App() {
             udpReceiveRingDrops={telemetry.udp_receive_ring_drops ?? 0}
             udpMissingDataPackets={telemetry.udp_missing_data_packets ?? 0}
             networkBitrateMbps={telemetry.media_bitrate_mbps}
+            hostTargetBps={telemetry.target_bitrate_bps}
             hardwareCursor={config.network.hardwareCursor}
             nativeFps={hardware.fps}
             viewerSharpness={config.video.viewerSharpness}

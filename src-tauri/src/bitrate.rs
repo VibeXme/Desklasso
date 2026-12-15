@@ -851,7 +851,21 @@ pub struct StreamRate {
     retry: Option<(Instant, u32)>,
     /// How long the next failed jump back waits before its retry.
     backoff: Option<Duration>,
+    /// When a brake last found the link carrying less than `SOFT_FLOOR` while more was sent.
+    under_floor: Option<Instant>,
 }
+
+/// The rate stays at or above this unless the link has shown, twice within
+/// `UNDER_FLOOR_WINDOW`, that it can't carry it. Jitter, a stall or a calm screen never
+/// take it lower: below 5 Mbps text and motion fall apart.
+const SOFT_FLOOR: u32 = 5_000_000;
+const UNDER_FLOOR_WINDOW: Duration = Duration::from_secs(10);
+/// A link that delivered at least this share of what was sent kept up with it.
+const KEPT_UP_PERCENT: u64 = 90;
+/// An encoder sending less than this share of its target is limited by the picture, not the link.
+const UNDER_USED_PERCENT: u64 = 60;
+/// How long a measured slow link lets the stepper go below `SOFT_FLOOR`.
+const SLOW_LINK_MEMORY: Duration = Duration::from_secs(30);
 
 /// A rate that ran this long without congestion is one the link carries.
 const PROVEN_CLEAN: Duration = Duration::from_secs(3);
@@ -948,7 +962,12 @@ impl StreamRate {
     ) -> u32 {
         // codec_floor is an admission budget; as a rate floor it kept the encoder above what a weak uplink carries.
         // Only a measured queue (`brake`) goes below the usual floor, and the steps here keep that.
-        let floor = crate::congestion::DEFAULT_MIN_BITRATE_BPS.min(ceiling).min(current.max(MIN_VIDEO_BITRATE_BPS));
+        // Stepping below 5 Mbps needs the same proof as braking below it: a recent brake that
+        // measured the link carrying less. Then the old 2 Mbps floor holds, so a slow link still
+        // sheds its queue.
+        let slow_link = self.under_floor.is_some_and(|at| now.saturating_duration_since(at) <= SLOW_LINK_MEMORY);
+        let base = if slow_link { crate::congestion::DEFAULT_MIN_BITRATE_BPS } else { SOFT_FLOOR };
+        let floor = base.min(ceiling).min(current.max(MIN_VIDEO_BITRATE_BPS));
         let current = current.clamp(MIN_VIDEO_BITRATE_BPS.min(ceiling), ceiling);
         let last_step = *self.last_step.get_or_insert(now);
         self.recent
@@ -1086,12 +1105,34 @@ impl StreamRate {
         // quarter second worked out from what went missing needs no second opinion.
         self.overuse_streak = self.overuse_streak.saturating_add(1);
         let received = report.received_bps?;
+        // The encoder sent well under the target (a calm screen) and everything it sent arrived:
+        // the delay came from the network moving (5G, busy Wi-Fi), not from this stream filling
+        // the link. Cutting to what a calm screen used left the next movement starved at 1 to
+        // 2 Mbps. A stream using its whole target that creeps past the link still brakes.
+        if !long_queue
+            && let Some(sent) = report.sent_bps
+            // A stream paused to drain sends nothing, which proves nothing.
+            && sent >= MIN_VIDEO_BITRATE_BPS / 4
+            && u64::from(sent) * 1000 / WIRE_PER_VIDEO_PERMILLE * 100 < u64::from(current) * UNDER_USED_PERCENT
+            && u64::from(received) * 100 >= u64::from(sent) * KEPT_UP_PERCENT
+        {
+            self.overuse_streak = 0;
+            return None;
+        }
         if self.overuse_streak < 2 && !long_queue {
             return None;
         }
         let carried = u64::from(received) * 1000 / WIRE_PER_VIDEO_PERMILLE;
         let target = (carried * BRAKE_PERCENT / 100).min(u64::from(u32::MAX)) as u32;
-        let floor = MIN_VIDEO_BITRATE_BPS.min(ceiling);
+        // Below 5 Mbps only with proof the link can't carry it: a measured queue of a quarter
+        // second or more, or less than that arriving twice within 10 s. Jitter alone proves neither.
+        let under = carried < u64::from(SOFT_FLOOR);
+        let proven_slow = under
+            && (long_queue || self.under_floor.is_some_and(|at| now.saturating_duration_since(at) <= UNDER_FLOOR_WINDOW));
+        if under {
+            self.under_floor = Some(now);
+        }
+        let floor = if proven_slow { MIN_VIDEO_BITRATE_BPS } else { SOFT_FLOOR.max(MIN_VIDEO_BITRATE_BPS) }.min(ceiling);
         let next = target.clamp(floor, ceiling.max(floor));
         // Already below what the link carries: the queue is draining, so leave the rate alone.
         if next >= current {
@@ -1235,6 +1276,15 @@ mod brake_tests {
         })
     }
 
+    fn report_sent(rtt_ms: u64, base_ms: u64, received: u32, sent: u32) -> Option<LinkReport> {
+        Some(LinkReport {
+            rtt: Duration::from_millis(rtt_ms),
+            base_rtt: Duration::from_millis(base_ms),
+            received_bps: Some(received),
+            sent_bps: Some(sent),
+        })
+    }
+
     #[test]
     fn a_queue_drops_the_rate_to_what_arrived_after_two_reports() {
         let start = Instant::now();
@@ -1242,27 +1292,84 @@ mod brake_tests {
         let ms = |n| start + Duration::from_millis(n);
         // One late reply is Wi-Fi noise.
         assert_eq!(rate.brake(ms(0), 30_000_000, 50_000_000, report(400, 10, Some(4_600_000)), None), None);
-        // The second one is a queue: 85% of the 4 Mbps of video that arrived.
-        assert_eq!(rate.brake(ms(200), 30_000_000, 50_000_000, report(600, 10, Some(4_600_000)), None), Some(3_400_000));
+        // The second one is a queue. The link carried 4 Mbps, but once is not proof that it
+        // can't carry 5, so the cut stops there.
+        assert_eq!(rate.brake(ms(200), 30_000_000, 50_000_000, report(600, 10, Some(4_600_000)), None), Some(SOFT_FLOOR));
+        // Still a queue at 5 Mbps: now proven, 85% of the 4 Mbps of video that arrived.
+        rate.brake(ms(400), SOFT_FLOOR, 50_000_000, report(600, 10, Some(4_600_000)), None);
+        assert_eq!(rate.brake(ms(600), SOFT_FLOOR, 50_000_000, report(600, 10, Some(4_600_000)), None), Some(3_400_000));
         // Already below the link: the queue drains, no further cut.
-        assert_eq!(rate.brake(ms(400), 3_400_000, 50_000_000, report(500, 10, Some(4_600_000)), None), None);
+        assert_eq!(rate.brake(ms(800), 3_400_000, 50_000_000, report(500, 10, Some(4_600_000)), None), None);
         // The stepper does not climb straight back.
-        assert_eq!(rate.update(ms(600), 3_400_000, 50_000_000, 3_400_000, false), 3_400_000);
+        assert_eq!(rate.update(ms(1000), 3_400_000, 50_000_000, 3_400_000, false), 3_400_000);
+    }
+
+    #[test]
+    fn a_long_queue_goes_below_5_mbps_at_once() {
+        let start = Instant::now();
+        let mut rate = StreamRate::default();
+        let cut = rate.brake(start, 30_000_000, 50_000_000, report(900, 20, Some(3_000_000)), Some(Duration::from_secs(2)));
+        assert_eq!(cut, Some(2_217_390));
     }
 
     #[test]
     fn the_brake_can_go_below_the_usual_floor_and_the_stepper_keeps_it() {
         let start = Instant::now();
         let mut rate = StreamRate::default();
-        rate.brake(start, 8_000_000, 50_000_000, report(900, 20, Some(1_000_000)), None);
-        let cut = rate.brake(start + Duration::from_millis(200), 8_000_000, 50_000_000, report(900, 20, Some(1_000_000)), None);
+        let ms = |n| start + Duration::from_millis(n);
+        rate.brake(ms(0), 8_000_000, 50_000_000, report(900, 20, Some(1_000_000)), None);
+        assert_eq!(rate.brake(ms(200), 8_000_000, 50_000_000, report(900, 20, Some(1_000_000)), None), Some(SOFT_FLOOR));
+        rate.brake(ms(400), SOFT_FLOOR, 50_000_000, report(900, 20, Some(1_000_000)), None);
+        let cut = rate.brake(ms(600), SOFT_FLOOR, 50_000_000, report(900, 20, Some(1_000_000)), None);
         assert_eq!(cut, Some(MIN_VIDEO_BITRATE_BPS));
         // A congested step from there stays at the measured rate instead of jumping to 2 Mbps.
         let mut current = MIN_VIDEO_BITRATE_BPS;
-        for tick in 2..10u64 {
-            current = rate.update(start + Duration::from_millis(tick * 200), current, 50_000_000, u64::from(current) / 5, true);
+        for tick in 4..12u64 {
+            current = rate.update(ms(tick * 200), current, 50_000_000, u64::from(current) / 5, true);
         }
         assert_eq!(current, MIN_VIDEO_BITRATE_BPS);
+    }
+
+    #[test]
+    fn jitter_on_a_calm_screen_does_not_cut_the_rate() {
+        // What the phone showed: 20 Mbps target, a still screen sending 1.5 Mbps, 5G delay
+        // spikes on every report, and everything sent arriving.
+        let start = Instant::now();
+        let mut rate = StreamRate::default();
+        for tick in 0..50u64 {
+            let cut = rate.brake(start + Duration::from_millis(tick * 200), 20_000_000, 50_000_000, report_sent(300, 40, 1_700_000, 1_725_000), None);
+            assert_eq!(cut, None, "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn jitter_alone_never_takes_the_rate_under_5_mbps() {
+        // A busy screen on a link that drops a little in delay spikes: one cut is allowed,
+        // but no lower than 5 Mbps unless a second slow reading comes within 10 s.
+        let start = Instant::now();
+        let mut rate = StreamRate::default();
+        let mut current = 20_000_000u32;
+        for tick in 0..300u64 {
+            let now = start + Duration::from_secs(tick * 12);
+            // Calm reports in between.
+            rate.brake(now - Duration::from_millis(200), current, 50_000_000, report_sent(40, 40, 5_000_000, 5_000_000), None);
+            rate.brake(now, current, 50_000_000, report_sent(300, 40, 4_000_000, 5_000_000), None);
+            if let Some(next) = rate.brake(now + Duration::from_millis(200), current, 50_000_000, report_sent(300, 40, 4_000_000, 5_000_000), None) {
+                current = next;
+            }
+            assert!(current >= SOFT_FLOOR, "tick {tick}: {current}");
+        }
+    }
+
+    #[test]
+    fn the_stepper_holds_5_mbps_without_a_measured_slow_link() {
+        let start = Instant::now();
+        let mut rate = StreamRate::default();
+        let mut current = 8_000_000;
+        for tick in 0..100u64 {
+            current = rate.update(start + Duration::from_millis(tick * 200), current, 50_000_000, u64::from(current) / 5, true);
+        }
+        assert_eq!(current, SOFT_FLOOR);
     }
 
     #[test]

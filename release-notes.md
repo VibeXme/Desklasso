@@ -1,3 +1,16 @@
+## VmaX 7.0.6
+
+Focus: a sharp picture that holds at 5 Mbps or more on 5G and the internet.
+
+**No more blurry stream on mobile data**
+- **The bitrate no longer drops to 1 Mbps.** When the 5G delay jumped for a moment, the host cut the bitrate down to what a still screen happened to use, so the picture went soft as soon as anything moved. A delay spike alone no longer cuts it.
+- **5 Mbps or more.** The stream only goes below 5 Mbps when the link really can't carry it: a measured traffic jam, or the link falling short twice within 10 s.
+- **Ping still comes first.** When the link really fills up, VmaX still drops the bitrate to keep the delay down, then climbs back.
+
+**Clearer stats**
+- Diagnostics show the bitrate the host is aiming for next to what arrives, and name Android correctly.
+- Frames skipped to catch up after a network burst no longer show as "This device is slow".
+
 ## VmaX 7.0.5
 
 Focus: a sharp, steady stream over 5G and the internet, as steady as 6.3.8, and Linux that hosts and views like Windows.

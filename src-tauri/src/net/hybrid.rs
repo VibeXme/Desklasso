@@ -861,6 +861,9 @@ pub(crate) async fn run_host(
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     let mut previous = None;
     let mut previous_rate = room.config.initial_bitrate_bps;
+    // Viewers are told the host's target, so their diagnostics can tell a calm screen that
+    // needs few bits from a host that is holding the rate down.
+    let mut told_viewers = 0usize;
     let mut previous_codecs = vec![];
     let mut previous_display = None;
     let mut abr = StreamRate::default();
@@ -944,6 +947,13 @@ pub(crate) async fn run_host(
                     previous_codecs.clear();
                     previous_display = None;
                 }
+                if count > 0 && (rate != previous_rate || count > told_viewers) {
+                    let update = ControlMessage::BitrateUpdate { target_bitrate_bps: rate, reason: String::new() };
+                    for player in room.state.0.slots.lock().unwrap().iter().flatten().filter(|player| player.active) {
+                        let _ = player.control.try_send(update.clone());
+                    }
+                }
+                told_viewers = count;
                 if rate != previous_rate {
                     previous_rate = rate;
                     let mut decision = bitrate_decision(rate, path);
@@ -1182,6 +1192,7 @@ async fn client_stream<T: StreamTransport>(
                             ControlMessage::Ping { client_ts_us } => link.send(ControlMessage::Pong { client_ts_us, peer_ts_us: 0 }.encode_datagram()?).await?,
                             ControlMessage::Pong { client_ts_us, .. } if client_ts_us != 0 => probes.answer(client_ts_us),
                             ControlMessage::Disconnect { .. } => return Ok(()),
+                            ControlMessage::BitrateUpdate { target_bitrate_bps, .. } => telemetry.lock().await.target_bitrate_bps = target_bitrate_bps,
                             message => { let _ = events.send(NetworkEvent::ControlReceived(message)); }
                         },
                         _ => {}

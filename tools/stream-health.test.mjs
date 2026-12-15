@@ -23,6 +23,8 @@ is({ receivedFps: 40, drawnFps: 40, jitterMs: 20 }, "poor", "Unstable network");
 is({ receivedFps: 40, drawnFps: 40 }, "poor", "Late frames");
 is({ lostFrames: 1 }, "poor", "Late frames");
 is({ drawnFps: 40 }, "poor", "This device is slow");
+is({ drawnFps: 40, jitterMs: 15 }, "fair", "Catching up"); // bunched frames skipped to catch up
+is({ drawnFps: 40, afterNetworkTrouble: true }, "fair", "Catching up"); // the second after a burst
 is({ lossPct: 5 }, "fair", "Packet loss"); // all repaired
 is({ pingMs: 120 }, "fair", "High ping");
 
