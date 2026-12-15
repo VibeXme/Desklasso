@@ -309,6 +309,8 @@ export function SettingsModal({
   const [autostart, setAutostart] = useState(false);
   const [autostartError, setAutostartError] = useState("");
   const isWindows = /Windows/i.test(navigator.userAgent);
+  // Windows and Linux hosts share the same audio choices.
+  const pcHost = isWindows || (/Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent));
   const [runAsAdmin, setRunAsAdmin] = useState(true);
   const [runAsAdminError, setRunAsAdminError] = useState("");
   useEffect(() => {
@@ -390,9 +392,9 @@ export function SettingsModal({
       .catch(() => setGraphicsCaps(null));
   }, [open]);
   useEffect(() => {
-    if (!open || activeTab !== "network_audio" || !/Windows/i.test(navigator.userAgent) || !hasTauriRuntime()) return;
+    if (!open || activeTab !== "network_audio" || !pcHost || !hasTauriRuntime()) return;
     void invoke<{ id: string; name: string }[]>("list_host_audio_outputs").then(setAudioOutputs).catch(() => setAudioOutputs([]));
-  }, [open, activeTab]);
+  }, [open, activeTab, pcHost]);
   useEffect(() => { if (open) setActiveTab(initialTab); }, [open, initialTab]);
   const syncTimerRef = useRef<number | null>(null);
   const latestConfigRef = useRef<VmaXConfig>(config);
@@ -1181,30 +1183,32 @@ export function SettingsModal({
                       ariaLabel="Stream computer audio"
                     />
                   </SettingRow>
-                  {/Windows/i.test(navigator.userAgent) && (
+                  {pcHost && (
                     <SettingRow title="Exclude Discord audio" hint="Open Discord desktop before hosting. VmaX shares other apps across playback devices.">
                       <ToggleSwitch checked={config.audio.excludeDiscord} ariaLabel="Exclude Discord audio"
                         onToggle={() => onUpdateAudio({ excludeDiscord: !config.audio.excludeDiscord, gameOnly: false })} />
                     </SettingRow>
                   )}
-                  {/Windows/i.test(navigator.userAgent) && !config.audio.excludeDiscord && (
-                    <SettingRow title="Game audio only" hint="Share one Windows process and its child processes while keeping Discord private. Applies the next time you host.">
+                  {pcHost && !config.audio.excludeDiscord && (
+                    <SettingRow title="Game audio only" hint={`Share one ${isWindows ? "Windows " : ""}process and its child processes while keeping Discord private. Applies the next time you host.`}>
                       <ToggleSwitch checked={config.audio.gameOnly} ariaLabel="Game audio only"
                         onToggle={() => onUpdateAudio({ gameOnly: !config.audio.gameOnly })} />
                     </SettingRow>
                   )}
-                  {/Windows/i.test(navigator.userAgent) && config.audio.gameOnly && !config.audio.excludeDiscord && (
-                    <SettingRow title="Game process ID" hint="Open Task Manager → Details and enter the PID of the running game. Update it after restarting the game.">
+                  {pcHost && config.audio.gameOnly && !config.audio.excludeDiscord && (
+                    <SettingRow title="Game process ID" hint={isWindows
+                      ? "Open Task Manager → Details and enter the PID of the running game. Update it after restarting the game."
+                      : "Open your system monitor, or run pidof with the game's name, and enter the PID of the running game. Update it after restarting the game."}>
                       <input aria-label="Game process ID" type="text" inputMode="numeric" maxLength={10}
                         className="rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-sm text-white"
                         value={config.audio.gamePid} onChange={(event) => onUpdateAudio({ gamePid: event.target.value.replace(/\D/g, "") })} />
                     </SettingRow>
                   )}
-                  {/Windows/i.test(navigator.userAgent) && !config.audio.gameOnly && !config.audio.excludeDiscord && (
+                  {pcHost && !config.audio.gameOnly && !config.audio.excludeDiscord && (
                     <SettingRow title="Host audio output" hint="Shares everything played through this device. Applies the next time you host.">
                       <select aria-label="Host audio output" className="vmax-secondary max-w-full" value={config.audio.outputDeviceId}
                         onChange={(event) => onUpdateAudio({ outputDeviceId: event.target.value })}>
-                        <option value="">Windows default playback</option>
+                        <option value="">{isWindows ? "Windows default playback" : "Default output"}</option>
                         {config.audio.outputDeviceId && !audioOutputs.some((device) => device.id === config.audio.outputDeviceId) && (
                           <option value={config.audio.outputDeviceId}>Saved device (unavailable)</option>
                         )}

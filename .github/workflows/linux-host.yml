@@ -61,6 +61,20 @@ jobs:
           sudo prlimit --pid $$ --nice=30:30
           # A virtual screen too, for typing characters the keyboard layout lacks.
           xvfb-run -a -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
+      - name: One game's sound, and everything but Discord, through PipeWire
+        run: |
+          pulseaudio --kill || true
+          sudo apt-get install -y pipewire pipewire-pulse wireplumber pipewire-bin gstreamer1.0-pipewire dbus
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/xdg/bus"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+          # No Bluetooth or logind on the runner.
+          mkdir -p ~/.config/wireplumber
+          grep -v bluetooth.lua /usr/share/wireplumber/wireplumber.conf > ~/.config/wireplumber/wireplumber.conf
+          pipewire & sleep 1
+          wireplumber & pipewire-pulse & sleep 3
+          pactl info
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture pipewire_
       - name: Build and inspect the packages
         if: matrix.os == 'ubuntu-22.04'
         env:
