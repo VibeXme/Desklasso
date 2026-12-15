@@ -46,8 +46,9 @@ export const DEFAULT_VMAX_CONFIG: VmaXConfig = {
   video: {
     resolution: "1080p",
     framerate: 60,
-    // 12 Mbps keeps 1080p60 HEVC sharp while leaving headroom on a 30 Mbps uplink.
-    bitrateMbps: 12,
+    // 20 Mbps keeps fast motion at 1080p60 HEVC sharp and still fits a 30 Mbps uplink
+    // with packet recovery and audio.
+    bitrateMbps: 20,
     hostUploadMbps: 30,
     strictQuality: false,
     encoder: "hardware",
@@ -275,6 +276,18 @@ function migrateToGamingBaseline(config: VmaXConfig): VmaXConfig {
   };
 }
 
+/** Set once the untouched 12 Mbps default from before 7.0.2 has been raised to 20. */
+const BITRATE_20_KEY = "vmax.migrated.bitrate20";
+
+/** The 12 Mbps default nobody changed becomes the new 20 Mbps one, once. */
+export function migrateToBitrate20(config: VmaXConfig): VmaXConfig {
+  const v = config.video;
+  const untouched =
+    v.resolution === "1080p" && v.framerate === 60 && v.bitrateMbps === 12 &&
+    v.hostUploadMbps === 30 && v.codec === "hevc" && !v.unlimitedBitrate;
+  return untouched ? { ...config, video: { ...v, bitrateMbps: 20 } } : config;
+}
+
 function loadSavedConfig(): VmaXConfig {
   let raw: string | null = null;
   try {
@@ -282,7 +295,16 @@ function loadSavedConfig(): VmaXConfig {
   } catch {
     // Restricted WebViews: fall back to defaults.
   }
-  return parseConfig(raw);
+  const config = parseConfig(raw);
+  try {
+    if (raw !== null && window.localStorage.getItem(BITRATE_20_KEY) === null) {
+      window.localStorage.setItem(BITRATE_20_KEY, "1");
+      return migrateToBitrate20(config);
+    }
+  } catch {
+    // Restricted WebViews keep what was saved.
+  }
+  return config;
 }
 
 /** Settings JSON (local or from the account) checked field by field; bad values become defaults. */

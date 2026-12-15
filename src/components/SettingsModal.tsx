@@ -1333,14 +1333,14 @@ export function SettingsModal({
                 </SettingRow>
                 <SettingRow
                   title="Bitrate mode"
-                  hint="Fixed holds your requested target. Adaptive uses congestion feedback to stay within the link’s capacity."
+                  hint="Fixed never lowers the picture for the connection: if it really can’t carry the bitrate, the stream pauses for a moment to catch up instead of getting blurry. Adaptive lowers the bitrate during a real slowdown and goes straight back after it."
                 >
                   <SelectControl
                     id="vmax-bitrate-mode"
                     ariaLabel="Bitrate mode"
                     value={config.video.unlimitedBitrate ? "fixed" : "adaptive"}
                     options={[
-                      { value: "fixed", label: "Fixed · prioritize quality" },
+                      { value: "fixed", label: "Fixed · never lower quality" },
                       { value: "adaptive", label: "Adaptive · use available bandwidth" },
                     ]}
                     onChangeValue={(value) => onUpdateVideo({ unlimitedBitrate: value === "fixed" })}
