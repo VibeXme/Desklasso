@@ -5,8 +5,14 @@ binary. Its Windows Authenticode signature was verified as valid, issued to
 Cloudflare, Inc. The Apache 2.0 license is in `cloudflared-LICENSE`.
 Source and releases: https://github.com/cloudflare/cloudflared
 
-The Windows executable embeds the helper and extracts it to app-local data
-on demand, verifying its bytes against the embedded copy before launch.
+`cloudflared-linux-amd64` is the unmodified Cloudflare Linux amd64 2026.10.7
+binary (SHA-256 `1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872`).
+It is not kept in git: `src-tauri/linux/fetch-cloudflared.sh` downloads it from
+Cloudflare's GitHub release and refuses any other bytes. CI runs it before building.
+
+The Windows and x86-64 Linux programs embed the helper and extracts it to app-local data
+on demand, verifying its bytes against the embedded copy before launch (on Linux it is
+made readable and runnable only by the signed-in user).
 Android does not embed or launch it. VmaX owns the helper's process and binds
 its signaling server only to a random loopback port. Closing VmaX stops it.
 

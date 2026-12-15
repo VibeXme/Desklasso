@@ -212,6 +212,8 @@ jobs:
           src-tauri/linux/appimage-prepare.sh "$RUNNER_TEMP/appimage"
           rustup update stable
           npm ci
+          # Embedded by internet.rs for internet hosting, like cloudflared.exe on Windows.
+          src-tauri/linux/fetch-cloudflared.sh
       - name: Build AppImage, deb and rpm
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1

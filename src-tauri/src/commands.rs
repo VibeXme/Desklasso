@@ -623,7 +623,7 @@ impl VideoDelivery {
 
 pub struct AppState {
     haptics: Arc<crate::haptics::HapticsConfig>,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     internet: Mutex<Option<crate::internet::InternetTunnel>>,
     pub active_tx: Arc<Mutex<Option<SessionTx>>>,
     pub telemetry: Arc<Mutex<Option<Arc<Mutex<NetworkTelemetry>>>>>,
@@ -648,7 +648,7 @@ pub struct AppState {
 impl AppState {
     pub fn stop_internet_on_exit(&self) {
         self.host_auto_rehost.store(false, Ordering::Release);
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
         if let Ok(mut tunnel) = self.internet.try_lock() {
             *tunnel = None;
         }
@@ -658,7 +658,7 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
             internet: Mutex::new(None),
             haptics: Arc::new(crate::haptics::HapticsConfig::default()),
             active_tx: Arc::new(Mutex::new(None)),
@@ -3028,7 +3028,7 @@ pub async fn prepare_internet(
     preferred_relay: Option<String>,
     additional_relays: Option<Vec<String>>,
 ) -> Result<String, String> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     {
         let _lifecycle = state.session_lifecycle.lock().await;
         if let Some(endpoint) = crate::internet::preferred_public_relay(
@@ -3056,8 +3056,8 @@ pub async fn prepare_internet(
         *tunnel = Some(started);
         Ok(url)
     }
-    // shortcut: no Cloudflare tunnel on Linux (its helper is Windows only), so a relay must answer.
-    #[cfg(target_os = "linux")]
+    // Other Linux processors: no Cloudflare helper is built for them, so a relay must answer.
+    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     {
         let _ = (app, state);
         crate::internet::preferred_public_relay(
@@ -3312,7 +3312,7 @@ async fn start_host_session_internal(
     crate::capture::set_lock_resolution(params.lock_resolution);
     crate::capture::set_constant_fps(params.constant_fps);
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     let tunnel_origin = state
         .internet
         .lock()
@@ -3320,7 +3320,7 @@ async fn start_host_session_internal(
         .as_ref()
         .filter(|tunnel| normalize_endpoint(&tunnel.url).ok().as_ref() == Some(&profile_endpoint))
         .map(|tunnel| tunnel.origin_url().to_string());
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64"))))]
     let tunnel_origin: Option<String> = None;
     let managed_tunnel = tunnel_origin.is_some();
     let effective_signaling = match tunnel_origin {
