@@ -43,6 +43,7 @@ mod nvprefs;
 pub mod opus_audio;
 pub mod pacer;
 pub mod pacing;
+pub(crate) mod presenter;
 pub mod presence;
 #[cfg(target_os = "linux")]
 mod priority_linux;

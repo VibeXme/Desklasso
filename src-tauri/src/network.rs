@@ -5089,9 +5089,8 @@ mod repair_sim {
             r.nacks,
             r.resent,
         );
-        #[cfg(windows)]
         {
-            let (hitches, delay) = crate::native_client::replay_playout(&r.handoffs, Duration::from_secs_f64(1.0 / 60.0));
+            let (hitches, delay) = crate::presenter::replay_playout(&r.handoffs, Duration::from_secs_f64(1.0 / 60.0));
             eprintln!("{:<10} on screen: hitches={hitches}, playout delay={:.1}ms", "", delay.as_secs_f64() * 1000.0);
         }
         r

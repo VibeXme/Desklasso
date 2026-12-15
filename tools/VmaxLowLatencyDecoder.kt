@@ -37,7 +37,8 @@ object VmaxLowLatencyDecoder {
     private var waitingForKeyframe = true
     private var failures = 0
     private data class AccessUnit(val bytes: ByteArray, val pts: Long, val format: Format, val keyframe: Boolean)
-    private data class Output(val index: Int, val pts: Long)
+    // `at`: the System.nanoTime it should reach the screen; 0 for as soon as possible.
+    private data class Output(val index: Int, val pts: Long, val at: Long)
 
     private val inputs = ArrayDeque<Int>()
     // Access units waiting for a MediaCodec input buffer (decoder start can take 100+ ms).
@@ -64,15 +65,10 @@ object VmaxLowLatencyDecoder {
     }
     private val renderPending = Runnable {
         synchronized(this) {
-            val frame = output
-            output = null
             val active = decoder
-            if (frame != null && active != null) {
+            if (active != null) {
                 try {
-                    remember(released, frame.pts)
-                    // A current timestamp lets SurfaceFlinger drop this frame for a newer one;
-                    // without it a burst after a stall queues up and stays on as delay.
-                    active.releaseOutputBuffer(frame.index, System.nanoTime())
+                    releaseHeld(active, System.nanoTime())
                 } catch (error: RuntimeException) {
                     recover(error)
                 }
@@ -87,6 +83,10 @@ object VmaxLowLatencyDecoder {
     private const val SCHEDULE_MIN_NS = 1_500_000L
     // Frames queued ahead hold codec output buffers; MTK HEVC can stall when it runs short.
     private const val MAX_SCHEDULED = 3
+    // Render time given to the newest frame released or held, so the next goes a refresh later.
+    private var lastAt = 0L
+    private var refreshNs = 16_666_667L
+    private var refreshCheckedNs = 0L
     // Wi-Fi power save parks the radio between beacons: tens of ms of jitter, worst on 2.4 GHz.
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -187,6 +187,31 @@ object VmaxLowLatencyDecoder {
         }
 
         fun dueNs(ptsUs: Long): Long? = baseNs?.let { ptsUs * 1_000L + it + appliedNs }
+
+        fun intervalNs(): Long = if (intervalNs > 0) intervalNs else 16_666_667L
+    }
+
+    /**
+     * Catch-up rule shared with the desktop viewers (`Cadence` in presenter.rs). Frames that
+     * arrive bunched go to SurfaceFlinger one refresh apart, because two in one refresh lose
+     * the older one and read as a stutter. Up to two frames of lag are kept; more is worked
+     * off by dropping at most one frame in four, or every frame past 100 ms.
+     */
+    private object Cadence {
+        private const val SPREAD = 4
+        private const val MAX_LAG_NS = 100_000_000L
+        private var sinceDrop = SPREAD
+
+        fun reset() {
+            sinceDrop = SPREAD
+        }
+
+        fun dropLate(lagNs: Long, intervalNs: Long, newerReady: Boolean): Boolean {
+            val drop = newerReady &&
+                (lagNs > MAX_LAG_NS || (lagNs > 2 * intervalNs && sinceDrop + 1 >= SPREAD))
+            sinceDrop = if (drop) 0 else minOf(sinceDrop + 1, SPREAD)
+            return drop
+        }
     }
     private val hardwareDecoders by lazy {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
@@ -463,22 +488,7 @@ object VmaxLowLatencyDecoder {
                             val now = System.nanoTime()
                             nativeReportDecoded(elapsedUs(submitted.remove(pts), now))
                             Playout.observe(now, pts)
-                            while (scheduled.isNotEmpty() && scheduled.first() <= now) scheduled.removeFirst()
-                            val due = Playout.dueNs(pts)
-                            if (due != null && due - now > SCHEDULE_MIN_NS &&
-                                due - now <= Playout.MAX_DELAY_NS + SCHEDULE_MIN_NS &&
-                                scheduled.size < MAX_SCHEDULED
-                            ) {
-                                // Jittery link: SurfaceFlinger shows it on the vsync at `due`.
-                                remember(released, pts)
-                                source.releaseOutputBuffer(index, due)
-                                scheduled.addLast(due)
-                                return
-                            }
-                            val previous = output
-                            if (previous != null) source.releaseOutputBuffer(previous.index, false)
-                            output = Output(index, pts)
-                            if (previous == null) outputHandler.post(renderPending)
+                            present(source, index, pts, now)
                         } catch (error: RuntimeException) {
                             recover(error)
                         }
@@ -517,6 +527,75 @@ object VmaxLowLatencyDecoder {
         lastInputNs = System.nanoTime()
         format = stream
         nativeReportVideoSize(stream.width, stream.height)
+    }
+
+    /**
+     * Gives SurfaceFlinger the frame with the render time it should be shown at: its playout
+     * time, but never in the same refresh as the frame before (see [Cadence]).
+     */
+    private fun present(source: MediaCodec, index: Int, pts: Long, now: Long) {
+        while (scheduled.isNotEmpty() && scheduled.first() <= now) scheduled.removeFirst()
+        // SurfaceFlinger keeps release order, so a held frame that can go now goes first.
+        val held = output
+        if (held != null && (held.at - now <= SCHEDULE_MIN_NS || scheduled.size < MAX_SCHEDULED)) {
+            outputHandler.removeCallbacks(renderPending)
+            releaseHeld(source, now)
+        }
+        val refresh = refresh(now)
+        // A clock jump or a new stream: show it now rather than hold a picture for long.
+        val due = Playout.dueNs(pts)?.takeIf { it - now <= Playout.MAX_DELAY_NS + SCHEDULE_MIN_NS } ?: now
+        var at = maxOf(due, now)
+        // A stream faster than the screen has to lose frames; SurfaceFlinger picks the newest.
+        val next = if (Playout.intervalNs() * 10 < refresh * 9) 0L else lastAt + refresh
+        if (at < next - SCHEDULE_MIN_NS) {
+            // Still queued ahead, so this frame can take its refresh in place of it.
+            val replace = lastAt > now + SCHEDULE_MIN_NS &&
+                Cadence.dropLate(next - due, Playout.intervalNs(), true)
+            at = if (replace) lastAt else next
+        } else {
+            Cadence.dropLate(0, Playout.intervalNs(), false)
+        }
+        if (at - now > SCHEDULE_MIN_NS && scheduled.size < MAX_SCHEDULED) {
+            remember(released, pts)
+            source.releaseOutputBuffer(index, at)
+            scheduled.addLast(at)
+            lastAt = at
+            return
+        }
+        // Due now, or the codec's spare output buffers are all queued: hold it until a
+        // refresh frees one. A newer frame arriving first takes the held one's place.
+        val previous = output
+        if (previous != null) {
+            source.releaseOutputBuffer(previous.index, false)
+            if (previous.at > 0) at = minOf(at, maxOf(previous.at, now))
+        }
+        val wait = if (at - now > SCHEDULE_MIN_NS) maxOf(scheduled.first() - now, 0L) else 0L
+        output = Output(index, pts, if (at - now > SCHEDULE_MIN_NS) at else 0L)
+        lastAt = maxOf(at, now)
+        outputHandler.removeCallbacks(renderPending)
+        outputHandler.postDelayed(renderPending, wait / 1_000_000L)
+    }
+
+    private fun releaseHeld(active: MediaCodec, now: Long) {
+        val frame = output ?: return
+        output = null
+        while (scheduled.isNotEmpty() && scheduled.first() <= now) scheduled.removeFirst()
+        remember(released, frame.pts)
+        val at = maxOf(now, frame.at)
+        // A current timestamp lets SurfaceFlinger drop this frame for a newer one;
+        // without it a burst after a stall queues up and stays on as delay.
+        active.releaseOutputBuffer(frame.index, at)
+        if (at - now > SCHEDULE_MIN_NS) scheduled.addLast(at)
+    }
+
+    /** The screen's current refresh period, read at most once a second. */
+    private fun refresh(now: Long): Long {
+        if (now - refreshCheckedNs > 1_000_000_000L) {
+            refreshCheckedNs = now
+            val hz = view?.display?.refreshRate ?: 0f
+            if (hz in 20f..500f) refreshNs = (1_000_000_000.0 / hz).toLong()
+        }
+        return refreshNs
     }
 
     private fun decoderCapabilities(): Int {
@@ -569,7 +648,9 @@ object VmaxLowLatencyDecoder {
         submitted.clear()
         released.clear()
         scheduled.clear()
+        lastAt = 0L
         Playout.reset()
+        Cadence.reset()
         try {
             active?.release()
         } catch (error: IllegalStateException) {

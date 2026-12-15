@@ -37,6 +37,7 @@ use windows_core::{Interface, w};
 mod cas;
 
 use crate::native_d3d11::SurfaceLayout;
+use crate::presenter::{Cadence, Playout};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playback {
@@ -284,162 +285,6 @@ impl Drop for MediaFoundation {
     }
 }
 
-/// Adaptive playout buffer: maps the host's frame timestamps onto local time and
-/// holds each frame until `host time + fastest transit + jitter buffer`.
-struct Playout {
-    origin: Instant,
-    /// Lowest recent `arrival - sent` offset (µs), i.e. the fastest transit seen.
-    base_us: Option<i64>,
-    /// How late recent frames were relative to `base_us` (µs).
-    lateness: [u32; Self::WINDOW],
-    next: usize,
-    filled: usize,
-    /// Worst lateness in each of the last `SECONDS` seconds of host time, and which second it is.
-    peaks: [u32; Self::SECONDS],
-    peak_second: [u64; Self::SECONDS],
-    /// Delay in use; follows `delay_us` gradually.
-    applied_us: u32,
-}
-
-impl Playout {
-    /// Links this steady play with no added delay, for the lowest latency.
-    const CLEAN_US: u32 = 2_000;
-    /// Most delay added on a bad link; beyond this the latency costs more than a hitch.
-    const MAX_DELAY_US: u32 = 50_000;
-    /// Frames remembered for the percentile: ~8 s at 60 FPS.
-    const WINDOW: usize = 512;
-    /// Stalls are counted per second of host time, so 120 FPS sees the same ones as 60.
-    const SECONDS: usize = 8;
-    /// Consecutive late frames that mean the path itself got slower.
-    const MOVED: usize = 64;
-    /// Occasional lateness under half a 60 Hz frame is not visible, so it earns no delay.
-    const VISIBLE_US: u32 = 8_000;
-
-    fn new() -> Self {
-        Self {
-            origin: Instant::now(),
-            base_us: None,
-            lateness: [0; Self::WINDOW],
-            next: 0,
-            filled: 0,
-            peaks: [0; Self::SECONDS],
-            peak_second: [u64::MAX; Self::SECONDS],
-            applied_us: 0,
-        }
-    }
-
-    fn now_us(&self, at: Instant) -> i64 {
-        at.saturating_duration_since(self.origin).as_micros() as i64
-    }
-
-    fn observe(&mut self, arrival: Instant, sent_us: u64) {
-        let offset = self.now_us(arrival) - sent_us as i64;
-        let base = match self.base_us {
-            // A new stream or a clock jump of over a second starts over.
-            Some(base) if offset >= base && offset - base < 1_000_000 => {
-                // Creep up so sender clock drift cannot leave every frame "late".
-                base + ((offset - base) / 512).max(1)
-            }
-            _ => offset,
-        };
-        self.base_us = Some(base);
-        let late = (offset - base).clamp(0, i64::from(u32::MAX)) as u32;
-        self.lateness[self.next] = late;
-        self.next = (self.next + 1) % self.lateness.len();
-        self.filled = (self.filled + 1).min(self.lateness.len());
-        let second = sent_us / 1_000_000;
-        let slot = (second % Self::SECONDS as u64) as usize;
-        if self.peak_second[slot] != second {
-            self.peak_second[slot] = second;
-            self.peaks[slot] = 0;
-        }
-        self.peaks[slot] = self.peaks[slot].max(late);
-
-        // A handover or relay switch makes every frame late by the same amount. That is the
-        // new normal, not jitter; creeping up to it would leave seconds without smoothing.
-        if self.next % Self::MOVED == 0 && self.filled >= Self::MOVED {
-            let start = (self.next + Self::WINDOW - Self::MOVED) % Self::WINDOW;
-            let moved = self.lateness[start..start + Self::MOVED].iter().copied().min().unwrap_or(0);
-            if moved > 4_000 {
-                self.base_us = Some(base + i64::from(moved));
-                for late in self.lateness.iter_mut().chain(&mut self.peaks) {
-                    *late = late.saturating_sub(moved);
-                }
-                self.applied_us = self.applied_us.saturating_sub(moved);
-            }
-        }
-    }
-
-    /// `delay_us`, approached a little per frame: a jump of a whole frame would itself hold
-    /// or skip a picture. Call once per frame.
-    fn next_delay(&mut self) -> u32 {
-        let target = self.delay_us();
-        self.applied_us = if target > self.applied_us {
-            (self.applied_us + 1_000).min(target)
-        } else {
-            self.applied_us.saturating_sub(50).max(target)
-        };
-        self.applied_us
-    }
-
-    /// Buffer to add: the 95th-percentile lateness, zero on a clean link. Wi-Fi stalls
-    /// hit too few frames to move a percentile but each is a visible hitch, so the buffer
-    /// also covers stalls seen in at least half of the last ~8 seconds. Rarer ones would
-    /// cost constant latency to hide a single hitch (see `repair_sim`).
-    fn delay_us(&self) -> u32 {
-        if self.filled < 16 {
-            return 0;
-        }
-        let mut sorted = self.lateness;
-        let recent = &mut sorted[..self.filled];
-        recent.sort_unstable();
-        let p95 = recent[(self.filled * 95).div_ceil(100) - 1];
-        let mut peaks = self.peaks;
-        peaks.sort_unstable_by(|a, b| b.cmp(a));
-        let recurring = peaks[peaks.len() / 2 - 1];
-        if recurring > Self::VISIBLE_US {
-            return recurring.min(Self::MAX_DELAY_US);
-        }
-        if p95 <= Self::CLEAN_US { 0 } else { p95.min(Self::MAX_DELAY_US) }
-    }
-
-    /// How long until a frame sent at `sent_us` is due, or `None` if it is due now.
-    fn wait(&self, sent_us: u64, delay_us: u32) -> Option<Duration> {
-        let due = sent_us as i64 + self.base_us? + i64::from(delay_us);
-        let left = due - self.now_us(Instant::now());
-        (left > 0).then(|| Duration::from_micros(left.min(i64::from(Self::MAX_DELAY_US)) as u64))
-    }
-}
-
-/// Replays decoder hand-offs `(arrival, host µs)` through `Playout` the way `play`
-/// does. Returns visible hitches (over 1.5 frame intervals) and the mean added delay.
-#[cfg(test)]
-pub(crate) fn replay_playout(frames: &[(Instant, u64)], interval: Duration) -> (u32, Duration) {
-    let mut playout = Playout { origin: frames[0].0, ..Playout::new() };
-    let (mut shown, mut hitches, mut total) = (None, 0, 0);
-    for (index, &(arrival, sent_us)) in frames.iter().enumerate() {
-        let delay = playout.next_delay();
-        let due = |playout: &Playout, sent: u64| {
-            playout.base_us.map_or(0, |base| sent as i64 + base + i64::from(delay))
-        };
-        let at = playout.now_us(arrival).max(due(&playout, sent_us)).max(shown.unwrap_or(0));
-        total += at - playout.now_us(arrival);
-        // `behind` in `play`: the next frame is here and due, so this one is never shown.
-        let skipped = frames
-            .get(index + 1)
-            .is_some_and(|&(next, sent)| playout.now_us(next) <= at && due(&playout, sent) <= at);
-        playout.observe(arrival, sent_us);
-        if skipped {
-            continue;
-        }
-        if shown.is_some_and(|last| at - last > interval.as_micros() as i64 * 3 / 2) {
-            hitches += 1;
-        }
-        shown = Some(at);
-    }
-    (hitches, Duration::from_micros(total as u64 / frames.len() as u64))
-}
-
 #[cfg(test)]
 mod decoder_tests {
     use super::*;
@@ -578,108 +423,20 @@ mod decoder_tests {
     }
 }
 
-#[cfg(test)]
-mod playout_tests {
-    use super::*;
-
-    #[test]
-    fn clean_link_adds_no_delay_and_jittery_link_is_buffered() {
-        let mut clean = Playout::new();
-        let start = clean.origin;
-        for i in 0..64u64 {
-            clean.observe(start + Duration::from_micros(i * 16_667 + 500), i * 16_667);
-        }
-        assert_eq!(clean.delay_us(), 0);
-
-        // Start in the past so the simulated second of frames has already happened.
-        let mut bad = Playout { origin: Instant::now() - Duration::from_secs(2), ..Playout::new() };
-        let start = bad.origin;
-        for i in 0..64u64 {
-            let late = if i % 4 == 0 { 25_000 } else { 0 };
-            bad.observe(start + Duration::from_micros(i * 16_667 + late), i * 16_667);
-        }
-        let delay = bad.delay_us();
-        assert!((20_000..=Playout::MAX_DELAY_US).contains(&delay), "{delay}");
-
-        // A frame far in the past is due now; one sent "now" waits about the buffer.
-        assert!(bad.wait(0, delay).is_none());
-        let sent_now = (bad.now_us(Instant::now()) - bad.base_us.unwrap()) as u64;
-        assert!(bad.wait(sent_now, delay).is_some_and(|wait| wait.as_micros() as u32 <= delay));
-    }
-
-    #[test]
-    fn recurring_stalls_are_hidden_and_a_single_one_costs_no_latency() {
-        let interval = Duration::from_micros(16_667);
-        let start = Instant::now();
-        // Every `period` frames the radio holds packets for 25 ms.
-        let replay = |period: u64| {
-            let frames: Vec<_> = (0..1_800u64)
-                .map(|i| {
-                    let stalled = 25_000u64.saturating_sub(i % period * 16_667);
-                    let late = if i >= period { stalled } else { 0 };
-                    (start + Duration::from_micros(i * 16_667 + late), i * 16_667)
-                })
-                .collect();
-            replay_playout(&frames, interval)
-        };
-        let (hitches, _) = replay(60);
-        assert!(hitches <= 8, "{hitches} hitches: only the first stalls may show");
-        let (_, delay) = replay(1_000);
-        assert!(delay < Duration::from_millis(1), "{delay:?}");
-    }
-
-    #[test]
-    fn stalls_are_hidden_at_120_fps_too() {
-        let interval = Duration::from_micros(8_333);
-        let start = Instant::now();
-        let frames: Vec<_> = (0..7_200u64)
-            .map(|i| {
-                let sent = i * 8_333;
-                // A 30 ms stall in four of every five seconds.
-                let into_second = sent % 1_000_000;
-                let late = if sent / 1_000_000 % 5 != 0 { 30_000u64.saturating_sub(into_second) } else { 0 };
-                (start + Duration::from_micros(sent + late), sent)
-            })
-            .collect();
-        let (hitches, _) = replay_playout(&frames, interval);
-        assert!(hitches <= 12, "{hitches} hitches in 60 s");
-    }
-
-    #[test]
-    fn a_slower_path_after_a_handover_is_smoothed_again_within_seconds() {
-        let interval = Duration::from_micros(16_667);
-        let start = Instant::now();
-        let mut noise = 7u64;
-        let frames: Vec<_> = (0..1_800u64)
-            .map(|i| {
-                noise = noise.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-                let jitter = (noise >> 33) % 10_000;
-                // Mobile handover at 5 s: 80 ms more one-way delay, and it stays.
-                let path = if i >= 300 { 80_000 } else { 0 };
-                (start + Duration::from_micros(i * 16_667 + path + jitter), i * 16_667)
-            })
-            .collect();
-        let (settled, _) = replay_playout(&frames[..300], interval);
-        let (total, _) = replay_playout(&frames, interval);
-        assert!(total <= settled + 12, "{total} hitches, {settled} before the handover");
-    }
-
-    #[test]
-    fn huge_clock_jump_resets_the_base() {
-        let mut playout = Playout::new();
-        let start = playout.origin;
-        playout.observe(start + Duration::from_millis(10), 0);
-        playout.observe(start + Duration::from_secs(5), 16_667);
-        assert!(playout.lateness[1] == 0);
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Format {
     codec: VideoCodec,
     width: u32,
     height: u32,
     full_range: bool,
+}
+
+/// Shortest recent gap between host timestamps; a lost frame only makes one gap longer.
+fn frame_interval(current_us: i64, previous: Option<u64>, sent_us: u64) -> i64 {
+    match previous.map(|previous| sent_us.wrapping_sub(previous) as i64) {
+        Some(gap @ 1..=200_000) => gap.min(current_us + current_us / 64),
+        _ => current_us,
+    }
 }
 
 fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
@@ -694,6 +451,10 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
     let mut decode_stalled = None;
     let mut presentation_stalled = None;
     let mut playout = Playout::new();
+    let mut cadence = Cadence::default();
+    // The stream's frame interval stands in for the refresh: presents wait on the swap chain.
+    let mut interval_us = 16_667i64;
+    let mut previous_sent = None;
     let mut behind;
     // Hardware decoder restarts since the last shown frame; WebCodecs takes over after this.
     const MAX_RESTARTS: u32 = 3;
@@ -724,8 +485,13 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
             }
             // A backlog overflow can clear the queue while we wait.
             let Some(item) = guard.frames.pop_front() else { continue };
-            // The next frame is already due: decode this one for its references only.
-            behind = guard.frames.front().is_some_and(|(f, _)| playout.wait(f.timestamp_us, delay).is_none());
+            // Late frames go on consecutive refreshes; `cadence` drops one now and then to
+            // catch up, and then it is decoded for its references only.
+            let newer_due = guard.frames.front().is_some_and(|(f, _)| playout.wait(f.timestamp_us, delay).is_none());
+            let lag = playout.lag_us(item.0.timestamp_us, delay);
+            behind = cadence.drop_late(lag, interval_us, newer_due);
+            interval_us = frame_interval(interval_us, previous_sent, item.0.timestamp_us);
+            previous_sent = Some(item.0.timestamp_us);
             (item, guard.sharpness)
         };
         playout.observe(arrival, frame.timestamp_us);
