@@ -34,7 +34,7 @@ jobs:
             libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev cmake file rpm xvfb \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pulseaudio gstreamer1.0-tools pulseaudio \
-            gstreamer1.0-gl gstreamer1.0-gtk3 libgl1-mesa-dri
+            gstreamer1.0-gl gstreamer1.0-gtk3 gstreamer1.0-vaapi gstreamer1.0-pipewire gstreamer1.0-alsa gstreamer1.0-x libgl1-mesa-dri
           npm ci
           npm run build
       - name: Unit tests
@@ -61,9 +61,19 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: 'libva.so*;libva-*.so*;libpipewire-0.3.so*'
         run: |
-          npm run tauri -- build --ci --bundles appimage,deb,rpm -- --locked
+          src-tauri/linux/appimage-prepare.sh "$RUNNER_TEMP/appimage"
+          export GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/appimage/plugins"
+          npm run tauri -- build --ci --config "$RUNNER_TEMP/appimage/tauri.conf.json" --bundles appimage,deb,rpm -- --locked
           cd src-tauri/target/release/bundle
+          cp appimage/*.AppImage "$GITHUB_WORKSPACE/VmaX-Linux-x86_64.AppImage"
+          # The AppImage carries its GStreamer plugins, and takes libva and PipeWire from the system.
+          (cd "$(mktemp -d)" && "$OLDPWD"/appimage/*.AppImage --appimage-extract >/dev/null \
+            && test -f squashfs-root/usr/lib/gstreamer-1.0/libgstx264.so \
+            && test -f squashfs-root/apprun-hooks/linuxdeploy-plugin-gstreamer.sh \
+            && test -f squashfs-root/usr/lib/vmax-fallback/libva.so.2 \
+            && ! ls squashfs-root/usr/lib | grep -E '^lib(va|va-.*|pipewire-0\.3)\.so')
           # The updater picks its download by this mark.
           dpkg-deb --fsys-tarfile deb/*.deb | grep -aq __TAURI_BUNDLE_TYPE_VAR_DEB
           rpm2cpio rpm/*.rpm | grep -aq __TAURI_BUNDLE_TYPE_VAR_RPM
@@ -73,6 +83,39 @@ jobs:
           rpm -qlp rpm/*.rpm | grep 60-vmax-uinput.rules
           sudo apt-get install -y ./deb/*.deb
           ls -l /dev/uinput
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-22.04'
+        with:
+          name: vmax-appimage
+          path: VmaX-Linux-x86_64.AppImage
+          if-no-files-found: error
+
+  appimage:
+    # The one AppImage on distros without GStreamer: capture the screen, encode it and decode it.
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ['archlinux:latest', 'fedora:latest', 'ubuntu:24.04']
+    runs-on: ubuntu-latest
+    container: ${{ matrix.distro }}
+    timeout-minutes: 20
+    steps:
+      - name: Install a virtual screen and the usual desktop libraries
+        run: |
+          case "${{ matrix.distro }}" in
+            archlinux*) pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth mesa libglvnd fontconfig alsa-lib harfbuzz fribidi wayland libva pipewire ;;
+            fedora*) dnf install -y xorg-x11-server-Xvfb xauth util-linux mesa-libEGL mesa-libGL mesa-libgbm fontconfig alsa-lib harfbuzz fribidi libwayland-client libX11-xcb libva pipewire-libs ;;
+            # No libva here: the AppImage's own copy must step in.
+            ubuntu*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libasound2t64 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 ;;
+          esac
+      - uses: actions/download-artifact@v4
+        with:
+          name: vmax-appimage
+      - name: Host self-test from the AppImage
+        run: |
+          chmod +x VmaX-Linux-x86_64.AppImage
+          HOME="$RUNNER_TEMP" xvfb-run -a -s '-screen 0 1280x720x24' ./VmaX-Linux-x86_64.AppImage --appimage-extract-and-run --self-test
 
   arch:
     # Arch ships the newest GStreamer, and its users install VmaX from the release's PKGBUILD.

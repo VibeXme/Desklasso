@@ -206,14 +206,21 @@ jobs:
           sudo apt-get install -y libunwind-dev
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
             libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev cmake file rpm
+          # The AppImage carries GStreamer plugins from these, so it can host and play video on any distro.
+          sudo apt-get install -y gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
+            gstreamer1.0-vaapi gstreamer1.0-pipewire gstreamer1.0-pulseaudio gstreamer1.0-alsa gstreamer1.0-gl gstreamer1.0-gtk3 gstreamer1.0-x
+          src-tauri/linux/appimage-prepare.sh "$RUNNER_TEMP/appimage"
           rustup update stable
           npm ci
       - name: Build AppImage, deb and rpm
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
+          # The system's own libva and PipeWire match its graphics drivers and PipeWire server.
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: 'libva.so*;libva-*.so*;libpipewire-0.3.so*'
         run: |
-          npm run tauri -- build --ci --bundles appimage,deb,rpm -- --locked
+          export GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/appimage/plugins"
+          npm run tauri -- build --ci --config "$RUNNER_TEMP/appimage/tauri.conf.json" --bundles appimage,deb,rpm -- --locked
           b=src-tauri/target/release/bundle
           cp $b/appimage/*.AppImage VmaX-Linux-x86_64.AppImage
           cp $b/deb/*.deb VmaX-Linux-amd64.deb

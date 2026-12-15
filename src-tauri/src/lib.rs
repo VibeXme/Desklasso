@@ -546,8 +546,68 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The AppImage carries GStreamer 1.20 and its plugins; the system may have another GStreamer.
+#[cfg(target_os = "linux")]
+fn prepare_appimage_environment() {
+    let (Some(appdir), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) else {
+        return;
+    };
+    let unset = |name: &str| std::env::var_os(name).is_none_or(|value| value.is_empty());
+    // A separate plugin list, so the bundled and the system GStreamer stop rewriting each other's.
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".cache")));
+    let bundled = std::path::Path::new(&appdir).join("usr/lib/gstreamer-1.0").is_dir();
+    // SAFETY: called first in `run`, before any other thread exists.
+    unsafe {
+        if bundled && unset("GST_REGISTRY_1_0") && unset("GST_REGISTRY") && let Some(cache) = cache {
+            std::env::set_var("GST_REGISTRY_1_0", cache.join("vmax/gstreamer-1.0-appimage.bin"));
+        }
+        // The bundled WebKitGTK cannot use newer distros' DMA-BUF renderer and shows a blank window.
+        if unset("WEBKIT_DISABLE_DMABUF_RENDERER") {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+    // libva comes from the system, to match its graphics drivers. Software decoding needs it too,
+    // so a system without it gets the AppImage's copy.
+    let fallback = std::path::Path::new(&appdir).join("usr/lib/vmax-fallback");
+    if fallback.is_dir() && !load_library(std::path::Path::new("libva.so.2"), false) {
+        for name in ["libva.so.2", "libva-drm.so.2", "libva-x11.so.2", "libva-wayland.so.2"] {
+            // Loaded by path now, so every library that needs it later finds it already loaded.
+            load_library(&fallback.join(name), true);
+        }
+        // The plugin scanner and WebKit's processes find it through their search path.
+        let mut path = std::ffi::OsString::from(&fallback);
+        if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH").filter(|p| !p.is_empty()) {
+            path.push(":");
+            path.push(existing);
+        }
+        // SAFETY: still before any other thread exists.
+        unsafe { std::env::set_var("LD_LIBRARY_PATH", path) };
+    }
+}
+
+/// Loads a shared library and keeps it loaded; `global` lets later libraries use its symbols.
+#[cfg(target_os = "linux")]
+fn load_library(path: &std::path::Path, global: bool) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mode = libc::RTLD_NOW | if global { libc::RTLD_GLOBAL } else { libc::RTLD_LOCAL };
+    // SAFETY: a valid C string; the handle is never closed, so nothing it loads goes away.
+    !unsafe { libc::dlopen(name.as_ptr(), mode) }.is_null()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    {
+        prepare_appimage_environment();
+        if std::env::args_os().any(|arg| arg == "--self-test") {
+            std::process::exit(commands::linux_self_test());
+        }
+    }
     #[cfg(target_os = "windows")]
     if std::env::args_os().any(|arg| arg == nvprefs::HELPER_ARG) {
         std::process::exit(nvprefs::apply_exit_code());

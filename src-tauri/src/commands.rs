@@ -51,6 +51,21 @@ use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "linux")]
 mod host_linux;
 
+/// `vmax --self-test`: prints what this Linux build can capture, encode and decode; 0 when it works.
+#[cfg(target_os = "linux")]
+pub fn linux_self_test() -> i32 {
+    match host_linux::self_test() {
+        Ok(report) => {
+            println!("{report}");
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+
 fn default_protocol() -> String {
     "auto".to_string()
 }
