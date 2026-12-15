@@ -1,0 +1,28 @@
+# Arch Linux package for VmaX, built from the release's .deb.
+# Install: makepkg -si   (the release attaches this file with the right version and checksum)
+pkgname=vmax-bin
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='Free remote desktop and game streaming: host or view a PC from Linux, Windows or Android'
+arch=('x86_64')
+url='https://vibexme.github.io/VmaX/'
+license=('LicenseRef-VmaX')
+provides=('vmax')
+conflicts=('vmax')
+depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'dbus' 'openssl' 'systemd-libs' 'xdotool'
+         'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly' 'gst-libav'
+         'xdg-desktop-portal')
+optdepends=('gst-plugin-va: hardware video encoding and decoding on Intel and AMD graphics'
+            'intel-media-driver: VA-API driver for newer Intel graphics'
+            'gst-plugin-pipewire: screen sharing on Wayland'
+            'libayatana-appindicator: tray icon')
+options=('!strip' '!debug')
+install=vmax.install
+source=("VmaX-$pkgver.deb::https://github.com/VibeXme/VmaX/releases/download/v$pkgver/VmaX-Linux-amd64.deb")
+sha256sums=('SKIP')
+
+package() {
+  bsdtar -xf data.tar.gz -C "$pkgdir"
+  # The updater only knows apt and dnf; pacman users update by rebuilding this package.
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/licenses/$pkgname/LICENSE" <<< 'Free to use, not open source: https://github.com/VibeXme/VmaX/blob/main/LICENSE.md'
+}

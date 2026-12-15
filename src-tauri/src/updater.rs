@@ -88,6 +88,8 @@ fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
         use tauri::{Manager, utils::{config::BundleType, platform::bundle_type}};
         match bundle_type()? {
             BundleType::AppImage => Some(("VmaX-Linux-x86_64.AppImage", Some(app.env().appimage?.into()))),
+            // The Arch package (PKGBUILD) reuses the .deb but has no apt to install an update with.
+            BundleType::Deb if !Path::new("/usr/bin/apt-get").exists() => None,
             BundleType::Deb => Some(("VmaX-Linux-amd64.deb", None)),
             BundleType::Rpm => Some(("VmaX-Linux-x86_64.rpm", None)),
             _ => None,
