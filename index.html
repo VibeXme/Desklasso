@@ -431,7 +431,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
  <div class="faq"><h2>Questions</h2><div>
   <details><summary>Does it work away from home?</summary><p>Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The <a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md">setup guide</a> shows how.</p></details>
   <details><summary>Can someone join without me knowing?</summary><p>With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account.</p></details>
-  <details><summary>Can I host from Linux?</summary><p>Yes, with the .deb or .rpm. Hosting on Linux is new: controllers don't rumble yet, and on Wayland your desktop asks which screen to share. The AppImage can only view.</p></details>
+  <details><summary>Can I host from Linux?</summary><p>Yes, with the .deb, .rpm or the Arch package. Hosting on Linux is new: controllers don't rumble yet, and on Wayland your desktop asks which screen to share. The AppImage can only view, so install a package to host. On Arch, download PKGBUILD and vmax.install from the latest release into one folder and run makepkg -si. If a Linux viewer is stuck on "Awaiting keyframe", install your distribution's H.264 GStreamer plugins (on Arch: gst-libav, gst-plugins-bad, gst-plugin-va and gst-plugin-gtk).</p></details>
   <details><summary>How do I get updates?</summary><p>VmaX looks for new versions by itself. Windows and the Linux AppImage download the update and use it the next time you open VmaX. Android, .deb and .rpm show Update now and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version.</p></details>
   <details><summary>Is there a Mac or iPhone version?</summary><p>Not at the moment. VmaX hosts on Windows and Linux, and you can view from Windows, Android and Linux.</p></details>
   <details><summary>What does it cost?</summary><p>Nothing. VmaX is free to download and has no ads.</p></details>
@@ -587,7 +587,7 @@ c.onpointerdown=e=>{const q=c.getBoundingClientRect(),far=k=>{const [x,y]=pos(k)
 /* ---- Downloads ---- */
 const page="https://vibexme.github.io/VmaX/",base="https://github.com/VibeXme/VmaX/releases/latest/download/";
 const files=[["Windows","Host or view. Windows 10 and 11, one file, no installer.","VmaX.exe","win"],["Android","View and control. Android 8 or later.","VmaX-Android-arm64.apk","and"],
- ["Linux .deb","Host or view. For Debian and Ubuntu.","VmaX-Linux-amd64.deb","lin"],["Linux .rpm","Host or view. For Fedora and similar.","VmaX-Linux-x86_64.rpm",""],["Linux AppImage","View and control only. Runs on most 64-bit systems.","VmaX-Linux-x86_64.AppImage",""]];
+ ["Linux .deb","Host or view. For Debian and Ubuntu.","VmaX-Linux-amd64.deb","lin"],["Linux .rpm","Host or view. For Fedora and similar.","VmaX-Linux-x86_64.rpm",""],["Arch Linux","Host or view. Put it with vmax.install and run makepkg -si.","PKGBUILD",""],["Linux AppImage","View and control only, can't host. Runs on most 64-bit systems.","VmaX-Linux-x86_64.AppImage",""]];
 const ua=navigator.userAgent,os=/Android/i.test(ua)?"and":/Windows/i.test(ua)?"win":/Linux|X11/i.test(ua)?"lin":"";
 const mine=files.find(f=>f[3]&&f[3]===os)||files[0];
 $("mname").textContent="VmaX for "+mine[0];
