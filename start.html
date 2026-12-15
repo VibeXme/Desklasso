@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your first stream with VmaX</title>
+<meta name="description" content="Stream your PC to a phone or another computer in a few minutes: install, press Host, send the invite, press Join.">
+<link rel="canonical" href="https://vibexme.github.io/VmaX/start.html">
+<meta name="theme-color" content="#19dceb">
+<link rel="icon" href="img/vmax-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;700&family=Instrument+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="page.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" aria-hidden="true"></div>
+<header class="top"><div class="in">
+ <a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a>
+ <nav aria-label="Guides"><a href="start.html" aria-current="page">Your first stream</a><a href="linux.html">Linux</a><a href="away.html">Away from home</a></nav>
+ <a class="btn small" href="./#download">Download</a>
+</div></header>
+<main id="main">
+<section class="head"><div class="ring" aria-hidden="true"></div><div class="in">
+ <a class="crumb" href="./">← VmaX home</a>
+ <h1>Your first stream</h1>
+ <p class="lede">No setup needed. Install VmaX on both devices, press Host, send the invite, and the other side presses Join.</p>
+ <nav class="jump" aria-label="On this page"><a href="#steps">Four steps</a><a href="#check">Check the connection</a><a href="#control">Who controls what</a></nav>
+</div></section>
+
+<section class="band" id="steps"><div class="in split">
+ <div><h2>Four steps</h2><p class="lede">The PC you share has to run Windows or Linux. You can watch from Windows, Linux or Android.</p></div>
+ <ol class="steps">
+  <li><div><strong>Get VmaX on both devices</strong>Download it from <a href="./#download">this site</a> or the GitHub releases page, on the PC and on the phone or computer you'll watch from. Both should run the same version.</div></li>
+  <li><div><strong>Press Host on the PC</strong>Open <b>Host</b> and press <b>Start Hosting</b>. On Linux with Wayland, your desktop asks which screen to share.</div></li>
+  <li><div><strong>Send the invite</strong>Send the invite link to the other device. Treat it like a password: whoever has the full link joins right away while you're hosting.</div></li>
+  <li><div><strong>Join on the other device</strong>Paste the invite and press <b>Join Stream</b>. Someone who types only the short code waits until you allow them.</div></li>
+ </ol>
+</div></section>
+
+<section class="band ink" id="check"><div class="in split">
+ <div><h2>Check the connection</h2><p class="lede">Open the overlay while you stream. It tells you how the two devices found each other.</p></div>
+ <ul class="list">
+  <li><strong>Direct IPv6 or Direct IPv4</strong>The best case. Your devices talk straight to each other.</li>
+  <li><strong>Relay</strong>The backup is working. Far-away streams are smoother with your own free relay, set up in <a href="away.html">three minutes</a>.</li>
+  <li><strong>Stutter on 2.4 GHz Wi-Fi</strong>Move the host to Ethernet or 5 GHz Wi-Fi. A relay can't fix bad Wi-Fi.</li>
+ </ul>
+</div></section>
+
+<section class="band" id="control"><div class="in">
+ <h2>Who controls what</h2>
+ <p class="lede">You stay in charge of your PC the whole time.</p>
+ <div class="grid">
+  <div class="tile"><h3>Four players, one PC</h3><p>Everyone gets a controller slot. The first to join also gets the keyboard and mouse.</p></div>
+  <div class="tile"><h3>A switch for each input</h3><p>Keyboard, mouse and controller each have a switch, and one button takes all control back.</p></div>
+  <div class="tile"><h3>Your phone is the mouse</h3><p>Swipe to look around in games, and hold Left or Right to drag or aim. A key bar adds Esc, Ctrl, Alt and the F keys.</p></div>
+  <div class="tile"><h3>Prompts stay at the PC</h3><p>Windows' Yes/No administrator prompts and the lock screen can't be controlled remotely, so answer those at the PC.</p></div>
+ </div>
+</div></section>
+<section class="band soft"><div class="in"><h2>Keep going</h2><div class="next"><a href="linux.html"><b>VmaX on Linux</b><span>Install, self-test and fixes</span></a><a href="away.html"><b>Play away from home</b><span>Add a free relay in three minutes</span></a><a href="./#help"><b>Why does it stutter?</b><span>Match your stats bar to a fix</span></a></div></div></section>
+</main>
+<footer class="ink"><div class="in">
+ <div><a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a><p>Remote desktop and game streaming for Windows, Linux and Android. Made by VibeXme.</p></div>
+ <div><h2>Guides</h2><ul><li><a href="start.html">Your first stream</a></li><li><a href="linux.html">VmaX on Linux</a></li><li><a href="away.html">Play away from home</a></li></ul></div>
+ <div><h2>Support</h2><ul><li><a href="./#help">Fix stutter</a></li><li><a href="https://github.com/VibeXme/VmaX/releases">All versions</a></li><li><a href="https://github.com/VibeXme/VmaX/issues">Report a problem</a></li><li><a href="https://github.com/VibeXme/VmaX">Source on GitHub</a></li></ul></div>
+ <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
+</div></footer>
+<script src="page.js"></script>
+</body>
+</html>
