@@ -77,6 +77,8 @@ interface StreamViewerProps {
   udpReceiveRingDrops: number;
   udpMissingDataPackets: number;
   networkBitrateMbps?: number | null;
+  /** The bitrate the host is aiming for, in bits per second; 0 when the host doesn't say. */
+  hostTargetBps?: number;
   hardwareCursor?: boolean;
   nativeFps: number;
   viewerSharpness: number;
@@ -356,6 +358,7 @@ export function StreamViewer({
   udpReceiveRingDrops,
   udpMissingDataPackets,
   networkBitrateMbps,
+  hostTargetBps,
   hardwareCursor = true,
   nativeFps,
   viewerSharpness,
@@ -1854,6 +1857,7 @@ export function StreamViewer({
         fps: displayFps ?? null,
         bitrateMbps: displayBitrateMbps,
         bitrateCapMbps: bitrateLimit >= MAX_STREAM_BITRATE_MBPS ? null : bitrateLimit,
+        hostTargetMbps: hostTargetBps ? hostTargetBps / 1_000_000 : null,
         rttMs: pingMs,
         networkMs: displayNetworkMs,
         packetLossPct,

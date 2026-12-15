@@ -22,6 +22,8 @@ export interface StreamDiagnostics {
   bitrateMbps?: number | null;
   /** The viewer's own bitrate cap; null means the host's limit applies. */
   bitrateCapMbps?: number | null;
+  /** The rate the host is aiming for, from 7.0.6 hosts; 0 or missing when unknown. */
+  hostTargetMbps?: number | null;
   rttMs?: number | null;
   networkMs?: number | null;
   packetLossPct?: number | null;
@@ -93,8 +95,9 @@ export function buildDiagnosticsReport(
 ): string {
   const now = context.now ?? new Date();
   const version = context.version?.trim() || UNKNOWN;
-  const platform = context.platform?.trim() || UNKNOWN;
   const ua = (context.userAgent ?? "").trim();
+  // Android's WebView reports its platform as "Linux aarch64".
+  const platform = /Android/i.test(ua) ? "Android" : context.platform?.trim() || UNKNOWN;
 
   const decoder = snapshot.nativePath
     ? /^win/i.test(platform) ? "D3D11 hardware (native)" : "MediaCodec (native surface)"
@@ -132,7 +135,8 @@ export function buildDiagnosticsReport(
     line("decoded", size(snapshot.decodedWidth, snapshot.decodedHeight)),
     line("fps", typeof snapshot.fps === "number" ? String(snapshot.fps) : UNKNOWN),
     line("bitrate", bps(snapshot.bitrateMbps)),
-    snapshot.bitrateCapMbps !== undefined ? line("cap", snapshot.bitrateCapMbps === null ? "host limit" : bps(snapshot.bitrateCapMbps)) : null,
+    snapshot.hostTargetMbps ? line("target", bps(snapshot.hostTargetMbps)) : null,
+    snapshot.bitrateCapMbps !== undefined ? line("cap", snapshot.bitrateCapMbps === null ? "none (host decides)" : bps(snapshot.bitrateCapMbps)) : null,
     "",
     "[network]",
     line("path", text(snapshot.transport)),

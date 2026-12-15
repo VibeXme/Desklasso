@@ -13,6 +13,8 @@ export interface StreamSample {
   jitterMs: number;
   encodeMs: number | null;
   relayed: boolean;
+  /** The second before had network trouble (late, lost or bunched frames). */
+  afterNetworkTrouble?: boolean;
 }
 
 export interface StreamHealth {
@@ -33,7 +35,7 @@ const short = (have: number, want: number) => want >= 20 && want - have > Math.m
 
 /** Names the first place frames go missing: host, network, then this device. */
 export function diagnose(sample: StreamSample): StreamHealth {
-  const { captureFps, receivedFps, usualFps, drawnFps, lostFrames, lossPct, pingMs, jitterMs, encodeMs, relayed } = sample;
+  const { captureFps, receivedFps, usualFps, drawnFps, lostFrames, lossPct, pingMs, jitterMs, encodeMs, relayed, afterNetworkTrouble } = sample;
   // A still screen sends few frames, and a 144 Hz monitor captures more than the stream sends.
   const expected = captureFps !== null && usualFps !== null ? Math.min(captureFps, usualFps) : null;
   const networkFix = relayed
@@ -58,6 +60,11 @@ export function diagnose(sample: StreamSample): StreamHealth {
     return { ...trouble, label: "Late frames", text: "Some frames arrived late or incomplete." };
   }
   if (receivedFps !== null && drawnFps !== null && expected !== null && short(drawnFps, Math.min(receivedFps, expected))) {
+    // Frames that arrive bunched after a network hiccup are skipped to catch up, so fewer are
+    // drawn than arrived. That is the network, not this device.
+    if (afterNetworkTrouble || jitterMs >= 12) {
+      return { level: "fair", label: "Catching up", text: "Frames bunched up by the network were skipped so the picture stays current.", fix: networkFix, network: true };
+    }
     return { level: "poor", label: "This device is slow", text: "Frames arrive on time, but this device can’t show them all.", fix: "Close other apps, or lower the resolution or frame rate." };
   }
   if (jitterMs >= 30) return { level: "poor", label: "Unstable network", text: "The network delay keeps changing, so the picture can stutter.", fix: networkFix, network: true };
