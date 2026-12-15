@@ -291,6 +291,13 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 .top nav a:hover::after,.top nav a[aria-current]::after{transform:scaleX(1);transform-origin:left}
 .top nav a[aria-current]{box-shadow:none}
 
+/* Guide links under the questions */
+.pagecards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:48px}
+.pagecards a{display:block;padding:22px;border-radius:16px;background:var(--card);box-shadow:0 0 0 1px var(--line);text-decoration:none;transition:box-shadow .2s,transform .25s cubic-bezier(.2,.8,.2,1)}
+.pagecards a:hover{box-shadow:0 0 0 2px var(--fg)}
+.pagecards b{display:block;font:600 19px Gabarito,sans-serif}.pagecards span{color:var(--mid);font-size:15px}
+@media(prefers-reduced-motion:no-preference){.pagecards a:hover{transform:translateY(-3px)}}
+@media(max-width:860px){.pagecards{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1180px){#who{display:flex}#who button{flex:1 1 40%;justify-content:center}}
 @media(max-width:1040px){.top nav{display:none}.menu{display:block}.top .btn{margin-right:-12px}}
 @media(max-width:860px){
@@ -517,20 +524,21 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
  <div class="why" aria-live="polite"><h3 id="why"></h3><p id="do"></p></div>
  <p class="quiet">VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.</p>
  <div class="faq"><h2>Questions</h2><div>
-  <details><summary>Does it work away from home?</summary><p>Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The <a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md">setup guide</a> shows how.</p></details>
+  <details><summary>Does it work away from home?</summary><p>Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The <a href="away.html">away from home guide</a> shows how.</p></details>
   <details><summary>Can someone join without me knowing?</summary><p>With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account.</p></details>
   <details><summary>Can I host from Linux?</summary><p>Yes, with any of the Linux downloads. Since 7.0.0 the AppImage hosts too, on Arch, Fedora, Ubuntu and other recent distros. Hosting on Linux is new: controllers don't rumble yet, and on Wayland your desktop asks which screen to share. The <a href="linux.html">Linux guide</a> covers installing, the self-test and fixes.</p></details>
   <details><summary>How do I get updates?</summary><p>VmaX looks for new versions by itself. Windows and the Linux AppImage download the update and use it the next time you open VmaX. Android, .deb and .rpm show Update now and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version.</p></details>
   <details><summary>Is there a Mac or iPhone version?</summary><p>Not at the moment. VmaX hosts on Windows and Linux, and you can view from Windows, Android and Linux.</p></details>
   <details><summary>What does it cost?</summary><p>Nothing. VmaX is free to download and has no ads.</p></details>
  </div></div>
+ <nav class="pagecards" aria-label="Guides"><a href="start.html"><b>Your first stream</b><span>Host, invite and join in four steps</span></a><a href="linux.html"><b>VmaX on Linux</b><span>Install, the self-test and fixes</span></a><a href="away.html"><b>Play away from home</b><span>Add a free relay in three minutes</span></a></nav>
 </div></section>
 </main>
 
 <footer class="ink"><div class="in">
  <div><a class="brand" href="#sentinel"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a><p>Remote desktop and game streaming for Windows, Linux and Android. Made by VibeXme.</p></div>
  <div><h2>Product</h2><ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#download">Download</a></li><li><a href="https://github.com/VibeXme/VmaX/releases">All versions</a></li></ul></div>
- <div><h2>Support</h2><ul><li><a href="#help">Fix stutter</a></li><li><a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md">Setup guide</a></li><li><a href="https://github.com/VibeXme/VmaX/issues">Report a problem</a></li><li><a href="https://github.com/VibeXme/VmaX">Source on GitHub</a></li></ul></div>
+ <div><h2>Support</h2><ul><li><a href="start.html">Your first stream</a></li><li><a href="linux.html">VmaX on Linux</a></li><li><a href="away.html">Play away from home</a></li><li><a href="#help">Fix stutter</a></li><li><a href="https://github.com/VibeXme/VmaX/issues">Report a problem</a></li><li><a href="https://github.com/VibeXme/VmaX">Source on GitHub</a></li></ul></div>
  <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
 </div></footer>
 

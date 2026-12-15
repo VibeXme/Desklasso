@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Play VmaX away from home</title>
+<meta name="description" content="Stream your PC over the internet. VmaX connects directly when it can and falls back to a relay. Add a free relay account in about three minutes.">
+<link rel="canonical" href="https://vibexme.github.io/VmaX/away.html">
+<meta name="theme-color" content="#19dceb">
+<link rel="icon" href="img/vmax-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;700&family=Instrument+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="page.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" aria-hidden="true"></div>
+<header class="top"><div class="in">
+ <a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a>
+ <nav aria-label="Guides"><a href="start.html">Your first stream</a><a href="linux.html">Linux</a><a href="away.html" aria-current="page">Away from home</a></nav>
+ <a class="btn small" href="./#download">Download</a>
+</div></header>
+<main id="main">
+<section class="head"><div class="ring" aria-hidden="true"></div><div class="in">
+ <a class="crumb" href="./">← VmaX home</a>
+ <h1>Play away from home</h1>
+ <p class="lede">VmaX works over the internet with no setup. For long distances, a free relay account on the host makes it steadier, and takes about three minutes.</p>
+ <nav class="jump" aria-label="On this page"><a href="#how">How it connects</a><a href="#relay">Add a free relay</a><a href="#data">How much data</a></nav>
+</div></section>
+
+<section class="band" id="how"><div class="in split">
+ <div><h2>How it connects</h2><p class="lede">Guests never need to set anything up. Only the host adds a relay.</p></div>
+ <ul class="list">
+  <li><strong>Direct first</strong>Your devices connect straight to each other when they can.</li>
+  <li><strong>Relay as backup</strong>A relay takes over only when the direct path fails or turns bad.</li>
+  <li><strong>Bitrate that backs off</strong>When the link fills up, VmaX lowers the bitrate to keep your ping down. Since 7.0.0 it drops straight to what reaches the viewer, down to 1 Mbps on a very slow link.</li>
+ </ul>
+</div></section>
+
+<section class="band soft" id="relay"><div class="in">
+ <h2>Add a free relay</h2>
+ <p class="lede">Do this on the host PC. VmaX tries the relays in this order and uses the first one that answers.</p>
+ <div class="grid">
+  <div class="tile"><h3>1. ExpressTURN</h3><p>The best: 1,000 GB a month free. Sign up for the Free plan at expressturn.com, copy the server address, username and password, then paste them in VmaX under Settings → Relay → Free relays → 1. ExpressTURN. They save as you type.</p></div>
+  <div class="tile"><h3>2. Turnix</h3><p>A backup with 10 GB a month free. Sign up at turnix.io and create an API token, then paste it in Settings → Relay → 2. Turnix and press Save.</p></div>
+  <div class="tile"><h3>3. Metered</h3><p>A small backup. Sign up at Metered and create a TURN app. In Settings → Relay → 3. Metered, paste the app name (the part before .metered.live) and the API key, then press Save.</p></div>
+ </div>
+ <p class="note">Running your own server? The setup guide on GitHub covers a self-hosted relay and Cloudflare TURN.</p>
+</div></section>
+
+<section class="band ink" id="data"><div class="in split">
+ <div><h2>How much data</h2><p class="lede">Relays count what passes through them.</p></div>
+ <div>
+  <p style="font:700 clamp(48px,7vw,88px)/1 var(--head);color:var(--accent)">5.4 GB</p>
+  <p class="lede">About what one hour of 1080p at 60 FPS uses through a relay at 12 Mbps. A direct connection uses no relay data.</p>
+ </div>
+</div></section>
+<section class="band soft"><div class="in"><h2>Keep going</h2><div class="next"><a href="start.html"><b>Your first stream</b><span>Host, invite and join</span></a><a href="linux.html"><b>VmaX on Linux</b><span>Install, self-test and fixes</span></a><a href="https://github.com/VibeXme/VmaX/blob/main/SETUP.md"><b>Full setup guide</b><span>Every optional step, on GitHub</span></a></div></div></section>
+</main>
+<footer class="ink"><div class="in">
+ <div><a class="brand" href="./"><img src="img/vmax-icon.png" width="40" height="40" alt="">VmaX</a><p>Remote desktop and game streaming for Windows, Linux and Android. Made by VibeXme.</p></div>
+ <div><h2>Guides</h2><ul><li><a href="start.html">Your first stream</a></li><li><a href="linux.html">VmaX on Linux</a></li><li><a href="away.html">Play away from home</a></li></ul></div>
+ <div><h2>Support</h2><ul><li><a href="./#help">Fix stutter</a></li><li><a href="https://github.com/VibeXme/VmaX/releases">All versions</a></li><li><a href="https://github.com/VibeXme/VmaX/issues">Report a problem</a></li><li><a href="https://github.com/VibeXme/VmaX">Source on GitHub</a></li></ul></div>
+ <div><h2>Legal</h2><ul><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li><li><a href="license.html">Licence</a></li></ul></div>
+</div></footer>
+<script src="page.js"></script>
+</body>
+</html>
