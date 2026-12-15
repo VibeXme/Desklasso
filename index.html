@@ -166,6 +166,7 @@ button{font:inherit;color:inherit}
 .spec dd{margin:0;color:var(--mid);font-size:16px}
 
 /* Controller */
+.credit{margin-top:14px;font-size:.8rem;opacity:.75}.credit a{color:inherit}
 .padrow{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,64px);align-items:center}
 #pad{display:block;width:100%;height:clamp(290px,38vw,480px);touch-action:pan-y;cursor:grab;border-radius:20px}
 #pad:active{cursor:grabbing}
@@ -463,7 +464,8 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
   <div class="seg" id="kind" role="group" aria-label="Controller model"></div>
   <div class="seg" id="who" role="group" aria-label="Player"></div>
   <dl class="read" id="read" aria-hidden="true"><div><dt>Left stick</dt><dd></dd></div><div><dt>Right stick</dt><dd></dd></div><div><dt>Left trigger</dt><dd></dd></div><div><dt>Right trigger</dt><dd></dd></div></dl>
-  <div class="row"><button class="btn line small" id="rumble" type="button">Test rumble</button><p id="pressed" role="status"></p></div></div>
+  <div class="row"><button class="btn line small" id="rumble" type="button">Test rumble</button><p id="pressed" role="status"></p></div>
+  <p class="credit">Xbox and DualSense models from <a href="https://github.com/CasperH2O/3DControllerModels">3DControllerModels</a> by CasperH2O, shared under CC0.</p></div>
  <canvas id="pad" tabindex="0" role="application" aria-label="3D controller. Arrow keys push the left stick. The A, B, X and Y keys press those buttons."></canvas>
 </div></section>
 
@@ -744,9 +746,12 @@ gl_FragColor=vec4(mix(c,F,fog),1.);}`));
    g.viewport(0,c.height-h,w,h);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
    const f=1/Math.tan(fov/2*D2R),n=.5,z=300,PV=new DOMMatrix([f*h/w,0,0,0,0,f,0,0,0,0,(z+n)/(n-z),-1,0,0,2*z*n/(n-z),0]).multiply(view);
    g.uniformMatrix4fv(U.PV,false,PV.toFloat32Array());g.uniform3fv(U.F,rgb(fog));g.uniform1f(U.far,far);g.uniform3fv(U.T,rgb(top));g.uniform3fv(U.Q,glow);g.uniform1f(U.time,time);return PV},
+  /* Indexed mesh: v holds x,y,z,nx,ny,nz per corner, i the triangles. */
+  indexed(v,i){const m=mesh(v);m.ib=g.createBuffer();g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,m.ib);g.bufferData(g.ELEMENT_ARRAY_BUFFER,i,g.STATIC_DRAW);m.n=i.length;return m},
   put(m,M,S,a,b=a,shine=.6,kind=0){
    g.bindBuffer(g.ARRAY_BUFFER,m.b);at.forEach((i,k)=>g.vertexAttribPointer(i,3,g.FLOAT,false,24,k*12));
-   g.uniformMatrix4fv(U.M,false,M.toFloat32Array());g.uniform3fv(U.S,S);g.uniform3fv(U.A,rgb(a));g.uniform3fv(U.B,rgb(b));g.uniform1f(U.shine,shine);g.uniform1f(U.kind,kind);g.drawArrays(g.TRIANGLES,0,m.n)},
+   g.uniformMatrix4fv(U.M,false,M.toFloat32Array());g.uniform3fv(U.S,S);g.uniform3fv(U.A,rgb(a));g.uniform3fv(U.B,rgb(b));g.uniform1f(U.shine,shine);g.uniform1f(U.kind,kind);
+   if(m.ib){g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,m.ib);g.drawElements(g.TRIANGLES,m.n,g.UNSIGNED_SHORT,0)}else g.drawArrays(g.TRIANGLES,0,m.n)},
   copy(to,w,h){to.drawImage(c,0,0,w,h,0,0,w,h)}};
 })();
 /* f(u,v) gives [x,y,z] or, for smooth shapes, [x,y,z,nx,ny,nz]. Without normals each triangle gets its own flat one. */
@@ -758,11 +763,19 @@ const pw=(v,e)=>Math.sign(v)*Math.abs(v)**e;
 /* Superellipsoid: e=1,1 is a ball, .3,1 a rounded disc, .25,.25 a rounded box. */
 const solid=(e,q,n=24)=>surface((u,v)=>{const w=u*2*Math.PI,t=(v-.5)*Math.PI,C=Math.max(0,Math.cos(t)),s=Math.sin(t),x=Math.cos(w),y=Math.sin(w);
  return [C**e*pw(x,q),C**e*pw(y,q),pw(s,e),C**(2-e)*pw(x,2-q),C**(2-e)*pw(y,2-q),pw(s,2-e)]},n,n);
+/* Point u (0 to 1) along a rounded rectangle's edge, with its outward direction: [x,y,nx,ny]. */
+const rr=(W,H,r)=>u=>{const a=W-r,b=H-r,seg=[[2*b,(s)=>[W,-b+s,1,0]],[Math.PI*r/2,s=>{const t=s/r;return [a+r*Math.cos(t),b+r*Math.sin(t),Math.cos(t),Math.sin(t)]}],[2*a,s=>[a-s,H,0,1]],[Math.PI*r/2,s=>{const t=s/r+Math.PI/2;return [-a+r*Math.cos(t),b+r*Math.sin(t),Math.cos(t),Math.sin(t)]}],
+ [2*b,s=>[-W,b-s,-1,0]],[Math.PI*r/2,s=>{const t=s/r+Math.PI;return [-a+r*Math.cos(t),-b+r*Math.sin(t),Math.cos(t),Math.sin(t)]}],[2*a,s=>[-a+s,-H,0,-1]],[Math.PI*r/2,s=>{const t=s/r+1.5*Math.PI;return [a+r*Math.cos(t),-b+r*Math.sin(t),Math.cos(t),Math.sin(t)]}]];
+ let s=(u%1)*seg.reduce((q,[l])=>q+l,0);for(const [l,f] of seg){if(s<=l)return f(s);s-=l}return seg[0][1](0)};
 const M3=G3.ok()&&{ball:solid(1,1),disc:solid(.3,1),box:solid(.25,.25),
  soft:solid(.55,1),pill:solid(.5,.45),slab:solid(.18,.42),
  ring:surface((u,v)=>{const w=u*2*Math.PI,t=v*2*Math.PI,r=.78+.22*Math.cos(t);return [r*Math.cos(w),r*Math.sin(w),.22*Math.sin(t),Math.cos(t)*Math.cos(w),Math.cos(t)*Math.sin(w),Math.sin(t)]},40,16),
  land:surface((u,v)=>{const a=u*2*Math.PI,r=46+v**1.2*150,k=Math.min(1,v*2.2),ridge=(m,f,s)=>1-Math.abs(Math.sin(a*m+r*f+s)),
   y=-9+k*(6+13*ridge(4,.021,1)**2+10*ridge(7,-.034,2.4)**2+6*ridge(15,.06,.7)+2.5*Math.sin(a*37+r*.9));return [Math.sin(a)*r,y,-Math.cos(a)*r]},150,30),
+ /* Phone: a rounded rectangle with a rounded rim, and flat rounded panels for the glass and screen. */
+ phone:(()=>{const W=1.5,H=.74,r=.17,e=.055,P=rr(W-e,H-e,r-e);return [surface((u,v)=>{const [x,y,nx,ny]=P(u),t=(v-.5)*Math.PI,c=Math.cos(t);return [x+nx*e*c,y+ny*e*c,e*Math.sin(t),nx*c,ny*c,Math.sin(t)]},160,14),
+  surface((u,v)=>{const [x,y]=P(u);return [x*v,y*v,e,0,0,1]},160,2),surface((u,v)=>{const [x,y]=P(1-u);return [x*v,y*v,-e,0,0,-1]},160,2)]})(),
+ flat:(W,H,r)=>{const P=rr(W,H,r);return surface((u,v)=>{const [x,y]=P(u);return [x*v,y*v,0,0,0,1]},120,2)},
  lake:surface((u,v)=>{const a=u*2*Math.PI,r=.5+v*v*199;return [Math.sin(a)*r,-6,-Math.cos(a)*r,0,1,0]},48,16)};
 const turn=(m,x,y,z,a)=>m.rotateAxisAngle(x,y,z,a);
 
@@ -927,19 +940,40 @@ const cross=(x,y,d=.18)=>[[12,x,y+d],[13,x,y-d],[14,x-d,y],[15,x+d,y]];
 const MODELS=[
  {name:"Xbox",face:["A","B","X","Y"],small:["View","Menu"],bump:["LB","RB","LT","RT"],home:"Xbox",pad:[-.4,-.12],sticks:[[-.88,.31],[.42,-.12]],btn:[[.88,.1],[1.1,.31],[.66,.31],[.88,.52]],mid:[[-.24,.32],[.24,.32]],homeAt:[0,.5],z:.37},
  {name:"PlayStation",face:["Cross","Circle","Square","Triangle"],small:["Create","Options"],bump:["L1","R1","L2","R2"],home:"PS",pad:[-.88,.31],sticks:[[-.42,-.16],[.42,-.16]],btn:[[.88,.1],[1.1,.31],[.66,.31],[.88,.52]],mid:[[-.5,.56],[.5,.56]],homeAt:[0,-.17],z:.37},
- {name:"Phone",face:["A","B","X","Y"],small:["Back","Start"],bump:["LB","RB","LT","RT"],home:"Home",pad:[-.52,-.36],sticks:[[-.98,-.08],[.5,-.36]],btn:[[1,-.26],[1.17,-.09],[.83,-.09],[1,.08]],mid:[[-.17,.5],[.17,.5]],homeAt:[0,.5],z:.06}];
+ {name:"Phone",face:["A","B","X","Y"],small:["Back","Start"],bump:["LB","RB","LT","RT"],home:"Home",pad:[-.52,-.36],sticks:[[-.98,-.08],[.5,-.36]],btn:[[1,-.26],[1.17,-.09],[.83,-.09],[1,.08]],mid:[[-.17,.5],[.17,.5]],homeAt:[0,.5],z:.061}];
 let model=0,keys=[],sticks=[];
+/* Real Xbox One and DualSense meshes (3DControllerModels by CasperH2O, CC0), loaded when the section first shows.
+   Each part is matched to a button by its name, so it moves when that button is pressed. Until they arrive, the built model shows. */
+const REAL=[null,null],FILES=["models/xbox.bin","models/dualsense.bin"];
+const ROLE=[
+ [[/^A(-|$)/,0],[/^B(-|$)/,1],[/^X(-|$)/,2],[/^Y(-|$)/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^Start/,9],[/^LeftThumb/,10],[/^RightThumb/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Logo/,16]],
+ [[/^B1/,0],[/^B2/,1],[/^B3/,2],[/^B4/,3],[/^LeftShoulder/,4],[/^RightShoulder/,5],[/Left-Trigger/,6],[/Right-Trigger/,7],[/^(Back|Share)/,8],[/^(Start|Menu)/,9],[/^LeftThumb/,10],[/^RightThumb/,11],[/^DPadUp/,12],[/^DPadDown/,13],[/^DPadLeft/,14],[/^DPadRight/,15],[/^Special/,16]]];
+const loadReal=k=>REAL[k]!==null||(REAL[k]=fetch(FILES[k]).then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(buf=>{
+ const n=new DataView(buf).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,n))),Z=1.45;
+ let o=4+n,parts=[];const all=head.parts.reduce((a,p)=>a+p.nv,0),V=new DataView(buf,o,all*10);let vi=0;
+ const ib=new Uint16Array(buf.slice(o+all*10));let ii=0;
+ for(const p of head.parts){const v=new Float32Array(p.nv*6);
+  for(let j=0;j<p.nv;j++,vi++){const b=vi*10,x=V.getInt16(b,true),y=V.getInt16(b+2,true),z=V.getInt16(b+4,true);
+   /* Blender files face -Y with Z up; here the face looks along +z and y points to the bumpers. */
+   v.set([x/16000*Z,z/16000*Z,-y/16000*Z,V.getInt8(b+6)/127,V.getInt8(b+8)/127,-V.getInt8(b+7)/127],j*6)}
+  const i=ib.subarray(ii,ii+p.ni);ii+=p.ni;
+  const lo=[p.lo[0]*Z,p.lo[2]*Z,-p.hi[1]*Z],hi=[p.hi[0]*Z,p.hi[2]*Z,-p.lo[1]*Z];
+  parts.push({name:p.name,mat:p.mat,m:G3.indexed(v,i),lo,hi,c:lo.map((a,q)=>(a+hi[q])/2),btn:(ROLE[k].find(([r])=>r.test(p.name))||[,-1])[1]})}
+ REAL[k]=parts;if(k===model)build()}).catch(()=>{REAL[k]=false}),0);
 const build=()=>{const m=MODELS[model],[px,py]=m.pad,ph=model===2,dp=ph?.13:.18;
  keys=[...m.btn.map(([x,y],i)=>[i,m.face[i],x,y]),...m.mid.map(([x,y],i)=>[8+i,m.small[i],x,y]),
   ...cross(px,py,dp).map(([i,x,y],n)=>[i,["Up","Down","Left","Right"][n],x,y]),
   ...(ph?[[4,m.bump[0],-1.08,.5],[5,m.bump[1],1.08,.5],[6,m.bump[2],-.76,.5],[7,m.bump[3],.76,.5]]:[[4,m.bump[0],-.9,.84],[5,m.bump[1],.9,.84],[6,m.bump[2],-1,.98],[7,m.bump[3],1,.98]]),
   [16,m.home,...m.homeAt]];
  sticks=[[10,"Left stick",...m.sticks[0],0],[11,"Right stick",...m.sticks[1],2]];
+ if(!ph)loadReal(model);
+ const R=REAL[model];if(Array.isArray(R))for(const k of [...keys,...sticks]){const own=R.filter(q=>q.btn===k[0]);if(!own.length)continue;
+  const lo=[0,1,2].map(a=>Math.min(...own.map(q=>q.lo[a]))),hi=[0,1,2].map(a=>Math.max(...own.map(q=>q.hi[a])));k[2]=(lo[0]+hi[0])/2;k[3]=(lo[1]+hi[1])/2;k[5]=hi[2]}
  c.setAttribute("aria-label",`3D ${m.name==="Phone"?"phone with on-screen controls":m.name+" controller"}. Arrow keys push the left stick. The A, B, X and Y keys press the four face buttons.`)};
 const players=[["Player 1","accent"],["Player 2","hot"],["Player 3","sun"],["Player 4","pale"]];
 const ink={A:"#7ee08f",B:"#ff8a80",X:"#8cc4ff",Y:"#ffe07a",Cross:"#8cc4ff",Circle:"#ff8a80",Square:"#f5a3d0",Triangle:"#7ee08f"};let rings=[],was={};
 /* How high above the body a button's label or touch spot sits. */
-const zOf=k=>model===2?.08:k[0]===6||k[0]===7?-.2:k[4]>=0?.5:k[0]<4?.44:.4;
+const zOf=k=>k[5]!==undefined?k[5]+.03:model===2?.08:k[0]===6||k[0]===7?-.2:k[4]>=0?.5:k[0]<4?.44:.4;
 const mark=(n,x,y,r,colr)=>{g.strokeStyle=g.fillStyle=colr;g.lineWidth=r*.28;g.lineCap=g.lineJoin="round";g.beginPath();
  if(n==="Cross"){g.moveTo(x-r,y-r);g.lineTo(x+r,y+r);g.moveTo(x+r,y-r);g.lineTo(x-r,y+r)}
  else if(n==="Circle")g.arc(x,y,r,0,7);else if(n==="Square")g.rect(x-r*.9,y-r*.9,r*1.8,r*1.8);
@@ -953,14 +987,39 @@ function paint(t){
  const m=MODELS[model],ph=model===2,ps=model===1,Z=m.z,glass=mix(world[1],"#0b1720",.55),soft2=ph?mix(glass,"#ffffff",.42):dark,lit=ph?col:"#ffffff",sb=ps?"#1c1f25":dark,st=ps?"#2c3038":light;
  g.clearRect(0,0,w,h);
  g.save();g.translate(w/2,h*.9);g.scale(1-bob*.6,.13*(1-bob*.6));const o=g.createRadialGradient(0,0,0,0,0,w*.4);o.addColorStop(0,"#0b172047");o.addColorStop(1,"#0b172000");g.fillStyle=o;g.fillRect(-w/2,-w/2,w,w);g.restore();
+ const R=!ph&&Array.isArray(REAL[model])&&REAL[model];
+ if(R){ /* Real meshes: every part gets its own colour and follows its button. */
+  const ink=ps?{0:"#9fb6e6",1:"#f0a3a8",2:"#e9b4d8",3:"#8fd6c3"}:{0:"#5fd068",1:"#ff5a52",2:"#3f9cff",3:"#ffc93c"},black=ps?"#17191d":"#1e2127",mid=ps?"#23262c":"#2a2e35";
+  for(const q of R){const i=q.btn,n=q.name;let a=black,b,sh=.7,X=M;if(/^[ABXY]-Button$|^B\dButton$/.test(n))continue; /* the clear outer caps would hide the symbols, so the tinted insides stand in for them */
+   if(/^MainBody(Top|Side)?$/.test(n)||(ps&&n==="MainBodyFront"&&q.mat==="1011"))[a,b,sh]=ps?["#f3f5f8","#e3e7ed",.55]:[col,col,.55];
+   else if(n==="MainBodyBack")[a,sh]=[ps?"#16181c":grip,.35];
+   else if(n==="MainBodyFront")[a,sh]=["#101215",.9];
+   else if(/Symbol|Arrow$/.test(n)||(!ps&&/^[ABXY]$/.test(n)))[a,sh]=[ps&&/Button/.test(n)?ink[i]:ps?"#c9ced6":(/^[ABXY]$/.test(n)?ink[i]:"#e7ebf0"),.4];
+   else if(/Interior2/.test(n))[a,sh]=[V(i,"#121418","#ffffff"),1.3];
+   else if(/Interior/.test(n))[a,sh]=["#0c0e11",.3];
+   else if(/-Button$|Button$|^B\d$/.test(n))[a,sh]=[V(i,black,"#ffffff"),1.3];
+   else if(n==="LogoInner")[a,sh]=[V(i,"#e9edf2","#ffffff"),1];
+   else if(n==="LED2")[a,sh]=[col,1.4];
+   else if(/^LED/.test(n))[a,sh]=["#d9dee5",.8];
+   else if(/Ring/.test(n))[a,sh]=[mid,.5];
+   else if(/Thumb/.test(n))[a,sh]=[V(i,mid,"#ffffff"),.35];
+   else if(i>=0)[a,sh]=[V(i,black,"#ffffff"),.8];
+   if(i===10||i===11){const s2=i===10?0:2,P=[q.c[0],q.c[1],q.lo[2]-.12];X=turn(turn(M.translate(...P),0,1,0,ax[s2]*22),1,0,0,ax[s2+1]*22).translate(-P[0],-P[1],-P[2]+(-.03*soft[i]))}
+   else if(i===6||i===7){const P=[q.c[0],q.hi[1],q.hi[2]];X=turn(M.translate(...P),1,0,0,-22*soft[i]).translate(-P[0],-P[1],-P[2])}
+   else if(i===4||i===5)X=M.translate(0,-.03*soft[i],-.01*soft[i]);
+   else if(i>=0)X=M.translate(0,0,-.028*soft[i]);
+   G3.put(q.m,X,[1,1,1],a,b??a,sh)}
+ }else{
  if(ph){ /* Phone on its side: frame, glass, camera and side buttons. */
   const [,top,low,land,peak,sun,,water]=world,sky=mix(top,low,.55);
-  G3.put(M3.slab,M,[1.5,.74,.05],"#1b1f26","#1b1f26",1.1);G3.put(M3.slab,M.translate(0,0,.044),[1.42,.67,.006],"#05080b","#05080b",1.3);
-  G3.put(M3.box,M.translate(0,.13,.047),[1.36,.49,.004],sky,sky,1.2);G3.put(M3.box,M.translate(0,-.47,.048),[1.36,.15,.004],water,sun,1.2);
-  G3.put(M3.disc,M.translate(.42,.27,.049),[.08,.08,.003],sun,sun,.4);
-  for(const [x,k,q] of [[-.75,.42,.2],[-.15,.5,.13],[.6,.38,.17],[1.1,.3,.11]])G3.put(M3.ball,M.translate(x,-.32,.0485),[k,q,.003],mix(land,peak,.25),land,.3);
-  G3.put(M3.disc,M.translate(-1.34,0,.05),[.025,.025,.01],"#05080b");
-  for(const x of [.4,.62])G3.put(M3.box,M.translate(x,.73,0),[.09,.012,.018],"#2a303a");
+  const [rim,front,back]=M3.phone,scr=M3.scr||(M3.scr=M3.flat(1.41,.65,.11)),band=M3.band||(M3.band=M3.flat(1.41,.17,.11));
+  G3.put(rim,M,[1,1,1],"#9aa1ab","#9aa1ab",1.5);G3.put(back,M,[1,1,1],"#2b3038","#2b3038",.9);G3.put(front,M,[1,1,1],"#04060a","#04060a",1.6);
+  G3.put(scr,M.translate(0,0,.0565),[1,1,1],sky,sky,1.1);G3.put(band,M.translate(0,-.48,.057),[1,1,1],water,sun,1.1);
+  G3.put(M3.disc,M.translate(.42,.27,.0575),[.08,.08,.001],sun,sun,.4);
+  for(const [x,k,q] of [[-.75,.42,.2],[-.15,.5,.13],[.6,.38,.17],[1.1,.3,.11]])G3.put(M3.ball,M.translate(x,-.32,.0572),[k,q,.001],mix(land,peak,.25),land,.3);
+  G3.put(M3.disc,M.translate(-1.33,0,.058),[.026,.026,.002],"#000000","#000000",1.8);
+  for(const [x,l] of [[.32,.1],[.58,.18]])G3.put(M3.pill,M.translate(x,.745,0),[l,.012,.018],"#8a919b","#8a919b",1.4);
+  for(const x of [-1.2,-1.1])G3.put(M3.box,M.translate(x,-.747,0),[.02,.006,.01],"#161a20");
  }else{
   const shellA=ps?"#f3f5f8":col,shellB=ps?"#e6eaf0":grip;
   for(const b of body)G3.put(b,M,[1,1,1],shellA,shellB,.5,ps?1.2:1);
@@ -972,30 +1031,31 @@ function paint(t){
    for(let i=0;i<4;i++){const x=-.09+i*.06,y=.2;G3.put(M3.disc,M.translate(x,y,tall(x,y)+.005),[.018,.018,.01],i<=who?"#ffffff":dark,i<=who?"#ffffff":dark,i<=who?1.4:.3)}
   }else{G3.put(M3.pill,M.translate(0,.22,tall(0,.22)),[.05,.03,.015],dark,dark,.8);G3.put(M3.ring,M.translate(0,.5,.335),[.185,.185,.03],col,"#ffffff",1.6)}
  }
- for(const [i,,x,y] of keys.slice(0,4))G3.put(M3.soft,M.translate(x,y,Z-(ph?.0:.05*soft[i])),ph?[.085,.085,.02]:[.1,.1,.065],V(i,soft2,lit),soft2,.9);
- for(const [i,,x,y] of keys.slice(4,6))G3.put(ph?M3.pill:M3.disc,M.translate(x,y,Z-.02*soft[i]),ph?[.06,.028,.012]:[.06,.06,.03],V(i,soft2,lit));
+ for(const [i,,x,y] of keys.slice(0,4))G3.put(M3.soft,M.translate(x,y,Z-(ph?.0:.05*soft[i])),ph?[.08,.08,.004]:[.1,.1,.065],V(i,soft2,lit),soft2,.9);
+ for(const [i,,x,y] of keys.slice(4,6))G3.put(ph?M3.pill:M3.disc,M.translate(x,y,Z-.02*soft[i]),ph?[.06,.028,.004]:[.06,.06,.03],V(i,soft2,lit));
  const [cx,cy]=m.pad;
  if(model===0)G3.put(M3.disc,M.translate(cx,cy,.33),[.29,.29,.03],dark);
- const D=turn(turn(M.translate(cx,cy,Z),0,1,0,ph?0:9*(soft[15]-soft[14])),1,0,0,ph?0:9*(soft[13]-soft[12])),dl=ph?.17:.23,dw=ph?.055:.075,dz=ph?.012:.05;
+ const D=turn(turn(M.translate(cx,cy,Z),0,1,0,ph?0:9*(soft[15]-soft[14])),1,0,0,ph?0:9*(soft[13]-soft[12])),dl=ph?.17:.23,dw=ph?.055:.075,dz=ph?.004:.05;
  if(ps)for(const [i,,x,y] of keys.slice(6,10)){const up=i<14;G3.put(M3.pill,M.translate(x-cx,y-cy,0).translate(cx-(x-cx)*.25,cy-(y-cy)*.25,.335-.02*soft[i]),up?[.065,.09,.035]:[.09,.065,.035],V(i,"#2c3038","#ffffff"),"#2c3038",.9)}
  else{G3.put(M3.box,D,[dl,dw,dz],ph?soft2:light);G3.put(M3.box,D,[dw,dl,dz],ph?soft2:light)}
  for(const [i,,x,y] of keys.slice(6,10))if(!ps&&soft[i]>.5)G3.put(M3.disc,D.translate(x-cx,y-cy,dz-.005),[dw*.75,dw*.75,.02],lit);
- if(ph)for(const [i,,x,y] of keys.slice(10,14))G3.put(M3.pill,M.translate(x,y,Z),[.13,.05,.012],V(i,soft2,lit),soft2,.6);
+ if(ph)for(const [i,,x,y] of keys.slice(10,14))G3.put(M3.pill,M.translate(x,y,Z),[.13,.05,.004],V(i,soft2,lit),soft2,.6);
  else{for(const i of [4,5])G3.put(M3.pill,turn(M.translate(i<5?-.9:.9,.77-.04*soft[i],.04),0,0,1,i<5?8:-8),[.36,.09,.12],V(i,dark,"#ffffff"),dark,.8);
   for(const i of [6,7])G3.put(M3.pill,turn(M.translate(i<7?-.95:.95,.8-.06*soft[i],-.22),1,0,0,-20+25*soft[i]),[.24,.17,.14],V(i,light,"#ffffff"),light,.9)}
  for(const [i,,x,y,a] of sticks){
-  if(ph){const B=M.translate(x,y,Z);G3.put(M3.ring,B,[.2,.2,.03],soft2,soft2,.5);G3.put(M3.disc,B.translate(ax[a]*.1,-ax[a+1]*.1,.01),[.1,.1,.02],V(i,mix(glass,"#ffffff",.45),lit),lit,.8);continue}
+  if(ph){const B=M.translate(x,y,Z);G3.put(M3.ring,B,[.2,.2,.006],soft2,soft2,.5);G3.put(M3.disc,B.translate(ax[a]*.1,-ax[a+1]*.1,.003),[.1,.1,.004],V(i,mix(glass,"#ffffff",.45),lit),lit,.8);continue}
   const B=M.translate(x,y,.33);G3.put(M3.disc,B,[.27,.27,.035],sb);
   const S=turn(turn(B,0,1,0,ax[a]*24),1,0,0,ax[a+1]*24).translate(0,0,-.05*soft[i]);G3.put(M3.disc,S.translate(0,0,.1),[.09,.09,.12],st);G3.put(M3.disc,S.translate(0,0,.23),[.19,.19,.05],V(i,st,"#ffffff"));G3.put(M3.ring,S.translate(0,0,.27),[.19,.19,.12],V(i,sb,"#ffffff"))}
  /* Home button: the two rings of the VmaX logo on the Xbox-style pad, a plain one elsewhere. */
  const [hx,hy]=m.homeAt,H=M.translate(hx,hy,(ph?Z:.335)-.02*soft[16]);
  if(model===0){G3.put(M3.disc,H,[.155,.155,.03],V(16,"#0b1720","#ffffff"));G3.put(M3.ring,H.translate(-.034,-.026,.036),[.062,.062,.05],"#19dceb");G3.put(M3.ring,H.translate(.036,.03,.036),[.062,.062,.05],"#ff7a00")}
- else G3.put(M3.disc,H,ph?[.05,.05,.012]:[.07,.07,.03],V(16,ph?soft2:"#20242b",lit),"#20242b",.8);
+ else G3.put(M3.disc,H,ph?[.05,.05,.004]:[.07,.07,.03],V(16,ph?soft2:"#20242b",lit),"#20242b",.8);
+ }
  G3.copy(g,w,h);
  const A=PV.multiply(M),front=M.m33>.25,put=(x,y,z)=>onto(A,[x,y,z],w,h);
  g.textAlign="center";g.textBaseline="middle";
  const scale=Math.abs(put(1,0,0)[0]-put(0,0,0)[0]);
- if(front)for(const k of keys.slice(0,4)){const [i,n,x,y]=k,q=put(x,y,zOf(k)-.05*soft[i]);if(q)mark(n,...q,scale*(n.length>1?.04:.05),soft[i]>.5?"#0b1720":ink[n])}
+ if(front&&!R)for(const k of keys.slice(0,4)){const [i,n,x,y]=k,q=put(x,y,zOf(k)-.05*soft[i]);if(q)mark(n,...q,scale*(n.length>1?.04:.05),soft[i]>.5?"#0b1720":ink[n])}
  if(front&&ph){const q=put(0,.56,.06);if(q){const f=scale*.05,tx="40 ms · 60 FPS · Direct";g.font=`600 ${f}px Gabarito,sans-serif`;const W=g.measureText(tx).width+f*1.4;g.fillStyle="#0b1720cc";g.beginPath();g.roundRect(q[0]-W/2,q[1]-f*.8,W,f*1.6,f*.8);g.fill();g.fillStyle="#ffffff";g.fillText(tx,...q)}}
  if(front&&ph){g.font=`700 ${scale*.045}px Gabarito,sans-serif`;g.fillStyle="#ffffffaa";for(const k of keys.slice(10,14)){const q=put(k[2],k[3],.08);if(q)g.fillText(k[1],...q)}}
  /* A ring spreads out from each button as it goes down. */
