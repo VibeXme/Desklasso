@@ -106,3 +106,49 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
 .ink code{background:var(--ink2)}
 .ink pre code{background:none}
 [role=tabpanel]{margin-top:4px}
+/* 3D scene in the page top */
+.head .in.with3d{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:24px 48px;align-items:center}
+.stage3d{position:relative;aspect-ratio:5/4;width:100%;max-height:440px}
+.stage3d canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.stage3d .over{cursor:grab;touch-action:pan-y;border-radius:20px}
+.stage3d .over:active{cursor:grabbing}
+.stage3d .tip{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);background:var(--bg);padding:6px 14px;border-radius:999px;font:600 14px var(--head);white-space:nowrap;pointer-events:none;box-shadow:0 2px 10px #0b172022}
+@media(max-width:860px){.head .in.with3d{grid-template-columns:minmax(0,1fr)}.stage3d{max-height:340px;aspect-ratio:4/3}.stage3d .tip{white-space:normal;text-align:center;width:max-content;max-width:92%}}
+@media(prefers-reduced-motion:no-preference){.stage3d{animation:fade 1s .2s cubic-bezier(.2,.8,.2,1) backwards}}
+/* Theme picker, same as the home page */
+.drop{position:relative}
+.drop summary{list-style:none;cursor:pointer;min-width:44px;min-height:44px;padding:0 10px;display:flex;align-items:center;justify-content:center;border:2px solid var(--fg);border-radius:var(--r)}
+.drop summary::-webkit-details-marker{display:none}
+.drop>div{position:absolute;right:0;top:54px;background:var(--card);border-radius:16px;box-shadow:0 12px 40px #0b172040,0 0 0 1px var(--line);padding:10px;min-width:240px;display:grid;z-index:12}
+.theme summary i{width:20px;height:20px;border-radius:50%;border:2px solid var(--fg);background:linear-gradient(90deg,var(--fg) 50%,transparent 50%);transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+.theme[open] summary i{transform:rotate(180deg)}
+.theme label{display:flex;align-items:center;gap:11px;cursor:pointer;padding:10px 14px;min-height:44px;font-weight:600;font-size:16px;border-radius:10px}
+.theme label:hover{background:var(--track)}
+.theme input{margin:0;width:18px;height:18px;accent-color:var(--btn);cursor:pointer}
+.theme label i{margin-left:auto;width:54px;height:26px;border-radius:8px;box-shadow:0 0 0 1px var(--edge);background:radial-gradient(circle at 17px 13px,var(--accent) 6.5px,transparent 7px),radial-gradient(circle at 37px 13px,var(--hot) 6.5px,transparent 7px),var(--bg)}
+.theme p{margin:8px 14px 4px;padding-top:12px;border-top:1px solid var(--edge);color:var(--mid);font-size:15px}
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+
+/* More motion: tiles tilt toward the pointer, step numbers pop, headings sweep in, the ring turns */
+.tile,.next a{transform-style:preserve-3d;will-change:transform}
+@media(prefers-reduced-motion:no-preference){
+ .drop[open]>div{animation:drop .28s cubic-bezier(.2,.8,.2,1)}
+ @keyframes drop{from{opacity:0;transform:translateY(-8px) scale(.97)}}
+ .tile{transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .25s}
+ .tile:hover{box-shadow:0 0 0 2px var(--fg),0 18px 40px #0b172022}
+ .steps li.rv::before{transform:scale(0) rotate(-120deg);transition:transform .6s cubic-bezier(.3,1.6,.4,1);transition-delay:calc(var(--i,0)*90ms + .15s)}
+ .steps li.seen::before{transform:none}
+ .band h2.rv{clip-path:inset(0 100% 0 0);transition:clip-path .9s cubic-bezier(.2,.8,.2,1),opacity .6s}
+ .band h2.rv.seen{clip-path:inset(0 -5% 0 0)}
+ .head .ring{animation:roll 1.4s cubic-bezier(.2,.8,.2,1) backwards,spin 40s linear infinite}
+ @keyframes spin{to{rotate:360deg}}
+ .note.rv{border-left-color:transparent;transition:border-color .6s .4s,opacity .7s,transform .9s cubic-bezier(.2,.8,.2,1)}
+ .note.rv.seen{border-left-color:var(--hot)}
+ .btn{transition:transform .25s cubic-bezier(.2,.8,.2,1),background .2s}
+ .btn:hover{transform:translateY(-2px)}
+ .copy{transition:transform .2s}.copy:active{transform:scale(.92)}
+ .jump a{transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .2s,background .2s}
+ .jump a:hover{transform:translateY(-2px)}
+ [role=tabpanel]:not([hidden]){animation:fade .45s cubic-bezier(.2,.8,.2,1)}
+ .tabs button{transition:background .25s,box-shadow .25s}
+}
