@@ -33,6 +33,9 @@
       "minSdkVersion": 26
     },
     "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
       "deb": {
         "recommends": ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-gl", "gstreamer1.0-gtk3", "gstreamer1.0-plugins-bad", "gstreamer1.0-plugins-ugly", "gstreamer1.0-pulseaudio", "gstreamer1.0-pipewire", "xdg-desktop-portal"],
         "files": { "/usr/lib/udev/rules.d/60-vmax-uinput.rules": "linux/60-vmax-uinput.rules" },

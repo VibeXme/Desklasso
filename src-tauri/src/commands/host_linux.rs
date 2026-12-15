@@ -17,11 +17,30 @@ use gstreamer_video::UpstreamForceKeyUnitEvent;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Condvar;
 
-const HARDWARE_HELP: &str = "Encoding in software, which costs CPU and adds delay. For your graphics chip, install \
-     GStreamer's VA plugin and its driver (Arch: gst-plugin-va plus intel-media-driver or libva-mesa-driver; \
-     Ubuntu/Debian: gstreamer1.0-plugins-bad plus intel-media-va-driver or mesa-va-drivers).";
-const INSTALL_HELP: &str =
-    "Install your distribution's GStreamer \"good\", \"bad\" and \"ugly\" plugin packages.";
+/// The AppImage brings its own GStreamer plugins, so only drivers can be missing there.
+fn in_appimage() -> bool {
+    std::env::var_os("APPIMAGE").is_some()
+}
+
+fn hardware_help() -> &'static str {
+    if in_appimage() {
+        "Encoding in software, which costs CPU and adds delay. For your graphics chip, install its VA-API \
+         driver (Arch: intel-media-driver or libva-mesa-driver; Ubuntu/Debian: intel-media-va-driver or \
+         mesa-va-drivers; Fedora: intel-media-driver or mesa-va-drivers)."
+    } else {
+        "Encoding in software, which costs CPU and adds delay. For your graphics chip, install \
+         GStreamer's VA plugin and its driver (Arch: gst-plugin-va plus intel-media-driver or libva-mesa-driver; \
+         Ubuntu/Debian: gstreamer1.0-plugins-bad plus intel-media-va-driver or mesa-va-drivers)."
+    }
+}
+
+fn install_help() -> &'static str {
+    if in_appimage() {
+        "If this keeps happening, try the .deb, .rpm or Arch package, which use your system's GStreamer."
+    } else {
+        "Install your distribution's GStreamer \"good\", \"bad\" and \"ugly\" plugin packages."
+    }
+}
 
 pub(super) fn is_wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
@@ -220,7 +239,7 @@ fn play(pipeline: &gst::Pipeline) -> Result<(), String> {
 
 fn launch(description: &str) -> Result<gst::Pipeline, String> {
     gst::parse_launch(description)
-        .map_err(|e| format!("{e}. {INSTALL_HELP}"))?
+        .map_err(|e| format!("{e}. {}", install_help()))?
         .downcast::<gst::Pipeline>()
         .map_err(|_| "Unexpected GStreamer pipeline".to_string())
 }
@@ -419,7 +438,7 @@ impl Encoder {
                 }
             }
         }
-        Err(format!("This PC cannot encode video ({reason}). {INSTALL_HELP}"))
+        Err(format!("This PC cannot encode video ({reason}). {}", install_help()))
     }
 
     fn try_kind(
@@ -568,13 +587,7 @@ pub(super) async fn spawn(
     controls: HostRuntimeControls,
     stop_flag: Arc<AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
-    // Its bundled GStreamer core does not match the system's plugins.
-    if std::env::var_os("APPIMAGE").is_some() {
-        return Err(
-            "The AppImage can only view. Install the .deb or .rpm package to host this PC.".into(),
-        );
-    }
-    gst::init().map_err(|e| format!("GStreamer could not start: {e}. {INSTALL_HELP}"))?;
+    gst::init().map_err(|e| format!("GStreamer could not start: {e}. {}", install_help()))?;
     if let Err(error) = crate::input::host_linux::prepare() {
         emit_packet_log(&app, "INPUT", "WARN", error);
     }
@@ -609,7 +622,7 @@ pub(super) async fn spawn(
             emit_packet_log(&log, "CAPTURE", "INIT", format!("Initialized {label}"));
             // A graphics chip is present but its encoder is not reachable through GStreamer.
             if label.starts_with("Software") && std::path::Path::new("/dev/dri/renderD128").exists() {
-                emit_packet_log(&log, "CAPTURE", "WARN", HARDWARE_HELP.into());
+                emit_packet_log(&log, "CAPTURE", "WARN", hardware_help().into());
             }
             Ok(thread)
         }
@@ -927,6 +940,85 @@ fn run(
     Ok(())
 }
 
+/// Decodes a stream the way a Linux viewer does: GStreamer picks whatever decoder is installed.
+fn decoded_pictures(codec: VideoCodec, units: &[Vec<u8>]) -> Result<usize, String> {
+    let (media, parser) = match codec {
+        VideoCodec::Hevc => ("video/x-h265", "h265parse"),
+        _ => ("video/x-h264", "h264parse"),
+    };
+    let pipeline = launch(&format!(
+        "appsrc name=in format=time caps=\"{media},stream-format=byte-stream,alignment=au\" \
+         ! {parser} ! decodebin ! appsink name=out sync=false"
+    ))?;
+    let source = pipeline
+        .by_name("in")
+        .and_then(|e| e.downcast::<AppSrc>().ok())
+        .ok_or("no decoder input")?;
+    let sink = pipeline
+        .by_name("out")
+        .and_then(|e| e.downcast::<AppSink>().ok())
+        .ok_or("no decoder output")?;
+    play(&pipeline)?;
+    for (index, unit) in units.iter().enumerate() {
+        let mut buffer = gst::Buffer::from_slice(unit.clone());
+        if let Some(buffer) = buffer.get_mut() {
+            buffer.set_pts(gst::ClockTime::from_useconds(index as u64 * 16_667));
+        }
+        source.push_buffer(buffer).map_err(|e| e.to_string())?;
+    }
+    let _ = source.end_of_stream();
+    let mut pictures = 0;
+    while sink.try_pull_sample(gst::ClockTime::from_seconds(5)).is_some() {
+        pictures += 1;
+    }
+    let _ = pipeline.set_state(gst::State::Null);
+    Ok(pictures)
+}
+
+/// `vmax --self-test`: captures the X11 screen, encodes and decodes it, with no window.
+/// CI runs it from the AppImage on other distros to prove the bundled GStreamer works there.
+pub(crate) fn self_test() -> Result<String, String> {
+    gst::init().map_err(|e| format!("GStreamer could not start: {e}"))?;
+    let mut report = format!(
+        "{}{}\n",
+        gst::version_string(),
+        if in_appimage() { " (bundled in the AppImage)" } else { "" }
+    );
+    let elements = ["ximagesrc", "pipewiresrc", "pulsesrc", "avdec_h264", "vah264dec", "gtkglsink", "gtksink"];
+    let encoders = ENCODERS.iter().map(|kind| kind.element);
+    for element in elements.into_iter().chain(encoders) {
+        let found = gst::ElementFactory::find(element).is_some();
+        report += &format!("{element}: {}\n", if found { "yes" } else { "no" });
+    }
+    let source = Source::X11 { x: 0, y: 0, width: 640, height: 480 };
+    let capture = Capture::start(&source, 30, true)?;
+    let mut picture = || {
+        capture
+            .wait(Instant::now() + Duration::from_secs(5))
+            .ok_or_else(|| "the screen gave no picture".to_string())
+    };
+    let first = picture()?;
+    let codecs = [VideoCodec::Hevc, VideoCodec::H264];
+    let encoder =
+        Encoder::start(&first, (640, 480), &codecs, EncoderModePreference::Hardware, 30, 2_000_000)?;
+    // The key frame from the encoder's start stayed there; the live host asks for a new one too.
+    encoder.force_keyframe();
+    let mut units = Vec::new();
+    for frame in 1..=30u64 {
+        units.extend(encoder.encode(&picture()?, frame * 33_333)?.into_iter().map(|unit| unit.payload));
+    }
+    let decoded = decoded_pictures(encoder.kind.codec, &units)?;
+    report += &format!(
+        "Captured and encoded {} pictures with {}, decoded {decoded}",
+        units.len(),
+        encoder.label()
+    );
+    if decoded == 0 || decoded < units.len() {
+        return Err(format!("{report}\nSome pictures did not decode"));
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,37 +1080,9 @@ mod tests {
             }
             println!("{}: {} pictures, slowest {slowest:?}", encoder.label(), units.len());
             assert_eq!(units.len(), 120, "a held-back picture is added delay");
-            assert_eq!(decoded_pictures(encoder.kind.codec, &units), 120, "{} output must decode", encoder.label());
+            assert_eq!(decoded_pictures(encoder.kind.codec, &units).unwrap(), 120, "{} output must decode", encoder.label());
         }
         pipeline.set_state(gst::State::Null).unwrap();
-    }
-
-    /// Decodes a stream the way a Linux viewer does: GStreamer picks whatever decoder is installed.
-    fn decoded_pictures(codec: VideoCodec, units: &[Vec<u8>]) -> usize {
-        let (media, parser) = match codec {
-            VideoCodec::Hevc => ("video/x-h265", "h265parse"),
-            _ => ("video/x-h264", "h264parse"),
-        };
-        let pipeline = launch(&format!(
-            "appsrc name=in format=time caps=\"{media},stream-format=byte-stream,alignment=au\" \
-             ! {parser} ! decodebin ! appsink name=out sync=false"
-        ))
-        .unwrap();
-        let source = pipeline.by_name("in").unwrap().downcast::<AppSrc>().unwrap();
-        let sink = pipeline.by_name("out").unwrap().downcast::<AppSink>().unwrap();
-        play(&pipeline).unwrap();
-        for (index, unit) in units.iter().enumerate() {
-            let mut buffer = gst::Buffer::from_slice(unit.clone());
-            buffer.get_mut().unwrap().set_pts(gst::ClockTime::from_useconds(index as u64 * 16_667));
-            source.push_buffer(buffer).unwrap();
-        }
-        source.end_of_stream().unwrap();
-        let mut pictures = 0;
-        while sink.try_pull_sample(gst::ClockTime::from_seconds(5)).is_some() {
-            pictures += 1;
-        }
-        pipeline.set_state(gst::State::Null).unwrap();
-        pictures
     }
 
     /// Needs an X server, for example Xvfb (`--ignored`).

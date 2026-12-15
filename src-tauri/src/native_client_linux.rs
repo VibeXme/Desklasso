@@ -48,10 +48,6 @@ pub struct Viewer {
 impl Viewer {
     // Must be called on the window's UI thread, with the window's default vbox.
     pub fn new(window_box: gtk::Box) -> Result<Self, String> {
-        // Its bundled GStreamer core does not match the system's plugins (see host_linux::spawn).
-        if std::env::var_os("APPIMAGE").is_some() {
-            return Err("The AppImage decodes video in the WebView".into());
-        }
         gst::init().map_err(|e| e.to_string())?;
         prefer_hardware_decoder();
         let area = video_area(&window_box)?;
@@ -245,7 +241,13 @@ fn video_area(window_box: &gtk::Box) -> Result<gtk::Fixed, String> {
     let overlay = gtk::Overlay::new();
     overlay.set_widget_name(OVERLAY_NAME);
     // Only the main child sizes an overlay; an empty one lets the window shrink under the video.
-    overlay.add(&gtk::Box::new(gtk::Orientation::Vertical, 0));
+    let base = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // The bars around a letterboxed picture show this box: keep them black whatever the desktop theme.
+    let css = gtk::CssProvider::new();
+    if css.load_from_data(b"box { background-color: #000000; }").is_ok() {
+        base.style_context().add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    overlay.add(&base);
     let area = gtk::Fixed::new();
     overlay.add_overlay(&area);
     let focused = webview.has_focus();
