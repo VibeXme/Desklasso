@@ -14,7 +14,9 @@ depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'dbus' 'openssl' 'systemd-libs' 'xdo
          'gst-plugin-va' 'gst-plugin-gtk' 'xdg-desktop-portal')
 optdepends=('intel-media-driver: hardware video on Intel graphics (Broadwell and newer)'
             'libva-mesa-driver: hardware video on AMD graphics'
-            'gst-plugin-pipewire: screen sharing on Wayland'
+            'gst-plugin-pipewire: screen sharing on Wayland, and sharing the sound of one game'
+            'pipewire: sharing the sound of one game, or everything but Discord'
+            'rtkit: Windows-level priority for streaming threads'
             'libayatana-appindicator: tray icon')
 options=('!strip' '!debug')
 install=vmax.install

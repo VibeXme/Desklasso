@@ -39,6 +39,8 @@ local.properties
 *.apk
 *.aab
 *.exe
+# Cloudflare Linux helper, fetched and checked by src-tauri/linux/fetch-cloudflared.sh
+src-tauri/resources/cloudflared-linux-amd64
 *.msi
 *.dmg
 *.AppImage

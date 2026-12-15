@@ -69,7 +69,13 @@ pub(crate) fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     }
 }
 
-#[cfg(windows)]
+/// Linux keeps the account in a file only this user can read, as ~/.ssh does.
+#[cfg(target_os = "linux")]
+fn protect(bytes: &[u8], _encrypt: bool) -> Result<Vec<u8>, String> {
+    Ok(bytes.to_vec())
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 async fn save(app: &AppHandle, cloud: &Cloud, session: &Session) -> Result<(), String> {
     let host = app.state::<PresenceState>().host.lock().await.clone();
     let encoded = serde_json::to_vec(&SavedAccount {
@@ -79,18 +85,21 @@ async fn save(app: &AppHandle, cloud: &Cloud, session: &Session) -> Result<(), S
     })
     .map_err(|e| e.to_string())?;
     let protected = protect(&encoded, true)?;
-    crate::connections::write_json(
-        &crate::commands::app_data_file(app, "cloud-account.json")?,
-        &hex::encode(protected),
-    )
-    .map_err(|e| e.to_string())
+    let path = crate::commands::app_data_file(app, "cloud-account.json")?;
+    crate::connections::write_json(&path, &hex::encode(protected)).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 async fn save(_app: &AppHandle, _cloud: &Cloud, _session: &Session) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 async fn restore(app: &AppHandle) {
     let Ok(cloud) = Cloud::configured(app) else {
         return;
@@ -416,7 +425,7 @@ pub async fn cloud_sign_out(app: AppHandle) -> Result<(), String> {
     let runtime = app.state::<PresenceState>();
     let _operation = runtime.operation.lock().await;
     *runtime.host.lock().await = None;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         let path = crate::commands::app_data_file(&app, "cloud-account.json")?;
         match std::fs::remove_file(path) {
@@ -917,7 +926,7 @@ pub async fn tray_toggle(app: AppHandle) -> Result<(), String> {
 
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         restore(&app).await;
         let mut shown = std::collections::HashSet::new();
         let mut next_heartbeat = tokio::time::Instant::now();

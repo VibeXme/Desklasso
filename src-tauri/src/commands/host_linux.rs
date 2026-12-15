@@ -96,6 +96,13 @@ fn desktop_area(part: Rect, monitors: &[Rect]) -> DesktopArea {
 }
 
 type CastSession = ashpd::desktop::Session<ashpd::desktop::screencast::Screencast>;
+type RemoteSession = ashpd::desktop::Session<ashpd::desktop::remote_desktop::RemoteDesktop>;
+
+/// The portal's screen share, with keyboard control when the desktop gave it.
+enum PortalSession {
+    Cast(CastSession),
+    Remote(Arc<RemoteSession>),
+}
 
 /// What to capture. Dropping it ends the portal's screen share.
 struct Screen {
@@ -104,14 +111,19 @@ struct Screen {
 }
 
 enum Source {
-    Portal { session: CastSession, fd: OwnedFd, node: u32 },
+    Portal { session: PortalSession, fd: OwnedFd, node: u32 },
     X11 { x: i32, y: i32, width: u32, height: u32 },
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
         if let Source::Portal { session, .. } = &self.source {
-            let _ = tauri::async_runtime::block_on(session.close());
+            let _ = tauri::async_runtime::block_on(async {
+                match session {
+                    PortalSession::Cast(session) => session.close().await,
+                    PortalSession::Remote(session) => session.close().await,
+                }
+            });
         }
     }
 }
@@ -157,19 +169,85 @@ impl Screen {
         })
     }
 
+    /// Shares the screen through the desktop's portal. Asks for keyboard control in the same
+    /// dialog where the desktop offers it, so text typed on a phone works in any layout.
     async fn open_portal(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
+        match Self::open_remote(monitors, pointer).await {
+            Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
+                Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled))
+            }
+            Err(error) => {
+                tracing::info!(%error, "remote control portal unavailable, sharing the screen only");
+                Self::open_cast(monitors, pointer).await
+            }
+            opened => opened,
+        }
+    }
+
+    async fn open_remote(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
         use ashpd::desktop::PersistMode;
-        use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
+        use ashpd::desktop::remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions};
+        use ashpd::desktop::screencast::{Screencast, SelectSourcesOptions, SourceType};
+        static TOKEN: StdMutex<Option<String>> = StdMutex::new(None);
+
+        let remote = Arc::new(RemoteDesktop::new().await?);
+        if !remote.available_device_types().await?.contains(DeviceType::KEYBOARD) {
+            return Err(ashpd::Error::NoResponse);
+        }
+        let cast = Screencast::new().await?;
+        let cursor = cursor_mode(&cast, pointer).await;
+        let session = Arc::new(remote.create_session(Default::default()).await?);
+        let token = TOKEN.lock().ok().and_then(|token| token.clone());
+        let opened: ashpd::Result<(OwnedFd, u32, DesktopArea)> = async {
+            remote
+                .select_devices(
+                    &session,
+                    SelectDevicesOptions::default()
+                        .set_devices(DeviceType::KEYBOARD)
+                        .set_persist_mode(PersistMode::Application)
+                        .set_restore_token(token.as_deref()),
+                )
+                .await?
+                .response()?;
+            cast.select_sources(
+                &session,
+                SelectSourcesOptions::default()
+                    .set_cursor_mode(cursor)
+                    .set_sources(SourceType::MONITOR)
+                    .set_multiple(false),
+            )
+            .await?
+            .response()?;
+            let started = remote.start(&session, None, Default::default()).await?.response()?;
+            if let Ok(mut token) = TOKEN.lock() {
+                *token = started.restore_token().map(str::to_owned);
+            }
+            let stream = started.streams().first().ok_or(ashpd::Error::NoResponse)?;
+            let area = stream_area(stream, monitors);
+            let fd = cast.open_pipe_wire_remote(&*session, Default::default()).await?;
+            Ok((fd, stream.pipe_wire_node_id(), area))
+        }
+        .await;
+        match opened {
+            Ok((fd, node, area)) => {
+                crate::input::type_linux::attach_portal(remote, &session);
+                Ok(Self { source: Source::Portal { session: PortalSession::Remote(session), fd, node }, area })
+            }
+            Err(error) => {
+                let _ = session.close().await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn open_cast(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
+        use ashpd::desktop::PersistMode;
+        use ashpd::desktop::screencast::{Screencast, SelectSourcesOptions, SourceType};
         // Asks once per app start, so restarting VmaX lets a person pick another screen.
         static TOKEN: StdMutex<Option<String>> = StdMutex::new(None);
 
         let proxy = Screencast::new().await?;
-        let wanted = if pointer { CursorMode::EMBEDDED } else { CursorMode::HIDDEN };
-        let cursor = proxy
-            .available_cursor_modes()
-            .await
-            .is_ok_and(|modes| modes.contains(wanted))
-            .then_some(wanted);
+        let cursor = cursor_mode(&proxy, pointer).await;
         let session = proxy.create_session(Default::default()).await?;
         let token = TOKEN.lock().ok().and_then(|token| token.clone());
         let opened: ashpd::Result<(OwnedFd, u32, DesktopArea)> = async {
@@ -190,23 +268,40 @@ impl Screen {
                 *token = streams.restore_token().map(str::to_owned);
             }
             let stream = streams.streams().first().ok_or(ashpd::Error::NoResponse)?;
-            let area = match (stream.position(), stream.size()) {
-                (Some((x, y)), Some((w, h))) if monitors.len() > 1 => {
-                    desktop_area((x.into(), y.into(), w.into(), h.into()), monitors)
-                }
-                _ => DesktopArea::default(),
-            };
+            let area = stream_area(stream, monitors);
             let fd = proxy.open_pipe_wire_remote(&session, Default::default()).await?;
             Ok((fd, stream.pipe_wire_node_id(), area))
         }
         .await;
         match opened {
-            Ok((fd, node, area)) => Ok(Self { source: Source::Portal { session, fd, node }, area }),
+            Ok((fd, node, area)) => Ok(Self { source: Source::Portal { session: PortalSession::Cast(session), fd, node }, area }),
             Err(error) => {
                 let _ = session.close().await;
                 Err(error)
             }
         }
+    }
+}
+
+async fn cursor_mode(
+    proxy: &ashpd::desktop::screencast::Screencast,
+    pointer: bool,
+) -> Option<ashpd::desktop::screencast::CursorMode> {
+    use ashpd::desktop::screencast::CursorMode;
+    let wanted = if pointer { CursorMode::EMBEDDED } else { CursorMode::HIDDEN };
+    proxy
+        .available_cursor_modes()
+        .await
+        .is_ok_and(|modes| modes.contains(wanted))
+        .then_some(wanted)
+}
+
+fn stream_area(stream: &ashpd::desktop::screencast::Stream, monitors: &[Rect]) -> DesktopArea {
+    match (stream.position(), stream.size()) {
+        (Some((x, y)), Some((w, h))) if monitors.len() > 1 => {
+            desktop_area((x.into(), y.into(), w.into(), h.into()), monitors)
+        }
+        _ => DesktopArea::default(),
     }
 }
 
@@ -390,6 +485,132 @@ const ENCODERS: &[EncoderKind] = &[
     kind("openh264enc", "Software H.264", VideoCodec::H264, false, OPENH264),
 ];
 
+/// A graphics card that can be picked to encode, as Windows lists them.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub(super) struct Gpu {
+    name: String,
+    vendor_id: u32,
+    /// Its render node, as in /dev/dri/renderD129.
+    #[serde(skip)]
+    node: String,
+    /// NVIDIA's own count of its cards, in slot order.
+    #[serde(skip)]
+    nvidia_index: Option<usize>,
+}
+
+const NVIDIA_VENDOR: u32 = 0x10de;
+
+pub(super) fn list_gpus() -> Vec<Gpu> {
+    let ids = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"]
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    let mut cards: Vec<(u32, String, u32, u32, String)> = std::fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let node = entry.file_name().to_str()?.to_owned();
+            let number = node.strip_prefix("renderD")?.parse().ok()?;
+            let device = entry.path().join("device");
+            let hex = |name: &str| {
+                let text = std::fs::read_to_string(device.join(name)).ok()?;
+                u32::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok()
+            };
+            let slot = std::fs::read_to_string(device.join("uevent"))
+                .ok()?
+                .lines()
+                .find_map(|line| line.strip_prefix("PCI_SLOT_NAME=").map(str::to_owned))
+                .unwrap_or_default();
+            Some((number, node, hex("vendor")?, hex("device")?, slot))
+        })
+        .collect();
+    cards.sort();
+    gpus_from(&cards, &ids)
+}
+
+fn gpus_from(cards: &[(u32, String, u32, u32, String)], ids: &str) -> Vec<Gpu> {
+    let mut nvidia_slots: Vec<&str> =
+        cards.iter().filter(|card| card.2 == NVIDIA_VENDOR).map(|card| card.4.as_str()).collect();
+    nvidia_slots.sort_unstable();
+    let mut gpus: Vec<Gpu> = cards
+        .iter()
+        .map(|(_, node, vendor, device, slot)| Gpu {
+            name: gpu_name(ids, *vendor, *device),
+            vendor_id: *vendor,
+            node: node.clone(),
+            nvidia_index: (*vendor == NVIDIA_VENDOR)
+                .then(|| nvidia_slots.iter().position(|s| s == slot))
+                .flatten(),
+        })
+        .collect();
+    // Two of the same card are told apart, since the setting keeps the name.
+    let repeated: Vec<bool> =
+        gpus.iter().map(|gpu| gpus.iter().filter(|other| other.name == gpu.name).count() > 1).collect();
+    for ((gpu, card), repeated) in gpus.iter_mut().zip(cards).zip(repeated) {
+        if repeated {
+            gpu.name = format!("{} ({})", gpu.name, card.4);
+        }
+    }
+    gpus
+}
+
+/// "NVIDIA GeForce RTX 4090", from the system's PCI name list.
+fn gpu_name(ids: &str, vendor: u32, device: u32) -> String {
+    let maker = match vendor {
+        NVIDIA_VENDOR => "NVIDIA",
+        0x1002 => "AMD",
+        0x8086 => "Intel",
+        _ => "",
+    };
+    let vendor_line = format!("{vendor:04x}  ");
+    let device_line = format!("\t{device:04x}  ");
+    let mut lines = ids.lines().skip_while(|line| !line.starts_with(&vendor_line));
+    let listed_maker = lines.next().map(|line| line[vendor_line.len()..].trim().to_owned());
+    let model = lines
+        .take_while(|line| line.starts_with('\t') || line.starts_with('#') || line.is_empty())
+        .find_map(|line| line.strip_prefix(&device_line))
+        .map(|model| match (model.find('['), model.rfind(']')) {
+            (Some(open), Some(close)) if open < close => model[open + 1..close].to_owned(),
+            _ => model.trim().to_owned(),
+        });
+    let maker = if maker.is_empty() { listed_maker.unwrap_or_else(|| format!("{vendor:04x}")) } else { maker.into() };
+    match model {
+        Some(model) => format!("{maker} {model}"),
+        None => format!("{maker} graphics {device:04x}"),
+    }
+}
+
+/// The GStreamer element of `kind` on `gpu`, if it can run there.
+fn element_on(kind: &EncoderKind, gpu: Option<&Gpu>) -> Option<String> {
+    let Some(gpu) = gpu else {
+        return Some(kind.element.to_owned());
+    };
+    let nvidia = kind.element.starts_with("nv");
+    if !kind.hardware {
+        return Some(kind.element.to_owned());
+    }
+    if nvidia != (gpu.vendor_id == NVIDIA_VENDOR) {
+        return None;
+    }
+    if nvidia {
+        // nvcodec names its elements nvh265enc for the first card, nvh265device1enc for the next.
+        return match gpu.nvidia_index? {
+            0 => Some(kind.element.to_owned()),
+            index => Some(kind.element.replacen("enc", &format!("device{index}enc"), 1)),
+        };
+    }
+    // The va plugin adds the render node to the names of every card but the first.
+    if let Some(rest) = kind.element.strip_prefix("va").filter(|_| !kind.element.starts_with("vaapi")) {
+        let named = format!("va{}{rest}", gpu.node.to_lowercase());
+        if gst::ElementFactory::find(&named).is_some() {
+            return Some(named);
+        }
+    }
+    let first = list_gpus().into_iter().find(|card| card.vendor_id != NVIDIA_VENDOR);
+    first.is_some_and(|first| first.node == gpu.node).then(|| kind.element.to_owned())
+}
+
 struct AccessUnit {
     timestamp_us: u64,
     keyframe: bool,
@@ -402,6 +623,9 @@ struct Encoder {
     sink: AppSink,
     element: gst::Element,
     kind: &'static EncoderKind,
+    /// The element really used: the GPU picker can pick another card's.
+    element_name: String,
+    gpu: String,
     input: gst::Caps,
     size: (u32, u32),
     ceiling: (u32, u32),
@@ -416,10 +640,15 @@ impl Encoder {
         ceiling: (u32, u32),
         codecs: &[VideoCodec],
         mode: EncoderModePreference,
+        gpu: &str,
         fps: u16,
         bitrate: u32,
     ) -> Result<Self, String> {
         let mut reason = String::from("no H.264 or HEVC encoder is installed");
+        let picked = (!gpu.is_empty()).then(|| list_gpus().into_iter().find(|card| card.name == gpu)).flatten();
+        if !gpu.is_empty() && picked.is_none() {
+            tracing::info!(gpu, "picked graphics card not found, using the best available");
+        }
         // Software stays the last resort when hardware is preferred.
         let hardware = codecs
             .iter()
@@ -427,10 +656,13 @@ impl Encoder {
             .filter(|_| mode == EncoderModePreference::Hardware);
         let software = ENCODERS.iter().filter(|k| !k.hardware && codecs.contains(&k.codec));
         for kind in hardware.chain(software) {
-            if gst::ElementFactory::find(kind.element).is_none() {
+            let Some(element) = element_on(kind, picked.as_ref()) else {
+                continue;
+            };
+            if gst::ElementFactory::find(&element).is_none() {
                 continue;
             }
-            match Self::try_kind(kind, sample, ceiling, mode, fps, bitrate) {
+            match Self::try_kind(kind, &element, gpu, sample, ceiling, mode, fps, bitrate) {
                 Ok(encoder) => return Ok(encoder),
                 Err(error) => {
                     tracing::info!(encoder = kind.element, %error, "encoder not usable");
@@ -441,8 +673,11 @@ impl Encoder {
         Err(format!("This PC cannot encode video ({reason}). {}", install_help()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn try_kind(
         kind: &'static EncoderKind,
+        element_name: &str,
+        gpu: &str,
         sample: &gst::Sample,
         ceiling: (u32, u32),
         mode: EncoderModePreference,
@@ -466,7 +701,7 @@ impl Encoder {
             if kind.element == "openh264enc" { "I420" } else { "NV12" },
             size.0,
             size.1,
-            kind.element,
+            element_name,
         ))?;
         let source = pipeline
             .by_name("in")
@@ -484,8 +719,20 @@ impl Encoder {
         let mut caps = input.clone();
         caps.make_mut().set("framerate", gst::Fraction::new(i32::from(fps), 1));
         source.set_caps(Some(&caps));
-        let encoder =
-            Self { pipeline, source, sink, element, kind, input, size, ceiling, fps, mode };
+        let encoder = Self {
+            pipeline,
+            source,
+            sink,
+            element,
+            kind,
+            element_name: element_name.to_owned(),
+            gpu: gpu.to_owned(),
+            input,
+            size,
+            ceiling,
+            fps,
+            mode,
+        };
         encoder.set_bitrate(bitrate);
         play(&encoder.pipeline)?;
         encoder.push(sample, 0)?;
@@ -556,7 +803,7 @@ impl Encoder {
     }
 
     fn label(&self) -> String {
-        format!("{} ({})", self.kind.label, self.kind.element)
+        format!("{} ({})", self.kind.label, self.element_name)
     }
 }
 
@@ -654,6 +901,7 @@ fn run(
         )
     };
     let mode = || encoder_mode_from_u8(controls.desired_encoder_mode.load(Ordering::Relaxed));
+    let gpu = || controls.desired_encoder_gpu.lock().map(|gpu| gpu.clone()).unwrap_or_default();
     // More pictures than the viewer's screen can show are dropped there unevenly.
     let stream_fps = || {
         let (w, h) = size();
@@ -673,7 +921,7 @@ fn run(
         );
     };
     let mut bitrate = controls.target_bitrate_bps.load(Ordering::Relaxed);
-    let mut encoder = Encoder::start(&picture, size(), &codecs, mode(), fps, bitrate)?;
+    let mut encoder = Encoder::start(&picture, size(), &codecs, mode(), &gpu(), fps, bitrate)?;
     if let Some(ready) = ready.take() {
         let _ = ready.send(Ok(encoder.label()));
     }
@@ -809,12 +1057,13 @@ fn run(
             || ceiling != encoder.ceiling
             || fps != encoder.fps
             || mode() != encoder.mode
+            || gpu() != encoder.gpu
             || codecs_changed
             || encode_errors >= 3
         {
             // Graphics cards allow few encoders at once, so the old one goes first.
             let _ = encoder.pipeline.set_state(gst::State::Null);
-            match Encoder::start(&picture, ceiling, &codecs, mode(), fps, target_bps) {
+            match Encoder::start(&picture, ceiling, &codecs, mode(), &gpu(), fps, target_bps) {
                 Ok(started) => encoder = started,
                 Err(error) => {
                     // The graphics card can be busy or waking up; viewers stay connected meanwhile.
@@ -1000,7 +1249,7 @@ pub(crate) fn self_test() -> Result<String, String> {
     let first = picture()?;
     let codecs = [VideoCodec::Hevc, VideoCodec::H264];
     let encoder =
-        Encoder::start(&first, (640, 480), &codecs, EncoderModePreference::Hardware, 30, 2_000_000)?;
+        Encoder::start(&first, (640, 480), &codecs, EncoderModePreference::Hardware, "", 30, 2_000_000)?;
     // The key frame from the encoder's start stayed there; the live host asks for a new one too.
     encoder.force_keyframe();
     let mut units = Vec::new();
@@ -1022,6 +1271,42 @@ pub(crate) fn self_test() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphics_cards_are_listed_by_name_like_windows() {
+        let ids = "10de  NVIDIA Corporation\n\t2684  AD102 [GeForce RTX 4090]\n\t2704  AD103 [GeForce RTX 4080]\n\
+                   1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t744c  Navi 31 [Radeon RX 7900 XT/7900 XTX]\n\
+                   8086  Intel Corporation\n\ta780  Raptor Lake-S GT1 [UHD Graphics 770]\n";
+        let cards = [
+            (128, "renderD128".into(), 0x8086, 0xa780, "0000:00:02.0".into()),
+            (129, "renderD129".into(), NVIDIA_VENDOR, 0x2684, "0000:02:00.0".into()),
+            (130, "renderD130".into(), NVIDIA_VENDOR, 0x2684, "0000:01:00.0".into()),
+            (131, "renderD131".into(), 0x1002, 0x9999, "0000:03:00.0".into()),
+        ];
+        let gpus = gpus_from(&cards, ids);
+        let names: Vec<&str> = gpus.iter().map(|gpu| gpu.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Intel UHD Graphics 770",
+                "NVIDIA GeForce RTX 4090 (0000:02:00.0)",
+                "NVIDIA GeForce RTX 4090 (0000:01:00.0)",
+                "AMD graphics 9999",
+            ]
+        );
+        // NVIDIA counts its cards in slot order.
+        assert_eq!(gpus[1].nvidia_index, Some(1));
+        assert_eq!(gpus[2].nvidia_index, Some(0));
+        assert_eq!(gpus[0].nvidia_index, None);
+
+        let nvenc = ENCODERS.iter().find(|kind| kind.element == "nvh265enc").unwrap();
+        let x264 = ENCODERS.iter().find(|kind| kind.element == "x264enc").unwrap();
+        assert_eq!(element_on(nvenc, Some(&gpus[2])).as_deref(), Some("nvh265enc"));
+        assert_eq!(element_on(nvenc, Some(&gpus[1])).as_deref(), Some("nvh265device1enc"));
+        assert_eq!(element_on(nvenc, Some(&gpus[0])), None, "NVIDIA's encoder is not on an Intel card");
+        assert_eq!(element_on(x264, Some(&gpus[0])).as_deref(), Some("x264enc"));
+        assert_eq!(element_on(nvenc, None).as_deref(), Some("nvh265enc"));
+    }
 
     #[test]
     fn the_shared_monitor_is_placed_on_the_desktop() {
@@ -1060,7 +1345,7 @@ mod tests {
         for mode in [EncoderModePreference::Hardware, EncoderModePreference::Software] {
             let codecs = [VideoCodec::Hevc, VideoCodec::H264];
             let encoder =
-                Encoder::start(&sample, (640, 360), &codecs, mode, 60, 4_000_000).unwrap();
+                Encoder::start(&sample, (640, 360), &codecs, mode, "", 60, 4_000_000).unwrap();
             assert_eq!(encoder.size, (640, 360));
             let (mut units, mut slowest) = (Vec::new(), Duration::ZERO);
             for frame in 1..=120u64 {

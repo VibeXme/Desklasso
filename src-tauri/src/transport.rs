@@ -769,4 +769,6 @@ pub(crate) fn raise_thread_priority() {
         };
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
+    #[cfg(target_os = "linux")]
+    crate::priority_linux::raise_current_thread(crate::priority_linux::HIGHEST);
 }

@@ -1,6 +1,6 @@
 //! App-owned temporary internet endpoint. Media still uses VmaX's encrypted
 //! QUIC protocol; Cloudflare supplies reachability when a public relay is absent.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
 mod desktop {
     use crate::signaling::LocalSignalingServer;
     use std::{path::Path, process::Stdio, time::Duration};
@@ -46,11 +46,19 @@ mod desktop {
             )
             .await
             .map_err(|e| e.to_string())?;
-            let helper = directory.join("cloudflared-2026.10.7.exe");
-            let embedded = include_bytes!("../resources/cloudflared.exe");
+            let helper = directory.join(super::HELPER_NAME);
+            let embedded: &[u8] = super::HELPER;
             let existing = tokio::fs::read(&helper).await.unwrap_or_default();
             if existing.as_slice() != embedded {
                 tokio::fs::write(&helper, embedded)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                // Only this user may change or run it.
+                tokio::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700))
                     .await
                     .map_err(|e| e.to_string())?;
             }
@@ -80,8 +88,9 @@ mod desktop {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .creation_flags(0x08000000);
+                .kill_on_drop(true);
+            #[cfg(target_os = "windows")]
+            command.creation_flags(0x08000000);
             let mut child = command
                 .spawn()
                 .map_err(|e| format!("Internet helper could not start: {e}"))?;
@@ -152,8 +161,18 @@ mod desktop {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
 pub use desktop::InternetTunnel;
+
+/// The unmodified Cloudflare helper for this system, checked against a pinned SHA-256 at build time.
+#[cfg(target_os = "windows")]
+const HELPER: &[u8] = include_bytes!("../resources/cloudflared.exe");
+#[cfg(target_os = "windows")]
+const HELPER_NAME: &str = "cloudflared-2026.10.7.exe";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const HELPER: &[u8] = include_bytes!("../resources/cloudflared-linux-amd64");
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const HELPER_NAME: &str = "cloudflared-2026.10.7";
 
 /// Select a configured relay that can carry media before creating a temporary tunnel.
 #[cfg(any(target_os = "windows", target_os = "linux"))]

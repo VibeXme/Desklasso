@@ -1347,7 +1347,13 @@ async fn presence_reply(
 pub fn computer_display_name() -> Option<String> {
     #[cfg(target_os = "windows")]
     let raw = std::env::var("COMPUTERNAME").ok();
-    #[cfg(not(target_os = "windows"))]
+    // Desktops rarely export $HOSTNAME to apps, so the kernel's name comes first.
+    #[cfg(target_os = "linux")]
+    let raw = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok());
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let raw = std::env::var("HOSTNAME")
         .ok()
         .or_else(|| std::env::var("COMPUTERNAME").ok());
@@ -1669,6 +1675,15 @@ mod tests {
         assert_eq!(socket.peer_addr().unwrap(), listener.local_addr().unwrap());
     }
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_names_the_computer_without_hostname_set() {
+        let kernel = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        // SAFETY: the test runs alone in this process's view of $HOSTNAME.
+        unsafe { std::env::remove_var("HOSTNAME") };
+        assert_eq!(computer_display_name().as_deref(), Some(kernel.trim()));
+    }
     use std::net::Ipv4Addr;
 
     #[test]

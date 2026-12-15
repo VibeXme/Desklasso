@@ -623,7 +623,7 @@ impl VideoDelivery {
 
 pub struct AppState {
     haptics: Arc<crate::haptics::HapticsConfig>,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     internet: Mutex<Option<crate::internet::InternetTunnel>>,
     pub active_tx: Arc<Mutex<Option<SessionTx>>>,
     pub telemetry: Arc<Mutex<Option<Arc<Mutex<NetworkTelemetry>>>>>,
@@ -648,7 +648,7 @@ pub struct AppState {
 impl AppState {
     pub fn stop_internet_on_exit(&self) {
         self.host_auto_rehost.store(false, Ordering::Release);
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
         if let Ok(mut tunnel) = self.internet.try_lock() {
             *tunnel = None;
         }
@@ -658,7 +658,7 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
             internet: Mutex::new(None),
             haptics: Arc::new(crate::haptics::HapticsConfig::default()),
             active_tx: Arc::new(Mutex::new(None)),
@@ -2046,11 +2046,15 @@ fn register_session<'a>(
             #[cfg(target_os = "windows")]
             let mut elevation_check: Option<(Instant, bool)> = None;
             // Told to the viewer so it can lock its mouse while a game hides the cursor.
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut cursor_was_hidden = false;
             #[cfg(target_os = "windows")]
             let remote_taps = (ctx.role == SessionRole::Host).then(|| {
                 crate::input::text_focus::watch_remote_taps(session_tx.control_tx.clone())
+            });
+            #[cfg(target_os = "linux")]
+            let remote_taps = (ctx.role == SessionRole::Host).then(|| {
+                crate::input::text_focus_linux::watch_remote_taps(session_tx.control_tx.clone())
             });
             let mut client_gamepad: Option<ClientGamepad> = None;
             let mut client_fps_frames: u32 = 0;
@@ -2369,10 +2373,7 @@ fn register_session<'a>(
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if desktop_seat(&seats) != owner {
                             held_inputs = HeldRemoteInputs::default();
-                            #[cfg(target_os = "windows")]
-                            {
-                                cursor_was_hidden = false;
-                            }
+                            cursor_was_hidden = false;
                         }
                     }
                     NetworkEvent::PlayerControl { slot, message } => {
@@ -2408,7 +2409,6 @@ fn register_session<'a>(
                             last_pad_reconnect = None;
                             if !is_live {
                                 held_inputs = HeldRemoteInputs::default();
-                                #[cfg(target_os = "windows")]
                                 if let Some(ref taps) = remote_taps {
                                     taps.send_replace(None);
                                 }
@@ -2742,12 +2742,39 @@ fn register_session<'a>(
                                 } else {
                                     held_inputs.inject(&pkt, bounds)
                                 };
+                                let hidden = crate::input::cursor_hidden();
+                                if hidden != cursor_was_hidden
+                                    && session_tx
+                                        .control_tx
+                                        .try_send(ControlMessage::CursorPosition {
+                                            x_norm: 0.0,
+                                            y_norm: 0.0,
+                                            visible: !hidden,
+                                        })
+                                        .is_ok()
+                                {
+                                    cursor_was_hidden = hidden;
+                                }
                                 if !accepted
                                     && last_input_rejection
                                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
                                 {
                                     last_input_rejection = Some(Instant::now());
                                     emit_packet_log(&ctx.app, "INPUT", "WARN", crate::input::host_linux::PERMISSION_HELP.into());
+                                }
+                                if let (
+                                    Some(taps),
+                                    InputEvent::TouchPointer {
+                                        x_norm,
+                                        y_norm,
+                                        tap_id,
+                                        action: crate::protocol::TouchAction::Tap,
+                                    },
+                                ) = (&remote_taps, pkt.event)
+                                    && accepted
+                                {
+                                    let point = crate::input::tapped_pixel(x_norm, y_norm, bounds);
+                                    taps.send_replace(Some((tap_id, point)));
                                 }
                             }
                             #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -3017,7 +3044,9 @@ pub fn list_host_displays(app: AppHandle) -> Result<serde_json::Value, String> {
 pub async fn list_encoder_gpus() -> serde_json::Value {
     #[cfg(target_os = "windows")]
     return serde_json::json!(crate::capture::win::list_gpus());
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    return serde_json::json!(host_linux::list_gpus());
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     serde_json::json!([])
 }
 
@@ -3028,7 +3057,7 @@ pub async fn prepare_internet(
     preferred_relay: Option<String>,
     additional_relays: Option<Vec<String>>,
 ) -> Result<String, String> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     {
         let _lifecycle = state.session_lifecycle.lock().await;
         if let Some(endpoint) = crate::internet::preferred_public_relay(
@@ -3056,8 +3085,8 @@ pub async fn prepare_internet(
         *tunnel = Some(started);
         Ok(url)
     }
-    // shortcut: no Cloudflare tunnel on Linux (its helper is Windows only), so a relay must answer.
-    #[cfg(target_os = "linux")]
+    // Other Linux processors: no Cloudflare helper is built for them, so a relay must answer.
+    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     {
         let _ = (app, state);
         crate::internet::preferred_public_relay(
@@ -3312,7 +3341,7 @@ async fn start_host_session_internal(
     crate::capture::set_lock_resolution(params.lock_resolution);
     crate::capture::set_constant_fps(params.constant_fps);
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     let tunnel_origin = state
         .internet
         .lock()
@@ -3320,7 +3349,7 @@ async fn start_host_session_internal(
         .as_ref()
         .filter(|tunnel| normalize_endpoint(&tunnel.url).ok().as_ref() == Some(&profile_endpoint))
         .map(|tunnel| tunnel.origin_url().to_string());
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64"))))]
     let tunnel_origin: Option<String> = None;
     let managed_tunnel = tunnel_origin.is_some();
     let effective_signaling = match tunnel_origin {
@@ -4270,7 +4299,46 @@ pub async fn set_fullscreen_keyboard_capture(
         });
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    // The viewer forwards the keys itself; the window only needs the whole keyboard. Its release
+    // shortcut and double Esc are handled there too.
+    #[cfg(target_os = "linux")]
+    {
+        use crate::input::keyboard_grab_linux::{start, stop};
+        let _ = (shortcut_scan, shortcut_modifiers);
+        if !enabled {
+            return window
+                .run_on_main_thread(move || stop(capture_id))
+                .map_err(|error| error.to_string());
+        }
+        let telemetry = state
+            .telemetry
+            .lock()
+            .await
+            .clone()
+            .ok_or("No active stream")?;
+        let snapshot = telemetry.lock().await;
+        if snapshot.role != Some(SessionRole::Client)
+            || snapshot.phase != ConnectionPhase::Connected
+        {
+            return Err("Join a stream before capturing system shortcuts".into());
+        }
+        drop(snapshot);
+        let app = window.app_handle().clone();
+        let (ready, result) = tokio::sync::oneshot::channel();
+        let target = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let started = target.gtk_window().map_err(|error| error.to_string()).and_then(|gtk| {
+                    start(capture_id, gtk, move |id| {
+                        let _ = app.emit("vmax://keyboard-capture-released", id);
+                    })
+                });
+                let _ = ready.send(started);
+            })
+            .map_err(|error| error.to_string())?;
+        result.await.map_err(|error| error.to_string())?
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (
             window,
@@ -4280,7 +4348,7 @@ pub async fn set_fullscreen_keyboard_capture(
             shortcut_modifiers,
             capture_id,
         );
-        Err("System shortcut capture is available on Windows clients".into())
+        Err("System shortcut capture is available on Windows and Linux computers".into())
     }
 }
 

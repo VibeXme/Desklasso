@@ -37,14 +37,18 @@ jobs:
             gstreamer1.0-gl gstreamer1.0-gtk3 gstreamer1.0-vaapi gstreamer1.0-pipewire gstreamer1.0-alsa gstreamer1.0-x libgl1-mesa-dri
           npm ci
           npm run build
+      - name: Fetch and verify the Linux internet helper
+        run: src-tauri/linux/fetch-cloudflared.sh
       - name: Unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
       - name: Capture a virtual screen and encode it
         run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
       - name: Decode and draw a stream in the native viewer
         run: GST_DEBUG=2 xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked native_client -- --ignored --nocapture --test-threads=1
-      - name: Virtual keyboard, mouse, controller and computer sound
+      - name: Virtual keyboard, mouse, controller, rumble, typing, text fields, shortcut capture and computer sound
         run: |
+          # The accessibility bus tells VmaX when a tap lands in a text field.
+          sudo apt-get install -y at-spi2-core dbus-x11
           sudo modprobe uinput || sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe uinput
           sudo chmod 666 /dev/uinput
           # Lets the test read the virtual devices back.
@@ -55,7 +59,28 @@ jobs:
           pactl set-default-sink vmax_test
           gst-launch-1.0 -q audiotestsrc ! pulsesink &
           sleep 2
-          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
+          # Lets streaming threads reach Windows' priority, as limits.conf or RealtimeKit do on desktops.
+          sudo prlimit --pid $$ --nice=30:30
+          # A virtual screen too, for typing characters the keyboard layout lacks, inside a desktop session bus.
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
+          # GTK runs on one thread per process, so each window test gets its own run.
+          for test in real_gtk_tap_on_a_text_field real_gtk_viewer_takes_and_gives_back_the_keyboard; do
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture "$test"
+          done
+      - name: One game's sound, and everything but Discord, through PipeWire
+        run: |
+          pulseaudio --kill || true
+          sudo apt-get install -y pipewire pipewire-pulse wireplumber pipewire-bin gstreamer1.0-pipewire dbus
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/xdg/bus"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+          # No Bluetooth or logind on the runner.
+          mkdir -p ~/.config/wireplumber
+          grep -v bluetooth.lua /usr/share/wireplumber/wireplumber.conf > ~/.config/wireplumber/wireplumber.conf
+          pipewire & sleep 1
+          wireplumber & pipewire-pulse & sleep 3
+          pactl info
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture pipewire_
       - name: Build and inspect the packages
         if: matrix.os == 'ubuntu-22.04'
         env:
@@ -132,6 +157,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the frontend
         run: npm ci && npm run build
+      - name: Fetch and verify the Linux internet helper
+        run: src-tauri/linux/fetch-cloudflared.sh
       - name: Capture a virtual screen and encode it with Arch's GStreamer
         run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
       - name: Decode and draw a stream in the native viewer with Arch's GStreamer

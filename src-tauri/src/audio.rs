@@ -9,7 +9,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
-use tracing::{debug, info, warn};
+use tracing::debug;
+#[cfg(not(target_os = "linux"))]
+use tracing::{info, warn};
+
+#[cfg(target_os = "linux")]
+#[path = "audio_linux.rs"]
+mod linux;
 
 const RNNOISE_SAMPLE_RATE: u32 = 48_000;
 const RNNOISE_FRAME_LEN: usize = DenoiseState::FRAME_SIZE; // 480 samples (10 ms @ 48 kHz)
@@ -441,6 +447,10 @@ pub struct AudioOutput {
 }
 
 pub fn list_audio_outputs() -> Result<Vec<AudioOutput>, String> {
+    #[cfg(target_os = "linux")]
+    return linux::list_outputs()
+        .map(|outputs| outputs.into_iter().map(|o| AudioOutput { id: o.id, name: o.name }).collect());
+    #[cfg(not(target_os = "linux"))]
     cpal::default_host()
         .output_devices()
         .map_err(|err| err.to_string())
@@ -493,10 +503,14 @@ pub fn start_host_audio_capture(
             }
             #[cfg(target_os = "linux")]
             {
-                let _ = (process_id, exclude_discord, output_id);
                 let channels = if audio_bitrate_kbps >= 96 { 2 } else { 1 };
+                let choice = match (process_id, exclude_discord) {
+                    (_, true) => linux::Choice::AllButDiscord,
+                    (Some(pid), false) => linux::Choice::Game(pid),
+                    (None, false) => linux::Choice::Output(output_id),
+                };
                 keep_capturing(&stop_worker, &init_tx, || {
-                    capture_monitor(channels, &sequence, &audio_tx, &stop_worker, &rnnoise_worker, &init_tx)
+                    linux::capture(&choice, channels, &sequence, &audio_tx, &stop_worker, &rnnoise_worker, &init_tx)
                 });
             }
             #[cfg(not(any(target_os = "windows", target_os = "linux")))]
@@ -713,61 +727,6 @@ fn audio_capture_restarts_after_a_lost_device_but_not_after_a_failed_start() {
         Err("device lost".into())
     });
     assert_eq!(runs, 3);
-}
-
-/// Records what the default output plays, and follows it when the user switches outputs.
-#[cfg(target_os = "linux")]
-fn capture_monitor(
-    channels: usize,
-    sequence: &AtomicU32,
-    tx: &mpsc::Sender<AudioPacket>,
-    stop: &AtomicBool,
-    denoise: &AtomicBool,
-    ready: &std::sync::mpsc::Sender<Result<(), String>>,
-) -> Result<(), String> {
-    use gstreamer as gst;
-    use gstreamer::prelude::*;
-    gst::init().map_err(|e| e.to_string())?;
-    let pipeline = gst::parse_launch(&format!(
-        "pulsesrc device=@DEFAULT_MONITOR@ buffer-time=40000 latency-time=10000 ! audioconvert ! audioresample \
-         ! audio/x-raw,format=F32LE,layout=interleaved,rate={RNNOISE_SAMPLE_RATE},channels=2 \
-         ! appsink name=out sync=false max-buffers=8 drop=true"
-    ))
-    .map_err(|e| format!("{e}. Install the GStreamer \"good\" plugins."))?
-    .downcast::<gst::Pipeline>()
-    .map_err(|_| "unexpected audio pipeline")?;
-    let sink = pipeline
-        .by_name("out")
-        .and_then(|e| e.downcast::<gstreamer_app::AppSink>().ok())
-        .ok_or("no audio output")?;
-    let bus = pipeline.bus().ok_or("no audio bus")?;
-    let failure = || {
-        bus.pop_filtered(&[gst::MessageType::Error]).and_then(|message| match message.view() {
-            gst::MessageView::Error(error) => Some(error.error().to_string()),
-            _ => None,
-        })
-    };
-    let result = (|| {
-        pipeline
-            .set_state(gst::State::Playing)
-            .map_err(|e| failure().unwrap_or_else(|| e.to_string()))?;
-        let _ = ready.send(Ok(()));
-        info!(channels, "computer sound capture active");
-        let mut processor = HostAudioProcessor::new(RNNOISE_SAMPLE_RATE, 2, channels, true);
-        while !stop.load(Ordering::Relaxed) {
-            if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(25)) {
-                if let Some(data) = sample.buffer().and_then(|buffer| buffer.map_readable().ok()) {
-                    let samples = bytes_to_f32_vec(data.as_slice());
-                    processor.push_and_emit(&samples, denoise.load(Ordering::Relaxed), sequence, tx);
-                }
-            } else if let Some(error) = failure() {
-                return Err(error);
-            }
-        }
-        Ok(())
-    })();
-    let _ = pipeline.set_state(gst::State::Null);
-    result
 }
 
 #[cfg(target_os = "windows")]

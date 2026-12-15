@@ -192,7 +192,7 @@ fn mark_ipv6_traffic_class(socket: &Socket, value: u32) -> io::Result<()> {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 fn mark_ipv6_traffic_class(socket: &Socket, value: u32) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     const IPPROTO_IPV6: i32 = 41;
@@ -215,7 +215,7 @@ fn mark_ipv6_traffic_class(socket: &Socket, value: u32) -> io::Result<()> {
     }
 }
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 fn mark_ipv6_traffic_class(_socket: &Socket, _value: u32) -> io::Result<()> {
     Ok(())
 }
@@ -782,6 +782,24 @@ mod tests {
         // Buffers are advisory on some hosts; the call itself must succeed.
         let sref = socket2::SockRef::from(&socket);
         assert!(sref.send_buffer_size().unwrap_or(0) > 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_marks_ipv6_traffic_like_windows() {
+        use std::os::fd::AsRawFd;
+        let socket = match bind_dual_stack(0) {
+            Err(error) if error.raw_os_error() == Some(libc::EAFNOSUPPORT) => return, // no IPv6 here
+            socket => socket.expect("dual stack bind"),
+        };
+        let mut class: libc::c_int = 0;
+        let mut size = core::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: live fd, and `class` is the size the option reports.
+        let rc = unsafe {
+            libc::getsockopt(socket.as_raw_fd(), libc::IPPROTO_IPV6, libc::IPV6_TCLASS, (&raw mut class).cast(), &mut size)
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(class as u32, DSCP_EF);
     }
 
     #[test]

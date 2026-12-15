@@ -105,6 +105,9 @@ const CODE_TO_AT_SCANCODE: Record<string, number> = {
   Delete: 0xe053,
   MetaLeft: 0xe05b,
   MetaRight: 0xe05c,
+  // Some Linux browsers name the Super keys this way.
+  OSLeft: 0xe05b,
+  OSRight: 0xe05c,
   ContextMenu: 0xe05d,
 };
 
