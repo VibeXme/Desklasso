@@ -186,8 +186,9 @@ async function av1HardwareDecodeAvailable(): Promise<boolean> {
 }
 
 // On Linux the WebView decodes through GStreamer, whose H.264/H.265 plugins most distros leave out.
-const NO_DECODER_NOTICE = /linux/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
-  && !/android/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
+const LINUX_DESKTOP = /linux/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
+  && !/android/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "");
+const NO_DECODER_NOTICE = LINUX_DESKTOP
   ? "No video decoder found. Install the GStreamer plugins (Arch: gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va; Ubuntu/Debian: gstreamer1.0-libav gstreamer1.0-plugins-bad), then reconnect."
   : "This WebView has no video decoder. Update the system WebView to connect.";
 
@@ -1332,11 +1333,12 @@ export function StreamViewer({
 
     const startPipeline = async () => {
       const [fullChroma, main10, hevc, h264, av1, measuredRefreshHz] = await Promise.all([
-        probeDecoder(HEVC_444_CANDIDATES),
-        probeDecoder(HEVC_MAIN10_CANDIDATE_STRINGS),
-        probeDecoder(HEVC_CANDIDATE_STRINGS),
+        // Linux viewers take H.264 only: GStreamer often claims HEVC/AV1 and then fails to decode them.
+        LINUX_DESKTOP ? null : probeDecoder(HEVC_444_CANDIDATES),
+        LINUX_DESKTOP ? null : probeDecoder(HEVC_MAIN10_CANDIDATE_STRINGS),
+        LINUX_DESKTOP ? null : probeDecoder(HEVC_CANDIDATE_STRINGS),
         probeDecoder(H264_CANDIDATE_STRINGS),
-        av1HardwareDecodeAvailable().then((hardware) =>
+        LINUX_DESKTOP ? null : av1HardwareDecodeAvailable().then((hardware) =>
           hardware ? probeDecoder(AV1_CANDIDATE_STRINGS) : null,
         ),
         measureRefreshHz(),

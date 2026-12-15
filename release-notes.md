@@ -1,3 +1,16 @@
+## VmaX 6.3.7
+
+Focus: steadier video on Linux viewers.
+
+**Linux**
+- **Linux viewers now always receive H.264.** On Linux, the system's video plugins often say they can play H.265 or AV1 and then fail, which left the picture stuck. VmaX now asks the host for H.264 only. The picture is still drawn with OpenGL (WebGL2).
+- You still need the H.264 decoder installed:
+  - Arch: `sudo pacman -S gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va` (add `intel-media-driver` for Intel graphics)
+  - Ubuntu/Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad`
+
+**Known issues**
+- Intel graphics and touchscreen PCs have not been tested yet.
+
 ## VmaX 6.3.6
 
 Focus: a clear message instead of an endless "Awaiting keyframe" on Linux viewers.
