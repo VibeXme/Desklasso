@@ -472,6 +472,7 @@ export function StreamViewer({
   const [pointerLockError, setPointerLockError] = useState("");
   const windowsClient = /Windows/.test(navigator.userAgent) && hasTauriRuntime();
   const androidClient = /Android/i.test(navigator.userAgent) && hasTauriRuntime();
+  const linuxClient = LINUX_DESKTOP && hasTauriRuntime();
   const [releaseKey, setReleaseKey] = useState(savedReleaseKey);
   const [keyboardCapture, setKeyboardCapture] = useState(false);
   const [captureError, setCaptureError] = useState("");
@@ -640,8 +641,16 @@ export function StreamViewer({
     };
   }, []);
 
+  // Linux draws native video under the WebView, so the page must let it show through.
   useEffect(() => {
-    if (!windowsClient && !androidClient) return;
+    if (!linuxClient) return;
+    const root = document.documentElement;
+    root.classList.toggle("vmax-native-video", nativeVideo);
+    return () => root.classList.remove("vmax-native-video");
+  }, [linuxClient, nativeVideo]);
+
+  useEffect(() => {
+    if (!windowsClient && !androidClient && !linuxClient) return;
     let lastLayout = "";
     let disposed = false;
     let inFlight = false;
@@ -696,7 +705,7 @@ export function StreamViewer({
       document.removeEventListener("visibilitychange", update);
     };
     // Re-run on overlay changes so the hole opens with the overlay, not up to 100 ms later.
-  }, [windowsClient, androidClient, connected, inputBlocked, viewerSharpness, overlayVisible, connectionOpen, pictureFit]);
+  }, [windowsClient, androidClient, linuxClient, connected, inputBlocked, viewerSharpness, overlayVisible, connectionOpen, pictureFit]);
 
   useEffect(() => {
     if (!connected || inputBlocked) releaseKeyboardCapture();
