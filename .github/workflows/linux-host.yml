@@ -57,6 +57,8 @@ jobs:
           pactl set-default-sink vmax_test
           gst-launch-1.0 -q audiotestsrc ! pulsesink &
           sleep 2
+          # Lets streaming threads reach Windows' priority, as limits.conf or RealtimeKit do on desktops.
+          sudo prlimit --pid $$ --nice=30:30
           # A virtual screen too, for typing characters the keyboard layout lacks.
           xvfb-run -a -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- --ignored --nocapture --test-threads=1 real_linux
       - name: Build and inspect the packages

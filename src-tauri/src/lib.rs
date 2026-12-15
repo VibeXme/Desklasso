@@ -44,6 +44,8 @@ pub mod opus_audio;
 pub mod pacer;
 pub mod pacing;
 pub mod presence;
+#[cfg(target_os = "linux")]
+mod priority_linux;
 pub mod protocol;
 pub mod quality;
 pub mod recovery_jitter;

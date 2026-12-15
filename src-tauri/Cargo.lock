@@ -8011,6 +8011,7 @@ dependencies = [
  "windows",
  "windows-core 0.62.2",
  "x11rb",
+ "zbus 6.3.0",
 ]
 
 [[package]]

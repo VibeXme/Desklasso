@@ -153,6 +153,8 @@ fn prioritize_receive_thread() {
     unsafe {
         let _ = libc::setpriority(libc::PRIO_PROCESS, 0, -4);
     }
+    #[cfg(target_os = "linux")]
+    crate::priority_linux::raise_current_thread(crate::priority_linux::ABOVE_NORMAL);
 }
 
 pub(super) struct RawLink {
