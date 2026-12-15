@@ -158,13 +158,18 @@ pub fn parse_resolution_ceiling(label: &str) -> (u32, u32) {
     }
 }
 
-/// Scales `(native_w, native_h)` to fit inside `(max_w, max_h)` while preserving aspect ratio,
-/// never upscaling beyond native resolution, and aligning dimensions to even pixels (`>= 64`).
+/// Scales `(native_w, native_h)` to a resolution class such as 1080p while preserving aspect
+/// ratio, never upscaling beyond native resolution, and aligning dimensions to even pixels (`>= 64`).
+///
+/// The class bounds the long side, and the short side up to 4:3 of it, so a 16:10 or 3:2
+/// laptop panel keeps its full width: a 1920x1200 screen at "1080p" stays 1920x1200 instead
+/// of 1728x1080, which the viewer then stretched back to its own 1920 pixels and blurred.
 pub fn fit_resolution(native_w: u32, native_h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     let nw = native_w.max(64);
     let nh = native_h.max(64);
-    let mw = max_w.max(64);
-    let mh = max_h.max(64);
+    let long = max_w.max(max_h).max(64);
+    let short = (u64::from(max_w.min(max_h).max(64)) * 4 / 3).min(u64::from(long)) as u32;
+    let (mw, mh) = if nw >= nh { (long, short) } else { (short, long) };
 
     if nw <= mw && nh <= mh {
         return ((nw & !1).max(64), (nh & !1).max(64));
@@ -1428,7 +1433,14 @@ mod tests {
     fn fit_resolution_preserves_aspect_without_upscaling() {
         assert_eq!(fit_resolution(1920, 1080, 3840, 2160), (1920, 1080));
         assert_eq!(fit_resolution(2560, 1440, 1920, 1080), (1920, 1080));
-        assert_eq!(fit_resolution(1920, 1200, 1920, 1080), (1728, 1080));
+        // A 16:10 or 3:2 laptop panel keeps its width at its resolution class.
+        assert_eq!(fit_resolution(1920, 1200, 1920, 1080), (1920, 1200));
+        assert_eq!(fit_resolution(2560, 1600, 1920, 1080), (1920, 1200));
+        assert_eq!(fit_resolution(2256, 1504, 1920, 1080), (1920, 1280));
         assert_eq!(fit_resolution(3840, 2160, 1280, 720), (1280, 720));
+        // Ultrawide is bounded by its long side; portrait the same way round.
+        assert_eq!(fit_resolution(3440, 1440, 1920, 1080), (1920, 802));
+        assert_eq!(fit_resolution(1080, 1920, 1920, 1080), (1080, 1920));
+        assert_eq!(fit_resolution(1440, 2560, 1920, 1080), (1080, 1920));
     }
 }

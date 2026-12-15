@@ -1,3 +1,30 @@
+## VmaX 7.0.5
+
+Focus: a sharp, steady stream over 5G and the internet, as steady as 6.3.8, and Linux that hosts and views like Windows.
+
+**Steady on 5G and bad networks**
+- **No more soft picture on mobile data.** 7.0 mistook ordinary 5G jitter for a slow network, and a short radio stall for a long traffic jam, so it paused and dropped to 1 Mbps. The stream now keeps its bitrate through both.
+- **Straight back after a dip.** When the network really slows, the bitrate drops, then returns within a second to what the link was carrying.
+- **New Fixed mode: never lower quality.** Pick it under Bitrate mode in Settings. The picture stays at your bitrate, and if the link really can't carry it, the stream pauses for a moment instead of going blurry.
+- **Lost packets repaired faster.** Extra repair data goes out as soon as the viewer reports loss, so far fewer frames wait for a resend.
+- **20 Mbps by default.** Setups still on the old 12 Mbps default move up to 20 once. A clean link reaches 20 Mbps within seconds.
+
+**Sharper picture**
+- **16:10 and 3:2 screens at full size.** A 1920x1200 screen was sent at 1728x1080 and stretched back up on the viewer. It's now sent at 1920x1200.
+
+**Connections**
+- **Direct before relay.** The host now gives a phone on mobile data up to 2.5 s to open a direct path instead of 1 s, prefers direct IPv6, and gets through routers that change ports. Update both devices for this.
+
+**Linux hosts and views like Windows**
+- Internet hosting through Cloudflare's helper, and controller rumble from host games.
+- Type any character from a phone, in any keyboard layout, and the phone keyboard opens when a tap lands in a text field.
+- Super, Alt+Tab and other desktop shortcuts reach the host.
+- Share one game's sound, or everything but Discord.
+- Pick which graphics card encodes.
+- The viewer's mouse locks while a game hides the pointer.
+- Computer name, kept cloud sign-in, and network and thread priority, as on Windows.
+- Packages recommend PipeWire's tools and RealtimeKit, file VmaX under the right menu category, and Arch installs Wayland screen sharing by default.
+
 ## VmaX 7.0.1
 
 Focus: a sharp, steady picture on fast home networks, and updates that reach every device.

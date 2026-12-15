@@ -822,8 +822,9 @@ pub fn codec_floor(codec: crate::protocol::VideoCodec) -> u32 {
     }
 }
 
-/// A clean link climbs to this without waiting for the picture to use the rate.
-const CLEAN_LINK_RATE: u32 = 10_000_000;
+/// A clean link climbs to this without waiting for the picture to use the rate, so the
+/// first seconds of motion after a still screen are already sharp at the 20 Mbps default.
+const CLEAN_LINK_RATE: u32 = 20_000_000;
 
 #[derive(Default)]
 pub struct StreamRate {
@@ -1280,10 +1281,11 @@ mod brake_tests {
         }
         assert!(current >= CLEAN_LINK_RATE && seconds <= 8, "{current} after {seconds} s");
         // Above it, a still screen proves nothing, so the rate holds.
+        let reached = current;
         for tick in 101..150u64 {
             current = rate.update(start + Duration::from_millis(tick * 200), current, 50_000_000, u64::from(current) / 50, false);
         }
-        assert!(current < 16_000_000, "{current}");
+        assert_eq!(current, reached);
     }
 
     #[test]
