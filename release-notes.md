@@ -1,3 +1,23 @@
+## VmaX 7.1.0
+
+Focus: pick which of the host's screens you watch, and share your computer with friends.
+
+**Switch the host's screen while you stream**
+- **Watch any of the host's screens.** Open the stream menu with Ctrl+Shift+M and pick a screen under Host screen, or press Ctrl+Shift+D to go to the next one. On a phone or tablet, the screen button in the toolbar does the same.
+- **Automatic** goes back to the screen the host chose when it started sharing.
+- Only the guest using the host's keyboard and mouse can change screens, and only while the host lets guests use them. If a screen can't be shown, for example because it was unplugged, the stream returns to the host's choice after a few seconds.
+- This works with Windows hosts and Linux hosts on X11. On Linux with Wayland, the system's own dialog still picks the one screen that is shared.
+- The host and the viewer both need VmaX 7.1.0 for the screen menu. Older versions keep working together as before.
+
+**Friends**
+- **This computer** at the top of Friends has a Share button that makes an invite link and QR code to send a friend. If you set up hosting for friends, Friends only lets in only the friends you accepted before.
+- **Join a friend** right from the Friends page with their invite link or code, by pasting it or scanning the QR code.
+- **Search** your friends' computers by name once you have more than three.
+- **See who is watching.** While you host, the Guests list shows each guest's computer name and their ping, and which guest has the keyboard and mouse.
+
+**Also in this release**
+- Android updates now get through on mobile networks that block GitHub downloads, and a download that breaks off picks up where it stopped. See 7.0.9 below.
+
 ## VmaX 7.0.9
 
 Focus: updates that get through on mobile networks.
