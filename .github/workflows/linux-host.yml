@@ -173,7 +173,10 @@ jobs:
           grep -v bluetooth.lua /usr/share/wireplumber/wireplumber.conf > ~/.config/wireplumber/wireplumber.conf
           pipewire & sleep 1
           wireplumber & sleep 3
-          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::pw_capture -- --include-ignored --nocapture
+          # Five rounds: a crash when one screen share ends and the next starts showed up only some runs.
+          for round in 1 2 3 4 5; do
+            cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::pw_capture -- --include-ignored --nocapture
+          done
       - name: Decode and draw a stream in the native viewer with Arch's GStreamer
         run: GST_DEBUG=2 xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked native_client -- --ignored --nocapture --test-threads=1
       - name: Build and install the Arch package from the latest release

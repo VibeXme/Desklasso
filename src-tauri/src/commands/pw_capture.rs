@@ -725,10 +725,14 @@ impl Drop for PwCapture {
     fn drop(&mut self) {
         let api = self.api;
         unsafe {
-            (api.thread_loop_lock)(self.thread_loop);
+            // PipeWire's thread first, as PipeWire's own examples do: freeing the stream, core
+            // and context while that thread can still wake from its wait let it run a callback
+            // on freed memory, which crashed the CI run between two screens.
+            (api.thread_loop_stop)(self.thread_loop);
             if !self.shared.stream.is_null() {
                 (api.stream_disconnect)(self.shared.stream);
                 (api.stream_destroy)(self.shared.stream);
+                self.shared.stream = std::ptr::null_mut();
             }
             if !self.core.is_null() {
                 (api.core_disconnect)(self.core);
@@ -736,8 +740,6 @@ impl Drop for PwCapture {
             if !self.context.is_null() {
                 (api.context_destroy)(self.context);
             }
-            (api.thread_loop_unlock)(self.thread_loop);
-            (api.thread_loop_stop)(self.thread_loop);
             (api.thread_loop_destroy)(self.thread_loop);
         }
     }
