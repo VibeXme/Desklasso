@@ -13,7 +13,7 @@ use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 // SPA and PipeWire numbers, checked against spa-0.2 / libpipewire-0.3 headers.
 const TYPE_ID: u32 = 3;
@@ -699,9 +699,9 @@ impl PwCapture {
 
     /// Takes the newest picture, waiting for one until `deadline`. The host reads the mailbox.
     #[cfg(test)]
-    pub fn wait(&self, deadline: Instant) -> Option<gst::Sample> {
+    pub fn wait(&self, deadline: std::time::Instant) -> Option<gst::Sample> {
         let slot = self.mailbox.0.lock().unwrap_or_else(|e| e.into_inner());
-        let timeout = deadline.saturating_duration_since(Instant::now());
+        let timeout = deadline.saturating_duration_since(std::time::Instant::now());
         self.mailbox
             .1
             .wait_timeout_while(slot, timeout, |slot| slot.sample.is_none() && slot.error.is_none())
@@ -746,6 +746,7 @@ impl Drop for PwCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     /// Built by spa_pod_builder from spa-0.2's headers (BGRx, BGRx, RGBx; 320x240 in 1..8192;
     /// 60/1 in 0/1..360/1; a modifier choice), so this writer matches PipeWire's own byte for byte.
