@@ -61,6 +61,9 @@ struct Candidates {
     direct: Vec<SocketAddr>,
     key: [u8; 32],
     relay_only: bool,
+    /// Understands evenly sized video repair groups (7.0.9 and later).
+    #[serde(default)]
+    balanced_groups: bool,
 }
 
 pub(super) enum Exchange {
@@ -172,6 +175,7 @@ pub(super) async fn negotiate(
         direct: local.ordered_targets(),
         key,
         relay_only: config.relay_only,
+        balanced_groups: true,
     };
     signaling.send(&current).await?;
     let remote: Candidates = signaling.recv().await?;
@@ -219,7 +223,10 @@ pub(super) async fn negotiate(
                 RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?,
             ));
         }
-        let raw = RawLink::new(socket, peer, media_key(key), media_key(remote.key), host).await;
+        let raw = RawLink::new(socket, peer, media_key(key), media_key(remote.key), host).await.map(|mut raw| {
+            raw.balance_groups(remote.balanced_groups);
+            raw
+        });
         signaling.send(&raw.is_ok()).await?;
         let remote_ready: bool = signaling.recv().await?;
         if let Ok(raw) = raw
@@ -368,9 +375,9 @@ mod peer_reflexive_tests {
     async fn host_selects_a_client_address_it_only_saw_on_probes() {
         let host = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let host_c = Candidates { direct: vec![host.local_addr().unwrap()], key: [1; 32], relay_only: false };
+        let host_c = Candidates { direct: vec![host.local_addr().unwrap()], key: [1; 32], relay_only: false, balanced_groups: true };
         // The client advertised a wrong port, as a symmetric NAT's STUN answer would give.
-        let client_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [2; 32], relay_only: false };
+        let client_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [2; 32], relay_only: false, balanced_groups: true };
         let (host_seen, client_seen) = Default::default();
         let started = std::time::Instant::now();
         let selected = tokio::select! {
@@ -388,8 +395,8 @@ mod peer_reflexive_tests {
         let host = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         // The host's STUN answer named a port its NAT does not use toward this client.
-        let host_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [1; 32], relay_only: false };
-        let client_c = Candidates { direct: vec![client.local_addr().unwrap()], key: [2; 32], relay_only: false };
+        let host_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [1; 32], relay_only: false, balanced_groups: true };
+        let client_c = Candidates { direct: vec![client.local_addr().unwrap()], key: [2; 32], relay_only: false, balanced_groups: true };
         let seen = std::sync::Mutex::new(Vec::new());
         // The host is told the client's address, and the client learns the host's from its probes.
         let host_seen = Default::default();
