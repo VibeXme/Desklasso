@@ -501,6 +501,19 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
   .vmax-settings-content { padding: 10px; }
 }
 
+/* Phones held upright: one scrolling row of tabs, so the settings themselves get the screen. */
+@media (max-width: 639px) and (orientation: portrait) {
+  .vmax-settings-overlay {
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  }
+  .vmax-settings-panel { height: 100%; max-height: 100%; }
+  .vmax-settings-nav { padding: 6px 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .vmax-settings-nav::-webkit-scrollbar { display: none; }
+  .vmax-settings-nav nav { display: flex; width: max-content; gap: 4px; }
+  .vmax-settings-nav nav button { min-height: 36px; padding-inline: 10px; white-space: nowrap; }
+}
+
 /* Options: inline buttons, stacked rows for wide controls. */
 .vmax-options { gap: 12px; }
 .vmax-options .vmax-section-label { margin: 6px 0 -4px; }

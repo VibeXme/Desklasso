@@ -1427,13 +1427,13 @@ export function App() {
                       <input type="checkbox" checked={hostOnlyInput} disabled={busy || isSessionActive}
                         onChange={(event) => setHostOnlyInput(event.target.checked)} />
                     </label>
+                    <label className="vmax-row">
+                      <span><strong>Always available</strong><small>{signedIn
+                        ? "Your signed-in devices can start a session on this PC while VmaX is open, without hosting first"
+                        : "Sign in (Settings → Account) so your devices can start a session on this PC without a code"}</small></span>
+                      <input type="checkbox" checked={alwaysAvailable} onChange={(event) => setAlwaysOn(event.target.checked)} />
+                    </label>
                   </div>
-                  <label className="vmax-row">
-                    <span><strong>Always available</strong><small>{signedIn
-                      ? "Your signed-in devices can start a session on this PC while VmaX is open, without hosting first"
-                      : "Sign in (Settings → Account) so your devices can start a session on this PC without a code"}</small></span>
-                    <input type="checkbox" checked={alwaysAvailable} onChange={(event) => setAlwaysOn(event.target.checked)} />
-                  </label>
                   {displayError && <p className="vmax-error" role="alert">{displayError}</p>}
                   <button type="button" aria-label="Start hosting" className="vmax-tile vmax-tile-primary" disabled={busy || isSessionActive} onClick={() => void handleStartHost()}>
                     <Globe size={20} /><span>Start hosting<small>Works on your network and over the internet</small></span><ArrowRight size={16} />
