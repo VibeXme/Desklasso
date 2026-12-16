@@ -131,9 +131,10 @@ jobs:
           case "${{ matrix.distro }}" in
             archlinux*) pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth mesa libglvnd fontconfig alsa-lib harfbuzz fribidi wayland libva pipewire ;;
             fedora*) dnf install -y xorg-x11-server-Xvfb xauth util-linux mesa-libEGL mesa-libGL mesa-libgbm fontconfig alsa-lib harfbuzz fribidi libwayland-client libX11-xcb libva pipewire-libs ;;
-            # libgpg-error is one of the base libraries AppImages leave out; every Debian desktop
-            # has it (libgcrypt needs it), but the bare container image no longer does.
-            debian*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 libva2 libgpg-error0 $(apt-cache show libasound2t64 >/dev/null 2>&1 && echo libasound2t64 || echo libasound2) ;;
+            # libgpg-error, libcom_err (Kerberos needs it), expat, ICE/SM and libusb are base
+            # libraries AppImages leave out; every Debian desktop has them, but the bare
+            # container image no longer does.
+            debian*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 libva2 libgpg-error0 libcom-err2 libexpat1 libice6 libsm6 libusb-1.0-0 $(apt-cache show libasound2t64 >/dev/null 2>&1 && echo libasound2t64 || echo libasound2) ;;
             # No libva here: the AppImage's own copy must step in.
             ubuntu*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libasound2t64 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 ;;
           esac
@@ -173,7 +174,10 @@ jobs:
           grep -v bluetooth.lua /usr/share/wireplumber/wireplumber.conf > ~/.config/wireplumber/wireplumber.conf
           pipewire & sleep 1
           wireplumber & sleep 3
-          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::pw_capture -- --include-ignored --nocapture
+          # Five rounds: a crash when one screen share ends and the next starts showed up only some runs.
+          for round in 1 2 3 4 5; do
+            cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::pw_capture -- --include-ignored --nocapture
+          done
       - name: Decode and draw a stream in the native viewer with Arch's GStreamer
         run: GST_DEBUG=2 xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked native_client -- --ignored --nocapture --test-threads=1
       - name: Build and install the Arch package from the latest release
