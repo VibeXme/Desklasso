@@ -3619,6 +3619,8 @@ async fn start_host_session_internal(
         pending_reconfigure: Arc::new(AtomicBool::new(false)),
         pending_codecs: Arc::new(StdMutex::new(None)),
         client_display: Arc::default(),
+        screens: Arc::default(),
+        switch_display: Arc::default(),
     };
 
     let capture_thread = match spawn_host_capture_thread(
