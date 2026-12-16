@@ -188,6 +188,8 @@ pub(super) struct RawLink {
     resend: VecDeque<(Instant, Bytes)>,
     spacing: Duration,
     lossy_until: Option<Instant>,
+    /// Both ends split frames into evenly sized repair groups (7.0.9 and later).
+    balanced_groups: bool,
     /// Viewer: whether the host answers resend requests; unknown until its first delta.
     host_resends: Option<bool>,
     /// A reference is gone for good: nothing is worth repairing until the next keyframe.
@@ -266,6 +268,7 @@ impl RawLink {
             resend: VecDeque::new(),
             spacing: Duration::from_millis(1),
             lossy_until: None,
+            balanced_groups: false,
             host_resends: None,
             broken: true,
             front: None,
@@ -519,6 +522,11 @@ impl RawLink {
         Ok(())
     }
 
+    /// Uses evenly sized repair groups, once both ends said they understand them.
+    pub(super) fn balance_groups(&mut self, balanced: bool) {
+        self.balanced_groups = balanced;
+    }
+
     fn rtt(&self) -> Duration {
         self.peer.map(|peer| self.enet.peer(peer).round_trip_time()).unwrap_or_default()
     }
@@ -648,7 +656,7 @@ impl RawLink {
         if !(1..=MAX_SHARDS).contains(&data) || group >= data.div_ceil(GROUP) {
             return Ok(());
         }
-        let count = (data - group * GROUP).min(GROUP);
+        let count = group_len(data, group, self.balanced_groups);
         if shard >= count + MAX_PARITY {
             return Ok(());
         }
@@ -680,6 +688,7 @@ impl RawLink {
         if buffer.data == 0 {
             buffer.identify(data, keyframe);
         }
+        buffer.balanced = self.balanced_groups;
         if buffer.data != data || buffer.keyframe != keyframe {
             return Ok(());
         }
@@ -799,7 +808,7 @@ impl StreamTransport for RawLink {
         let spacing = Duration::from_secs_f64(1160.0 * 8.0 / f64::from(wire_rate));
         self.spacing = spacing;
         let (id, keyframe) = (frame.frame_id, frame.is_keyframe);
-        let shards = shards(frame, lossy)?;
+        let shards = shards_in(frame, lossy, self.balanced_groups)?;
         let age = if keyframe {
             // Include every FEC shard in the time budget while retaining the
             // configured wire rate. Reject frames that cannot finish in time.
@@ -1013,6 +1022,20 @@ fn parity(data: usize) -> usize {
     data.div_ceil(8)
 }
 
+/// Data packets in `group` of a frame of `data` packets.
+///
+/// Fixed groups fill 16 packets and leave the rest: a frame of 18 packets became 16 + 2, and
+/// the big group's four repair packets were the frame's weak spot, so a burst there needed a
+/// resend (a round trip of frozen picture). Balanced groups split the same packets evenly
+/// (9 + 9), each with its own repair packets, for the same number of packets on the wire.
+fn group_len(data: usize, group: usize, balanced: bool) -> usize {
+    if !balanced {
+        return (data - group * GROUP).min(GROUP);
+    }
+    let groups = data.div_ceil(GROUP);
+    data / groups + usize::from(group < data % groups)
+}
+
 /// Adds one finished or discarded frame to the smoothed loss, weighted by its size: one lost
 /// packet of a one-packet frame is not 100% loss.
 fn note_loss(loss: &mut f64, frame: &Assembly) {
@@ -1032,10 +1055,14 @@ fn coder(data: usize, parity_shards: usize) -> &'static ReedSolomon {
 }
 
 fn shards(frame: OutboundVideoFrame, lossy: bool) -> Result<Vec<Bytes>> {
+    shards_in(frame, lossy, false)
+}
+
+fn shards_in(frame: OutboundVideoFrame, lossy: bool, balanced: bool) -> Result<Vec<Bytes>> {
     let data = (frame.payload.len() + FRAME_INFO).div_ceil(BODY);
     // Nine packets get two repair packets instead of one, and receivers ignore the padding.
     let data = match data % GROUP {
-        tail @ (7 | 8) => data + 9 - tail,
+        tail @ (7 | 8) if !balanced => data + 9 - tail,
         _ => data,
     };
     let mut padded = BytesMut::with_capacity(data * BODY);
@@ -1047,8 +1074,11 @@ fn shards(frame: OutboundVideoFrame, lossy: bool) -> Result<Vec<Bytes>> {
     padded.resize(data * BODY, 0);
     let groups = data.div_ceil(GROUP);
     let mut output = Vec::with_capacity(data + groups * MAX_PARITY);
-    for (group, chunk) in padded.chunks(GROUP * BODY).enumerate() {
-        let count = chunk.len() / BODY;
+    let mut start = 0;
+    for group in 0..groups {
+        let count = group_len(data, group, balanced);
+        let chunk = &padded[start * BODY..(start + count) * BODY];
+        start += count;
         let mut pieces: Vec<_> = chunk.chunks(BODY).map(<[u8]>::to_vec).collect();
         // Deltas need two parity shards too: one loss repair per group failed ~6% of 5G frames.
         let parity_shards = if lossy { MAX_PARITY } else { parity(count) };
@@ -1073,6 +1103,8 @@ fn shards(frame: OutboundVideoFrame, lossy: bool) -> Result<Vec<Bytes>> {
 }
 
 struct Assembly {
+    /// Groups are evenly sized, see [`group_len`].
+    balanced: bool,
     started: Instant,
     keyframe: bool,
     data: usize,
@@ -1641,6 +1673,80 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn balanced_groups_repair_every_frame_size_for_the_same_packets() -> Result<()> {
+        for data in 1..=48usize {
+            let payload = Bytes::from((0..data * BODY - FRAME_INFO).map(|byte| (byte % 251) as u8).collect::<Vec<_>>());
+            let frame = |id| OutboundVideoFrame {
+                meta: FrameTelemetry::full_range_hardware(1, 1920, 1080),
+                codec: VideoCodec::Hevc,
+                frame_id: id,
+                timestamp_us: 5,
+                captured_at: Instant::now(),
+                fps: 60,
+                is_keyframe: false,
+                payload: payload.clone(),
+            };
+            let fixed = shards(frame(1), true)?;
+            let balanced = shards_in(frame(1), true, true)?;
+            // No more packets than before, except where fixed groups padded the frame.
+            assert!(balanced.len() <= fixed.len(), "{data} packets: {} against {}", balanced.len(), fixed.len());
+            let groups = data.div_ceil(GROUP);
+            let sizes: Vec<_> = (0..groups).map(|group| group_len(data, group, true)).collect();
+            assert_eq!(sizes.iter().sum::<usize>(), data);
+            assert!(sizes.iter().max().unwrap() - sizes.iter().min().unwrap() <= 1);
+            // Losing the first MAX_PARITY packets of every group is still repaired.
+            let mut frame = Assembly::new(data, false);
+            frame.balanced = true;
+            for datagram in &balanced {
+                let group = usize::from(u16::from_be_bytes(datagram[6..8].try_into()?));
+                let shard = usize::from(u16::from_be_bytes(datagram[8..10].try_into()?));
+                if shard < MAX_PARITY.min(group_len(data, group, true)) {
+                    continue;
+                }
+                frame.put(group, group_len(data, group, true), shard, &datagram[HEADER..])?;
+            }
+            assert_eq!(frame.groups_remaining, 0, "{data} packets");
+            assert_eq!(frame.frame(1)?.unwrap().payload, payload);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn eighteen_packets_survive_a_loss_the_fixed_groups_could_not_repair() -> Result<()> {
+        // Five data packets lost from the first 16: fixed groups have four repair packets
+        // there; balanced groups (9 + 9) lose four from one half and one from the other.
+        let payload = Bytes::from((0..18 * BODY - FRAME_INFO).map(|byte| (byte % 251) as u8).collect::<Vec<_>>());
+        let outbound = OutboundVideoFrame {
+            meta: FrameTelemetry::full_range_hardware(1, 1920, 1080),
+            codec: VideoCodec::Hevc,
+            frame_id: 2,
+            timestamp_us: 5,
+            captured_at: Instant::now(),
+            fps: 60,
+            is_keyframe: false,
+            payload: payload.clone(),
+        };
+        let repaired = |balanced: bool| -> Result<bool> {
+            let mut frame = Assembly::new(18, false);
+            frame.balanced = balanced;
+            for datagram in shards_in(outbound.clone(), true, balanced)? {
+                let group = usize::from(u16::from_be_bytes(datagram[6..8].try_into()?));
+                let shard = usize::from(u16::from_be_bytes(datagram[8..10].try_into()?));
+                let start = (0..group).map(|g| group_len(18, g, balanced)).sum::<usize>();
+                let count = group_len(18, group, balanced);
+                if shard < count && [3, 4, 5, 6, 12].contains(&(start + shard)) {
+                    continue;
+                }
+                frame.put(group, count, shard, &datagram[HEADER..])?;
+            }
+            Ok(frame.groups_remaining == 0)
+        };
+        assert!(!repaired(false)?);
+        assert!(repaired(true)?);
+        Ok(())
+    }
+
     /// Real host and viewer loops over a link with delay and bursty loss both ways. Prints what
     /// the viewer would see. Run with --ignored --nocapture.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1650,6 +1756,10 @@ mod tests {
         let _timer = crate::capture::WindowsTimerPeriod::new();
         let mut runs = tokio::task::JoinSet::new();
         for (rtt, mbps) in [(10, 12), (40, 4), (40, 12), (40, 24), (100, 12), (180, 12)] {
+            // RTT=40/12 runs one link.
+            if std::env::var("RTT").is_ok_and(|link| link != format!("{rtt}/{mbps}")) {
+                continue;
+            }
             // LOSS=0.005 runs one loss level: all of them at once overload a debug build.
             for loss in std::env::var("LOSS").map_or(vec![0.0, 0.001, 0.005, 0.02], |l| vec![l.parse().unwrap()]) {
                 runs.spawn(async move { ((rtt, mbps), loss, lossy_session(rtt, mbps, loss, 30).await) });
@@ -1738,10 +1848,14 @@ mod tests {
         let delay = Duration::from_micros(rtt_ms * 500);
         let wire = lossy_hop(Arc::clone(&to_host), Arc::clone(&to_viewer), viewer_addr, delay, loss, rtt_ms + u64::from(mbps));
         lossy_hop(to_viewer, to_host, host_addr, delay, loss, 99 + rtt_ms + u64::from(mbps));
-        let (host, viewer) = tokio::try_join!(
+        let (mut host, mut viewer) = tokio::try_join!(
             RawLink::new(host, host_side, [1; 32], [2; 32], true),
             RawLink::new(viewer, viewer_side, [2; 32], [1; 32], false),
         )?;
+        // GROUPS=fixed measures the layout before 7.0.9.
+        let balanced = std::env::var("GROUPS").map_or(true, |groups| groups != "fixed");
+        host.balance_groups(balanced);
+        viewer.balance_groups(balanced);
 
         let rate = mbps * 1_000_000;
         let config = NetworkConfig { max_bitrate_bps: rate, initial_bitrate_bps: rate, upload_budget_bps: None, strict_upload_bps: None, ..Default::default() };
@@ -1834,6 +1948,7 @@ impl Assembly {
             recovered: 0,
             resent: 0,
             losses: vec![None; groups],
+            balanced: false,
         }
     }
 
@@ -1852,7 +1967,7 @@ impl Assembly {
         // The whole frame is on its way, paced: ask again only a retry after it started
         // arriving. The give-up clock keeps running from the first loss.
         let loss = self.losses[0].map(|loss| Loss { asked: Some(Instant::now()), ..loss });
-        *self = Self { started: self.started, ..Self::new(data, keyframe) };
+        *self = Self { started: self.started, balanced: self.balanced, ..Self::new(data, keyframe) };
         self.losses.fill(loss);
     }
 
@@ -1862,7 +1977,7 @@ impl Assembly {
 
     /// Data packets in `group` (1 for an unknown frame, so it never looks complete).
     fn count(&self, group: usize) -> usize {
-        (self.data.max(1) - group * GROUP).min(GROUP)
+        group_len(self.data.max(1), group, self.balanced)
     }
 
     fn complete(&self, group: usize) -> bool {
@@ -1927,7 +2042,7 @@ impl Assembly {
             .iter()
             .enumerate()
             .map(|(index, group)| {
-                let count = (self.data - index * GROUP).min(GROUP);
+                let count = group_len(self.data, index, self.balanced);
                 count - group.iter().take(count).flatten().count()
             })
             .sum()
@@ -1962,7 +2077,7 @@ impl Assembly {
     fn frame(self, frame_id: u32) -> Result<Option<ReassembledFrame>> {
         let mut bytes = BytesMut::with_capacity(self.data * BODY);
         for (index, group) in self.groups.into_iter().enumerate() {
-            let count = (self.data - index * GROUP).min(GROUP);
+            let count = group_len(self.data, index, self.balanced);
             for part in group.into_iter().take(count).flatten() {
                 bytes.extend_from_slice(&part);
             }
