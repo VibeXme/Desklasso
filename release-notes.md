@@ -1,3 +1,11 @@
+## VmaX 7.1.1
+
+Focus: streams that go through a relay stay usable.
+
+- **Relayed streams no longer stall at seconds of ping.** When a direct connection can't be made and the stream goes through a relay, VmaX now measures the connection's normal ping before the first picture is sent. Before, the first picture's long wait counted as normal, so VmaX kept sending 30 Mbps into a relay that carries about 1 Mbps. The result was over 3 seconds of ping and about 2 frames per second.
+- **The host stops piling video into a slow relay.** If more video is waiting than the relay can send in about 150 ms, the host skips frames and starts again from a fresh picture, so the picture you see stays current.
+- **Why the connection used a relay.** The path shows Relay when the host and viewer can't reach each other directly, which is common behind two routers or a mobile provider's shared address (for example Jio AirFiber with a second router). Turning on IPv6 on the router, or setting one of the two routers to bridge or access point mode, usually brings back Direct.
+
 ## VmaX 7.1.0
 
 Focus: pick which of the host's screens you watch, and share your computer with friends.

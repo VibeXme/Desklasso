@@ -534,6 +534,7 @@ impl Room {
         let mut last_tick = Instant::now();
         // Video held back while seconds of it wait in a router on the way.
         let mut draining = false;
+        seed_base_rtt(self.state.0.slots.lock().unwrap()[index].as_mut().unwrap(), link.path().rtt);
         loop {
             tokio::select! {
                 incoming = link.next() => {
@@ -814,6 +815,16 @@ impl Room {
 }
 
 /// Keeps the lowest RTT of the last one or two windows as the congestion baseline.
+/// Starts the base round trip at the transport's own, measured before any video. The first
+/// probe waits behind the first keyframe, which on a slow relay takes seconds to leave: taken
+/// as the base, that wait made every queue after it look empty, and the rate never came down
+/// (3 s round trips at 2 fps with the target still at 30 Mbps).
+fn seed_base_rtt(player: &mut Player, setup_rtt: Duration) {
+    if !setup_rtt.is_zero() {
+        player.min_rtt = Some(player.min_rtt.map_or(setup_rtt, |min| min.min(setup_rtt)));
+    }
+}
+
 fn track_min_rtt(min: &mut Option<Duration>, window: &mut Option<(Duration, Instant)>, rtt: Duration, now: Instant) {
     let base = min.map_or(rtt, |min| min.min(rtt));
     *min = Some(base);
@@ -1412,6 +1423,29 @@ mod tests {
         track_min_rtt(&mut min, &mut window, ms(50), start + RTT_WINDOW);
         track_min_rtt(&mut min, &mut window, ms(52), start + RTT_WINDOW * 2);
         assert_eq!(min, Some(ms(50)));
+    }
+
+    #[test]
+    fn a_queue_from_the_first_keyframe_is_seen_when_the_base_comes_from_setup() {
+        // A 1 Mbps relay: the first keyframe takes about 3 s to leave, and the first probe
+        // waits behind it. The relay's round trip at setup was 150 ms.
+        let ms = Duration::from_millis;
+        let start = Instant::now();
+        let report = |min: Option<Duration>, rtt| {
+            let base = min.unwrap_or(rtt);
+            LinkReport { rtt, base_rtt: base, received_bps: Some(1_100_000), sent_bps: Some(1_200_000) }
+        };
+        let (mut unseeded, mut window) = (None, None);
+        let (mut seeded, mut seeded_window) = (Some(ms(150)), None);
+        for tick in 1..=50u64 {
+            let now = start + ms(200 * tick);
+            track_min_rtt(&mut unseeded, &mut window, ms(3_200), now);
+            track_min_rtt(&mut seeded, &mut seeded_window, ms(3_200), now);
+        }
+        // Before: the queue became the base, so the link looked clean and the rate stayed up.
+        assert!(!report(unseeded, ms(3_200)).congested(None));
+        // After: the queue is seen, so the rate comes down until it empties.
+        assert!(report(seeded, ms(3_200)).congested(None));
     }
 
     #[test]
