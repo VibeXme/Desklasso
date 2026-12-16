@@ -502,6 +502,78 @@ struct HostRuntimeControls {
     pending_reconfigure: Arc<AtomicBool>,
     pending_codecs: Arc<StdMutex<Option<Vec<VideoCodec>>>>,
     client_display: Arc<StdMutex<Option<crate::handshake::ClientDisplay>>>,
+    /// The host's screens and the one being shown, for viewers' screen menus.
+    screens: Arc<StdMutex<HostScreens>>,
+    /// A viewer's choice of screen, waiting for the capture loop. `Some(None)` is Automatic.
+    switch_display: Arc<StdMutex<Option<Option<String>>>>,
+}
+
+/// The host's screens as viewers pick them.
+#[derive(Default)]
+struct HostScreens {
+    list: Vec<crate::protocol::HostDisplay>,
+    /// `None` is Automatic: the main screen, or the one picked before hosting.
+    current: Option<String>,
+    /// Bumped on every change, so viewers are told once.
+    version: u32,
+}
+
+impl HostRuntimeControls {
+    /// Records the screens and the one shown. Viewers hear about it on the next tick.
+    fn publish_screens(&self, list: Option<Vec<crate::protocol::HostDisplay>>, current: Option<Option<String>>) {
+        if let Ok(mut screens) = self.screens.lock() {
+            let mut changed = false;
+            if let Some(list) = list.filter(|list| *list != screens.list) {
+                screens.list = list;
+                changed = true;
+            }
+            if let Some(current) = current.filter(|current| *current != screens.current) {
+                screens.current = current;
+                changed = true;
+            }
+            if changed {
+                screens.version = screens.version.wrapping_add(1);
+            }
+        }
+    }
+
+    /// Only the viewer at the keyboard and mouse may move the picture to another screen.
+    fn may_switch_display(&self) -> bool {
+        self.effective_guest_input() & (GUEST_KEYBOARD | GUEST_MOUSE) != 0
+    }
+
+    /// The menu a viewer shows, and the version it reflects.
+    fn screens_message(&self) -> (u32, ControlMessage) {
+        let can_switch = self.may_switch_display();
+        let screens = self.screens.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            // Permission changes reach viewers too.
+            screens.version.wrapping_mul(2) | u32::from(can_switch),
+            ControlMessage::HostDisplays {
+                displays: screens.list.clone(),
+                current: screens.current.clone(),
+                can_switch: can_switch && screens.list.len() > 1,
+            },
+        )
+    }
+
+    /// Queues a viewer's choice. Refuses screens the host does not have.
+    fn request_display(&self, id: Option<String>) -> bool {
+        if !self.may_switch_display() {
+            return false;
+        }
+        let known = self.screens.lock().is_ok_and(|screens| {
+            id.as_ref().is_none_or(|id| screens.list.iter().any(|screen| &screen.id == id))
+        });
+        if known && let Ok(mut pending) = self.switch_display.lock() {
+            *pending = Some(id);
+        }
+        known
+    }
+
+    fn take_display_switch(&self) -> Option<Option<String>> {
+        self.switch_display.lock().ok().and_then(|mut pending| pending.take())
+    }
 }
 
 const GUEST_KEYBOARD: u8 = 1;
@@ -1100,8 +1172,9 @@ async fn spawn_host_capture_thread(
                     SendInput(&[wake], std::mem::size_of::<INPUT>() as i32);
                 }
             }
-            let selected_display = params.capture_display.as_deref();
-            let open_capture = || CaptureWorker::new(active_max_w, active_max_h, selected_display, controls.desired_fps.clone(), controls.connected.clone(), controls.hardware_cursor.clone());
+            // A viewer can move the picture to another screen; Automatic returns to this one.
+            let mut selected_display = params.capture_display.clone();
+            let open_capture = || CaptureWorker::new(active_max_w, active_max_h, selected_display.as_deref(), controls.desired_fps.clone(), controls.connected.clone(), controls.hardware_cursor.clone());
             let mut first_capture = open_capture();
             let wake_started = Instant::now();
             while wake_display && first_capture.is_err() && wake_started.elapsed() < Duration::from_secs(3) {
@@ -1123,6 +1196,15 @@ async fn spawn_host_capture_thread(
             {
                 *bounds = Some(cap.desktop_bounds);
             }
+            let list_screens = || {
+                crate::capture::win::list_displays()
+                    .map(|displays| displays.iter().map(crate::capture::win::CaptureDisplay::host_display).collect())
+                    .ok()
+            };
+            controls.publish_screens(list_screens(), Some(None));
+            let mut screens_listed = Instant::now();
+            // When a viewer's choice of screen was applied, until its picture arrives.
+            let mut switched_at: Option<Instant> = None;
 
             let mut preferred_codecs = vec![VideoCodec::Hevc, VideoCodec::H264];
             prioritize_codec(&mut preferred_codecs);
@@ -1212,6 +1294,28 @@ async fn spawn_host_capture_thread(
             while !stop_flag.load(Ordering::Relaxed) {
                 // Windows does not count controller play or watching as use, so it would sleep.
                 let live = controls.connected.load(Ordering::Relaxed);
+                if let Some(choice) = controls.take_display_switch() {
+                    let next = choice.clone().or_else(|| params.capture_display.clone());
+                    if next != selected_display {
+                        emit_packet_log(&app_thread, "CAPTURE", "SCREEN", format!("Showing {}", next.as_deref().unwrap_or("the main screen")));
+                        selected_display = next;
+                        drop(encoder.take());
+                        drop(capturer.take());
+                        // The old screen gets its own mode back; the new one is matched afresh.
+                        drop(matched_mode.take());
+                        attempted_mode = None;
+                        retry_capture = true;
+                        retry_delay = Duration::from_millis(15);
+                        next_retry = Instant::now();
+                        switched_at = Some(Instant::now());
+                    }
+                    controls.publish_screens(None, Some(choice));
+                }
+                // Screens come and go while hosting; the menu follows.
+                if screens_listed.elapsed() >= Duration::from_secs(5) {
+                    screens_listed = Instant::now();
+                    controls.publish_screens(list_screens(), None);
+                }
                 if live != awake {
                     awake = live;
                     unsafe {
@@ -1222,7 +1326,7 @@ async fn spawn_host_capture_thread(
                         });
                     }
                 }
-                if let Some(monitor) = selected_display.filter(|_| params.match_viewer_display) {
+                if let Some(monitor) = selected_display.as_deref().filter(|_| params.match_viewer_display) {
                     let requested = controls.connected.load(Ordering::Relaxed).then(|| {
                         controls.client_display.lock().ok().and_then(|display| *display)
                     }).flatten()
@@ -1441,8 +1545,9 @@ async fn spawn_host_capture_thread(
                     if dims_changed {
                         drop(encoder.take());
                         drop(capturer.take());
-                        match CaptureWorker::new(next_max_w, next_max_h, selected_display, controls.desired_fps.clone(), controls.connected.clone(), controls.hardware_cursor.clone()) {
+                        match CaptureWorker::new(next_max_w, next_max_h, selected_display.as_deref(), controls.desired_fps.clone(), controls.connected.clone(), controls.hardware_cursor.clone()) {
                             Ok(new_cap) => {
+                                switched_at = None;
                                 if let Ok(mut bounds) = controls.desktop_bounds.lock() {
                                     *bounds = Some(new_cap.desktop_bounds);
                                 }
@@ -1456,6 +1561,16 @@ async fn spawn_host_capture_thread(
                                     "ERR",
                                     format!("Capture resize failed: {err}"),
                                 );
+                                // A screen a viewer picked that will not open (unplugged, asleep)
+                                // gives way to the one hosting started with.
+                                if switched_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) {
+                                    switched_at = None;
+                                    selected_display = params.capture_display.clone();
+                                    drop(matched_mode.take());
+                                    attempted_mode = None;
+                                    controls.publish_screens(list_screens(), Some(None));
+                                    emit_packet_log(&app_thread, "CAPTURE", "SCREEN", "That screen could not be shown; back to the main one".into());
+                                }
                                 retry_capture = true;
                                 next_retry = Instant::now() + retry_delay;
                                 // Short, so the picture returns soon after a UAC prompt or lock screen.
@@ -2041,6 +2156,10 @@ fn register_session<'a>(
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut held_inputs = HeldRemoteInputs::default();
             let mut seats = [false; crate::net::host::MAX_PLAYERS];
+            // Viewers that show a menu of the host's screens, and the menu they last got.
+            let mut screen_viewers = [false; crate::net::host::MAX_PLAYERS];
+            let mut legacy_screen_viewer = false;
+            let mut screens_sent: Option<(u32, Option<usize>)> = None;
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut last_input_rejection: Option<Instant> = None;
             #[cfg(target_os = "windows")]
@@ -2098,6 +2217,22 @@ fn register_session<'a>(
                         None => break,
                     },
                     _ = rumble_tick.tick() => {
+                        if let Some(host) = ctx.host_controls.as_ref()
+                            && (legacy_screen_viewer || screen_viewers.contains(&true))
+                        {
+                            let (key, menu) = host.screens_message();
+                            let owner = desktop_seat(&seats);
+                            if screens_sent != Some((key, owner)) {
+                                screens_sent = Some((key, owner));
+                                if let Some(group) = session_tx.hybrid.as_ref() {
+                                    for slot in (0..screen_viewers.len()).filter(|slot| screen_viewers[*slot]) {
+                                        group.control(slot, screens_for(&menu, owner == Some(slot)));
+                                    }
+                                } else if legacy_screen_viewer {
+                                    let _ = session_tx.control_tx.try_send(menu);
+                                }
+                            }
+                        }
                         let settings = haptics.get();
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if let Some(host) = ctx.host_controls.as_ref() {
@@ -2363,6 +2498,9 @@ fn register_session<'a>(
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         let owner = desktop_seat(&seats);
                         seats[presence.slot] = presence.joined;
+                        if !presence.joined {
+                            screen_viewers[presence.slot] = false;
+                        }
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if !presence.joined {
                             player_pads[presence.slot] = None;
@@ -2374,6 +2512,23 @@ fn register_session<'a>(
                         if desktop_seat(&seats) != owner {
                             held_inputs = HeldRemoteInputs::default();
                             cursor_was_hidden = false;
+                        }
+                    }
+                    NetworkEvent::DisplaysWanted { slot } => {
+                        if let (Some(host), Some(group)) = (ctx.host_controls.as_ref(), session_tx.hybrid.as_ref())
+                            && let Some(wanted) = screen_viewers.get_mut(slot)
+                        {
+                            *wanted = true;
+                            group.control(slot, screens_for(&host.screens_message().1, desktop_seat(&seats) == Some(slot)));
+                        }
+                    }
+                    NetworkEvent::PlayerControl { slot, message: ControlMessage::SwitchDisplay { id } } => {
+                        // Only the viewer at the keyboard and mouse moves the picture.
+                        if let Some(host) = ctx.host_controls.as_ref()
+                            && desktop_seat(&seats) == Some(slot)
+                            && !host.request_display(id)
+                        {
+                            screens_sent = None;
                         }
                     }
                     NetworkEvent::PlayerControl { slot, message } => {
@@ -2467,6 +2622,8 @@ fn register_session<'a>(
                                         .lock()
                                         .ok()
                                         .and_then(|display| *display),
+                                    display_switch: true,
+                                    name: viewer_name(),
                                 },
                             );
                             let _ =
@@ -2859,6 +3016,23 @@ fn register_session<'a>(
                     }
                     NetworkEvent::CongestionFeedback(_) | NetworkEvent::VideoFramePending(_) => {}
                     NetworkEvent::ControlReceived(msg) => {
+                        // A single viewer on the older connection.
+                        if let Some(host) = ctx.host_controls.as_ref()
+                            && session_tx.hybrid.is_none()
+                        {
+                            match &msg {
+                                ControlMessage::ClientCapabilities { display_switch: true, .. } => {
+                                    legacy_screen_viewer = true;
+                                    screens_sent = None;
+                                }
+                                ControlMessage::SwitchDisplay { id } if legacy_screen_viewer => {
+                                    if !host.request_display(id.clone()) {
+                                        screens_sent = None;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if matches!(&msg, ControlMessage::ReconnectGamepad)
                             && let Some(host) = ctx.host_controls.as_ref()
@@ -2896,6 +3070,14 @@ fn register_session<'a>(
                                 .app
                                 .emit("vmax://host-encode-ms", f64::from(round_2dp(smooth_ms)));
                         }
+                        if ctx.role == SessionRole::Client
+                            && let ControlMessage::HostDisplays { displays, current, can_switch } = &msg
+                        {
+                            let _ = ctx.app.emit(
+                                "vmax://host-displays",
+                                serde_json::json!({ "displays": displays, "current": current, "can_switch": can_switch }),
+                            );
+                        }
                         if let ControlMessage::ClientBitrateLimit { mbps } = &msg
                             && ctx.role == SessionRole::Host
                         {
@@ -2920,6 +3102,7 @@ fn register_session<'a>(
                         if let ControlMessage::ClientCapabilities {
                             mut preferred_codecs,
                             display,
+                            ..
                         } = msg
                             && let Some(ref host_ctrl) = ctx.host_controls
                         {
@@ -4291,6 +4474,9 @@ pub async fn set_fullscreen_keyboard_capture(
                         Some(CaptureEvent::ToggleOverlay) => {
                             let _ = app.emit("vmax://toggle-stream-overlay", ());
                         }
+                        Some(CaptureEvent::NextScreen) => {
+                            let _ = app.emit("vmax://next-host-screen", ());
+                        }
                         _ => break,
                     }
                 }
@@ -4530,9 +4716,24 @@ pub async fn report_client_capabilities(
         let _ = tx.control_tx.try_send(ControlMessage::ClientCapabilities {
             preferred_codecs: normalized,
             display,
+            display_switch: true,
+            name: viewer_name(),
         });
     }
     Ok(())
+}
+
+/// Shows another of the host's screens, or with no id the one the host chose.
+#[tauri::command]
+pub async fn switch_host_display(state: State<'_, AppState>, id: Option<String>) -> Result<(), String> {
+    let snapshot = get_network_snapshot(state.clone()).await?;
+    if snapshot.role != Some(SessionRole::Client) || snapshot.phase != ConnectionPhase::Connected {
+        return Err("Connect to a stream first".into());
+    }
+    let tx = state.active_tx.lock().await.clone().ok_or("Connect to a stream first")?;
+    tx.control_tx
+        .try_send(ControlMessage::SwitchDisplay { id })
+        .map_err(|_| "The host is busy; try again".to_string())
 }
 
 #[tauri::command]
@@ -4973,6 +5174,28 @@ fn unapproved_viewer_gets_no_input() {
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn next_frame_due(due: Instant, started: Instant, interval: Duration) -> Instant {
     due.max(started) + interval.mul_f64(0.998)
+}
+
+/// The screen menu as one viewer sees it: only the viewer at the keyboard and mouse may switch.
+fn screens_for(menu: &ControlMessage, owner: bool) -> ControlMessage {
+    match menu {
+        ControlMessage::HostDisplays { displays, current, can_switch } => ControlMessage::HostDisplays {
+            displays: displays.clone(),
+            current: current.clone(),
+            can_switch: *can_switch && owner,
+        },
+        other => other.clone(),
+    }
+}
+
+/// How this viewer appears in the host's guest list.
+fn viewer_name() -> Option<String> {
+    #[cfg(target_os = "android")]
+    return Some("Android".into());
+    #[cfg(not(target_os = "android"))]
+    crate::signaling::computer_display_name()
+        .filter(|name| !name.eq_ignore_ascii_case("localhost"))
+        .and_then(|name| crate::protocol::guest_name(&name))
 }
 
 /// The seat that controls the keyboard and mouse: the lowest one taken.

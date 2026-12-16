@@ -31,6 +31,12 @@ export type CongestionState =
   | "severe_congestion"
   | "cooldown";
 
+export interface GuestTelemetry {
+  slot: number;
+  name: string | null;
+  rtt_ms: number;
+}
+
 export interface NetworkTelemetry {
   role: SessionRole | null;
   phase: ConnectionPhase;
@@ -42,6 +48,8 @@ export interface NetworkTelemetry {
   relayed: boolean;
   connection_path?: ConnectionPath | null;
   active_players?: number;
+  /** Viewers watching this host, with the name each gave and its ping. */
+  guests?: GuestTelemetry[];
   player_slot?: number | null;
   saved_session: boolean;
   peer_savable: boolean;
