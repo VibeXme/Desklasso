@@ -1208,7 +1208,13 @@ impl QueueEstimate {
         if clean && self.short == 0 {
             self.bits = 0.0;
         }
-        if clean && self.short < 2 {
+        // One short report with no queue in the probes is the windows not lining up, also
+        // when Wi-Fi keeps the probes from coming back at exactly the base: a calm screen that
+        // starts moving sends ten times more in the host's window than the viewer has counted
+        // yet. Divided by the calm screen's rate, that read as a second of queue, which paused
+        // the stream, asked for a keyframe and cut the rate to 1 Mbps on a link with room to spare.
+        let probe_queue = report.queue() >= OVERUSE_QUEUE.max(report.base_rtt);
+        if self.short < 2 && (clean || !probe_queue) {
             return Some(Duration::ZERO);
         }
         let drain_rate = f64::from(usual.max(MIN_VIDEO_BITRATE_BPS / 4));
@@ -1927,5 +1933,85 @@ mod brake_tests {
         // Holding quality never lowers the rate; a real drop shows as pauses instead.
         assert_eq!(hold.low_seconds, 0.0);
         assert!(hold.pauses > adaptive.pauses);
+    }
+}
+
+#[cfg(test)]
+mod moving_screen_tests {
+    use super::*;
+
+    /// A small xorshift, so each run sees the same wobble.
+    struct Wobble(u64);
+    impl Wobble {
+        fn next(&mut self) -> f64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % 1_000_000) as f64 / 1_000_000.0
+        }
+    }
+
+    /// Five minutes of host ticks. `capacity` is what the link carries; above it a router
+    /// queue fills and the probes see it. Returns the lowest rate, the rate at the end and
+    /// the longest queue.
+    fn stream(capacity: f64, loss: f64, jitter_ms: f64, calm_bps: f64) -> (u32, u32, f64) {
+        let start = Instant::now();
+        let mut wobble = Wobble(0x9e37_79b9_7f4a_7c15);
+        let (mut abr, mut estimate, mut gate) = (StreamRate::default(), QueueEstimate::default(), DrainGate::default());
+        let (mut rate, ceiling) = (20_000_000u32, 30_000_000u32);
+        let (mut queued, mut last_sent, mut lowest, mut longest) = (0f64, 0f64, u32::MAX, 0f64);
+        for tick in 0..1500u32 {
+            let now = start + Duration::from_millis(200 * u64::from(tick));
+            // A calm desktop, moving for a second every five (Alt+Tab, a scroll, a game menu).
+            let video = if tick % 25 < 5 { f64::from(rate) } else { calm_bps.min(f64::from(rate)) };
+            let sent = video * 1.15;
+            let arriving = queued / 0.2 + sent;
+            let carried = arriving.min(capacity);
+            queued = (arriving - carried) * 0.2;
+            longest = longest.max(queued / capacity);
+            // The viewer's window doesn't line up with the host's: part of one tick is
+            // counted in the next.
+            let split = wobble.next();
+            let received = (split * last_sent.min(capacity) + (1.0 - split) * carried) * (1.0 - loss * (0.5 + wobble.next()));
+            last_sent = sent;
+            let rtt = Duration::from_secs_f64(0.028 + queued / capacity + jitter_ms / 1000.0 * wobble.next());
+            let report = LinkReport {
+                rtt,
+                base_rtt: Duration::from_millis(28),
+                received_bps: Some(received.max(1.0) as u32),
+                sent_bps: Some(sent as u32),
+            };
+            let queue = estimate.update(Duration::from_millis(200), &report);
+            if gate.update(now, queue, Some((report.queue(), now))) {
+                queued = 0.0;
+            }
+            rate = match abr.brake(now, rate, ceiling, Some(report), queue) {
+                Some(rate) => rate,
+                None => abr.update(now, rate, ceiling, (video * 0.2) as u64, report.congested(queue)),
+            };
+            lowest = lowest.min(rate);
+        }
+        (lowest, rate, longest)
+    }
+
+    #[test]
+    fn a_calm_screen_that_starts_moving_keeps_its_rate_on_a_wobbly_link() {
+        // The 7.2.0 screenshots: a direct link at 35 to 39 ms with 3% loss and a mostly calm
+        // screen. One report at each start of motion read as a second of queue and cut the
+        // stream to 1 Mbps, which drew 1080p in blocks.
+        for (loss, jitter) in [(0.0, 60.0), (0.03, 40.0), (0.08, 40.0)] {
+            let (lowest, _, _) = stream(100e6, loss, jitter, 300_000.0);
+            assert!(lowest >= SOFT_FLOOR, "{loss} loss, {jitter} ms jitter: fell to {lowest}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_really_is_slow_still_brings_the_rate_down() {
+        for capacity in [8e6, 3e6] {
+            let (_, end, longest) = stream(capacity, 0.0, 10.0, 300_000.0);
+            // It starts at the 30 Mbps ceiling, so ending under the link proves it came down.
+            assert!(f64::from(end) <= capacity, "{capacity}: still sending {end}");
+            assert!(longest < 1.5, "{capacity}: a {longest} s queue");
+        }
     }
 }

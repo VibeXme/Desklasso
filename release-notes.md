@@ -1,3 +1,10 @@
+## VmaX 7.2.1
+
+Focus: a steady picture when the screen starts moving.
+
+**Connection**
+- **The stream no longer drops to 1 Mbps and blocky video when a still screen starts moving.** On Wi-Fi or a lossy link, one report used to look like a jam of about a second, which paused the video, asked for a full frame and cut the bitrate. VmaX now waits for a second report or the ping to confirm a real jam, so the picture stays sharp and the ping stops jumping. A link that really is slow still slows the stream to fit.
+
 ## VmaX 7.2.0
 
 Focus: Linux hosts that work on any screen and any distro, HDR on Windows, a raw game mouse, and steadier streams on lossy connections.
