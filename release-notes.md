@@ -1,3 +1,13 @@
+## VmaX 7.0.8
+
+Focus: a smooth stream to far-away viewers.
+
+**No more stutter loop on long links**
+- **Far viewers no longer freeze every half second.** With a round trip of around 180 ms (another country, some mobile networks), the host compared the video it had just sent with what the viewer said had arrived, which was really video sent a round trip earlier. Every time the stream started or sped up, this looked like a traffic jam, so the host paused the video and restarted it from a fresh picture, over and over.
+- The host now compares each viewer report with the video that report actually covers, so a real traffic jam is still caught as quickly as before.
+
+In the network simulator, at a 180 ms round trip with no loss, the viewer saw 100% of frames instead of about 66%, freezes fell from 100 per minute to none, and fresh pictures fell from about 100 per minute to under one. Shorter links behave as before.
+
 ## VmaX 7.0.7
 
 Focus: smooth frame pacing on every device, with no stutter when the network bunches frames up.
