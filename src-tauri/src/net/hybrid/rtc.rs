@@ -40,6 +40,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(9);
 const PENDING_FRAMES: usize = 40;
 // A keyframe's tail drains in well under this; a longer wait means the path is stuck.
 const SEND_QUEUE_LIMIT: Duration = Duration::from_millis(100);
+/// iroh's QUIC holds up to 1 MiB of datagrams before it drops the oldest: 8 s at 1 Mbps.
+const CARRIER_DATAGRAM_BUFFER: usize = 1024 * 1024;
+/// Video waiting in the carrier is held to this long at the current rate, with a floor that
+/// still lets a keyframe through.
+const CARRIER_QUEUE_LIMIT: Duration = Duration::from_millis(150);
+const MIN_CARRIER_QUEUE_BYTES: usize = 64 * 1024;
 
 pub(super) struct RtcLink {
     rtc: Rtc,
@@ -140,6 +146,12 @@ impl RtcLink {
         let target_mtu = carrier_mtu
             .saturating_sub(80)
             .clamp(str0m::DATAGRAM_MTU_TARGET_MIN, 1070);
+        // The carrier's round trip from before any video: the base a queue is measured against.
+        let setup_rtt = carrier
+            .paths()
+            .iter()
+            .find(|path| path.is_selected())
+            .map_or(Duration::ZERO, |path| path.rtt());
         let rtc = Rtc::builder()
             .set_mtu(target_mtu..=carrier_mtu.max(target_mtu))
             .clear_codecs()
@@ -166,7 +178,7 @@ impl RtcLink {
             path: Path {
                 kind: ConnectionPath::DirectInternet,
                 address: None,
-                rtt: Duration::ZERO,
+                rtt: setup_rtt,
                 loss: 0.0,
                 estimate: None,
             },
@@ -583,7 +595,8 @@ impl StreamTransport for RtcLink {
             .stream_tx_by_mid(mid, None)
             .and_then(|stream| stream.queue_info())
             .and_then(|info| info.first_unsent())
-            .is_some_and(|first| first.elapsed() > SEND_QUEUE_LIMIT);
+            .is_some_and(|first| first.elapsed() > SEND_QUEUE_LIMIT)
+            || carrier_backed_up(self.carrier.datagram_send_buffer_space(), rate);
         if queued {
             self.video_needs_sync = true;
             if !self
@@ -698,6 +711,14 @@ impl StreamTransport for RtcLink {
     }
 }
 
+/// More video waits in the carrier than leaves in `CARRIER_QUEUE_LIMIT` at `rate`. Over a
+/// relay the carrier can hold seconds of it, which played as 3 s round trips at 2 fps.
+fn carrier_backed_up(space: usize, rate: u32) -> bool {
+    let waiting = CARRIER_DATAGRAM_BUFFER.saturating_sub(space);
+    let limit = (f64::from(rate) / 8.0 * CARRIER_QUEUE_LIMIT.as_secs_f64()) as usize;
+    waiting > limit.max(MIN_CARRIER_QUEUE_BYTES)
+}
+
 fn virtual_addr(host: bool) -> SocketAddr {
     ([192, 0, 2, if host { 1 } else { 2 }], 45000).into()
 }
@@ -793,6 +814,18 @@ impl ExtensionSerializer for MetaExtension {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_waits_when_the_carrier_holds_more_than_it_can_send_soon() {
+        let full = |waiting: usize| CARRIER_DATAGRAM_BUFFER - waiting;
+        // 1 Mbps sends about 19 KB in 150 ms, so the 64 KB floor decides.
+        assert!(!carrier_backed_up(full(60 * 1024), 1_000_000));
+        assert!(carrier_backed_up(full(200 * 1024), 1_000_000));
+        // 30 Mbps sends about 560 KB in 150 ms.
+        assert!(!carrier_backed_up(full(400 * 1024), 30_000_000));
+        assert!(carrier_backed_up(full(700 * 1024), 30_000_000));
+        assert!(!carrier_backed_up(CARRIER_DATAGRAM_BUFFER, 1_000_000));
+    }
 
     /// Moves packets between two peers on a simulated clock with no delay. Datagrams for
     /// which `lose` is true are returned instead of delivered.
