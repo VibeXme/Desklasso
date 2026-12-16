@@ -377,6 +377,11 @@ fn api() -> Result<&'static Api, String> {
     .map_err(Clone::clone)
 }
 
+/// Whether the system's libpipewire can be used, for the self-test.
+pub fn available() -> Result<(), String> {
+    api().map(|_| ())
+}
+
 /// Where pictures go: the newest one, how many came, and why the stream stopped.
 #[derive(Default)]
 pub struct Slot {

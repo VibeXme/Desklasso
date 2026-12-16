@@ -510,6 +510,13 @@ const VA: Options =
     &[("rate-control", "cbr"), ("b-frames", "0"), ("ref-frames", "1"), ("key-int-max", "1024")];
 const VAAPI: Options =
     &[("rate-control", "cbr"), ("max-bframes", "0"), ("refs", "1"), ("keyframe-period", "1024")];
+const VAAPI_LOW_POWER: Options = &[
+    ("tune", "low-power"),
+    ("rate-control", "cbr"),
+    ("max-bframes", "0"),
+    ("refs", "1"),
+    ("keyframe-period", "1024"),
+];
 const X264: Options = &[
     ("tune", "zerolatency"),
     ("speed-preset", "superfast"),
@@ -530,10 +537,14 @@ const ENCODERS: &[EncoderKind] = &[
     // Newer Intel GPUs (Gen 11+, Arc) only expose the low-power encoder.
     kind("vah265lpenc", "VA-API HEVC (low power)", VideoCodec::Hevc, true, VA),
     kind("vaapih265enc", "VA-API HEVC", VideoCodec::Hevc, true, VAAPI),
+    // GStreamer before 1.22 has only vaapi, which needs telling when a chip (Intel 11th gen and
+    // newer) has just the low-power encoder. Tried only after the line above fails.
+    kind("vaapih265enc", "VA-API HEVC (low power)", VideoCodec::Hevc, true, VAAPI_LOW_POWER),
     kind("nvh264enc", "NVIDIA H.264", VideoCodec::H264, true, NVIDIA),
     kind("vah264enc", "VA-API H.264", VideoCodec::H264, true, VA),
     kind("vah264lpenc", "VA-API H.264 (low power)", VideoCodec::H264, true, VA),
     kind("vaapih264enc", "VA-API H.264", VideoCodec::H264, true, VAAPI),
+    kind("vaapih264enc", "VA-API H.264 (low power)", VideoCodec::H264, true, VAAPI_LOW_POWER),
     kind("x264enc", "Software H.264", VideoCodec::H264, false, X264),
     kind("openh264enc", "Software H.264", VideoCodec::H264, false, OPENH264),
 ];
@@ -1320,7 +1331,12 @@ pub(crate) fn self_test() -> Result<String, String> {
         if in_appimage() { " (bundled in the AppImage)" } else { "" }
     );
     let elements = ["ximagesrc", "pipewiresrc", "pulsesrc", "avdec_h264", "vah264dec", "gtkglsink", "gtksink"];
-    let encoders = ENCODERS.iter().map(|kind| kind.element);
+    report += &format!(
+        "VmaX's own PipeWire screen reader: {}\n",
+        super::pw_capture::available().map_or_else(|e| format!("no ({e})"), |_| "yes".into())
+    );
+    let mut encoders: Vec<_> = ENCODERS.iter().map(|kind| kind.element).collect();
+    encoders.dedup();
     for element in elements.into_iter().chain(encoders) {
         let found = gst::ElementFactory::find(element).is_some();
         report += &format!("{element}: {}\n", if found { "yes" } else { "no" });
