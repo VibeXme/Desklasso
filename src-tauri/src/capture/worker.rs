@@ -103,6 +103,12 @@ impl CaptureWorker {
             pointer_visible: false,
             pointer_overlay: true,
             pointer_staging: None,
+            gdi_name: source.gdi_name,
+            full_depth: source.full_depth,
+            picture: source.picture,
+            display: source.display,
+            display_checked: None,
+            to_sdr: None,
         };
         let mut worker = Self {
             view,

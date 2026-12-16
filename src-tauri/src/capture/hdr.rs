@@ -29,6 +29,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIOutput1, IDXGIOutput5, IDXGIOutputDuplication};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
 use windows_core::{Interface, PCSTR, s};
 
 const SOURCE: &str = include_str!("../../shaders/desktop_to_sdr.hlsl");
@@ -49,7 +52,14 @@ pub(crate) fn duplicate(
     device: &ID3D11Device,
 ) -> windows_core::Result<(IDXGIOutputDuplication, bool)> {
     if let Ok(output5) = output1.cast::<IDXGIOutput5>() {
-        match unsafe { output5.DuplicateOutput1(device, 0, &FORMATS) } {
+        // DuplicateOutput1 refuses threads that are not per-monitor DPI aware
+        // (v2). Capture restarts on its own thread, so set it for this call.
+        let previous = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let result = unsafe { output5.DuplicateOutput1(device, 0, &FORMATS) };
+        if !previous.is_invalid() {
+            unsafe { SetThreadDpiAwarenessContext(previous) };
+        }
+        match result {
             Ok(duplication) => return Ok((duplication, true)),
             Err(error) => {
                 tracing::info!(%error, "DuplicateOutput1 refused, capturing in 8-bit");
