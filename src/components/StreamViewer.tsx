@@ -49,7 +49,7 @@ import {
 } from "../types";
 import { FramePresenter } from "../lib/framePresenter";
 import { DecoderHealth } from "../lib/decodeHealth";
-import { buildDiagnosticsReport, copyDiagnostics } from "../lib/diagnostics";
+import { buildDiagnosticsReport, codecFromPipeline, copyDiagnostics } from "../lib/diagnostics";
 import type { StreamHealth } from "../lib/streamHealth";
 import { useStreamHealth } from "../lib/useStreamHealth";
 import { measureRefreshHz } from "../lib/displayRefresh";
@@ -1983,7 +1983,7 @@ export function StreamViewer({
     const report = buildDiagnosticsReport(
       {
         pipelineLabel: parsecFormatString,
-        codec: activeCodecLabel,
+        codec: shownCodecLabel,
         requestedResolution: resolution,
         decodedWidth: streamSize?.w ?? dims.width,
         decodedHeight: streamSize?.h ?? dims.height,
@@ -2045,9 +2045,11 @@ export function StreamViewer({
     networkBitrateMbps ?? parsecTelemetry?.bitrateMbps ?? playback?.videoMbps ?? 0;
   const displayWidth = streamSize?.w ?? dims.width;
   const displayHeight = streamSize?.h ?? dims.height;
+  // Native decoders never pass frames through the page, so its own label would stay H.265.
+  const shownCodecLabel = (nativeVideo && codecFromPipeline(parsecTelemetry?.pipelineLabel)) || activeCodecLabel;
   const parsecFormatString =
     parsecTelemetry?.pipelineLabel ||
-    `${activeCodecLabel} ${displayWidth}x${displayHeight}`;
+    `${shownCodecLabel} ${displayWidth}x${displayHeight}`;
 
   const activeResolution = displayHeight > 0 ? `${displayWidth}×${displayHeight}` : "—";
   const { fps: averageFps, health: measuredHealth, events: problems } = useStreamHealth(connected && hasFirstFrame && !inputBlocked, {
