@@ -97,6 +97,7 @@ vigem-client = { version = "0.1.4", features = ["unstable_xtarget_notification"]
 windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Devices_Display",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D11",

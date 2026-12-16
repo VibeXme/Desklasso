@@ -278,6 +278,7 @@ pub mod win {
     }
     pub use worker::CaptureWorker;
     mod display_mode { include!("capture/display_mode.rs"); }
+    mod hdr { include!("capture/hdr.rs"); }
     pub(crate) use display_mode::DisplayMode;
     use super::{fit_resolution, is_constant_fps};
     use std::time::{Duration, Instant};
@@ -609,6 +610,17 @@ pub mod win {
         pointer_overlay: bool,
         /// CPU-readable copy of the pointer area, grown to the largest pointer seen.
         pointer_staging: Option<(ID3D11Texture2D, u32, u32)>,
+        /// The display's GDI name, to read its HDR state.
+        gdi_name: [u16; 32],
+        /// Desktop Duplication hands back the desktop in its own format
+        /// (HDR and 10-bit included) rather than a clipped 8-bit copy.
+        full_depth: bool,
+        /// How the last frame's pixels were read, for the log and diagnostics.
+        picture: hdr::Picture,
+        display: hdr::DisplayState,
+        display_checked: Option<Instant>,
+        /// Turns HDR and 10-bit frames into 8-bit sRGB for the encoders.
+        to_sdr: Option<hdr::ToSdr>,
     }
 
     unsafe impl Send for DxgiCapturer {}
@@ -847,6 +859,30 @@ pub mod win {
         assert!(duplication_help(windows_core::HRESULT(-1)).contains("Restart VmaX"));
     }
 
+    /// The real desktop is duplicated in its own format, so an HDR or 10-bit
+    /// screen is not clipped to 8 bits. Skips on a machine with no screen.
+    #[cfg(test)]
+    #[test]
+    fn the_desktop_is_duplicated_in_its_own_format() {
+        let Ok(mut capturer) = DxgiCapturer::new(1280, 720, None) else {
+            eprintln!("no capturable display; skipping");
+            return;
+        };
+        let mut captured = false;
+        for _ in 0..30 {
+            captured |= capturer.capture_frame(50, true).unwrap_or(false);
+            if captured && capturer.has_valid_frame() {
+                break;
+            }
+        }
+        eprintln!(
+            "full depth: {}, desktop: {}, frame: {captured}",
+            capturer.full_depth,
+            capturer.desktop_format()
+        );
+        assert!(capturer.full_depth, "Windows refused DuplicateOutput1: HDR desktops would be clipped");
+    }
+
     impl DxgiCapturer {
         pub fn new(max_width: u32, max_height: u32, display: Option<&str>) -> Result<Self, String> {
             unsafe {
@@ -862,7 +898,7 @@ pub mod win {
                 ID3D11Device,
                 ID3D11DeviceContext,
                 IDXGIOutput1,
-                IDXGIOutputDuplication,
+                (IDXGIOutputDuplication, bool),
                 DXGI_ADAPTER_DESC1,
                 u32,
                 u32,
@@ -911,8 +947,8 @@ pub mod win {
                             continue;
                         }
                     };
-                    match unsafe { output1.DuplicateOutput(&device) } {
-                        Ok(dupl) => {
+                    match hdr::duplicate(&output1, &device) {
+                        Ok((dupl, full_depth)) => {
                             let desc = unsafe { dupl.GetDesc() };
                             let mode = desc.ModeDesc;
                             let rotated = matches!(
@@ -937,7 +973,7 @@ pub mod win {
                                 device,
                                 context,
                                 output1,
-                                dupl,
+                                (dupl, full_depth),
                                 adapter_desc,
                                 w,
                                 h,
@@ -958,7 +994,7 @@ pub mod win {
                 device,
                 context,
                 output1,
-                dupl,
+                (dupl, full_depth),
                 adapter_desc,
                 native_w,
                 native_h,
@@ -994,6 +1030,9 @@ pub mod win {
                 .position(|&c| c == 0)
                 .unwrap_or(adapter_desc.Description.len());
             let adapter_name = String::from_utf16_lossy(&adapter_desc.Description[..name_len]);
+            let gdi_name = unsafe { output1.GetDesc() }
+                .map(|desc| desc.DeviceName)
+                .unwrap_or_default();
             let vram_total_gb = (best_vram_bytes.max(adapter_desc.DedicatedVideoMemory) as f64
                 / (1024.0 * 1024.0 * 1024.0)) as f32;
 
@@ -1030,6 +1069,12 @@ pub mod win {
                 pointer_visible: false,
                 pointer_overlay: true,
                 pointer_staging: None,
+                gdi_name,
+                full_depth,
+                picture: hdr::Picture::Bgra,
+                display: hdr::DisplayState::default(),
+                display_checked: None,
+                to_sdr: None,
             })
         }
 
@@ -1248,6 +1293,7 @@ pub mod win {
                     }
                     self.surface_size = (desc.Width, desc.Height);
 
+                    let src_tex = self.to_sdr(src_tex, &desc)?;
                     if let Some(scaler) = &self.scaler {
                         scaler.scale(&src_tex)?;
                     } else {
@@ -1279,6 +1325,48 @@ pub mod win {
             }
         }
 
+        /// Desktop frames that are not 8-bit BGRA (an HDR desktop, a 10-bit
+        /// fullscreen game) become 8-bit sRGB here, so every encoder path
+        /// keeps getting the format it was built for.
+        fn to_sdr(
+            &mut self,
+            src_tex: ID3D11Texture2D,
+            desc: &D3D11_TEXTURE2D_DESC,
+        ) -> Result<ID3D11Texture2D, String> {
+            if desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM {
+                if self.picture != hdr::Picture::Bgra {
+                    tracing::info!("Desktop is back to 8-bit");
+                    self.picture = hdr::Picture::Bgra;
+                }
+                return Ok(src_tex);
+            }
+            // The SDR brightness slider changes nothing DXGI would report.
+            if self.display_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
+                self.display_checked = Some(Instant::now());
+                if let Some(state) = hdr::display_state(&self.gdi_name) {
+                    self.display = state;
+                }
+            }
+            let picture = hdr::Picture::of(desc.Format, self.display);
+            if picture != self.picture {
+                tracing::info!(format = desc.Format.0, picture = %picture.label(), "Desktop format");
+                self.picture = picture;
+            }
+            if self.to_sdr.as_ref().is_none_or(|pass| pass.size != (desc.Width, desc.Height)) {
+                self.to_sdr = Some(hdr::ToSdr::new(&self.device, desc.Width, desc.Height)?);
+            }
+            let pass = self.to_sdr.as_mut().ok_or("No HDR pass")?;
+            pass.convert(&self.device, &self.context, &src_tex, picture).cloned()
+        }
+
+        /// How the desktop is being read: "8-bit", "HDR (...)" and so on.
+        pub fn desktop_format(&self) -> String {
+            match self.picture {
+                hdr::Picture::Bgra if !self.full_depth => "8-bit (HDR would be clipped: Windows refused full-depth capture)".into(),
+                picture => picture.label(),
+            }
+        }
+
         pub fn reacquire_duplication(&mut self, budget: Duration) -> bool {
             if self.duplication.is_some() {
                 return true;
@@ -1288,9 +1376,12 @@ pub mod win {
             };
             let started = Instant::now();
             loop {
-                if let Ok(dupl) = unsafe { output1.DuplicateOutput(&self.device) } {
+                if let Ok((dupl, full_depth)) = hdr::duplicate(&output1, &self.device) {
                     if unsafe { dupl.GetDesc() }.Rotation != self.rotation { return false; }
                     self.duplication = Some(dupl);
+                    self.full_depth = full_depth;
+                    // HDR may have been switched on or off: look again.
+                    self.display_checked = None;
                     return true;
                 }
                 if started.elapsed() >= budget {
