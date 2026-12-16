@@ -33,6 +33,8 @@ import {
   X,
 } from "lucide-react";
 import { nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
+import { MotionSender, RelativeMotion, countsPerUnit, lockPointer, type LockKind } from "../lib/rawMouse";
+import { cornerRadius } from "../lib/videoHoles";
 import {
   characterToCode,
   extractModifierMask,
@@ -687,18 +689,25 @@ export function StreamViewer({
         width: Math.round((x + width) * scale) - Math.round(x * scale),
         height: Math.round((y + height) * scale) - Math.round(y * scale),
       });
-      // Snap the holes cut for the overlay to a 4 px grid so tiny width changes don't
-      // repaint the video. A coarser grid left visible black margins around the stats.
-      const snapped = (rect: DOMRect) => {
-        const left = Math.floor(rect.left / 4) * 4;
-        const top = Math.floor(rect.top / 4) * 4;
-        return pixels(left, top, Math.ceil(rect.right / 4) * 4 - left, Math.ceil(rect.bottom / 4) * 4 - top);
+      // Each hole is the control's own shape, rounded corners included: the WebView
+      // shows black wherever a hole is bigger than its control. Whole CSS pixels keep
+      // sub-pixel layout changes from repainting the video.
+      const hole = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        const left = Math.floor(rect.left);
+        const top = Math.floor(rect.top);
+        const width = Math.ceil(rect.right) - left;
+        const height = Math.ceil(rect.bottom) - top;
+        const { rx, ry } = cornerRadius(getComputedStyle(element).borderTopLeftRadius, width, height);
+        return { ...pixels(left, top, width, height), rx: Math.round(rx * scale), ry: Math.round(ry * scale) };
       };
       const controls = windowsClient
         ? Array.from(document.querySelectorAll("[data-stream-controls]:not([data-native-video-group]), [data-native-video-group] > *, [data-native-video-overlay]"))
-            .map((element) => element.getBoundingClientRect())
-            .filter((rect) => rect.width > 0 && rect.height > 0)
-            .map(snapped)
+            .filter((element) => {
+              const rect = element.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
+            })
+            .map(hole)
         : [];
       const layout = {
         picture: pixels(bounds.rect.x + bounds.x, bounds.rect.y + bounds.y, bounds.width, bounds.height),
@@ -950,6 +959,31 @@ export function StreamViewer({
       void stop.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
+
+  // On Android a USB or Bluetooth mouse is captured natively (tools/VmaxPointer.kt), which
+  // sends its raw counts straight to the host; the page only learns whether it holds.
+  const setAndroidCapture = useCallback((active: boolean) => {
+    void invoke("set_mouse_capture", { active }).catch((error) => {
+      console.warn("Mouse capture failed", error);
+    });
+  }, []);
+  useEffect(() => {
+    if (!androidClient) return;
+    const onCapture = (event: Event) => {
+      const captured = (event as CustomEvent<boolean>).detail === true;
+      if (!captured) autoLocked.current = false;
+      setPointerLocked(captured);
+      setMouseLockKind(captured ? "raw" : null);
+    };
+    window.addEventListener("vmax-mouse-capture", onCapture);
+    return () => {
+      window.removeEventListener("vmax-mouse-capture", onCapture);
+      setAndroidCapture(false);
+    };
+  }, [androidClient, setAndroidCapture]);
+  useEffect(() => {
+    if (androidClient && pointerLocked && (!connected || inputBlocked || overlayVisible)) setAndroidCapture(false);
+  }, [androidClient, pointerLocked, connected, inputBlocked, overlayVisible, setAndroidCapture]);
 
   useEffect(() => {
     function handlePointerLockChange() {
@@ -1575,15 +1609,65 @@ export function StreamViewer({
     };
   }, []);
 
-  const mouseMotion = useRef<Extract<RemoteInputPayload, { kind: "mouse_move_abs" | "mouse_move_rel" }> | null>(null);
-  const flushMouseMotion = useCallback(() => {
-    const input = mouseMotion.current;
-    mouseMotion.current = null;
-    if (!input) return Promise.resolve();
-    const locked = document.pointerLockElement === canvasRef.current && canvasRef.current !== null;
-    if (locked !== (input.kind === "mouse_move_rel")) return Promise.resolve();
-    return dispatchRemoteInput(input);
+  // Movement goes out the moment it happens, one call at a time; what arrives meanwhile is
+  // added up for the next call. Fractions of a count wait for the next event.
+  type MouseMotion = Extract<RemoteInputPayload, { kind: "mouse_move_abs" | "mouse_move_rel" }>;
+  const relativeMotion = useRef(new RelativeMotion());
+  const [mouseLockKind, setMouseLockKind] = useState<LockKind | null>(null);
+  const mouseSender = useRef<MotionSender<MouseMotion> | null>(null);
+  mouseSender.current ??= new MotionSender<MouseMotion>(
+    (input) => {
+      const locked = document.pointerLockElement === canvasRef.current && canvasRef.current !== null;
+      // Movement from before a lock change belongs to the other mode.
+      if (locked !== (input.kind === "mouse_move_rel")) return Promise.resolve();
+      return dispatchRemoteInput(input);
+    },
+    (queued, next) =>
+      queued.kind === "mouse_move_rel" && next.kind === "mouse_move_rel"
+        ? { ...next, dx: queued.dx + next.dx, dy: queued.dy + next.dy }
+        : next,
+  );
+  const flushMouseMotion = useCallback(() => mouseSender.current!.flush(), []);
+  const clearMouseMotion = useCallback(() => {
+    mouseSender.current!.clear();
+    relativeMotion.current.reset();
   }, []);
+  const pushRelativeMotion = useCallback((movementX: number, movementY: number) => {
+    relativeMotion.current.add(movementX, movementY);
+    const delta = relativeMotion.current.take();
+    if (delta) mouseSender.current!.push({ kind: "mouse_move_rel", ...delta });
+  }, []);
+  const startLock = useCallback(async (canvas: HTMLCanvasElement) => {
+    clearMouseMotion();
+    const kind = await lockPointer(canvas);
+    relativeMotion.current.scale = countsPerUnit(kind, window.devicePixelRatio);
+    relativeMotion.current.reset();
+    setMouseLockKind(kind);
+    return kind;
+  }, [clearMouseMotion]);
+  // pointermove waits for the next screen refresh; pointerrawupdate comes straight from the mouse.
+  const rawUpdates = useRef(false);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!pointerLocked || !canvas || !connected || inputBlocked) {
+      rawUpdates.current = false;
+      return;
+    }
+    const onRaw = (event: Event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.pointerType !== "mouse" || document.pointerLockElement !== canvas) return;
+      rawUpdates.current = true;
+      pushRelativeMotion(pointer.movementX, pointer.movementY);
+    };
+    canvas.addEventListener("pointerrawupdate", onRaw);
+    return () => {
+      canvas.removeEventListener("pointerrawupdate", onRaw);
+      rawUpdates.current = false;
+    };
+  }, [pointerLocked, connected, inputBlocked, pushRelativeMotion]);
+  useEffect(() => {
+    if (!pointerLocked) setMouseLockKind(null);
+  }, [pointerLocked]);
 
   useEffect(() => {
     if (!connected || inputBlocked) return;
@@ -1606,6 +1690,13 @@ export function StreamViewer({
           releaseKeyboardCapture();
           return;
         }
+      }
+      // A phone has no Esc that ends a capture, so the release shortcut does.
+      if (androidClient && event.ctrlKey && event.altKey && event.code === releaseKeyRef.current) {
+        event.preventDefault();
+        releaseHeldKeys();
+        setAndroidCapture(false);
+        return;
       }
       if (isLocalSystemKey(event) && !(linuxClient && keyboardCaptured.current)) {
         releaseHeldKeys();
@@ -1709,16 +1800,12 @@ export function StreamViewer({
       window.removeEventListener("mouseup", onMouseUp, true);
       onBlur();
     };
-  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers]);
+  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers, setAndroidCapture]);
 
   useEffect(() => {
-    if (!connected || inputBlocked) return;
-    const timer = window.setInterval(() => void flushMouseMotion(), 5);
-    return () => {
-      window.clearInterval(timer);
-      mouseMotion.current = null;
-    };
-  }, [connected, inputBlocked, flushMouseMotion]);
+    if (!connected || inputBlocked) clearMouseMotion();
+    return clearMouseMotion;
+  }, [connected, inputBlocked, clearMouseMotion]);
 
   const handleCanvasPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType === "touch") {
@@ -1734,26 +1821,18 @@ export function StreamViewer({
     }
 
     if (document.pointerLockElement === canvas) {
-      const dx = Math.round(event.movementX);
-      const dy = Math.round(event.movementY);
-      if (dx !== 0 || dy !== 0) {
-        const pending = mouseMotion.current;
-        mouseMotion.current = {
-          kind: "mouse_move_rel",
-          dx: dx + (pending?.kind === "mouse_move_rel" ? pending.dx : 0),
-          dy: dy + (pending?.kind === "mouse_move_rel" ? pending.dy : 0),
-        };
-      }
+      // Already sent by pointerrawupdate, which is faster.
+      if (!rawUpdates.current) pushRelativeMotion(event.movementX, event.movementY);
       return;
     }
 
     const coords = mapCanvasPointerNormalized(canvas, event.clientX, event.clientY, true);
     if (coords) {
-      mouseMotion.current = {
+      mouseSender.current!.push({
         kind: "mouse_move_abs",
         xNorm: coords.xNorm,
         yNorm: coords.yNorm,
-      };
+      });
     }
   };
 
@@ -1778,19 +1857,19 @@ export function StreamViewer({
     }
     const canvas = canvasRef.current;
     void captureShortcuts();
-    if (canvas && remoteCursorHidden.current && document.pointerLockElement !== canvas) {
+    if (androidClient && event.pointerType === "mouse" && remoteCursorHidden.current && !pointerLocked) {
       autoLocked.current = true;
-      mouseMotion.current = null;
-      canvas.focus({ preventScroll: true });
-      // Where lock is unavailable the host still turns positions into movement.
-      void Promise.resolve(canvas.requestPointerLock()).catch(() => { autoLocked.current = false; });
+      setAndroidCapture(true);
       return;
     }
-    if (canvas && document.pointerLockElement === canvas) {
-      void flushMouseMotion();
-    } else {
-      mouseMotion.current = null;
+    if (canvas && remoteCursorHidden.current && document.pointerLockElement !== canvas) {
+      autoLocked.current = true;
+      canvas.focus({ preventScroll: true });
+      // Where lock is unavailable the host still turns positions into movement.
+      void startLock(canvas).catch(() => { autoLocked.current = false; });
+      return;
     }
+    if (canvas && document.pointerLockElement !== canvas) clearMouseMotion();
     if (canvas && document.pointerLockElement !== canvas) {
       canvas.focus({ preventScroll: true });
       const coords = mapCanvasPointerNormalized(canvas, event.clientX, event.clientY, true);
@@ -1850,6 +1929,11 @@ export function StreamViewer({
     if (!canvas) {
       return;
     }
+    if (androidClient) {
+      setOverlayVisible(false);
+      setAndroidCapture(!pointerLocked);
+      return;
+    }
     if (document.pointerLockElement === canvas) {
       document.exitPointerLock?.();
     } else {
@@ -1857,7 +1941,7 @@ export function StreamViewer({
       canvas.focus({ preventScroll: true });
       setOverlayVisible(false);
       try {
-        await canvas.requestPointerLock();
+        await startLock(canvas);
       } catch {
         setPointerLockError("Mouse lock failed. Click the stream and try again.");
         return;
@@ -2118,7 +2202,8 @@ export function StreamViewer({
       {mouseButtonsVisible && (
         <div
           role="group"
-          data-native-video-overlay
+          // One hole per button, so the gap between them shows the game.
+          data-native-video-group
           aria-label="Mouse buttons"
           className="absolute right-4 bottom-4 z-20 flex gap-2 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)]"
         >
@@ -2198,7 +2283,7 @@ export function StreamViewer({
                 <span className="stream-stat" title="Encode + one-way network + decode">
                   <b>{displayPipelineMs !== null ? Math.round(displayPipelineMs) : "—"}</b>ms delay
                 </span>
-                <span className="stream-stat"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
+                <span className="stream-stat stream-stat-loss"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
                 <span className="stream-stat stream-stat-extra"><b>{displayBitrateMbps.toFixed(1)}</b>Mbps</span>
                 <span className="stream-stat stream-stat-extra">{activeResolution} · {pathLabel}</span>
               </>
@@ -2227,9 +2312,10 @@ export function StreamViewer({
                 type="button"
                 aria-label="Toggle FPS mouse lock"
                 title="Relative mouse for games"
-                aria-pressed={androidClient ? relativeMouse : pointerLocked}
+                aria-pressed={androidClient ? relativeMouse || pointerLocked : pointerLocked}
                 onClick={() => {
-                  if (!androidClient) {
+                  // A mouse plugged into the phone is captured like on a PC.
+                  if (!androidClient || pointerLocked || matchMedia("(any-pointer: fine)").matches) {
                     void handleTogglePointerLock();
                     return;
                   }
@@ -2405,6 +2491,8 @@ export function StreamViewer({
                 {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}
                 {row("Frame pacing", playback && playback.intervalMs > 0 ? `${playback.intervalMs.toFixed(1)} ± ${playback.jitterMs.toFixed(1)} ms` : "—",
                   "Median interval between presented frames and the 95th-percentile deviation from it")}
+                {!touchFirst && row("Game mouse", mouseLockKind === "raw" ? "Raw, no acceleration" : mouseLockKind === "system" ? "System cursor" : "Not locked",
+                  "Raw reads the mouse itself, so the pointer speed and acceleration settings on this computer don't change how far the game turns")}
               </dl>
               {pathLabel === "Relay" && <p className="text-xs text-amber-300">
                 This session goes through a TCP relay, so lost packets freeze the video for a moment. For a steadier stream, add a UDP relay on the host in Settings → Network &amp; Audio, or turn on UPnP on its router.

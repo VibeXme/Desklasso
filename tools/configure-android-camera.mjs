@@ -61,6 +61,8 @@ if (activitySource.includes("// VmaX native video")) {
 copyFileSync(new URL("./VmaxLowLatencyDecoder.kt", import.meta.url), decoder);
 copyFileSync(new URL("./VmaxScreen.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxScreen.kt", manifest));
 copyFileSync(new URL("./VmaxUpdater.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxUpdater.kt", manifest));
+copyFileSync(new URL("./VmaxGamepad.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxGamepad.kt", manifest));
+copyFileSync(new URL("./VmaxPointer.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxPointer.kt", manifest));
 
 const proguard = new URL("../../proguard-rules.pro", manifest);
 const decoderRule = `
@@ -85,9 +87,26 @@ const screenRule = `
 -keep class com.vmax.app.VmaxScreen {
     public static void setStreaming(android.app.Activity, android.webkit.WebView, boolean);
     public static void setKeyboard(android.app.Activity, android.webkit.WebView, boolean);
+    public static void setMouseCapture(android.app.Activity, android.webkit.WebView, boolean);
 }
 `;
 if (!readFileSync(proguard, "utf8").includes(screenRule)) appendFileSync(proguard, screenRule);
+const gamepadRule = `
+# Rust plays controller rumble by this name and receives controller state from these.
+-keep class com.vmax.app.VmaxGamepad {
+    public static void playRumble(int, int, int, boolean);
+    public static void setStreaming(android.app.Activity, boolean);
+    native <methods>;
+}
+`;
+if (!readFileSync(proguard, "utf8").includes(gamepadRule)) appendFileSync(proguard, gamepadRule);
+const pointerRule = `
+# A captured mouse goes to Rust through these.
+-keep class com.vmax.app.VmaxPointer {
+    native <methods>;
+}
+`;
+if (!readFileSync(proguard, "utf8").includes(pointerRule)) appendFileSync(proguard, pointerRule);
 const existingRules = readFileSync(proguard, "utf8");
 const priorRule = /\n# Rust resolves these static callbacks by their JVM names and descriptors\.\r?\n-keep class com\.vmax\.app\.VmaxLowLatencyDecoder \{[^}]*\}\r?\n/;
 if (!existingRules.includes(decoderRule)) {

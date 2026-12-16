@@ -824,6 +824,32 @@ async fn friendship(cloud: &Cloud, active: &Session, peer: &str) -> Result<Optio
     Ok(rows.get(0).cloned())
 }
 
+/// The viewer is signed in to the host's own account, from a device registered to it
+/// with the same keys. Only such a viewer may move the picture to another screen.
+async fn own_device(cloud: &Cloud, active: &Session, request: &ConnectRequest) -> bool {
+    if request.requester_id != active.user.id || !uuid(&request.source_device) {
+        return false;
+    }
+    let Ok(rows) = cloud
+        .get(
+            &format!(
+                "/rest/v1/devices?select=public_key,tls_fingerprint&owner_id=eq.{}&device_id=eq.{}",
+                active.user.id, request.source_device
+            ),
+            active,
+        )
+        .await
+    else {
+        return false;
+    };
+    rows.get(0).is_some_and(|row| {
+        row["public_key"].as_str().is_some_and(|key| key.eq_ignore_ascii_case(&request.source_public_key))
+            && row["tls_fingerprint"]
+                .as_str()
+                .is_some_and(|fp| fp.eq_ignore_ascii_case(&request.source_tls_fingerprint))
+    })
+}
+
 async fn decide(
     app: &AppHandle,
     cloud: &Cloud,
@@ -868,10 +894,12 @@ async fn decide(
     ) {
         return Err("Finish the active session before accepting another connection".into());
     }
+    let same_account = own_device(cloud, active, request).await;
     let route = crate::commands::host_approved_device(
         app.clone(),
         params,
         request.source_tls_fingerprint.clone(),
+        same_account,
     )
     .await?;
     let expiration = request.expires_at_ms;

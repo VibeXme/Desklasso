@@ -8,14 +8,22 @@ use tokio::sync::mpsc;
 use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
-        System::LibraryLoader::GetModuleHandleW,
+        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
         UI::WindowsAndMessaging::{
-            CallNextHookEx, GetForegroundWindow, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
-            LLKHF_INJECTED, LLKHF_UP, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+            CallNextHookEx, GetForegroundWindow, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
+            LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, MSG, PM_NOREMOVE, PeekMessageW,
+            PostQuitMessage, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+            WH_KEYBOARD_LL, WM_QUIT, WM_USER,
         },
     },
     core::PCWSTR,
 };
+
+/// The hook's own thread, by capture id and thread id. Windows quietly removes a
+/// low-level hook whose thread is slow to answer, and the app's UI thread can be busy
+/// for that long; then Alt+Tab and Win reach this PC instead of the host. A thread that
+/// does nothing else always answers in time.
+static HOOK_THREAD: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
 
 const ESCAPE: u32 = 0x01;
 /// A second Esc press within this time gives mouse and keyboard back to this PC.
@@ -121,11 +129,13 @@ impl Drop for Capture {
 }
 
 pub fn stop(id: u32) {
-    CAPTURE.with_borrow_mut(|capture| {
-        if capture.as_ref().is_some_and(|active| active.id == id) {
-            capture.take();
-        }
-    });
+    let mut current = HOOK_THREAD.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((active, thread)) = *current
+        && active == id
+    {
+        *current = None;
+        let _ = unsafe { PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 pub fn start(
@@ -142,30 +152,57 @@ pub fn start(
     {
         return Err("Use two modifiers and a regular key to release capture".into());
     }
-    CAPTURE.with_borrow_mut(|capture| {
-        capture.take();
-    });
-    let module = unsafe { GetModuleHandleW(PCWSTR::null()) }.map_err(|error| error.to_string())?;
-    let hook = unsafe {
-        SetWindowsHookExW(
-            WH_KEYBOARD_LL,
-            Some(keyboard_event),
-            Some(HINSTANCE(module.0)),
-            0,
-        )
+    let mut current = HOOK_THREAD.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((_, thread)) = current.take() {
+        let _ = unsafe { PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
     }
-    .map_err(|error| error.to_string())?;
-    CAPTURE.with_borrow_mut(|capture| {
-        *capture = Some(Capture {
-            id,
-            hook,
-            hwnd,
-            shortcut,
-            last_escape: None,
-            held: HashSet::new(),
-            sender,
-        });
-    });
+    let window = hwnd.0 as usize;
+    let (ready, started) = std::sync::mpsc::channel::<Result<u32, String>>();
+    std::thread::Builder::new()
+        .name("vmax-keyboard-capture".into())
+        .spawn(move || {
+            let mut message = MSG::default();
+            // Gives this thread a message queue before anyone posts to it.
+            let _ = unsafe { PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE) };
+            let hook = unsafe { GetModuleHandleW(PCWSTR::null()) }.and_then(|module| unsafe {
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_event), Some(HINSTANCE(module.0)), 0)
+            });
+            let hook = match hook {
+                Ok(hook) => hook,
+                Err(error) => {
+                    let _ = ready.send(Err(error.to_string()));
+                    return;
+                }
+            };
+            CAPTURE.with_borrow_mut(|capture| {
+                *capture = Some(Capture {
+                    id,
+                    hook,
+                    hwnd: HWND(window as *mut _),
+                    shortcut,
+                    last_escape: None,
+                    held: HashSet::new(),
+                    sender,
+                });
+            });
+            let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
+            // The hook runs inside this wait.
+            while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {}
+            // Unhooks and releases any key still held on the host.
+            CAPTURE.with_borrow_mut(|capture| {
+                capture.take();
+            });
+            // A later stop must not post to a thread id that Windows has handed out again.
+            let mut current = HOOK_THREAD.lock().unwrap_or_else(|error| error.into_inner());
+            if *current == Some((id, unsafe { GetCurrentThreadId() })) {
+                *current = None;
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    let thread = started
+        .recv()
+        .map_err(|_| "Keyboard capture did not start".to_string())??;
+    *current = Some((id, thread));
     Ok(())
 }
 
@@ -193,6 +230,7 @@ unsafe extern "system" fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPAR
                 };
                 if unsafe { GetForegroundWindow() } != capture.hwnd || capture.sender.is_closed() {
                     slot.take();
+                    unsafe { PostQuitMessage(0) };
                     return false;
                 }
                 match capture.key(
@@ -204,6 +242,7 @@ unsafe extern "system" fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPAR
                     Action::PassThrough => false,
                     Action::Release => {
                         slot.take();
+                        unsafe { PostQuitMessage(0) };
                         true
                     }
                 }

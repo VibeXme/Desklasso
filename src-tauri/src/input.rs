@@ -173,8 +173,11 @@ use host_linux::inject as inject_native;
 pub struct HeldRemoteInputs {
     keys: std::collections::HashSet<u32>,
     buttons: std::collections::HashSet<u8>,
-    /// Highest motion/gamepad sequence already applied from the unordered datagram lane.
-    last_input_seq: Option<u64>,
+    /// Highest sequence already applied from the unordered datagram lane, kept apart for
+    /// mouse movement and each controller: a controller report must not make a mouse
+    /// movement that left the viewer at the same moment look old and drop it.
+    last_relative_seq: Option<u64>,
+    last_gamepad_seq: [Option<u64>; 8],
     last_position_seq: Option<u64>,
     /// Last absolute viewer position, in desktop pixels.
     last_absolute: Option<(i32, i32)>,
@@ -273,6 +276,35 @@ fn taps_land_on_the_right_desktop_pixel() {
     assert_eq!(pixel_in(0.0, 0.0, right_screen, 3840, 1080), (1920, 0));
 }
 
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+#[test]
+fn controller_reports_do_not_drop_mouse_movement() {
+    let mut held = HeldRemoteInputs::default();
+    let pad = InputEvent::GamepadState {
+        index: 0,
+        buttons: 0,
+        left_trigger: 0,
+        right_trigger: 0,
+        left_x: 0,
+        left_y: 0,
+        right_x: 0,
+        right_y: 0,
+    };
+    let packet = |seq, event| InputPacket {
+        seq,
+        client_ts_us: 0,
+        event,
+    };
+    // The controller report took seq 7 but overtook the mouse movement with seq 6.
+    held.inject(&packet(7, pad), None);
+    held.inject(&packet(6, InputEvent::MouseMoveRel { dx: 0, dy: 0 }), None);
+    assert_eq!(held.last_relative_seq, Some(6));
+    // A repeated movement is still applied once.
+    held.inject(&packet(6, InputEvent::MouseMoveRel { dx: 0, dy: 0 }), None);
+    assert_eq!(held.last_relative_seq, Some(6));
+    assert_eq!(held.last_gamepad_seq[0], Some(7));
+}
+
 #[cfg(all(test, target_os = "windows"))]
 #[test]
 fn late_stream_release_is_not_dropped_after_newer_datagram() {
@@ -344,11 +376,18 @@ impl HeldRemoteInputs {
     ) -> bool {
         let event = &packet.event;
         // Only the unordered datagram lane needs this; stream transitions must never lose to a newer datagram seq.
-        if packet.is_realtime() {
-            if self.last_input_seq.is_some_and(|last| packet.seq <= last) {
+        let last = match *event {
+            InputEvent::MouseMoveRel { .. } => Some(&mut self.last_relative_seq),
+            InputEvent::GamepadState { index, .. } => {
+                Some(&mut self.last_gamepad_seq[usize::from(index) % 8])
+            }
+            _ => None,
+        };
+        if let Some(last) = last {
+            if last.is_some_and(|last| packet.seq <= last) {
                 return true;
             }
-            self.last_input_seq = Some(packet.seq);
+            *last = Some(packet.seq);
         }
         if matches!(
             event,
@@ -462,8 +501,9 @@ mod win32 {
         KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
         MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
         MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-        MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
-        MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, SendInput, VIRTUAL_KEY,
+        MOUSEEVENTF_MOVE_NOCOALESCE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+        MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
+        SendInput, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -544,7 +584,11 @@ mod win32 {
 
     pub(super) fn inject_win32_input(event: &InputEvent, bounds: Option<RECT>) -> bool {
         match *event {
-            InputEvent::MouseMoveRel { dx, dy } => send_mouse(dx, dy, 0, MOUSEEVENTF_MOVE),
+            // Without NOCOALESCE Windows merges moves that queue up and a game that reads
+            // the cursor sees uneven steps.
+            InputEvent::MouseMoveRel { dx, dy } => {
+                send_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_MOVE_NOCOALESCE)
+            }
             InputEvent::MouseMoveAbs { x_norm, y_norm } => {
                 submit(&[absolute_move(x_norm, y_norm, bounds)])
             }

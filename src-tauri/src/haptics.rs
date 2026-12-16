@@ -83,7 +83,7 @@ impl HapticsConfig {
 #[cfg(target_os = "android")]
 mod android {
     use super::{LEASE, Rumble};
-    use jni::objects::{GlobalRef, JObject, JValue};
+    use jni::objects::{GlobalRef, JClass, JObject, JValue};
     use jni::{JNIEnv, JavaVM};
     use std::sync::{Arc, Mutex};
 
@@ -98,6 +98,42 @@ mod android {
         GAMEPAD.lock().ok().and_then(|state| *state)
     }
 
+    /// tools/VmaxGamepad.kt, which reads the phone's controllers and plays their rumble.
+    struct GamepadClass {
+        vm: JavaVM,
+        class: GlobalRef,
+    }
+    static GAMEPAD_CLASS: Mutex<Option<Arc<GamepadClass>>> = Mutex::new(None);
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_vmax_app_VmaxGamepad_nativeAttach(
+        env: JNIEnv<'_>,
+        class: JClass<'_>,
+    ) {
+        if let Ok(mut current) = GAMEPAD_CLASS.lock()
+            && current.is_none()
+            && let Ok(vm) = env.get_java_vm()
+            && let Ok(class) = env.new_global_ref(class)
+        {
+            *current = Some(Arc::new(GamepadClass { vm, class }));
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_vmax_app_VmaxGamepad_nativeControllerState(
+        _env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        buttons: i32,
+        lt: i32,
+        rt: i32,
+        lx: i32,
+        ly: i32,
+        rx: i32,
+        ry: i32,
+    ) {
+        set_controller(buttons, lt, rt, lx, ly, rx, ry);
+    }
+
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_vmax_app_MainActivity_nativeControllerState(
         _env: JNIEnv<'_>,
@@ -110,16 +146,21 @@ mod android {
         rx: i32,
         ry: i32,
     ) {
+        set_controller(buttons, lt, rt, lx, ly, rx, ry);
+    }
+
+    /// A negative `buttons` means the controller is gone.
+    fn set_controller(buttons: i32, lt: i32, rt: i32, lx: i32, ly: i32, rx: i32, ry: i32) {
         if let Ok(mut state) = GAMEPAD.lock() {
             *state = (buttons >= 0).then_some(crate::protocol::InputEvent::GamepadState {
                 index: 0,
                 buttons: buttons as u16,
-                left_trigger: lt as u8,
-                right_trigger: rt as u8,
-                left_x: lx as i16,
-                left_y: ly as i16,
-                right_x: rx as i16,
-                right_y: ry as i16,
+                left_trigger: lt.clamp(0, 255) as u8,
+                right_trigger: rt.clamp(0, 255) as u8,
+                left_x: lx.clamp(-32768, 32767) as i16,
+                left_y: ly.clamp(-32768, 32767) as i16,
+                right_x: rx.clamp(-32768, 32767) as i16,
+                right_y: ry.clamp(-32768, 32767) as i16,
             });
         }
     }
@@ -173,6 +214,34 @@ mod android {
     }
 
     pub fn deliver(rumble: Rumble, touch: bool) {
+        if let Some(gamepad) = GAMEPAD_CLASS
+            .lock()
+            .ok()
+            .and_then(|current| current.clone())
+        {
+            let Ok(mut env) = gamepad.vm.attach_current_thread() else {
+                return;
+            };
+            // The class came from Java, so this works from any thread.
+            let class: &JClass = gamepad.class.as_obj().into();
+            if env
+                .call_static_method(
+                    class,
+                    "playRumble",
+                    "(IIIZ)V",
+                    &[
+                        JValue::Int(i32::from(rumble.large)),
+                        JValue::Int(i32::from(rumble.small)),
+                        JValue::Int(LEASE.as_millis() as i32),
+                        JValue::Bool(u8::from(touch)),
+                    ],
+                )
+                .is_err()
+            {
+                let _ = env.exception_clear();
+            }
+            return;
+        }
         let Some(activity) = ACTIVITY.lock().ok().and_then(|current| current.clone()) else {
             return;
         };

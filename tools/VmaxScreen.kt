@@ -18,6 +18,7 @@ object VmaxScreen {
 
     @JvmStatic
     fun setStreaming(activity: Activity, webView: WebView, active: Boolean) {
+        VmaxGamepad.setStreaming(activity, active)
         val window = activity.window ?: return
         val controller = WindowCompat.getInsetsController(window, webView)
         val observer = window.decorView.viewTreeObserver
@@ -53,6 +54,12 @@ object VmaxScreen {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    /** Captures a USB or Bluetooth mouse for the stream, or releases it. */
+    @JvmStatic
+    fun setMouseCapture(activity: Activity, webView: WebView, active: Boolean) {
+        VmaxPointer.setCapture(webView, active)
     }
 
     /** The page has focused its text field; a WebView does not always open the keyboard for that. */
