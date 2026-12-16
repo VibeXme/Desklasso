@@ -8,6 +8,18 @@
  * missing number can never be mistaken for a healthy one.
  */
 
+/**
+ * The codec named in the host's pipeline label ("Hardware H.264 1920x1080 ..."), or null.
+ *
+ * The native decoders take frames before the page sees them, so the page's own codec label
+ * never leaves its H.265 default there; the host's label says what it actually encodes.
+ */
+export function codecFromPipeline(label?: string | null): string | null {
+  const match = label?.match(/\b(AV1|H\.264|H\.265|HEVC)\b/i);
+  if (!match) return null;
+  return match[1].toUpperCase() === "HEVC" ? "H.265" : match[1].toUpperCase();
+}
+
 export interface StreamDiagnostics {
   /** Host pipeline label, including which low-latency requests the encoder accepted. */
   pipelineLabel?: string | null;

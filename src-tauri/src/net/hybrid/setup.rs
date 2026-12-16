@@ -15,12 +15,17 @@ use super::{raw::RawLink, rtc::RtcLink};
 use crate::{
     net::{regional, regional_wire::TurnGrant},
     network::NetworkConfig,
-    stun::{canonical_addr, gather_candidates, socket_target},
+    stun::{DEFAULT_STUN_SERVERS, canonical_addr, gather_candidates, ipv4_mappings, socket_target},
+    wan_transport::gather_candidates_with_upnp,
 };
 
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 // Mobile data needs time for STUN and for both sides to open their NAT before falling back to relay.
-const STUN_PROBE: Duration = Duration::from_millis(1000);
+// STUN gives up on its own after 1.3 s and the router's UPnP after 1.5 s; this only catches a hang.
+// It used to be 1 s, which threw away an answer that came on STUN's retry and every UPnP mapping.
+const GATHER_LIMIT: Duration = Duration::from_millis(1700);
+/// How long to wait for second opinions on this PC's public port, to spot a symmetric NAT.
+const NAT_CHECK: Duration = Duration::from_millis(400);
 // A path that answers ends the wait at once; only a stream that falls back waits it all.
 // 1 s often ended before a 5G radio woke from idle and opened its side, so it fell to the relay.
 const DIRECT_PROBE: Duration = Duration::from_millis(2500);
@@ -157,29 +162,51 @@ pub(super) async fn negotiate(
     // Host addresses the client saw on authenticated probes, which a symmetric NAT can make
     // differ from the address the host advertised.
     let seen = std::sync::Mutex::new(Vec::new());
-    let stun = signaling
+    // The regional relay's STUN first, then the public servers: one server that does not
+    // answer must not leave this PC without a public address, which forces the relay.
+    let mut stun: Vec<String> = signaling
         .turn()
-        .map(|grant| vec![format!("{}:{}", grant.domain, grant.udp_port)]);
-    let stun = stun.as_deref().unwrap_or(&config.stun_servers);
-    let local = if config.enable_stun && !config.relay_only {
-        match timeout(STUN_PROBE, gather_candidates(&socket, stun, true)).await {
+        .map(|grant| format!("{}:{}", grant.domain, grant.udp_port))
+        .into_iter()
+        .collect();
+    if config.stun_servers.is_empty() {
+        stun.extend(DEFAULT_STUN_SERVERS.iter().map(|server| server.to_string()));
+    } else {
+        stun.extend(config.stun_servers.iter().cloned());
+    }
+    let (local, predicted) = if config.enable_stun && !config.relay_only {
+        let local = match timeout(GATHER_LIMIT, gather_candidates_with_upnp(&socket, &stun, true)).await {
             Ok(candidates) => candidates,
             Err(_) => gather_candidates(&socket, &[], false).await,
-        }
+        };
+        let predicted = match local.public_reflexive {
+            Some(public) => {
+                let servers: Vec<&str> = stun.iter().map(String::as_str).collect();
+                predicted_targets(public, &ipv4_mappings(&socket, &servers, NAT_CHECK).await)
+            }
+            None => Vec::new(),
+        };
+        (local, predicted)
     } else {
-        gather_candidates(&socket, &[], false).await
+        (gather_candidates(&socket, &[], false).await, Vec::new())
     };
     let mut key = [0; 32];
     getrandom::getrandom(&mut key).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let mut direct = local.ordered_targets();
+    for addr in predicted {
+        if direct.len() < MAX_CANDIDATES && !direct.contains(&addr) {
+            direct.push(addr);
+        }
+    }
     let current = Candidates {
-        direct: local.ordered_targets(),
+        direct,
         key,
         relay_only: config.relay_only,
         balanced_groups: true,
     };
     signaling.send(&current).await?;
     let remote: Candidates = signaling.recv().await?;
-    ensure!(remote.direct.len() <= 16, "Too many candidates");
+    ensure!(remote.direct.len() <= MAX_CANDIDATES, "Too many candidates");
     let relay_only = current.relay_only || remote.relay_only;
     let decided: Option<Direct> = if host {
         let direct = if relay_only {
@@ -239,6 +266,33 @@ pub(super) async fn negotiate(
     }
     let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
     Ok(Transport::Rtc(rtc))
+}
+
+/// Older versions refuse a longer list.
+const MAX_CANDIDATES: usize = 16;
+
+/// Where a peer should aim when this PC's NAT gives every destination its own port.
+///
+/// `public` is the address the first STUN server saw; `seen` are the answers of others. When
+/// they agree the NAT keeps one port per socket and STUN's answer is right, so nothing is
+/// added. When they differ, the port this PC will use toward the peer is not known yet: it is
+/// one of the next few the NAT hands out, so the peer probes those too. A NAT that also moves
+/// between public addresses cannot be predicted this way.
+fn predicted_targets(public: SocketAddr, seen: &[SocketAddr]) -> Vec<SocketAddr> {
+    let mut predictor = crate::connectivity::PortPredictor::new();
+    predictor.observe(public.port());
+    for addr in seen.iter().filter(|addr| addr.ip() == public.ip()) {
+        predictor.observe(addr.port());
+    }
+    let ports = predictor.observations();
+    if ports.len() < 2 || ports.iter().all(|&port| port == ports[0]) {
+        return Vec::new();
+    }
+    predictor
+        .predict(crate::connectivity::PREDICTED_PORT_COUNT)
+        .into_iter()
+        .map(|port| SocketAddr::new(public.ip(), port))
+        .collect()
 }
 
 fn media_key(key: [u8; 32]) -> [u8; 32] {
@@ -365,6 +419,61 @@ fn probe_packet(
     let tag = hmac::sign(key, &bytes[..30]);
     bytes[30..].copy_from_slice(tag.as_ref());
     bytes
+}
+
+#[cfg(test)]
+mod nat_prediction_tests {
+    use super::*;
+
+    fn addr(text: &str) -> SocketAddr {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_nat_that_keeps_one_port_adds_nothing() {
+        let public = addr("203.0.113.9:3478");
+        assert!(predicted_targets(public, &[public, public]).is_empty());
+        assert!(predicted_targets(public, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_symmetric_nat_is_reached_on_the_ports_it_hands_out_next() {
+        let predicted = predicted_targets(
+            addr("203.0.113.9:40000"),
+            &[addr("203.0.113.9:40000"), addr("203.0.113.9:40001"), addr("203.0.113.9:40002")],
+        );
+        assert_eq!(predicted.first(), Some(&addr("203.0.113.9:40003")));
+        assert_eq!(predicted.len(), crate::connectivity::PREDICTED_PORT_COUNT);
+        assert!(predicted.iter().all(|target| target.ip() == addr("203.0.113.9:1").ip()));
+    }
+
+    #[test]
+    fn answers_from_another_public_address_are_not_a_pattern() {
+        let public = addr("203.0.113.9:40000");
+        assert!(predicted_targets(public, &[addr("198.51.100.4:51000")]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_longer_list_with_predicted_ports_still_finds_the_client() {
+        // A counting NAT shows the host the port after the ones STUN saw. Loopback has no NAT
+        // to filter, so this checks the prediction covers that port and the probe accepts it.
+        let host = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client_port = client.local_addr().unwrap().port();
+        let stun_saw = SocketAddr::new([127, 0, 0, 1].into(), client_port - 2);
+        let second_saw = SocketAddr::new([127, 0, 0, 1].into(), client_port - 1);
+        let mut direct = vec![addr("127.0.0.1:9")];
+        direct.extend(predicted_targets(stun_saw, &[second_saw]));
+        assert!(direct.contains(&client.local_addr().unwrap()));
+        let host_c = Candidates { direct: vec![host.local_addr().unwrap()], key: [1; 32], relay_only: false, balanced_groups: true };
+        let client_c = Candidates { direct, key: [2; 32], relay_only: false, balanced_groups: true };
+        let (host_seen, client_seen) = Default::default();
+        let selected = tokio::select! {
+            selected = probe(&host, &host_c, &client_c, true, &host_seen) => selected.unwrap(),
+            _ = probe(&client, &client_c, &host_c, false, &client_seen) => unreachable!(),
+        };
+        assert_eq!(selected.map(|direct| direct.client), Some(client.local_addr().unwrap()));
+    }
 }
 
 #[cfg(test)]
