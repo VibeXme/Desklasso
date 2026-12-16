@@ -347,7 +347,7 @@ mod tests {
 
         viewer
             .layout(SurfaceLayout {
-                picture: SurfaceRect { x: 20, y: 10, width: 300, height: 200 },
+                picture: SurfaceRect { x: 20, y: 10, width: 300, height: 200, rx: 0, ry: 0 },
                 visible: true,
             })
             .unwrap();

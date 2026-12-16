@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
 import { MotionSender, RelativeMotion, countsPerUnit, lockPointer, type LockKind } from "../lib/rawMouse";
+import { cornerRadius } from "../lib/videoHoles";
 import {
   characterToCode,
   extractModifierMask,
@@ -688,18 +689,25 @@ export function StreamViewer({
         width: Math.round((x + width) * scale) - Math.round(x * scale),
         height: Math.round((y + height) * scale) - Math.round(y * scale),
       });
-      // Snap the holes cut for the overlay to a 4 px grid so tiny width changes don't
-      // repaint the video. A coarser grid left visible black margins around the stats.
-      const snapped = (rect: DOMRect) => {
-        const left = Math.floor(rect.left / 4) * 4;
-        const top = Math.floor(rect.top / 4) * 4;
-        return pixels(left, top, Math.ceil(rect.right / 4) * 4 - left, Math.ceil(rect.bottom / 4) * 4 - top);
+      // Each hole is the control's own shape, rounded corners included: the WebView
+      // shows black wherever a hole is bigger than its control. Whole CSS pixels keep
+      // sub-pixel layout changes from repainting the video.
+      const hole = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        const left = Math.floor(rect.left);
+        const top = Math.floor(rect.top);
+        const width = Math.ceil(rect.right) - left;
+        const height = Math.ceil(rect.bottom) - top;
+        const { rx, ry } = cornerRadius(getComputedStyle(element).borderTopLeftRadius, width, height);
+        return { ...pixels(left, top, width, height), rx: Math.round(rx * scale), ry: Math.round(ry * scale) };
       };
       const controls = windowsClient
         ? Array.from(document.querySelectorAll("[data-stream-controls]:not([data-native-video-group]), [data-native-video-group] > *, [data-native-video-overlay]"))
-            .map((element) => element.getBoundingClientRect())
-            .filter((rect) => rect.width > 0 && rect.height > 0)
-            .map(snapped)
+            .filter((element) => {
+              const rect = element.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
+            })
+            .map(hole)
         : [];
       const layout = {
         picture: pixels(bounds.rect.x + bounds.x, bounds.rect.y + bounds.y, bounds.width, bounds.height),
@@ -2152,7 +2160,8 @@ export function StreamViewer({
       {mouseButtonsVisible && (
         <div
           role="group"
-          data-native-video-overlay
+          // One hole per button, so the gap between them shows the game.
+          data-native-video-group
           aria-label="Mouse buttons"
           className="absolute right-4 bottom-4 z-20 flex gap-2 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)]"
         >
@@ -2232,7 +2241,7 @@ export function StreamViewer({
                 <span className="stream-stat" title="Encode + one-way network + decode">
                   <b>{displayPipelineMs !== null ? Math.round(displayPipelineMs) : "—"}</b>ms delay
                 </span>
-                <span className="stream-stat"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
+                <span className="stream-stat stream-stat-loss"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
                 <span className="stream-stat stream-stat-extra"><b>{displayBitrateMbps.toFixed(1)}</b>Mbps</span>
                 <span className="stream-stat stream-stat-extra">{activeResolution} · {pathLabel}</span>
               </>

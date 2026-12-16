@@ -21,7 +21,7 @@ use windows::Win32::{
         Direct3D::D3D_DRIVER_TYPE_HARDWARE,
         Direct3D11::*,
         Dxgi::{Common::*, *},
-        Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
+        Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
     },
     Media::MediaFoundation::*,
     System::{
@@ -114,7 +114,14 @@ impl Viewer {
             for rect in layout.controls.iter().take(32) {
                 let left = rect.x.saturating_sub(picture.x);
                 let top = rect.y.saturating_sub(picture.y);
-                key.extend([left, top, left.saturating_add(rect.width), top.saturating_add(rect.height)]);
+                key.extend([
+                    left,
+                    top,
+                    left.saturating_add(rect.width),
+                    top.saturating_add(rect.height),
+                    rect.rx.max(0),
+                    rect.ry.max(0),
+                ]);
             }
             let mut applied = self.clip.lock().unwrap_or_else(|error| error.into_inner());
             if *applied != key {
@@ -122,8 +129,23 @@ impl Viewer {
                 if region.is_invalid() {
                     return Err("Could not clip the native video window".into());
                 }
-                for hole in key[2..].chunks_exact(4) {
-                    let exclusion = CreateRectRgn(hole[0], hole[1], hole[2], hole[3]);
+                for hole in key[2..].chunks_exact(6) {
+                    // A square hole around a rounded control shows the WebView's black
+                    // in its corners. CreateRoundRectRgn takes the corner ellipse's size,
+                    // and like CreateRectRgn leaves out the right and bottom edges, so one
+                    // extra pixel keeps the curve from cutting into the control's border.
+                    let exclusion = if hole[4] > 0 || hole[5] > 0 {
+                        CreateRoundRectRgn(
+                            hole[0],
+                            hole[1],
+                            hole[2] + 1,
+                            hole[3] + 1,
+                            hole[4] * 2,
+                            hole[5] * 2,
+                        )
+                    } else {
+                        CreateRectRgn(hole[0], hole[1], hole[2], hole[3])
+                    };
                     if !exclusion.is_invalid() {
                         CombineRgn(Some(region), Some(region), Some(exclusion), RGN_DIFF);
                         let _ = DeleteObject(exclusion.into());

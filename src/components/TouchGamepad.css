@@ -30,8 +30,10 @@
   border: 2px solid rgb(255 255 255 / 37%);
   border-radius: 50%;
   background: linear-gradient(160deg, rgb(34 35 38 / 85%), rgb(5 6 9 / 91%));
-  box-shadow: 0 4px 14px rgb(0 0 0 / 26%), inset 0 1px rgb(255 255 255 / 8%);
+  /* The dark outer ring and text shadow keep the controls readable over a white or bright game screen. */
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%), 0 4px 14px rgb(0 0 0 / 26%), inset 0 1px rgb(255 255 255 / 8%);
   color: #f5f6f8;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 70%);
   font-size: calc(var(--pad-button) * var(--control-scale) * .47);
   font-weight: 700;
   line-height: 1;
@@ -233,6 +235,10 @@
   font-size: clamp(11px, 2.8vw, 13px);
   font-weight: 600;
   white-space: nowrap;
+  /* On a narrow phone the stats can be wider than the screen: cut them at the bar's edge
+     instead of drawing white text over the game. */
+  overflow: hidden;
+  justify-content: safe center;
 }
 
 .stream-handle[data-compact="true"] {
@@ -339,6 +345,10 @@
 
 @media (max-width: 760px) {
   .stream-stat-extra { display: none; }
+}
+/* The health dot and its label still flag a lossy connection. */
+@media (max-width: 430px) {
+  .stream-stat-loss { display: none; }
 }
 
 /* Along the top, so the phone keyboard never covers it. */

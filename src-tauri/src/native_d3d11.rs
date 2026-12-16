@@ -8,6 +8,11 @@ pub struct SurfaceRect {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Corner radii of a control's hole, so the hole matches its rounded corners.
+    #[serde(default)]
+    pub rx: i32,
+    #[serde(default)]
+    pub ry: i32,
 }
 
 #[derive(Debug, Deserialize)]
