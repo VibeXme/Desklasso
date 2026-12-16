@@ -131,8 +131,10 @@ jobs:
           case "${{ matrix.distro }}" in
             archlinux*) pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth mesa libglvnd fontconfig alsa-lib harfbuzz fribidi wayland libva pipewire ;;
             fedora*) dnf install -y xorg-x11-server-Xvfb xauth util-linux mesa-libEGL mesa-libGL mesa-libgbm fontconfig alsa-lib harfbuzz fribidi libwayland-client libX11-xcb libva pipewire-libs ;;
+            # libgpg-error is one of the base libraries AppImages leave out; every Debian desktop
+            # has it (libgcrypt needs it), but the bare container image no longer does.
+            debian*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 libva2 libgpg-error0 $(apt-cache show libasound2t64 >/dev/null 2>&1 && echo libasound2t64 || echo libasound2) ;;
             # No libva here: the AppImage's own copy must step in.
-            debian*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 libva2 $(apt-cache show libasound2t64 >/dev/null 2>&1 && echo libasound2t64 || echo libasound2) ;;
             ubuntu*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libasound2t64 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 ;;
           esac
       - uses: actions/download-artifact@v4
