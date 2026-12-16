@@ -56,6 +56,12 @@ object VmaxScreen {
         }
     }
 
+    /** Captures a USB or Bluetooth mouse for the stream, or releases it. */
+    @JvmStatic
+    fun setMouseCapture(activity: Activity, webView: WebView, active: Boolean) {
+        VmaxPointer.setCapture(webView, active)
+    }
+
     /** The page has focused its text field; a WebView does not always open the keyboard for that. */
     @JvmStatic
     fun setKeyboard(activity: Activity, webView: WebView, visible: Boolean) {

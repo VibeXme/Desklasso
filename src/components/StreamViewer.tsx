@@ -960,6 +960,31 @@ export function StreamViewer({
     };
   }, []);
 
+  // On Android a USB or Bluetooth mouse is captured natively (tools/VmaxPointer.kt), which
+  // sends its raw counts straight to the host; the page only learns whether it holds.
+  const setAndroidCapture = useCallback((active: boolean) => {
+    void invoke("set_mouse_capture", { active }).catch((error) => {
+      console.warn("Mouse capture failed", error);
+    });
+  }, []);
+  useEffect(() => {
+    if (!androidClient) return;
+    const onCapture = (event: Event) => {
+      const captured = (event as CustomEvent<boolean>).detail === true;
+      if (!captured) autoLocked.current = false;
+      setPointerLocked(captured);
+      setMouseLockKind(captured ? "raw" : null);
+    };
+    window.addEventListener("vmax-mouse-capture", onCapture);
+    return () => {
+      window.removeEventListener("vmax-mouse-capture", onCapture);
+      setAndroidCapture(false);
+    };
+  }, [androidClient, setAndroidCapture]);
+  useEffect(() => {
+    if (androidClient && pointerLocked && (!connected || inputBlocked || overlayVisible)) setAndroidCapture(false);
+  }, [androidClient, pointerLocked, connected, inputBlocked, overlayVisible, setAndroidCapture]);
+
   useEffect(() => {
     function handlePointerLockChange() {
       const locked = document.pointerLockElement === canvasRef.current;
@@ -1666,6 +1691,13 @@ export function StreamViewer({
           return;
         }
       }
+      // A phone has no Esc that ends a capture, so the release shortcut does.
+      if (androidClient && event.ctrlKey && event.altKey && event.code === releaseKeyRef.current) {
+        event.preventDefault();
+        releaseHeldKeys();
+        setAndroidCapture(false);
+        return;
+      }
       if (isLocalSystemKey(event) && !(linuxClient && keyboardCaptured.current)) {
         releaseHeldKeys();
         return;
@@ -1768,7 +1800,7 @@ export function StreamViewer({
       window.removeEventListener("mouseup", onMouseUp, true);
       onBlur();
     };
-  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers]);
+  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers, setAndroidCapture]);
 
   useEffect(() => {
     if (!connected || inputBlocked) clearMouseMotion();
@@ -1825,6 +1857,11 @@ export function StreamViewer({
     }
     const canvas = canvasRef.current;
     void captureShortcuts();
+    if (androidClient && event.pointerType === "mouse" && remoteCursorHidden.current && !pointerLocked) {
+      autoLocked.current = true;
+      setAndroidCapture(true);
+      return;
+    }
     if (canvas && remoteCursorHidden.current && document.pointerLockElement !== canvas) {
       autoLocked.current = true;
       canvas.focus({ preventScroll: true });
@@ -1890,6 +1927,11 @@ export function StreamViewer({
   const handleTogglePointerLock = async () => {
     const canvas = canvasRef.current;
     if (!canvas) {
+      return;
+    }
+    if (androidClient) {
+      setOverlayVisible(false);
+      setAndroidCapture(!pointerLocked);
       return;
     }
     if (document.pointerLockElement === canvas) {
@@ -2270,9 +2312,10 @@ export function StreamViewer({
                 type="button"
                 aria-label="Toggle FPS mouse lock"
                 title="Relative mouse for games"
-                aria-pressed={androidClient ? relativeMouse : pointerLocked}
+                aria-pressed={androidClient ? relativeMouse || pointerLocked : pointerLocked}
                 onClick={() => {
-                  if (!androidClient) {
+                  // A mouse plugged into the phone is captured like on a PC.
+                  if (!androidClient || pointerLocked || matchMedia("(any-pointer: fine)").matches) {
                     void handleTogglePointerLock();
                     return;
                   }

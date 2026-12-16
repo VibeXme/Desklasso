@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod adaptive_bitrate;
+#[cfg(target_os = "android")]
+mod android_mouse;
 #[cfg(target_os = "windows")]
 mod admin;
 pub mod audio;
@@ -386,6 +388,22 @@ async fn set_stream_immersive(window: tauri::WebviewWindow, active: bool) -> Res
     call_android_screen(&window, "setStreaming", active)
 }
 
+/// Captures a USB or Bluetooth mouse on an Android viewer, or releases it.
+#[tauri::command]
+async fn set_mouse_capture(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, commands::AppState>,
+    active: bool,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if active {
+        android_mouse::start(state.active_tx.clone(), state.seq_counter.clone());
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = &state;
+    call_android_screen(&window, "setMouseCapture", active)
+}
+
 #[tauri::command]
 fn autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
     #[cfg(desktop)]
@@ -730,6 +748,7 @@ pub fn run() {
             set_run_as_admin,
             set_remote_keyboard,
             set_stream_immersive,
+            set_mouse_capture,
             commands::start_host_session,
             commands::list_host_displays,
             commands::list_encoder_gpus,
