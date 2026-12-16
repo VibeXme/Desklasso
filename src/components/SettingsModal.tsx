@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   Sparkles,
+  Users,
   Volume2,
   X,
 } from "lucide-react";
@@ -114,7 +115,7 @@ const CATEGORIES: readonly {
   {
     id: "connections",
     label: "Friends",
-    icon: Network,
+    icon: Users,
   },
   {
     id: "controller",
@@ -318,6 +319,14 @@ export function SettingsModal({
     if (open && isWindows) void invoke<boolean>("run_as_admin_enabled").then(setRunAsAdmin).catch(() => {});
   }, [open, desktop, isWindows]);
   const [activeTab, setActiveTab] = useState<SettingsTab>("video");
+  // On a phone the tabs are one scrolling row: keep the chosen one in view.
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => {
+      document.querySelector(".vmax-settings-nav .vmax-active-tab")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeTab, open]);
   const [turnTesting, setTurnTesting] = useState(false);
   const [turnTestResult, setTurnTestResult] = useState<string | null>(null);
   const [relayStatus, setRelayStatus] = useState<RelaySecretsStatus | null>(null);

@@ -2575,8 +2575,9 @@ export function StreamViewer({
                     setGamepadError(null);
                     void invoke("reconnect_stream_gamepad").catch((error) => setGamepadError(String(error)));
                   }}
+                  title="Reconnect controller"
                 >
-                  Reconnect controller
+                  Reconnect
                 </button>
               </div>
               {gamepadError && <p role="alert" className="text-xs text-red-300">{gamepadError}</p>}
