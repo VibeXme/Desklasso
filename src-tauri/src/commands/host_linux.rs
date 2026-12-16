@@ -15,7 +15,7 @@ use gstreamer::prelude::*;
 use gstreamer_app::{AppSink, AppSinkCallbacks, AppSrc};
 use gstreamer_video::UpstreamForceKeyUnitEvent;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::sync::Condvar;
+
 
 /// The AppImage brings its own GStreamer plugins, so only drivers can be missing there.
 fn in_appimage() -> bool {
@@ -357,20 +357,43 @@ fn launch(description: &str) -> Result<gst::Pipeline, String> {
         .map_err(|_| "Unexpected GStreamer pipeline".to_string())
 }
 
-#[derive(Default)]
-struct Mailbox {
-    sample: Option<gst::Sample>,
-    count: u32,
+use super::pw_capture::{Mailbox, PwCapture};
+
+/// Who reads the screen: GStreamer, or VmaX's own PipeWire reader where GStreamer can't.
+enum Feed {
+    Gst(gst::Pipeline),
+    Native(PwCapture),
 }
 
-/// The newest screen picture, delivered by the capture pipeline's own thread.
+/// The newest screen picture, delivered by the capture's own thread.
 struct Capture {
-    pipeline: gst::Pipeline,
-    mailbox: Arc<(StdMutex<Mailbox>, Condvar)>,
+    feed: Feed,
+    mailbox: Mailbox,
 }
 
 impl Capture {
     fn start(source: &Source, fps: u16, pointer: bool) -> Result<Self, String> {
+        let gst = Self::start_gst(source, fps, pointer);
+        let (Err(error), Source::Portal { fd, node, .. }) = (&gst, source) else { return gst };
+        // pipewiresrc knows only 8-bit formats in plain memory: a 10-bit screen, or a desktop
+        // that shares only graphics memory, gets "no more input formats". VmaX reads those itself,
+        // from shared memory first, then from graphics memory the CPU can read.
+        let mut reasons = vec![error.clone()];
+        for linear in [false, true] {
+            match PwCapture::start(Some(fd), *node, u32::from(fps), linear) {
+                Ok(native) => {
+                    eprintln!("[host] pipewiresrc failed ({error}); VmaX reads the screen itself ({})", native.format());
+                    let mailbox = native.mailbox.clone();
+                    return Ok(Self { feed: Feed::Native(native), mailbox });
+                }
+                Err(reason) => reasons.push(reason),
+            }
+        }
+        reasons.dedup();
+        Err(reasons.join("; "))
+    }
+
+    fn start_gst(source: &Source, fps: u16, pointer: bool) -> Result<Self, String> {
         let head = match source {
             // Copies give PipeWire its few buffers back at once; a still screen keeps one here.
             Source::Portal { fd, node, .. } => format!(
@@ -390,7 +413,7 @@ impl Capture {
             .by_name("out")
             .and_then(|e| e.downcast::<AppSink>().ok())
             .ok_or("Screen capture has no output")?;
-        let mailbox: Arc<(StdMutex<Mailbox>, Condvar)> = Arc::default();
+        let mailbox: Mailbox = Arc::default();
         let publish = mailbox.clone();
         sink.set_callbacks(
             AppSinkCallbacks::builder()
@@ -405,7 +428,15 @@ impl Capture {
                 .build(),
         );
         play(&pipeline).map_err(|e| format!("Screen capture could not start: {e}"))?;
-        Ok(Self { pipeline, mailbox })
+        Ok(Self { feed: Feed::Gst(pipeline), mailbox })
+    }
+
+    /// Why the capture stopped, once it has.
+    fn error(&self) -> Option<String> {
+        match &self.feed {
+            Feed::Gst(pipeline) => bus_error(pipeline),
+            Feed::Native(native) => native.error(),
+        }
     }
 
     /// Takes the newest picture, waiting for one until `deadline`.
@@ -414,7 +445,7 @@ impl Capture {
         let timeout = deadline.saturating_duration_since(Instant::now());
         self.mailbox
             .1
-            .wait_timeout_while(slot, timeout, |slot| slot.sample.is_none())
+            .wait_timeout_while(slot, timeout, |slot| slot.sample.is_none() && slot.error.is_none())
             .unwrap_or_else(|e| e.into_inner())
             .0
             .sample
@@ -427,7 +458,9 @@ impl Capture {
 
     /// Only X11 can change this while running.
     fn set_pointer(&self, visible: bool) {
-        if let Some(source) = self.pipeline.by_name("src") {
+        if let Feed::Gst(pipeline) = &self.feed
+            && let Some(source) = pipeline.by_name("src")
+        {
             set(&source, "show-pointer", if visible { "true" } else { "false" });
         }
     }
@@ -435,7 +468,9 @@ impl Capture {
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.pipeline.set_state(gst::State::Null);
+        if let Feed::Gst(pipeline) = &self.feed {
+            let _ = pipeline.set_state(gst::State::Null);
+        }
     }
 }
 
@@ -475,6 +510,13 @@ const VA: Options =
     &[("rate-control", "cbr"), ("b-frames", "0"), ("ref-frames", "1"), ("key-int-max", "1024")];
 const VAAPI: Options =
     &[("rate-control", "cbr"), ("max-bframes", "0"), ("refs", "1"), ("keyframe-period", "1024")];
+const VAAPI_LOW_POWER: Options = &[
+    ("tune", "low-power"),
+    ("rate-control", "cbr"),
+    ("max-bframes", "0"),
+    ("refs", "1"),
+    ("keyframe-period", "1024"),
+];
 const X264: Options = &[
     ("tune", "zerolatency"),
     ("speed-preset", "superfast"),
@@ -495,10 +537,14 @@ const ENCODERS: &[EncoderKind] = &[
     // Newer Intel GPUs (Gen 11+, Arc) only expose the low-power encoder.
     kind("vah265lpenc", "VA-API HEVC (low power)", VideoCodec::Hevc, true, VA),
     kind("vaapih265enc", "VA-API HEVC", VideoCodec::Hevc, true, VAAPI),
+    // GStreamer before 1.22 has only vaapi, which needs telling when a chip (Intel 11th gen and
+    // newer) has just the low-power encoder. Tried only after the line above fails.
+    kind("vaapih265enc", "VA-API HEVC (low power)", VideoCodec::Hevc, true, VAAPI_LOW_POWER),
     kind("nvh264enc", "NVIDIA H.264", VideoCodec::H264, true, NVIDIA),
     kind("vah264enc", "VA-API H.264", VideoCodec::H264, true, VA),
     kind("vah264lpenc", "VA-API H.264 (low power)", VideoCodec::H264, true, VA),
     kind("vaapih264enc", "VA-API H.264", VideoCodec::H264, true, VAAPI),
+    kind("vaapih264enc", "VA-API H.264 (low power)", VideoCodec::H264, true, VAAPI_LOW_POWER),
     kind("x264enc", "Software H.264", VideoCodec::H264, false, X264),
     kind("openh264enc", "Software H.264", VideoCodec::H264, false, OPENH264),
 ];
@@ -935,7 +981,7 @@ fn run(
     let mut capture = Capture::start(&screen.source, capture_fps, pointer)?;
     let Some(mut picture) = capture.wait(Instant::now() + Duration::from_secs(5)) else {
         return Err(
-            bus_error(&capture.pipeline).unwrap_or_else(|| "the screen sent no picture".into())
+            capture.error().unwrap_or_else(|| "the screen sent no picture".into())
         );
     };
     let mut bitrate = controls.target_bitrate_bps.load(Ordering::Relaxed);
@@ -966,7 +1012,7 @@ fn run(
     let mut screens_listed = started;
 
     while !stop_flag.load(Ordering::Relaxed) {
-        if let Some(error) = bus_error(&capture.pipeline) {
+        if let Some(error) = capture.error() {
             return Err(error);
         }
         let live = controls.connected.load(Ordering::Relaxed);
@@ -1285,7 +1331,12 @@ pub(crate) fn self_test() -> Result<String, String> {
         if in_appimage() { " (bundled in the AppImage)" } else { "" }
     );
     let elements = ["ximagesrc", "pipewiresrc", "pulsesrc", "avdec_h264", "vah264dec", "gtkglsink", "gtksink"];
-    let encoders = ENCODERS.iter().map(|kind| kind.element);
+    report += &format!(
+        "VmaX's own PipeWire screen reader: {}\n",
+        super::pw_capture::available().map_or_else(|e| format!("no ({e})"), |_| "yes".into())
+    );
+    let mut encoders: Vec<_> = ENCODERS.iter().map(|kind| kind.element).collect();
+    encoders.dedup();
     for element in elements.into_iter().chain(encoders) {
         let found = gst::ElementFactory::find(element).is_some();
         report += &format!("{element}: {}\n", if found { "yes" } else { "no" });

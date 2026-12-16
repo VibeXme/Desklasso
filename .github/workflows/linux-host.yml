@@ -121,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: ['archlinux:latest', 'fedora:latest', 'ubuntu:24.04']
+        distro: ['archlinux:latest', 'fedora:latest', 'ubuntu:24.04', 'debian:stable']
     runs-on: ubuntu-latest
     container: ${{ matrix.distro }}
     timeout-minutes: 20
@@ -132,6 +132,7 @@ jobs:
             archlinux*) pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth mesa libglvnd fontconfig alsa-lib harfbuzz fribidi wayland libva pipewire ;;
             fedora*) dnf install -y xorg-x11-server-Xvfb xauth util-linux mesa-libEGL mesa-libGL mesa-libgbm fontconfig alsa-lib harfbuzz fribidi libwayland-client libX11-xcb libva pipewire-libs ;;
             # No libva here: the AppImage's own copy must step in.
+            debian*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 libva2 $(apt-cache show libasound2t64 >/dev/null 2>&1 && echo libasound2t64 || echo libasound2) ;;
             ubuntu*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libgbm1 libfontconfig1 libasound2t64 libharfbuzz0b libfribidi0 libx11-xcb1 libwayland-client0 ;;
           esac
       - uses: actions/download-artifact@v4
@@ -153,7 +154,7 @@ jobs:
           pacman -Syu --noconfirm --needed base-devel git rust nodejs npm cmake clang \
             webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib systemd-libs dbus openssl xdotool \
             gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-va gst-plugin-gtk gst-plugin-pipewire mesa \
-            xdg-desktop-portal xorg-server-xvfb xorg-xauth
+            xdg-desktop-portal xorg-server-xvfb xorg-xauth pipewire wireplumber dbus
       - uses: actions/checkout@v4
       - name: Build the frontend
         run: npm ci && npm run build
@@ -161,6 +162,16 @@ jobs:
         run: src-tauri/linux/fetch-cloudflared.sh
       - name: Capture a virtual screen and encode it with Arch's GStreamer
         run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
+      - name: Read 8-bit and 10-bit screens from Arch's PipeWire
+        run: |
+          export XDG_RUNTIME_DIR=/tmp/xdg DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/xdg/bus
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+          mkdir -p ~/.config/wireplumber
+          grep -v bluetooth.lua /usr/share/wireplumber/wireplumber.conf > ~/.config/wireplumber/wireplumber.conf
+          pipewire & sleep 1
+          wireplumber & sleep 3
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::pw_capture -- --include-ignored --nocapture
       - name: Decode and draw a stream in the native viewer with Arch's GStreamer
         run: GST_DEBUG=2 xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked native_client -- --ignored --nocapture --test-threads=1
       - name: Build and install the Arch package from the latest release
