@@ -7968,6 +7968,7 @@ dependencies = [
  "iroh-tickets",
  "jni 0.21.1",
  "libc",
+ "libloading 0.9.0",
  "mini-nvcodec",
  "netdev",
  "nnnoiseless",

@@ -153,7 +153,7 @@ jobs:
           pacman -Syu --noconfirm --needed base-devel git rust nodejs npm cmake clang \
             webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib systemd-libs dbus openssl xdotool \
             gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-va gst-plugin-gtk gst-plugin-pipewire mesa \
-            xdg-desktop-portal xorg-server-xvfb xorg-xauth
+            xdg-desktop-portal xorg-server-xvfb xorg-xauth pipewire wireplumber dbus
       - uses: actions/checkout@v4
       - name: Build the frontend
         run: npm ci && npm run build
@@ -161,6 +161,16 @@ jobs:
         run: src-tauri/linux/fetch-cloudflared.sh
       - name: Capture a virtual screen and encode it with Arch's GStreamer
         run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
+      - name: Read 8-bit and 10-bit screens from Arch's PipeWire
+        run: |
+          export XDG_RUNTIME_DIR=/tmp/xdg DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/xdg/bus
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+          mkdir -p ~/.config/wireplumber
+          grep -v bluetooth.lua /usr/share/wireplumber/wireplumber.conf > ~/.config/wireplumber/wireplumber.conf
+          pipewire & sleep 1
+          wireplumber & sleep 3
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::pw_capture -- --include-ignored --nocapture
       - name: Decode and draw a stream in the native viewer with Arch's GStreamer
         run: GST_DEBUG=2 xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked native_client -- --ignored --nocapture --test-threads=1
       - name: Build and install the Arch package from the latest release
