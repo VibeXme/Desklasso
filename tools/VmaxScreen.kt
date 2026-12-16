@@ -18,6 +18,7 @@ object VmaxScreen {
 
     @JvmStatic
     fun setStreaming(activity: Activity, webView: WebView, active: Boolean) {
+        VmaxGamepad.setStreaming(activity, active)
         val window = activity.window ?: return
         val controller = WindowCompat.getInsetsController(window, webView)
         val observer = window.decorView.viewTreeObserver

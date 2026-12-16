@@ -4388,7 +4388,9 @@ pub async fn send_input_event(
     };
     let seq = state.seq_counter.fetch_add(1, Ordering::Relaxed);
     let pkt = build_input_packet(seq, input);
-    if pkt.is_high_frequency_motion()
+    // A position is replaced by the next one, so a full queue may drop it. Relative
+    // movement adds up: dropping it would lose part of a turn, so it waits for room.
+    if matches!(pkt.event, InputEvent::MouseMoveAbs { .. })
         || matches!(
             pkt.event,
             InputEvent::TouchPointer {

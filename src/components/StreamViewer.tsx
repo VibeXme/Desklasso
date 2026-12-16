@@ -33,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
+import { MotionSender, RelativeMotion, countsPerUnit, lockPointer, type LockKind } from "../lib/rawMouse";
 import {
   characterToCode,
   extractModifierMask,
@@ -1575,15 +1576,65 @@ export function StreamViewer({
     };
   }, []);
 
-  const mouseMotion = useRef<Extract<RemoteInputPayload, { kind: "mouse_move_abs" | "mouse_move_rel" }> | null>(null);
-  const flushMouseMotion = useCallback(() => {
-    const input = mouseMotion.current;
-    mouseMotion.current = null;
-    if (!input) return Promise.resolve();
-    const locked = document.pointerLockElement === canvasRef.current && canvasRef.current !== null;
-    if (locked !== (input.kind === "mouse_move_rel")) return Promise.resolve();
-    return dispatchRemoteInput(input);
+  // Movement goes out the moment it happens, one call at a time; what arrives meanwhile is
+  // added up for the next call. Fractions of a count wait for the next event.
+  type MouseMotion = Extract<RemoteInputPayload, { kind: "mouse_move_abs" | "mouse_move_rel" }>;
+  const relativeMotion = useRef(new RelativeMotion());
+  const [mouseLockKind, setMouseLockKind] = useState<LockKind | null>(null);
+  const mouseSender = useRef<MotionSender<MouseMotion> | null>(null);
+  mouseSender.current ??= new MotionSender<MouseMotion>(
+    (input) => {
+      const locked = document.pointerLockElement === canvasRef.current && canvasRef.current !== null;
+      // Movement from before a lock change belongs to the other mode.
+      if (locked !== (input.kind === "mouse_move_rel")) return Promise.resolve();
+      return dispatchRemoteInput(input);
+    },
+    (queued, next) =>
+      queued.kind === "mouse_move_rel" && next.kind === "mouse_move_rel"
+        ? { ...next, dx: queued.dx + next.dx, dy: queued.dy + next.dy }
+        : next,
+  );
+  const flushMouseMotion = useCallback(() => mouseSender.current!.flush(), []);
+  const clearMouseMotion = useCallback(() => {
+    mouseSender.current!.clear();
+    relativeMotion.current.reset();
   }, []);
+  const pushRelativeMotion = useCallback((movementX: number, movementY: number) => {
+    relativeMotion.current.add(movementX, movementY);
+    const delta = relativeMotion.current.take();
+    if (delta) mouseSender.current!.push({ kind: "mouse_move_rel", ...delta });
+  }, []);
+  const startLock = useCallback(async (canvas: HTMLCanvasElement) => {
+    clearMouseMotion();
+    const kind = await lockPointer(canvas);
+    relativeMotion.current.scale = countsPerUnit(kind, window.devicePixelRatio);
+    relativeMotion.current.reset();
+    setMouseLockKind(kind);
+    return kind;
+  }, [clearMouseMotion]);
+  // pointermove waits for the next screen refresh; pointerrawupdate comes straight from the mouse.
+  const rawUpdates = useRef(false);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!pointerLocked || !canvas || !connected || inputBlocked) {
+      rawUpdates.current = false;
+      return;
+    }
+    const onRaw = (event: Event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.pointerType !== "mouse" || document.pointerLockElement !== canvas) return;
+      rawUpdates.current = true;
+      pushRelativeMotion(pointer.movementX, pointer.movementY);
+    };
+    canvas.addEventListener("pointerrawupdate", onRaw);
+    return () => {
+      canvas.removeEventListener("pointerrawupdate", onRaw);
+      rawUpdates.current = false;
+    };
+  }, [pointerLocked, connected, inputBlocked, pushRelativeMotion]);
+  useEffect(() => {
+    if (!pointerLocked) setMouseLockKind(null);
+  }, [pointerLocked]);
 
   useEffect(() => {
     if (!connected || inputBlocked) return;
@@ -1712,13 +1763,9 @@ export function StreamViewer({
   }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers]);
 
   useEffect(() => {
-    if (!connected || inputBlocked) return;
-    const timer = window.setInterval(() => void flushMouseMotion(), 5);
-    return () => {
-      window.clearInterval(timer);
-      mouseMotion.current = null;
-    };
-  }, [connected, inputBlocked, flushMouseMotion]);
+    if (!connected || inputBlocked) clearMouseMotion();
+    return clearMouseMotion;
+  }, [connected, inputBlocked, clearMouseMotion]);
 
   const handleCanvasPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType === "touch") {
@@ -1734,26 +1781,18 @@ export function StreamViewer({
     }
 
     if (document.pointerLockElement === canvas) {
-      const dx = Math.round(event.movementX);
-      const dy = Math.round(event.movementY);
-      if (dx !== 0 || dy !== 0) {
-        const pending = mouseMotion.current;
-        mouseMotion.current = {
-          kind: "mouse_move_rel",
-          dx: dx + (pending?.kind === "mouse_move_rel" ? pending.dx : 0),
-          dy: dy + (pending?.kind === "mouse_move_rel" ? pending.dy : 0),
-        };
-      }
+      // Already sent by pointerrawupdate, which is faster.
+      if (!rawUpdates.current) pushRelativeMotion(event.movementX, event.movementY);
       return;
     }
 
     const coords = mapCanvasPointerNormalized(canvas, event.clientX, event.clientY, true);
     if (coords) {
-      mouseMotion.current = {
+      mouseSender.current!.push({
         kind: "mouse_move_abs",
         xNorm: coords.xNorm,
         yNorm: coords.yNorm,
-      };
+      });
     }
   };
 
@@ -1780,17 +1819,12 @@ export function StreamViewer({
     void captureShortcuts();
     if (canvas && remoteCursorHidden.current && document.pointerLockElement !== canvas) {
       autoLocked.current = true;
-      mouseMotion.current = null;
       canvas.focus({ preventScroll: true });
       // Where lock is unavailable the host still turns positions into movement.
-      void Promise.resolve(canvas.requestPointerLock()).catch(() => { autoLocked.current = false; });
+      void startLock(canvas).catch(() => { autoLocked.current = false; });
       return;
     }
-    if (canvas && document.pointerLockElement === canvas) {
-      void flushMouseMotion();
-    } else {
-      mouseMotion.current = null;
-    }
+    if (canvas && document.pointerLockElement !== canvas) clearMouseMotion();
     if (canvas && document.pointerLockElement !== canvas) {
       canvas.focus({ preventScroll: true });
       const coords = mapCanvasPointerNormalized(canvas, event.clientX, event.clientY, true);
@@ -1857,7 +1891,7 @@ export function StreamViewer({
       canvas.focus({ preventScroll: true });
       setOverlayVisible(false);
       try {
-        await canvas.requestPointerLock();
+        await startLock(canvas);
       } catch {
         setPointerLockError("Mouse lock failed. Click the stream and try again.");
         return;
@@ -2405,6 +2439,8 @@ export function StreamViewer({
                 {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}
                 {row("Frame pacing", playback && playback.intervalMs > 0 ? `${playback.intervalMs.toFixed(1)} ± ${playback.jitterMs.toFixed(1)} ms` : "—",
                   "Median interval between presented frames and the 95th-percentile deviation from it")}
+                {!touchFirst && row("Game mouse", mouseLockKind === "raw" ? "Raw, no acceleration" : mouseLockKind === "system" ? "System cursor" : "Not locked",
+                  "Raw reads the mouse itself, so the pointer speed and acceleration settings on this computer don't change how far the game turns")}
               </dl>
               {pathLabel === "Relay" && <p className="text-xs text-amber-300">
                 This session goes through a TCP relay, so lost packets freeze the video for a moment. For a steadier stream, add a UDP relay on the host in Settings → Network &amp; Audio, or turn on UPnP on its router.
