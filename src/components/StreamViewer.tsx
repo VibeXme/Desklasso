@@ -71,6 +71,7 @@ interface StreamViewerProps {
   connected: boolean;
   relayed: boolean;
   connectionPath?: ConnectionPath | null;
+  relayReason?: string | null;
   activePeerAddr?: string | null;
   resolution: ResolutionOption;
   pingMs: number;
@@ -351,6 +352,7 @@ export function StreamViewer({
   connected,
   relayed,
   connectionPath,
+  relayReason,
   activePeerAddr,
   resolution,
   pingMs,
@@ -2002,6 +2004,7 @@ export function StreamViewer({
         presentJitterMs: playback?.jitterMs ?? null,
         supersededFrames: playback?.superseded ?? null,
         transport: pathLabel,
+        relayReason: pathLabel === "Relay" ? relayReason ?? null : null,
         nativePath: nativeVideo,
         sharpness: viewerSharpness,
       },

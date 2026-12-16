@@ -1221,6 +1221,7 @@ export function App() {
             connected={isConnected}
             relayed={telemetry.relayed}
             connectionPath={telemetry.connection_path}
+            relayReason={telemetry.relay_reason}
             resolution={config.video.resolution}
             pingMs={livePingMs}
             activePeerAddr={telemetry?.active_peer_addr}
