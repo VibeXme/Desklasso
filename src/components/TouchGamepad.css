@@ -283,28 +283,28 @@
 .stream-health[data-level="poor"] { background: #ff6b6b; }
 .stream-cause { color: #f2c14e; }
 .stream-cause[data-level="poor"] { color: #ff8f8f; }
-.stream-problems { display: grid; gap: 8px; max-height: 11rem; overflow-y: auto; font-size: 12px; }
+.stream-problems { display: grid; gap: 6px; max-height: 8rem; overflow-y: auto; font-size: 12px; }
 .stream-problems li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
 .stream-problems time { color: var(--vmax-muted); font-variant-numeric: tabular-nums; }
 .stream-problems small { display: block; color: var(--vmax-muted); }
 .stream-stat { display: inline-flex; align-items: baseline; gap: 4px; color: #aeb7bc; font-weight: 500; }
 /* A fixed number width keeps the bar from resizing: on Windows each resize repaints the video under it. */
 .stream-stat b { min-width: 3ch; color: #f5f6f8; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
-.stream-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.stream-tiles > div { padding: 7px 8px; border-radius: var(--vmax-radius); background: var(--vmax-card); }
-.stream-tiles dt, .stream-details dt { color: var(--vmax-muted); font-size: 12px; }
-.stream-tiles dd { overflow: hidden; color: var(--vmax-text); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
-.stream-details { display: grid; gap: 5px; }
-.stream-details > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.stream-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.stream-tiles > div { padding: 5px 7px; border-radius: var(--vmax-radius); background: var(--vmax-card); }
+.stream-tiles dt, .stream-details dt { color: var(--vmax-muted); font-size: 11px; }
+.stream-tiles dd { overflow: hidden; color: var(--vmax-text); font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
+.stream-details { display: grid; gap: 3px; }
+.stream-details > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; line-height: 1.3; }
 .stream-details dt { flex: none; }
-.stream-details dd { color: var(--vmax-text); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.stream-details dd { color: var(--vmax-text); font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 
 /* The panel under the stats bar. It stops above the bottom edge and scrolls inside. */
 .stream-panel {
   display: flex;
   flex-direction: column;
-  width: min(21rem, calc(100vw - 1.5rem));
-  max-height: calc(100dvh - 4.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  width: min(19rem, calc(100vw - 1.5rem));
+  max-height: min(34rem, calc(100dvh - 4.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -314,21 +314,21 @@
   background: rgb(12 13 16 / 96%);
   box-shadow: 0 16px 40px #0007;
   color: var(--vmax-text);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 .stream-panel::-webkit-scrollbar { width: 6px; }
 .stream-panel::-webkit-scrollbar-thumb { border-radius: 3px; background: #ffffff2e; }
-.stream-panel-section { display: grid; gap: 10px; padding: 12px 14px; }
+.stream-panel-section { display: grid; gap: 7px; padding: 9px 12px; }
 .stream-panel-section + .stream-panel-section { border-top: 1px solid var(--vmax-line); }
-.stream-panel-label { color: var(--vmax-muted); font-size: 12px; font-weight: 600; }
+.stream-panel-label { color: var(--vmax-muted); font-size: 11.5px; font-weight: 600; }
 .stream-panel .vmax-disclosure { border-top: 0; }
-.stream-panel .vmax-disclosure summary { min-height: 34px; }
+.stream-panel .vmax-disclosure summary { min-height: 30px; }
 .stream-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
-.stream-setting select { min-height: 32px; max-width: 60%; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
-.stream-number { width: 5.5rem; min-height: 32px; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); font-variant-numeric: tabular-nums; }
-.stream-panel .stream-small-button { min-height: 32px; padding: 0 12px; font-size: 12.5px; }
+.stream-setting select { min-height: 30px; max-width: 60%; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
+.stream-number { width: 5.5rem; min-height: 30px; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); font-variant-numeric: tabular-nums; }
+.stream-panel .stream-small-button { min-height: 30px; padding: 0 12px; font-size: 12.5px; }
 .stream-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 10px; background: var(--vmax-card); }
-.stream-chips button { min-height: 30px; border: 0; border-radius: 7px; color: var(--vmax-muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.stream-chips button { min-height: 28px; border: 0; border-radius: 7px; color: var(--vmax-muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
 .stream-chips button:hover { color: var(--vmax-text); background: #ffffff0f; }
 .stream-chips button[aria-pressed="true"] { color: var(--vmax-accent-text); background: var(--vmax-accent); }
 .stream-screen-chips { grid-template-columns: 1fr; }
@@ -336,11 +336,16 @@
 .stream-chips button:disabled { cursor: default; opacity: 0.55; }
 .stream-chips button:disabled:hover { color: var(--vmax-muted); background: transparent; }
 
-@media (max-width: 380px) {
+@media (max-width: 330px) {
   .stream-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (pointer: coarse) {
-  .stream-chips button, .stream-setting select, .stream-number, .stream-panel .stream-small-button { min-height: 40px; }
+  .stream-chips button, .stream-setting select, .stream-number, .stream-panel .stream-small-button { min-height: 36px; }
+}
+/* Phones held sideways: the panel keeps to the short height and scrolls. */
+@media (max-height: 500px) {
+  .stream-panel-section { gap: 5px; padding: 7px 10px; }
+  .stream-problems { max-height: 5.5rem; }
 }
 
 @media (max-width: 760px) {

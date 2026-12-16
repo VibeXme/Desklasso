@@ -506,6 +506,8 @@ struct HostRuntimeControls {
     screens: Arc<StdMutex<HostScreens>>,
     /// A viewer's choice of screen, waiting for the capture loop. `Some(None)` is Automatic.
     switch_display: Arc<StdMutex<Option<Option<String>>>>,
+    /// The viewer is signed in to the host's own account. Only then may it change screens.
+    owner_viewer: bool,
 }
 
 /// The host's screens as viewers pick them.
@@ -539,7 +541,7 @@ impl HostRuntimeControls {
 
     /// Only the viewer at the keyboard and mouse may move the picture to another screen.
     fn may_switch_display(&self) -> bool {
-        self.effective_guest_input() & (GUEST_KEYBOARD | GUEST_MOUSE) != 0
+        self.owner_viewer && self.effective_guest_input() & (GUEST_KEYBOARD | GUEST_MOUSE) != 0
     }
 
     /// The menu a viewer shows, and the version it reflects.
@@ -3181,6 +3183,7 @@ fn register_session<'a>(
                                     cfg.saved_only,
                                     Some(cfg.room_code.clone()),
                                     None,
+                                    false,
                                 )
                                 .await
                                 {
@@ -3472,6 +3475,7 @@ async fn start_host_session_internal(
     saved_only: Option<bool>,
     rehost_room: Option<Option<String>>,
     invited_client: Option<String>,
+    owner_viewer: bool,
 ) -> Result<NetworkTelemetry, String> {
     if !cfg!(any(target_os = "windows", target_os = "linux")) {
         return Err("Hosting requires a Windows or Linux PC.".to_string());
@@ -3621,6 +3625,8 @@ async fn start_host_session_internal(
         client_display: Arc::default(),
         screens: Arc::default(),
         switch_display: Arc::default(),
+        // Only an approved request from the host's own account carries this.
+        owner_viewer: owner_viewer && invited_client.is_some(),
     };
 
     let capture_thread = match spawn_host_capture_thread(
@@ -3711,7 +3717,7 @@ pub async fn start_host_session(
     params: StartSessionParams,
     saved_only: Option<bool>,
 ) -> Result<NetworkTelemetry, String> {
-    start_host_session_internal(app, &state, params, saved_only, None, None).await
+    start_host_session_internal(app, &state, params, saved_only, None, None, false).await
 }
 
 pub(crate) async fn expire_waiting_invite(app: &AppHandle, route: &str) {
@@ -3729,9 +3735,10 @@ pub(crate) async fn host_approved_device(
     app: AppHandle,
     params: StartSessionParams,
     fingerprint: String,
+    same_account: bool,
 ) -> Result<String, String> {
     let state = app.state::<AppState>();
-    start_host_session_internal(app.clone(), &state, params, None, None, Some(fingerprint)).await?;
+    start_host_session_internal(app.clone(), &state, params, None, None, Some(fingerprint), same_account).await?;
     let route = tokio::time::timeout(Duration::from_secs(12), async {
         loop {
             let snapshot = get_network_snapshot(app.state::<AppState>()).await?;
@@ -5161,6 +5168,23 @@ pub async fn clear_crash_log() -> Result<(), String> {
         std::fs::remove_file(&path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_hosts_own_account_switches_screens() {
+    let mut host = HostRuntimeControls::default();
+    host.guest_input_mask.store(GUEST_ALL, Ordering::Release);
+    host.viewer_allowed.store(true, Ordering::Release);
+    host.publish_screens(Some(vec![
+        crate::protocol::HostDisplay { id: "a".into(), width: 1920, height: 1080, main: true },
+        crate::protocol::HostDisplay { id: "b".into(), width: 1920, height: 1080, main: false },
+    ]), None);
+    assert!(!host.request_display(Some("b".into())));
+    assert!(host.take_display_switch().is_none());
+    host.owner_viewer = true;
+    assert!(host.request_display(Some("b".into())));
+    assert_eq!(host.take_display_switch(), Some(Some("b".into())));
 }
 
 #[cfg(test)]
