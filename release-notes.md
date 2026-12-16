@@ -1,3 +1,32 @@
+## VmaX 7.2.0
+
+Focus: Linux hosts that work on any screen and any distro, HDR on Windows, a raw game mouse, and steadier streams on lossy connections.
+
+**Linux hosting**
+- **Every screen format is read.** VmaX now reads the screen share itself, in all 8-bit and 10-bit RGB formats, from shared memory or graphics memory. Hyprland and niri screens with `bitdepth 10`, which used to fail with "no more input formats", now stream.
+- **The AppImage hosts on Arch, Fedora, Ubuntu and Debian**, on X11 and Wayland. Each is tested on every change.
+- **11th gen Intel and newer use the low-power video encoder** that their graphics need.
+- **Fixed a crash when a screen share ended.**
+
+**Windows hosting**
+- **HDR and 10-bit desktops no longer look washed out.** The host captures them at full depth and converts them to normal colour before encoding, on NVIDIA, AMD and Intel.
+
+**Mouse, keyboard and controllers**
+- **The game mouse is raw and 1:1.** Windows pointer speed and acceleration no longer change how fast the camera turns, and moves go out as soon as they happen.
+- **OTG and Bluetooth mice work on Android** with raw movement. Press Ctrl+Alt and the release key to free the mouse.
+- **Phone controllers and rumble work on Android.**
+- **Alt+Tab keeps reaching the host** on Windows while the viewer is busy.
+
+**Connection**
+- **Direct connections are found more often.** VmaX asks more servers for its public address, waits a little longer, tries UPnP, and predicts the next ports a strict router will use, so fewer sessions fall back to the relay.
+- **A calm screen keeps its quality on a lossy link.** A short burst of lost packets on a mostly still screen no longer drops the stream to 1 or 2 Mbps for half a minute.
+- **The stream panel names the codec the host really sends**, also when the built-in decoder plays the stream.
+
+**Look and feel**
+- The overlay has no black corners on Windows, and the touch controls stay readable over bright games.
+- Only the host's own account can switch the host's screen.
+- The stream panel, phone toolbar and Settings tabs fit on phones.
+
 ## VmaX 7.1.1
 
 Focus: streams that go through a relay stay usable.
