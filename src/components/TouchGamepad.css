@@ -257,6 +257,11 @@
 .stream-logo { border-radius: 6px; }
 
 .stream-toolbar { padding: 5px 9px; flex-wrap: wrap; }
+/* Eleven buttons fit on one row down to a 360px phone instead of wrapping into a blob. */
+@media (max-width: 480px) {
+  .stream-toolbar { gap: clamp(2px, .8vw, 6px); padding: 4px 6px; }
+  .stream-toolbar button { width: clamp(26px, 7.2vw, 34px); }
+}
 .stream-toolbar > .stream-brand { margin-inline: 4px; }
 .stream-toolbar button {
   display: grid;
@@ -304,14 +309,15 @@
   display: flex;
   flex-direction: column;
   width: min(19rem, calc(100vw - 1.5rem));
-  max-height: min(34rem, calc(100dvh - 4.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  max-height: min(44rem, calc(100dvh - 4.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #ffffff2e transparent;
   border: 1px solid var(--vmax-line);
   border-radius: 14px;
-  background: rgb(12 13 16 / 96%);
+  /* Solid, like the stats bar: anything see-through shows black over native video. */
+  background: rgb(12 13 16);
   box-shadow: 0 16px 40px #0007;
   color: var(--vmax-text);
   font-size: 12.5px;
@@ -326,7 +332,7 @@
 .stream-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
 .stream-setting select { min-height: 30px; max-width: 60%; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
 .stream-number { width: 5.5rem; min-height: 30px; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); font-variant-numeric: tabular-nums; }
-.stream-panel .stream-small-button { min-height: 30px; padding: 0 12px; font-size: 12.5px; }
+.stream-panel .stream-small-button { min-height: 30px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
 .stream-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 10px; background: var(--vmax-card); }
 .stream-chips button { min-height: 28px; border: 0; border-radius: 7px; color: var(--vmax-muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
 .stream-chips button:hover { color: var(--vmax-text); background: #ffffff0f; }
