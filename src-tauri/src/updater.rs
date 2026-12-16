@@ -8,7 +8,12 @@
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use std::{path::{Path, PathBuf}, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
@@ -18,6 +23,10 @@ const LATEST: &str = "https://api.github.com/repos/VibeXme/VmaX/releases/latest"
 const DOWNLOADS: &str = "https://github.com/VibeXme/VmaX/releases/download/";
 const RELEASES: &str = "https://github.com/VibeXme/VmaX/releases/";
 const MAX_BYTES: usize = 500 * 1024 * 1024;
+/// A download that breaks off picks up where it stopped, this many times in all.
+const DOWNLOAD_TRIES: usize = 4;
+/// Cloudflare's and Google's DNS over HTTPS, by address, so finding them needs no DNS.
+const ENCRYPTED_DNS: [&str; 2] = ["https://1.1.1.1/dns-query", "https://8.8.8.8/resolve"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Update {
@@ -182,11 +191,18 @@ async fn install_package(_: &tauri::WebviewWindow, _: &Path) -> Result<(), Strin
 
 /// GitHub's API answers 60 requests an hour per address, which people sharing a mobile
 /// network's address run out of. The release page has no such limit and shows the same digests.
-async fn latest(client: &reqwest::Client) -> Result<Release, String> {
+async fn latest(clients: &Clients) -> Result<Release, String> {
+    match latest_with(&clients.system).await {
+        Ok(release) => Ok(release),
+        Err(error) => latest_with(&clients.encrypted_dns).await.map_err(|_| error),
+    }
+}
+
+async fn latest_with(client: &reqwest::Client) -> Result<Release, String> {
     let api = async {
         client.get(LATEST).timeout(Duration::from_secs(20)).send().await
-            .and_then(reqwest::Response::error_for_status).map_err(|error| error.to_string())?
-            .json().await.map_err(|error| error.to_string())
+            .and_then(reqwest::Response::error_for_status).map_err(|error| describe(&error))?
+            .json().await.map_err(|error| describe(&error))
     };
     match api.await {
         Ok(release) => Ok(release),
@@ -197,7 +213,7 @@ async fn latest(client: &reqwest::Client) -> Result<Release, String> {
 async fn from_release_page(client: &reqwest::Client) -> Result<Release, String> {
     let get = |url: String| async move {
         client.get(url).timeout(Duration::from_secs(20)).send().await
-            .and_then(reqwest::Response::error_for_status).map_err(|error| error.to_string())
+            .and_then(reqwest::Response::error_for_status).map_err(|error| describe(&error))
     };
     // releases/latest redirects to releases/tag/<tag>.
     let page = get(format!("{RELEASES}latest")).await?;
@@ -240,35 +256,197 @@ fn only_waiting(role: Option<crate::network::SessionRole>, phase: crate::network
     role == Some(SessionRole::Host) && phase == ConnectionPhase::WaitingForPeer
 }
 
-/// Stops as soon as a viewer joins: streaming needs the bandwidth.
-async fn download(client: &reqwest::Client, asset: &Asset, state: Option<&AppState>) -> Result<Vec<u8>, String> {
+/// Stops as soon as a viewer joins: streaming needs the bandwidth. A download that fails or
+/// breaks off tries again with encrypted DNS and picks up where it stopped.
+async fn download(clients: &Clients, asset: &Asset, state: Option<&AppState>) -> Result<Vec<u8>, String> {
     if !asset.browser_download_url.starts_with(DOWNLOADS) || asset.size > MAX_BYTES {
         return Err("The update has an unexpected address or size.".into());
     }
-    let mut response = client.get(&asset.browser_download_url).send().await
-        .and_then(reqwest::Response::error_for_status).map_err(|error| error.to_string())?;
     let limit = if asset.size == 0 { MAX_BYTES } else { asset.size };
     let mut bytes = Vec::with_capacity(asset.size);
-    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+    let mut failure = String::new();
+    for attempt in 0..DOWNLOAD_TRIES {
+        let client = if attempt == 0 { &clients.system } else { &clients.encrypted_dns };
+        match download_part(client, asset, state, &mut bytes, limit).await {
+            Ok(()) => {
+                verify(asset, &bytes)?;
+                return Ok(bytes);
+            }
+            Err(Stop::Waits(reason)) => return Err(reason),
+            Err(Stop::Failed(reason)) => {
+                tracing::warn!(attempt, received = bytes.len(), %reason, "update download failed");
+                failure = reason;
+            }
+        }
+    }
+    Err(format!("Could not download the update. {failure}"))
+}
+
+enum Stop {
+    /// Not worth another try.
+    Waits(String),
+    Failed(String),
+}
+
+/// Adds to `bytes` until the file is complete. Asks only for the missing part, and starts
+/// again when the server sends the whole file instead.
+async fn download_part(
+    client: &reqwest::Client,
+    asset: &Asset,
+    state: Option<&AppState>,
+    bytes: &mut Vec<u8>,
+    limit: usize,
+) -> Result<(), Stop> {
+    let mut request = client.get(&asset.browser_download_url);
+    if !bytes.is_empty() {
+        request = request.header(reqwest::header::RANGE, format!("bytes={}-", bytes.len()));
+    }
+    let mut response = request.send().await
+        .and_then(reqwest::Response::error_for_status).map_err(|error| Stop::Failed(describe(&error)))?;
+    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        bytes.clear();
+    }
+    while let Some(chunk) = response.chunk().await.map_err(|error| Stop::Failed(describe(&error)))? {
         if let Some(state) = state && streaming(state).await {
-            return Err("A session started, so the update waits.".into());
+            return Err(Stop::Waits("A session started, so the update waits.".into()));
         }
         bytes.extend_from_slice(&chunk);
         if bytes.len() > limit {
             break;
         }
     }
-    verify(asset, &bytes)?;
-    Ok(bytes)
+    if asset.size != 0 && bytes.len() < asset.size {
+        return Err(Stop::Failed(format!("The download stopped after {} of {} bytes.", bytes.len(), asset.size)));
+    }
+    Ok(())
 }
 
-fn client() -> Result<reqwest::Client, String> {
+/// reqwest's own message ("error sending request for url (...)") hides why. This names the
+/// server and the reason underneath, like a DNS failure, a reset or a timeout.
+fn describe(error: &reqwest::Error) -> String {
+    let host = error.url().and_then(|url| url.host_str()).unwrap_or("the update server").to_owned();
+    let mut reasons: Vec<String> = Vec::new();
+    let mut source = std::error::Error::source(error);
+    while let Some(inner) = source {
+        let reason = inner.to_string();
+        if !reasons.iter().any(|known| known.contains(&reason)) {
+            reasons.push(reason);
+        }
+        source = inner.source();
+    }
+    if error.is_timeout() && reasons.is_empty() {
+        reasons.push("it took too long".into());
+    }
+    match error.status() {
+        Some(status) => format!("{host} answered {status}."),
+        None if reasons.is_empty() => format!("Could not reach {host}: {error}."),
+        None => format!("Could not reach {host}: {}.", reasons.join(": ")),
+    }
+}
+
+/// One client that asks the system's DNS and one that asks encrypted DNS. Some mobile networks
+/// (several in India) answer the system's DNS for GitHub's download server with no address or
+/// with their own, while the phone's browser, which uses encrypted DNS, still gets through.
+struct Clients {
+    system: reqwest::Client,
+    encrypted_dns: reqwest::Client,
+}
+
+fn builder() -> reqwest::ClientBuilder {
     crate::turn_relay::https()
         .user_agent("VmaX")
         .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| error.to_string())
+}
+
+fn clients() -> Result<Clients, String> {
+    let dns = crate::turn_relay::https().https_only(true).build().map_err(|error| error.to_string())?;
+    Ok(Clients {
+        system: builder().build().map_err(|error| error.to_string())?,
+        encrypted_dns: builder()
+            .dns_resolver(Arc::new(EncryptedDns { client: dns }))
+            .build()
+            .map_err(|error| error.to_string())?,
+    })
+}
+
+struct EncryptedDns {
+    client: reqwest::Client,
+}
+
+impl reqwest::dns::Resolve for EncryptedDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let client = self.client.clone();
+        let name = name.as_str().to_owned();
+        Box::pin(async move {
+            if let Some(found) = ask_encrypted_dns(&client, &name).await {
+                return Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs);
+            }
+            // Encrypted DNS is blocked too: the system's answer is all there is.
+            let found: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 443)).await?.collect();
+            Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct DnsAnswer {
+    #[serde(rename = "Answer", default)]
+    answer: Vec<DnsRecord>,
+}
+
+#[derive(Deserialize)]
+struct DnsRecord {
+    #[serde(rename = "type")]
+    kind: u16,
+    data: String,
+}
+
+async fn ask_encrypted_dns(client: &reqwest::Client, name: &str) -> Option<Vec<SocketAddr>> {
+    let ask = |server: &str, kind: &str| {
+        let mut url = url::Url::parse(server).expect("a fixed address");
+        url.query_pairs_mut().append_pair("name", name).append_pair("type", kind);
+        async move {
+            client.get(url).header(reqwest::header::ACCEPT, "application/dns-json")
+                .timeout(Duration::from_secs(5)).send().await.ok()?
+                .error_for_status().ok()?.json::<DnsAnswer>().await.ok()
+        }
+    };
+    for server in ENCRYPTED_DNS {
+        let (v4, v6) = tokio::join!(ask(server, "A"), ask(server, "AAAA"));
+        let found = addresses(v4.into_iter().chain(v6));
+        if !found.is_empty() {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// The usable addresses in DNS answers. The URL's port replaces the one set here.
+fn addresses(answers: impl Iterator<Item = DnsAnswer>) -> Vec<SocketAddr> {
+    answers
+        .flat_map(|answer| answer.answer)
+        .filter(|record| matches!(record.kind, 1 | 28))
+        .filter_map(|record| record.data.parse::<IpAddr>().ok())
+        .filter(public)
+        .map(|ip| SocketAddr::new(ip, 443))
+        .collect()
+}
+
+/// Leaves out answers that point nowhere useful, as a blocking network's DNS might give.
+fn public(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, ..] = ip.octets();
+            let shared = first == 100 && second & 0xc0 == 64;
+            !(ip.is_unspecified() || ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_broadcast() || shared)
+        }
+        IpAddr::V6(ip) => {
+            let first = ip.segments()[0];
+            !(ip.is_unspecified() || ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80)
+        }
+    }
 }
 
 /// Looks for a newer release and puts it in place where that needs no one's approval.
@@ -283,8 +461,8 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
     if let Some((_, Some(program))) = &package {
         let _ = std::fs::remove_file(program.with_extension("vmax-old"));
     }
-    let client = client()?;
-    let release = latest(&client).await?;
+    let clients = clients()?;
+    let release = latest(&clients).await?;
     let Some(version) = newer(&release.tag_name, &app.package_info().version) else {
         return Ok(None);
     };
@@ -296,7 +474,7 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
             update.installable = true;
             return Ok(Some(update));
         };
-        let bytes = download(&client, asset, Some(state.inner())).await?;
+        let bytes = download(&clients, asset, Some(state.inner())).await?;
         match swap_in(&program, &bytes) {
             Ok(()) => {
                 update.ready = true;
@@ -326,11 +504,11 @@ pub async fn install_update(
     };
     // Read before installing: afterwards Linux calls the replaced file "(deleted)".
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
-    let client = client()?;
-    let release = latest(&client).await?;
+    let clients = clients()?;
+    let release = latest(&clients).await?;
     let version = newer(&release.tag_name, &app.package_info().version).ok_or("VmaX is already up to date.")?;
     let asset = release.assets.iter().find(|asset| asset.name == name).ok_or("This release has no file for this device yet.")?;
-    let bytes = download(&client, asset, Some(state.inner())).await?;
+    let bytes = download(&clients, asset, Some(state.inner())).await?;
 
     let folder = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("update");
     let file = folder.join(name);
@@ -410,6 +588,70 @@ mod tests {
     }
 
     #[test]
+    fn encrypted_dns_answers_keep_only_usable_addresses() {
+        let answers: Vec<DnsAnswer> = [
+            r#"{"Status":0,"Answer":[{"name":"objects.githubusercontent.com","type":5,"data":"cdn.example."},
+                {"name":"cdn.example","type":1,"data":"185.199.108.133"},{"type":1,"data":"0.0.0.0"},
+                {"type":1,"data":"10.0.0.1"},{"type":1,"data":"100.64.0.1"},{"type":1,"data":"127.0.0.1"}]}"#,
+            r#"{"Status":0,"Answer":[{"type":28,"data":"2606:50c0:8000::154"},{"type":28,"data":"::1"},{"type":28,"data":"fd00::1"}]}"#,
+            r#"{"Status":3}"#,
+        ].iter().map(|text| serde_json::from_str(text).unwrap()).collect();
+        let found: Vec<String> = addresses(answers.into_iter()).iter().map(|address| address.ip().to_string()).collect();
+        assert_eq!(found, ["185.199.108.133", "2606:50c0:8000::154"]);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_breaks_off_asks_only_for_the_rest() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let mut ranges = Vec::new();
+            for reply in [
+                // Promises six bytes and drops the connection after three.
+                "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabc",
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\n\r\ndef",
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = vec![0; 4096];
+                let read = socket.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..read]).to_lowercase();
+                ranges.push(request.lines().find(|line| line.starts_with("range:")).map(str::to_owned));
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+            ranges
+        });
+        let client = reqwest::Client::new();
+        let asset = Asset { name: "f".into(), size: 6, digest: None, browser_download_url: format!("http://127.0.0.1:{port}/f") };
+        let mut bytes = Vec::new();
+        assert!(matches!(download_part(&client, &asset, None, &mut bytes, 6).await, Err(Stop::Failed(_))));
+        assert_eq!(bytes, b"abc");
+        assert!(download_part(&client, &asset, None, &mut bytes, 6).await.is_ok());
+        assert_eq!(bytes, b"abcdef");
+        assert_eq!(server.await.unwrap(), [None, Some("range: bytes=3-".into())]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_says_which_server_and_why() {
+        // Nothing listens on port 9 here, so the connection is refused.
+        let client = reqwest::Client::builder().build().unwrap();
+        let error = client.get("http://127.0.0.1:9/file").send().await.unwrap_err();
+        let message = describe(&error);
+        assert!(message.starts_with("Could not reach 127.0.0.1: "), "{message}");
+        assert!(message.to_lowercase().contains("refused"), "{message}");
+        assert!(!message.contains("error sending request"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn the_encrypted_dns_client_still_finds_a_server_when_encrypted_dns_is_unreachable() {
+        // 1.1.1.1 and 8.8.8.8 may be blocked; the system's answer is used then.
+        let resolver = EncryptedDns { client: reqwest::Client::builder().timeout(Duration::from_millis(300)).build().unwrap() };
+        use reqwest::dns::Resolve;
+        let found: Vec<SocketAddr> = resolver.resolve("localhost".parse().unwrap()).await.unwrap().collect();
+        assert!(found.iter().any(|address| address.ip().is_loopback()), "{found:?}");
+    }
+
+    #[test]
     fn a_host_waiting_for_viewers_still_updates() {
         use crate::network::{ConnectionPhase, SessionRole};
         assert!(only_waiting(Some(SessionRole::Host), ConnectionPhase::WaitingForPeer));
@@ -439,14 +681,14 @@ mod tests {
     #[ignore = "reads the latest release page on GitHub"]
     async fn the_live_release_page_lists_every_download_with_a_digest() {
         crate::signaling::ensure_rustls_provider();
-        let release = from_release_page(&client().unwrap()).await.unwrap();
+        let release = from_release_page(&clients().unwrap().system).await.unwrap();
         assert!(newer(&release.tag_name, &Version::new(6, 0, 0)).is_some(), "{}", release.tag_name);
         for name in ["VmaX.exe", "VmaX-Android-arm64.apk", "VmaX-Linux-x86_64.AppImage", "VmaX-Linux-amd64.deb", "VmaX-Linux-x86_64.rpm"] {
             assert!(release.assets.iter().any(|asset| asset.name == name), "{name} missing");
         }
         // The smallest file, end to end: downloaded without a known size, checked by its digest.
         let relay = release.assets.iter().find(|asset| asset.name == "VmaX-Relay-Linux-x86_64.tar.gz").unwrap();
-        download(&client().unwrap(), relay, None).await.unwrap();
+        download(&clients().unwrap(), relay, None).await.unwrap();
     }
 
     /// The real thing: downloads the published VmaX.exe and swaps it in for a running program.
@@ -462,7 +704,7 @@ mod tests {
         let mut running = std::process::Command::new(&program).args(["-n", "60", "127.0.0.1"])
             .stdout(std::process::Stdio::null()).spawn().unwrap();
 
-        let client = client().unwrap();
+        let client = clients().unwrap();
         let release = latest(&client).await.unwrap();
         let asset = release.assets.iter().find(|asset| asset.name == "VmaX.exe").unwrap();
         let bytes = download(&client, asset, None).await.unwrap();

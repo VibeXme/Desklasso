@@ -1,3 +1,14 @@
+## VmaX 7.0.9
+
+Focus: updates that get through on mobile networks.
+
+**Android updates work on networks that block GitHub downloads**
+- **Update now no longer stops with "error sending request".** Some mobile networks, several of them in India, give no answer or a wrong answer when VmaX looks up GitHub's download server, while the phone's browser still gets through. When the first try fails, VmaX now looks the server up through Cloudflare's or Google's encrypted DNS and tries again, the way the browser does.
+- **A download that breaks off picks up where it stopped** instead of starting over, up to four tries. The file is still checked against its published SHA-256 before it is installed.
+- **Errors now say what went wrong**, such as which server could not be reached and whether the lookup failed, the connection was refused or it took too long, so a failed update can be reported.
+
+This applies to the update check and the download on every platform. If an update still fails, Settings shows the reason and a link to the download page.
+
 ## VmaX 7.0.8
 
 Focus: a smooth stream to far-away viewers.
