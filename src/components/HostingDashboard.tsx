@@ -134,6 +134,20 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
           </div>
         )}
 
+        {connected && (telemetry.guests?.length ?? 0) > 0 && (
+          <section className="vmax-form" aria-label="Guests">
+            <h2 className="vmax-section-label">Guests</h2>
+            <ul className="vmax-guests">
+              {telemetry.guests!.map((guest) => (
+                <li key={guest.slot}>
+                  <span>{guest.name ?? `Player ${guest.slot + 1}`}{guest.slot === Math.min(...telemetry.guests!.map((item) => item.slot)) ? " · keyboard and mouse" : ""}</span>
+                  <span>{guest.rtt_ms > 0 ? `${Math.round(guest.rtt_ms)} ms` : "—"}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {telemetry.saved_session && !connected && <p className="vmax-status">Waiting for an approved device.</p>}
         {connected && (
           <dl className="vmax-metrics">

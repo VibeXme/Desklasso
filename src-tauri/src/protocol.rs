@@ -566,6 +566,32 @@ impl InputPacket {
     }
 }
 
+/// One of the host's screens, as a viewer picks it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostDisplay {
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+    /// The screen Automatic shows.
+    #[serde(default)]
+    pub main: bool,
+}
+
+/// A viewer's computer name made safe to show: one line, no control characters, 40 at most.
+pub fn guest_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(40)
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ControlMessage {
@@ -621,6 +647,26 @@ pub enum ControlMessage {
         preferred_codecs: Vec<VideoCodec>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display: Option<crate::handshake::ClientDisplay>,
+        /// Viewers from 7.1 understand `HostDisplays` and may send `SwitchDisplay`.
+        /// Hosts only send those to viewers that set it: older ones end the session
+        /// on a message they do not know.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        display_switch: bool,
+        /// This viewer's computer name, shown to the host in its guest list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// The host's screens, and which one the stream shows. `current` is `None` on Automatic
+    /// (the main screen). Sent only to viewers that set `display_switch`.
+    HostDisplays {
+        displays: Vec<HostDisplay>,
+        current: Option<String>,
+        /// False while the host keeps control to itself; the viewer then only sees the list.
+        can_switch: bool,
+    },
+    /// Show another of the host's screens. `None` goes back to Automatic.
+    SwitchDisplay {
+        id: Option<String>,
     },
     TextFocus {
         tap_id: u32,
@@ -1738,5 +1784,83 @@ mod fec_loss_tests {
             five_percent_delivered as f64 / FRAMES as f64 > 0.8, // 35-packet frames: a block fails at 3+ losses, so ~87% is the expected rate at 5%
             "5% loss: delivered only {five_percent_delivered}/{FRAMES}"
         );
+    }
+}
+
+#[cfg(test)]
+mod display_switch_tests {
+    use super::*;
+
+    fn round_trip(message: &ControlMessage) -> ControlMessage {
+        ControlMessage::decode_datagram(&message.encode_datagram().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn capabilities_from_older_viewers_still_decode() {
+        // What a 7.0 viewer sends: no switch flag, no name.
+        let old = br#"{"type":"client_capabilities","preferred_codecs":["h264"]}"#;
+        let ControlMessage::ClientCapabilities { display_switch, name, .. } =
+            ControlMessage::decode_json(old).unwrap()
+        else {
+            panic!("wrong message");
+        };
+        assert!(!display_switch);
+        assert_eq!(name, None);
+    }
+
+    #[test]
+    fn older_hosts_see_only_fields_they_know_unless_the_viewer_opts_in() {
+        let quiet = ControlMessage::ClientCapabilities {
+            preferred_codecs: vec![VideoCodec::H264],
+            display: None,
+            display_switch: false,
+            name: None,
+        };
+        let json = String::from_utf8(serde_json::to_vec(&quiet).unwrap()).unwrap();
+        assert!(!json.contains("display_switch") && !json.contains("name"), "{json}");
+        let opted = ControlMessage::ClientCapabilities {
+            preferred_codecs: vec![VideoCodec::H264],
+            display: None,
+            display_switch: true,
+            name: Some("Living room PC".into()),
+        };
+        let ControlMessage::ClientCapabilities { display_switch, name, .. } = round_trip(&opted) else {
+            panic!("wrong message");
+        };
+        assert!(display_switch);
+        assert_eq!(name.as_deref(), Some("Living room PC"));
+    }
+
+    #[test]
+    fn display_list_and_switch_round_trip() {
+        let list = ControlMessage::HostDisplays {
+            displays: vec![
+                HostDisplay { id: r"\\.\DISPLAY1".into(), width: 2560, height: 1440, main: true },
+                HostDisplay { id: r"\\.\DISPLAY2".into(), width: 1920, height: 1080, main: false },
+            ],
+            current: Some(r"\\.\DISPLAY2".into()),
+            can_switch: true,
+        };
+        let ControlMessage::HostDisplays { displays, current, can_switch } = round_trip(&list) else {
+            panic!("wrong message");
+        };
+        assert_eq!(displays.len(), 2);
+        assert!(displays[0].main && !displays[1].main);
+        assert_eq!(current.as_deref(), Some(r"\\.\DISPLAY2"));
+        assert!(can_switch);
+        for id in [None, Some("DP-1".to_string())] {
+            let ControlMessage::SwitchDisplay { id: back } = round_trip(&ControlMessage::SwitchDisplay { id: id.clone() }) else {
+                panic!("wrong message");
+            };
+            assert_eq!(back, id);
+        }
+    }
+
+    #[test]
+    fn guest_names_are_one_short_line() {
+        assert_eq!(guest_name("  Anuvab's\tPC \n").as_deref(), Some("Anuvab's PC"));
+        assert_eq!(guest_name("\u{7}\u{1b}[2J"), Some("[2J".into()));
+        assert_eq!(guest_name("   "), None);
+        assert_eq!(guest_name(&"x".repeat(100)).map(|name| name.chars().count()), Some(40));
     }
 }

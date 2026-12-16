@@ -776,6 +776,18 @@ pub mod win {
         y: i32,
     }
 
+    impl CaptureDisplay {
+        /// As a viewer's screen menu shows it. Windows puts the main screen at (0, 0).
+        pub(crate) fn host_display(&self) -> crate::protocol::HostDisplay {
+            crate::protocol::HostDisplay {
+                id: self.id.clone(),
+                width: self.width.max(0) as u32,
+                height: self.height.max(0) as u32,
+                main: self.x == 0 && self.y == 0,
+            }
+        }
+    }
+
     fn display_id(desc: &DXGI_OUTPUT_DESC) -> String {
         let end = desc
             .DeviceName

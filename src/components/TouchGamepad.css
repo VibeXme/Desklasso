@@ -325,6 +325,10 @@
 .stream-chips button { min-height: 30px; border: 0; border-radius: 7px; color: var(--vmax-muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
 .stream-chips button:hover { color: var(--vmax-text); background: #ffffff0f; }
 .stream-chips button[aria-pressed="true"] { color: var(--vmax-accent-text); background: var(--vmax-accent); }
+.stream-screen-chips { grid-template-columns: 1fr; }
+.stream-screen-chips button { padding: 0 10px; text-align: left; }
+.stream-chips button:disabled { cursor: default; opacity: 0.55; }
+.stream-chips button:disabled:hover { color: var(--vmax-muted); background: transparent; }
 
 @media (max-width: 380px) {
   .stream-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

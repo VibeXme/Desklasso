@@ -13,6 +13,8 @@ import {
   ScanLine,
   Radio,
   RefreshCw,
+  Search,
+  Share2,
   SlidersHorizontal,
   Square,
   Wifi,
@@ -276,7 +278,10 @@ export function App() {
   const [requestedFriends, setRequestedFriends] = useState<string[]>([]);
   const [friendAction, setFriendAction] = useState<string | null>(null);
   const savedHosts = saved.devices.filter((device) => device.role === "host");
-  const visibleHosts = favoritesOnly ? savedHosts.filter((device) => favorites.includes(device.fingerprint)) : savedHosts;
+  const [friendSearch, setFriendSearch] = useState("");
+  const friendQuery = friendSearch.trim().toLowerCase();
+  const visibleHosts = (favoritesOnly ? savedHosts.filter((device) => favorites.includes(device.fingerprint)) : savedHosts)
+    .filter((device) => !friendQuery || device.name.toLowerCase().includes(friendQuery));
   const [autoSuspended, setAutoSuspended] = useState(false);
   const [joinTab, setJoinTab] = useState<"invite" | "discover">("invite");
   const [discoveredHosts, setDiscoveredHosts] = useState<DiscoveredHost[]>([]);
@@ -1057,13 +1062,6 @@ export function App() {
     setSettingsOpen(true);
   }
 
-  function openInvite() {
-    setPage("home");
-    setMode("join");
-    setJoinTab("invite");
-    requestAnimationFrame(() => document.getElementById("vmax-invite")?.focus());
-  }
-
   function openSessions() {
     setPage("sessions");
     setMode(defaultMode);
@@ -1314,24 +1312,52 @@ export function App() {
               )}
               {page === "friends" && (
                 <header className="vmax-home">
-                  <div><h1>Friends</h1><p>Computers you have joined before. Connect again in one click.</p></div>
+                  <div><h1>Friends</h1><p>Share this computer, or join a friend’s. Computers you joined before stay here.</p></div>
                   {savedHosts.length > 0 && <button type="button" className="vmax-secondary" onClick={() => openSettings("connections")}>Manage</button>}
                 </header>
+              )}
+              {page === "friends" && canHost && (
+                <section className="vmax-form" aria-label="This computer">
+                  <div className="vmax-computer vmax-this-computer">
+                    <Monitor size={20} />
+                    <div><strong>This computer</strong><small>Share makes an invite link and QR code. You allow anyone who types only the code.</small></div>
+                    <div className="vmax-chip-row">
+                      <button type="button" className="vmax-primary" disabled={busy || isSessionActive} onClick={() => void handleStartHost()}><Share2 size={16} /> Share</button>
+                      {saved.autoHostEndpoint && (
+                        <button type="button" className="vmax-secondary" disabled={busy || isSessionActive}
+                          title="Only friends you accepted before can join"
+                          onClick={() => {
+                            setAutoSuspended(false);
+                            setAutomaticAttempts(0);
+                            if (saved.autoHostEndpoint) void handleStartHost(saved.autoHostEndpoint, true);
+                          }}><Radio size={16} /> Friends only</button>
+                      )}
+                    </div>
+                  </div>
+                </section>
               )}
               {page === "friends" && savedHosts.length === 0 && (
                 <section className="vmax-empty" aria-label="Friends">
                   <h2>No saved computers yet</h2>
-                  <p>Join a host once with its invite link or QR code and it shows up here.</p>
-                  <button type="button" className="vmax-primary" onClick={openInvite}><Link2 size={16} /> Join with invite</button>
+                  <p>Join a friend once with their invite link or code below and their computer shows up here.</p>
                 </section>
               )}
               {page === "friends" && savedHosts.length > 0 && (
                 <section className="vmax-form" aria-label="Friends">
-                  <div className="vmax-switch" aria-label="Filter friends">
-                    <button type="button" aria-pressed={!favoritesOnly} onClick={() => setFavoritesOnly(false)}>All</button>
-                    <button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}>Favorites</button>
+                  <div className="vmax-field-row vmax-friend-tools">
+                    {savedHosts.length > 3 && (
+                      <label className="vmax-search">
+                        <Search size={15} aria-hidden="true" />
+                        <input type="search" aria-label="Search friends’ computers" placeholder="Search" value={friendSearch}
+                          onChange={(event) => setFriendSearch(event.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+                      </label>
+                    )}
+                    <div className="vmax-switch" aria-label="Filter friends">
+                      <button type="button" aria-pressed={!favoritesOnly} onClick={() => setFavoritesOnly(false)}>All</button>
+                      <button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}>Favorites</button>
+                    </div>
                   </div>
-                  {visibleHosts.length === 0 && <p className="vmax-status">No favorites yet. Star a computer to pin it here.</p>}
+                  {visibleHosts.length === 0 && <p className="vmax-status">{friendQuery ? "No computer matches that name." : "No favorites yet. Star a computer to pin it here."}</p>}
                   {visibleHosts.length > 0 && <div className="vmax-list">{visibleHosts.map((device) => (
                     <div className="vmax-computer" key={device.fingerprint}>
                       <Monitor size={20} /><div><strong>{device.name}</strong><small>{device.endpoint.startsWith("wss:") ? "Internet" : "Local network"}{requestedFriends.includes(device.fingerprint) ? " · request sent" : ""}</small></div>
@@ -1355,17 +1381,19 @@ export function App() {
                       </div>
                     </div>
                   ))}</div>}
-                  <button type="button" className="vmax-secondary justify-self-start" onClick={openInvite}><Link2 size={16} /> Join with invite</button>
-                  {canHost && saved.autoHostEndpoint && (
-                    <button type="button" className="vmax-secondary" disabled={busy || isSessionActive}
-                      onClick={() => {
-                        setAutoSuspended(false);
-                        setAutomaticAttempts(0);
-                        if (saved.autoHostEndpoint) void handleStartHost(saved.autoHostEndpoint, true);
-                      }}><Radio size={16} /> Host for friends</button>
-                  )}
                   {friendInboxError && !friendRequests.length && <p className="vmax-status">{friendInboxError}</p>}
                 </section>
+              )}
+              {page === "friends" && (
+                <form className="vmax-form" aria-label="Join a friend" onSubmit={(event) => { event.preventDefault(); if (!busy && !isSessionActive) void handleJoin(); }}>
+                  <label htmlFor="vmax-friend-invite">Join with an invite link or code</label>
+                  <div className="vmax-field-row vmax-friend-invite-row">
+                    <input id="vmax-friend-invite" value={inviteInput} onChange={(event) => setInviteInput(event.target.value)} placeholder="XXXX-XXXX or vmax://join/…" inputMode="url" enterKeyHint="go" autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy || isSessionActive} />
+                    <button type="button" className="vmax-secondary" disabled={busy || isSessionActive} onClick={pasteInvite}>Paste</button>
+                    <button type="button" className="vmax-secondary" aria-label="Scan QR" title="Scan QR" disabled={busy || isSessionActive} onClick={() => setQrOpen(true)}><ScanLine size={17} /></button>
+                    <button type="submit" className="vmax-primary" disabled={busy || isSessionActive || !inviteInput.trim()}><ArrowRight size={17} /> Join</button>
+                  </div>
+                </form>
               )}
               {(page === "home" || page === "sessions") && (page === "sessions" && mode === "host" ? (
                 <>

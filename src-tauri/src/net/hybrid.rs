@@ -135,6 +135,10 @@ struct Player {
     rtt_window: Option<(Duration, Instant)>,
     last_relative_motion: Option<u64>,
     display: Option<crate::handshake::ClientDisplay>,
+    /// The viewer's computer name, for the host's guest list.
+    name: Option<String>,
+    /// The viewer understands the host's screen list (7.1 and later).
+    display_switch: bool,
     /// Round trips measured from the host's own probe stamps.
     probes: Probes,
     /// Video wire bits per second the viewer received (viewers from 7.0 report it).
@@ -171,6 +175,8 @@ impl Player {
             rtt_window: None,
             last_relative_motion: None,
             display: None,
+            name: None,
+            display_switch: false,
             probes: Probes::default(),
             received_bps: None,
             received_at: None,
@@ -682,16 +688,35 @@ impl Room {
                 ControlMessage::ClientCapabilities {
                     preferred_codecs,
                     mut display,
+                    display_switch,
+                    name,
                 } => {
-                    let mut slots = self.state.0.slots.lock().unwrap();
-                    let player = slots[slot].as_mut().unwrap();
-                    player.codecs = supported_codecs(preferred_codecs);
-                    if let Some(display) = &mut display {
-                        display.hevc_main10 &=
-                            link.supports_main10() && player.codecs.contains(&VideoCodec::Hevc);
-                        display.hevc_444 = false;
+                    let wants_screens = {
+                        let mut slots = self.state.0.slots.lock().unwrap();
+                        let player = slots[slot].as_mut().unwrap();
+                        player.codecs = supported_codecs(preferred_codecs);
+                        if let Some(display) = &mut display {
+                            display.hevc_main10 &=
+                                link.supports_main10() && player.codecs.contains(&VideoCodec::Hevc);
+                            display.hevc_444 = false;
+                        }
+                        player.display = display;
+                        if let Some(name) = name.as_deref().and_then(crate::protocol::guest_name) {
+                            player.name = Some(name);
+                        }
+                        let first = display_switch && !player.display_switch;
+                        player.display_switch |= display_switch;
+                        first
+                    };
+                    if wants_screens {
+                        let _ = self.events.send(NetworkEvent::DisplaysWanted { slot });
                     }
-                    player.display = display;
+                }
+                // Only viewers that were sent the screen list know this message.
+                message @ ControlMessage::SwitchDisplay { .. } => {
+                    let _ = self
+                        .events
+                        .send(NetworkEvent::PlayerControl { slot, message });
                 }
                 ControlMessage::TelemetryFeedback { loss_pct, received_bps, .. }
                     if (0.0..=100.0).contains(&loss_pct) =>
@@ -731,6 +756,26 @@ impl Room {
                 reason: "viewer requires a keyframe".into(),
             });
         }
+    }
+
+    /// Who is watching, for the host's guest list.
+    fn guests(&self) -> Vec<crate::network::GuestTelemetry> {
+        self.state
+            .0
+            .slots
+            .lock()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, player)| {
+                let player = player.as_ref().filter(|player| player.active)?;
+                Some(crate::network::GuestTelemetry {
+                    slot: slot as u8,
+                    name: player.name.clone(),
+                    rtt_ms: player.path.map_or(0.0, |path| path.rtt.as_secs_f64() * 1000.0),
+                })
+            })
+            .collect()
     }
 
     fn ceiling(&self, slots: &[Option<Player>; MAX_PLAYERS]) -> u32 {
@@ -943,6 +988,7 @@ pub(crate) async fn run_host(
                 {
                     let mut snapshot = telemetry.lock().await;
                     snapshot.active_players = count as u8;
+                    snapshot.guests = room.guests();
                     snapshot.target_bitrate_bps = rate;
                     if let Some(region) = &room.region {
                         // The regional room re-registers under a new code after its socket drops.
@@ -953,7 +999,7 @@ pub(crate) async fn run_host(
                 if count > 0 && (previous_codecs != codecs || previous_display != display) {
                     previous_codecs = codecs.clone();
                     previous_display = display;
-                    let _ = events.send(NetworkEvent::ControlReceived(ControlMessage::ClientCapabilities { preferred_codecs: codecs, display }));
+                    let _ = events.send(NetworkEvent::ControlReceived(ControlMessage::ClientCapabilities { preferred_codecs: codecs, display, display_switch: false, name: None }));
                 } else if count == 0 {
                     previous_codecs.clear();
                     previous_display = None;

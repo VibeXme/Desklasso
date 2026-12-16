@@ -24,6 +24,7 @@ const DOUBLE_ESCAPE: Duration = Duration::from_millis(400);
 pub enum CaptureEvent {
     Key(FrontendInputPayload),
     ToggleOverlay,
+    NextScreen,
     Released,
 }
 
@@ -79,6 +80,11 @@ impl Capture {
         // Ctrl+Shift+M opens the stream overlay even while keys go to the host.
         if pressed && code == 0x32 && modifiers == 3 {
             let _ = self.sender.send(CaptureEvent::ToggleOverlay);
+            return Action::Forward;
+        }
+        // Ctrl+Shift+D shows the host's next screen.
+        if pressed && code == 0x20 && modifiers == 3 {
+            let _ = self.sender.send(CaptureEvent::NextScreen);
             return Action::Forward;
         }
         if pressed {

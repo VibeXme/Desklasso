@@ -76,6 +76,24 @@ pub(super) fn list_displays(app: &AppHandle) -> Result<Vec<Display>, String> {
         .collect())
 }
 
+/// The screens a viewer can move the picture between. On Wayland the system's own dialog
+/// chose one screen and there is nothing to switch to.
+fn host_displays(app: &AppHandle) -> Option<Vec<crate::protocol::HostDisplay>> {
+    let main = app.primary_monitor().ok().flatten().and_then(|m| m.name().cloned());
+    let displays = list_displays(app).ok()?;
+    Some(
+        displays
+            .into_iter()
+            .map(|d| crate::protocol::HostDisplay {
+                main: main.as_deref() == Some(d.id.as_str()),
+                id: d.id,
+                width: d.width,
+                height: d.height,
+            })
+            .collect(),
+    )
+}
+
 type Rect = (f64, f64, f64, f64);
 
 /// Where `part` sits in the box around all `monitors`, as fractions.
@@ -839,7 +857,7 @@ pub(super) async fn spawn(
         emit_packet_log(&app, "INPUT", "WARN", error);
     }
     let pointer = controls.hardware_cursor.load(Ordering::Relaxed);
-    let screen = Screen::open(&app, params.capture_display.as_deref(), pointer).await?;
+    let mut screen = Screen::open(&app, params.capture_display.as_deref(), pointer).await?;
     if let Ok(mut bounds) = controls.desktop_bounds.lock() {
         *bounds = Some(screen.area);
     }
@@ -849,7 +867,7 @@ pub(super) async fn spawn(
         .name("vmax-host-encoder".into())
         .spawn(move || {
             let mut ready = Some(ready);
-            let result = run(&app, &params, &video_tx, &controls, &stop_flag, &screen, &mut ready);
+            let result = run(&app, &params, &video_tx, &controls, &stop_flag, &mut screen, &mut ready);
             drop(screen);
             let Err(error) = result else { return };
             if let Some(ready) = ready {
@@ -891,7 +909,7 @@ fn run(
     video_tx: &crate::network::VideoSender,
     controls: &HostRuntimeControls,
     stop_flag: &AtomicBool,
-    screen: &Screen,
+    screen: &mut Screen,
     ready: &mut Ready,
 ) -> Result<(), String> {
     let size = || {
@@ -943,12 +961,45 @@ fn run(
     let mut cpu = None;
     let (mut second, mut tick) = (started, started);
     let (mut encoded, mut shown) = (0u32, 0u32);
+    let x11 = matches!(screen.source, Source::X11 { .. });
+    controls.publish_screens(if x11 { host_displays(app) } else { Some(Vec::new()) }, Some(None));
+    let mut screens_listed = started;
 
     while !stop_flag.load(Ordering::Relaxed) {
         if let Some(error) = bus_error(&capture.pipeline) {
             return Err(error);
         }
         let live = controls.connected.load(Ordering::Relaxed);
+        if let Some(choice) = controls.take_display_switch()
+            && x11
+        {
+            // Automatic is the screen hosting started with.
+            let wanted = choice.clone().or_else(|| params.capture_display.clone());
+            let switched = tauri::async_runtime::block_on(Screen::open(app, wanted.as_deref(), pointer))
+                .and_then(|next| Ok((Capture::start(&next.source, capture_fps, pointer)?, next)));
+            match switched {
+                Ok((next_capture, next)) => {
+                    capture = next_capture;
+                    *screen = next;
+                    if let Ok(mut bounds) = controls.desktop_bounds.lock() {
+                        *bounds = Some(screen.area);
+                    }
+                    fresh = true;
+                    last_idr = None;
+                    controls.force_idr.store(true, Ordering::Release);
+                    controls.publish_screens(None, Some(choice));
+                    let name = wanted.as_deref().unwrap_or("the main screen").to_owned();
+                    emit_packet_log(app, "CAPTURE", "SCREEN", format!("Showing {name}"));
+                }
+                Err(error) => {
+                    emit_packet_log(app, "CAPTURE", "WARN", format!("That screen could not be shown: {error}"));
+                }
+            }
+        }
+        if x11 && screens_listed.elapsed() >= Duration::from_secs(5) {
+            screens_listed = Instant::now();
+            controls.publish_screens(host_displays(app), None);
+        }
         if second.elapsed() >= Duration::from_secs(1) {
             let seconds = second.elapsed().as_secs_f64();
             let cap_fps = (f64::from(capture.take_count()) / seconds).round() as u32;

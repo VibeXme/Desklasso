@@ -24,6 +24,7 @@ import {
   Keyboard,
   LogOut,
   Maximize,
+  Monitor,
   Minimize,
   MousePointer2,
   Settings,
@@ -31,6 +32,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
 import {
   characterToCode,
   extractModifierMask,
@@ -443,6 +445,11 @@ export function StreamViewer({
   const [gamepadPort, setGamepadPort] = useState<number | null>(null);
   const [gamepadError, setGamepadError] = useState<string | null>(null);
   const [bitrateLimit, setBitrateLimit] = useState(MAX_STREAM_BITRATE_MBPS);
+  /** The host's screens. Null until the host says it can switch, as older hosts never do. */
+  const [hostScreens, setHostScreens] = useState<HostScreens | null>(null);
+  const [screenFeedback, setScreenFeedback] = useState<string | null>(null);
+  const hostScreensRef = useRef(hostScreens);
+  hostScreensRef.current = hostScreens;
   const [bitrateFeedback, setBitrateFeedback] = useState<string | null>(null);
   const [diagnosticsFeedback, setDiagnosticsFeedback] = useState<string | null>(null);
   /** Highest bitrate this session reached while the stream was steady. */
@@ -998,6 +1005,50 @@ export function StreamViewer({
     });
     return () => void listener.then((back) => back.unregister()).catch(() => {});
   }, [androidClient, connected]);
+
+  useEffect(() => {
+    if (!hasTauriRuntime()) return;
+    const stop = listen<unknown>("vmax://host-displays", ({ payload }) => {
+      const menu = parseHostScreens(payload);
+      setHostScreens(menu);
+      setScreenFeedback(null);
+    });
+    return () => {
+      void stop.then((off) => off()).catch(() => {});
+    };
+  }, []);
+
+  const chooseScreen = useCallback(async (id: string | null) => {
+    const menu = hostScreensRef.current;
+    if (!menu?.can_switch) return;
+    setScreenFeedback(null);
+    try {
+      await invoke("switch_host_display", { id });
+    } catch (error) {
+      setScreenFeedback(String(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    function nextHostScreen() {
+      const menu = hostScreensRef.current;
+      if (menu?.can_switch) void chooseScreen(nextScreen(menu));
+    }
+    function handleScreenHotkey(event: KeyboardEvent) {
+      if (!event.ctrlKey || !event.shiftKey || event.altKey || event.code !== "KeyD") return;
+      if (!hostScreensRef.current?.can_switch) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) nextHostScreen();
+    }
+    window.addEventListener("keydown", handleScreenHotkey, true);
+    // While keys go to the host, the keyboard hook reports the hotkey instead.
+    const hooked = hasTauriRuntime() ? listen("vmax://next-host-screen", nextHostScreen) : null;
+    return () => {
+      window.removeEventListener("keydown", handleScreenHotkey, true);
+      void hooked?.then((off) => off()).catch(() => {});
+    };
+  }, [chooseScreen]);
 
   useEffect(() => {
     function handleOverlayHotkey(event: KeyboardEvent) {
@@ -2273,6 +2324,16 @@ export function StreamViewer({
               >
                 <Settings size={19} />
               </button>
+              {hostScreens?.can_switch && (
+                <button
+                  type="button"
+                  aria-label="Show the host's next screen"
+                  title="Next host screen"
+                  onClick={() => void chooseScreen(nextScreen(hostScreens))}
+                >
+                  <Monitor size={19} />
+                </button>
+              )}
               {onOpenFriends && (
                 <button
                   type="button"
@@ -2376,6 +2437,28 @@ export function StreamViewer({
                 </span>
               </form>
               {bitrateFeedback && <p role="status" className="text-xs text-zinc-400">{bitrateFeedback}</p>}
+              {hostScreens && hostScreens.displays.length > 0 && (
+                <>
+                  <div className="stream-setting">
+                    <span id="stream-screen-label">Host screen</span>
+                    {!touchFirst && hostScreens.can_switch && <span className="text-zinc-400"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> next</span>}
+                  </div>
+                  <div className="stream-chips stream-screen-chips" role="group" aria-labelledby="stream-screen-label">
+                    <button type="button" aria-pressed={hostScreens.current === null} disabled={!hostScreens.can_switch}
+                      onClick={() => void chooseScreen(null)}>Automatic</button>
+                    {hostScreens.displays.map((screen) => (
+                      <button key={screen.id} type="button" aria-pressed={hostScreens.current === screen.id}
+                        disabled={!hostScreens.can_switch} onClick={() => void chooseScreen(screen.id)}>
+                        {screenLabel(hostScreens.displays, screen)}
+                      </button>
+                    ))}
+                  </div>
+                  {!hostScreens.can_switch && hostScreens.displays.length > 1 && (
+                    <p className="text-xs text-zinc-400">Only the guest with the host’s keyboard and mouse can change screens.</p>
+                  )}
+                  {screenFeedback && <p role="alert" className="text-xs text-red-300">{screenFeedback}</p>}
+                </>
+              )}
               <label className="stream-setting">
                 Picture
                 <select value={pictureFit} onChange={(event) => {

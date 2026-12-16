@@ -1,0 +1,120 @@
+name: Pull request checks
+
+# The release workflow builds Windows and Android only on main, so a pull request gets the
+# same tests here before it merges.
+on:
+  pull_request:
+    paths: ['src-tauri/**', 'src/**', 'tests/**', 'package*.json', '.github/workflows/pr-checks.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vmax-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Frontend unit tests
+        run: node --experimental-strip-types --test tests/*.test.ts
+
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install frontend and Tauri dependencies
+        shell: pwsh
+        run: npm ci
+
+      - name: Install Rust targets
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+
+      - name: Fetch and verify required Windows tunnel helper
+        shell: pwsh
+        run: |
+          $path = 'src-tauri/resources/cloudflared.exe'
+          New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+          $url = 'https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-windows-amd64.exe'
+          Invoke-WebRequest -Uri $url -OutFile $path -MaximumRedirection 10
+          $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
+          $expected = '2493dbc168923bb3e59e5e7716f71deced92992eea9acd6e9d74f84ac7751343'
+          if ($actual -ne $expected) { throw "cloudflared.exe checksum mismatch: $actual" }
+
+      - name: Run Rust authentication and transport unit tests
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'vmax-rust-tests.log'
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --target x86_64-pc-windows-msvc --locked -- --test-threads=1 2>&1 | Tee-Object -FilePath $log
+          $status = $LASTEXITCODE
+          if ($status) {
+            $tail = Get-Content $log -Tail 75
+            @('### Windows Rust test failure', '', '```text') + $tail + '```' |
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+            $summary = $tail -join "`n"
+            if ($summary.Length -gt 3000) { $summary = $summary.Substring($summary.Length - 3000) }
+            $summary = $summary.Replace("%", "%25").Replace("`r", "%0D").Replace("`n", "%0A")
+            Write-Output "::error title=Windows Rust tests failed::$summary"
+            exit $status
+          }
+
+
+  android-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up the Android toolchain
+        shell: bash
+        run: |
+          rustup target add aarch64-linux-android
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            archive="$RUNNER_TEMP/android-cmdline-tools.zip"
+            curl --fail --location --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$archive"
+            unzip -q "$archive" -d "$RUNNER_TEMP/android-cli"
+            mv "$RUNNER_TEMP/android-cli/cmdline-tools" "$ANDROID_HOME/cmdline-tools/vmax"
+            sdkmanager="$ANDROID_HOME/cmdline-tools/vmax/bin/sdkmanager"
+          fi
+          yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || test "${PIPESTATUS[1]}" = 0
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;29.0.14206865'
+          printf 'ANDROID_HOME=%s\n' "$ANDROID_HOME" >>"$GITHUB_ENV"
+          printf 'NDK_HOME=%s/ndk/29.0.14206865\n' "$ANDROID_HOME" >>"$GITHUB_ENV"
+          npm ci
+      - name: Check presets and performance modes
+        run: node tools/check-presets.mts
+      - name: Build the Android ARM64 APK
+        run: |
+          npm run tauri -- android init --ci --skip-targets-install
+          npm run tauri -- android build --ci --apk --target aarch64 -- --locked

@@ -766,6 +766,7 @@ pub fn run() {
             commands::report_client_capabilities,
             commands::request_keyframe,
             commands::set_stream_bitrate_limit,
+            commands::switch_host_display,
             commands::reconnect_stream_gamepad,
             commands::native_video_state,
             commands::report_client_decode_latency,

@@ -347,6 +347,14 @@ impl Default for NetworkConfig {
     }
 }
 
+/// One viewer of a multi-viewer host, as its guest list shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuestTelemetry {
+    pub slot: u8,
+    pub name: Option<String>,
+    pub rtt_ms: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkTelemetry {
     pub role: Option<SessionRole>,
@@ -362,6 +370,9 @@ pub struct NetworkTelemetry {
     pub connection_path: Option<ConnectionPath>,
     #[serde(default)]
     pub active_players: u8,
+    /// The viewers watching this host now (multi-viewer hosting only).
+    #[serde(default)]
+    pub guests: Vec<GuestTelemetry>,
     #[serde(default)]
     pub player_slot: Option<u8>,
     #[serde(default)]
@@ -410,6 +421,7 @@ impl Default for NetworkTelemetry {
             relayed: false,
             connection_path: None,
             active_players: 0,
+            guests: Vec::new(),
             player_slot: None,
             saved_session: false,
             peer_savable: false,
@@ -500,6 +512,8 @@ pub enum NetworkEvent {
     /// A viewer joined with the bare room code and waits for the host's answer.
     JoinRequest,
     PlayerControl { slot: usize, message: ControlMessage },
+    /// A viewer that can pick the host's screen joined: send it the list.
+    DisplaysWanted { slot: usize },
     RumbleReceived(crate::haptics::Rumble),
     KeyframeRequested {
         last_good_frame_id: Option<u32>,
