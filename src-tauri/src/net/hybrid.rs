@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, onesh
 
 use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, MAX_PLAYERS, PlayerPresence};
 use crate::{
-    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, QueueEstimate, StreamRate, codec_floor},
+    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, QueueEstimate, SentHistory, StreamRate, codec_floor},
     net::regional,
     network::{
         ConnectionPath, ConnectionPhase, NetworkConfig, NetworkError, NetworkEvent,
@@ -139,12 +139,16 @@ struct Player {
     probes: Probes,
     /// Video wire bits per second the viewer received (viewers from 7.0 report it).
     received_bps: Option<u32>,
+    /// When that report arrived.
+    received_at: Option<Instant>,
     /// This viewer's link at the last tick, for the room's rate decision.
     report: Option<LinkReport>,
     /// Video waiting on the way to this viewer, worked out from its reports.
     queue: Option<Duration>,
     estimate: QueueEstimate,
     drain: DrainGate,
+    /// What went out each tick, to set beside the reports that come back a round trip later.
+    sent: SentHistory,
 }
 
 impl Player {
@@ -169,10 +173,12 @@ impl Player {
             display: None,
             probes: Probes::default(),
             received_bps: None,
+            received_at: None,
             report: None,
             queue: None,
             estimate: QueueEstimate::default(),
             drain: DrainGate::default(),
+            sent: SentHistory::default(),
         }
     }
 }
@@ -584,7 +590,6 @@ impl Room {
                     last_tick = now;
                     let packets = link.take_sent_packets();
                     self.state.0.backlog.note_raw_packets(packets);
-                    let sent_bps = (packets * WIRE_PACKET_BITS) as f64 / elapsed.as_secs_f64();
                     let (pause, stamp) = {
                         let mut slots = self.state.0.slots.lock().unwrap();
                         let player = slots[index].as_mut().unwrap();
@@ -599,11 +604,16 @@ impl Room {
                             track_min_rtt(&mut player.min_rtt, &mut player.rtt_window, path.rtt, now);
                         }
                         let base = player.min_rtt.unwrap_or(path.rtt);
+                        player.sent.push(now, elapsed, packets * WIRE_PACKET_BITS);
+                        // The viewer's report counts video that left a base round trip before
+                        // the report arrived.
+                        let waited = player.received_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+                        let sent_bps = player.sent.rate(now, elapsed, base + waited);
                         let report = LinkReport {
                             rtt: path.rtt,
                             base_rtt: base,
                             received_bps: player.received_bps,
-                            sent_bps: Some(sent_bps.min(f64::from(u32::MAX)) as u32),
+                            sent_bps: Some(sent_bps),
                         };
                         let queue = player.estimate.update(elapsed, &report);
                         let probe = player.probes.fresh.take().map(|(rtt, at)| (rtt.saturating_sub(base), at));
@@ -692,6 +702,7 @@ impl Room {
                     player.remote_loss = loss_pct;
                     // 0 means the viewer does not report it (before 7.0), not that nothing arrived.
                     player.received_bps = (received_bps != 0).then_some(received_bps);
+                    player.received_at = Some(Instant::now());
                 }
                 ControlMessage::Disconnect { .. } => bail!("Viewer disconnected"),
                 message @ ControlMessage::ReconnectGamepad => {

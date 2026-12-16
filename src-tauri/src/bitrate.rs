@@ -1210,6 +1210,49 @@ impl QueueEstimate {
     }
 }
 
+/// What the host sent, tick by tick, to set beside the viewer's reports.
+///
+/// A viewer's report counts what arrived in its last window, and that video left the host
+/// about one base round trip before the host reads the report: half a trip on the way out,
+/// half for the report to come back. Set beside what the host sent in its own latest tick,
+/// a far viewer (180 ms) always looked short whenever the rate rose, so after every restart
+/// the queue estimate saw ~400 ms of video that was not there, paused the stream and asked
+/// for a keyframe, over and over: a third of the frames were never shown.
+#[derive(Debug, Default)]
+pub struct SentHistory {
+    /// When each tick ended, how long it was and the bits it sent.
+    ticks: std::collections::VecDeque<(Instant, Duration, u64)>,
+}
+
+impl SentHistory {
+    const KEEP: usize = 64;
+
+    pub fn push(&mut self, end: Instant, length: Duration, bits: u64) {
+        if self.ticks.len() == Self::KEEP {
+            self.ticks.pop_front();
+        }
+        self.ticks.push_back((end, length, bits));
+    }
+
+    /// Bits per second sent over `window` ending `lag` before `now`, spread evenly over each
+    /// tick. Time before the first tick counts as nothing sent: the stream had not started.
+    pub fn rate(&self, now: Instant, window: Duration, lag: Duration) -> u32 {
+        let (Some(end), false) = (now.checked_sub(lag), window.is_zero()) else { return 0 };
+        let Some(start) = end.checked_sub(window) else { return 0 };
+        let bits: f64 = self
+            .ticks
+            .iter()
+            .filter(|(_, length, _)| !length.is_zero())
+            .map(|&(tick_end, length, bits)| {
+                let tick_start = tick_end.checked_sub(length).unwrap_or(tick_end);
+                let overlap = tick_end.min(end).saturating_duration_since(tick_start.max(start));
+                bits as f64 * overlap.as_secs_f64() / length.as_secs_f64()
+            })
+            .sum();
+        (bits / window.as_secs_f64()).min(f64::from(u32::MAX)) as u32
+    }
+}
+
 /// Holding back video while the link's queue empties.
 ///
 /// Once seconds of video wait in a router, every new frame arrives seconds late, and a
@@ -1266,6 +1309,85 @@ impl DrainGate {
 #[cfg(test)]
 mod brake_tests {
     use super::*;
+
+    #[test]
+    fn sent_history_lines_up_with_the_window_a_report_covers() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let tick = Duration::from_millis(200);
+        let mut history = SentHistory::default();
+        // Paused for one tick, then 12 Mbit/s.
+        history.push(ms(200), tick, 0);
+        history.push(ms(400), tick, 2_400_000);
+        history.push(ms(600), tick, 2_400_000);
+        // Without a lag it is the latest tick.
+        assert_eq!(history.rate(ms(600), tick, Duration::ZERO), 12_000_000);
+        // A report 180 ms away covers mostly the paused tick.
+        assert_eq!(history.rate(ms(400), tick, Duration::from_millis(180)), 1_200_000);
+        assert_eq!(history.rate(ms(600), tick, Duration::from_millis(180)), 12_000_000);
+        // Before the first tick nothing was sent.
+        assert_eq!(history.rate(ms(100), tick, Duration::from_millis(180)), 0);
+    }
+
+    #[test]
+    fn a_far_viewer_restarting_after_a_pause_is_not_a_queue() {
+        // 180 ms base RTT, 12 Mbit/s, no queue at all: what arrives is what left a round
+        // trip earlier. Set beside the latest tick, the short reports after the restart read
+        // as a queue of hundreds of ms and paused the stream again.
+        let paused = |lag: Duration| {
+            let start = Instant::now();
+            let ms = |n| start + Duration::from_millis(n);
+            let tick = Duration::from_millis(200);
+            let base = Duration::from_millis(180);
+            let (mut history, mut estimate, mut gate) = (SentHistory::default(), QueueEstimate::default(), DrainGate::default());
+            history.push(ms(200), tick, 0);
+            (1..20u64).any(|n| {
+                let now = ms(200 * (n + 1));
+                history.push(now, tick, 2_400_000);
+                let report = LinkReport {
+                    rtt: base + Duration::from_millis(1),
+                    base_rtt: base,
+                    // The report arrived 100 ms before this tick.
+                    received_bps: Some(history.rate(now, tick, base + Duration::from_millis(100))),
+                    sent_bps: Some(history.rate(now, tick, lag)),
+                };
+                let queue = estimate.update(tick, &report);
+                gate.update(now, queue, Some((Duration::from_millis(1), now)))
+            })
+        };
+        assert!(paused(Duration::ZERO), "the old comparison no longer shows the false queue");
+        assert!(!paused(Duration::from_millis(280)));
+    }
+
+    #[test]
+    fn a_far_viewer_behind_a_slower_link_still_pauses_for_the_queue() {
+        // 12 Mbit/s into an 8 Mbit/s link 180 ms away: a real queue grows by a third of a
+        // second each second. Lining the windows up may only cost the report's own delay.
+        let pause_after = |lag: Duration| {
+            let start = Instant::now();
+            let ms = |n| start + Duration::from_millis(n);
+            let tick = Duration::from_millis(200);
+            let base = Duration::from_millis(180);
+            let (mut history, mut estimate, mut gate) = (SentHistory::default(), QueueEstimate::default(), DrainGate::default());
+            history.push(ms(200), tick, 2_400_000);
+            (1..50u64).find(|&n| {
+                let now = ms(200 * (n + 1));
+                history.push(now, tick, 2_400_000);
+                let queued = Duration::from_millis(n * 200 / 3);
+                let report = LinkReport {
+                    // Probes see the queue a round trip late.
+                    rtt: base + queued.saturating_sub(base),
+                    base_rtt: base,
+                    received_bps: Some(history.rate(now, tick, base).min(8_000_000)),
+                    sent_bps: Some(history.rate(now, tick, lag)),
+                };
+                let queue = estimate.update(tick, &report);
+                gate.update(now, queue, None)
+            })
+        };
+        let (before, after) = (pause_after(Duration::ZERO).unwrap(), pause_after(Duration::from_millis(180)).unwrap());
+        assert!(after <= before + 2, "paused after {after} ticks, {before} before");
+    }
 
     fn report(rtt_ms: u64, base_ms: u64, received: Option<u32>) -> Option<LinkReport> {
         Some(LinkReport {
