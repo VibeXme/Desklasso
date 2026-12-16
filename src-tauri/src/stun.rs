@@ -297,6 +297,59 @@ async fn discover_reflexive_addrs(
     mapped_addrs
 }
 
+/// The IPv4 address each answering server saw this socket as, in the order the answers came.
+///
+/// Two servers that see different ports mean the NAT gives every destination its own port
+/// (symmetric NAT), so a peer must aim at the ports it will hand out next, not the one STUN saw.
+pub async fn ipv4_mappings(socket: &UdpSocket, stun_servers: &[&str], wait: Duration) -> Vec<SocketAddr> {
+    let ipv6 = socket.local_addr().is_ok_and(|addr| addr.is_ipv6());
+    let deadline = Instant::now() + wait;
+    let mut resolving: FuturesUnordered<_> = stun_servers
+        .iter()
+        .map(|&server| async move { lookup_host(server).await.ok() })
+        .collect();
+    let mut requests = HashMap::new();
+    let mut found = Vec::new();
+    let mut recv_buf = [0u8; 512];
+    loop {
+        if resolving.is_empty() && requests.is_empty() {
+            break;
+        }
+        tokio::select! {
+            _ = sleep_until(deadline) => break,
+            Some(resolved) = resolving.next() => {
+                if let Some(target) = resolved.and_then(|mut addresses| addresses.find(SocketAddr::is_ipv4))
+                    && let std::collections::hash_map::Entry::Vacant(entry) = requests.entry(target)
+                {
+                    let tx_id = rand::random();
+                    if socket.send_to(&build_binding_request(tx_id), socket_target(target, ipv6)).await.is_ok() {
+                        entry.insert(tx_id);
+                    }
+                }
+            }
+            result = socket.recv_from(&mut recv_buf), if !requests.is_empty() => {
+                match result {
+                    Ok((len, from)) => {
+                        let from = canonical_addr(from);
+                        if let Some(tx_id) = requests.get(&from)
+                            && let Ok(mapped) = parse_binding_response(&recv_buf[..len], tx_id)
+                        {
+                            let mapped = canonical_addr(mapped);
+                            if mapped.is_ipv4() && mapped.port() != 0 {
+                                found.push(mapped);
+                            }
+                            requests.remove(&from);
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Gathers local LAN + STUN public reflexive candidates using the given UDP socket.
 pub async fn gather_candidates(
     socket: &UdpSocket,
@@ -581,6 +634,32 @@ mod tests {
         .await
         .expect("must finish before retrying the silent endpoint");
         assert_eq!(mapped, [Some("203.0.113.45:51234".parse().unwrap()), None]);
+    }
+
+    #[tokio::test]
+    async fn each_server_reports_the_port_it_saw_and_a_silent_one_costs_only_the_wait() {
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let first = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let second = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addresses = [&first, &second, &silent].map(|server| server.local_addr().unwrap().to_string());
+        // A symmetric NAT: every destination sees this PC on another port.
+        async fn answer(server: &UdpSocket, port: u16) {
+            let mut request = [0; 20];
+            let (_, from) = server.recv_from(&mut request).await.unwrap();
+            let tx_id: [u8; 12] = request[8..].try_into().unwrap();
+            server.send_to(&binding_response(tx_id, [203, 0, 113, 9], port), from).await.unwrap();
+        }
+        let servers = addresses.each_ref().map(String::as_str);
+        let started = Instant::now();
+        let (mut seen, (), ()) = tokio::join!(
+            ipv4_mappings(&client, &servers, Duration::from_millis(300)),
+            answer(&first, 40_001),
+            answer(&second, 40_002),
+        );
+        seen.sort();
+        assert_eq!(seen, ["203.0.113.9:40001".parse().unwrap(), "203.0.113.9:40002".parse().unwrap()]);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[tokio::test]

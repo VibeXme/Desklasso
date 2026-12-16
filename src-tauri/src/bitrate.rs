@@ -1105,16 +1105,20 @@ impl StreamRate {
         // quarter second worked out from what went missing needs no second opinion.
         self.overuse_streak = self.overuse_streak.saturating_add(1);
         let received = report.received_bps?;
-        // The encoder sent well under the target (a calm screen) and everything it sent arrived:
-        // the delay came from the network moving (5G, busy Wi-Fi), not from this stream filling
-        // the link. Cutting to what a calm screen used left the next movement starved at 1 to
-        // 2 Mbps. A stream using its whole target that creeps past the link still brakes.
-        if !long_queue
-            && let Some(sent) = report.sent_bps
+        // The encoder sent well under the target: a calm screen, not the link, set how much
+        // went out, so what arrived is no measure of what the link carries.
+        let underused = report.sent_bps.is_some_and(|sent| {
             // A stream paused to drain sends nothing, which proves nothing.
-            && sent >= MIN_VIDEO_BITRATE_BPS / 4
-            && u64::from(sent) * 1000 / WIRE_PER_VIDEO_PERMILLE * 100 < u64::from(current) * UNDER_USED_PERCENT
-            && u64::from(received) * 100 >= u64::from(sent) * KEPT_UP_PERCENT
+            sent >= MIN_VIDEO_BITRATE_BPS / 4
+                && u64::from(sent) * 1000 / WIRE_PER_VIDEO_PERMILLE * 100 < u64::from(current) * UNDER_USED_PERCENT
+        });
+        // Underused and everything it sent arrived: the delay came from the network moving
+        // (5G, busy Wi-Fi), not from this stream filling the link. Cutting to what a calm
+        // screen used left the next movement starved at 1 to 2 Mbps. A stream using its whole
+        // target that creeps past the link still brakes.
+        if !long_queue
+            && underused
+            && report.sent_bps.is_some_and(|sent| u64::from(received) * 100 >= u64::from(sent) * KEPT_UP_PERCENT)
         {
             self.overuse_streak = 0;
             return None;
@@ -1126,7 +1130,9 @@ impl StreamRate {
         let target = (carried * BRAKE_PERCENT / 100).min(u64::from(u32::MAX)) as u32;
         // Below 5 Mbps only with proof the link can't carry it: a measured queue of a quarter
         // second or more, or less than that arriving twice within 10 s. Jitter alone proves neither.
-        let under = carried < u64::from(SOFT_FLOOR);
+        // Nor does a calm screen that lost packets on Wi-Fi: it sent under 1 Mbps, so under
+        // 1 Mbps arrived, and that set the stream to 2 Mbps for half a minute on a 43 ms link.
+        let under = carried < u64::from(SOFT_FLOOR) && !underused;
         let proven_slow = under
             && (long_queue || self.under_floor.is_some_and(|at| now.saturating_duration_since(at) <= UNDER_FLOOR_WINDOW));
         if under {
@@ -1462,6 +1468,25 @@ mod brake_tests {
             let cut = rate.brake(start + Duration::from_millis(tick * 200), 20_000_000, 50_000_000, report_sent(300, 40, 1_700_000, 1_725_000), None);
             assert_eq!(cut, None, "tick {tick}");
         }
+    }
+
+    #[test]
+    fn a_calm_screen_losing_packets_is_not_proof_of_a_slow_link() {
+        // What the PC showed on a 43 ms direct path: a calm screen sending about 0.6 Mbps,
+        // Wi-Fi delay swings, and a second where 7% to 30% of packets went missing. What
+        // arrived was small because little was sent, and it held the stream at 2 Mbps.
+        let start = Instant::now();
+        let mut rate = StreamRate::default();
+        let mut current = 20_000_000;
+        for tick in 0..50u64 {
+            let now = start + Duration::from_millis(tick * 200);
+            if let Some(cut) = rate.brake(now, current, 50_000_000, report_sent(160, 40, 480_000, 690_000), None) {
+                current = cut;
+            }
+            assert!(current >= SOFT_FLOOR, "tick {tick}: {current}");
+        }
+        // The stepper is not left believing the link is slow either.
+        assert!(rate.under_floor.is_none());
     }
 
     #[test]
