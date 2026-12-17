@@ -1,3 +1,18 @@
+## VmaX 7.2.5
+
+Focus: a sharper picture at the same bitrate, steadier stream warnings, games that lock the mouse, and clearer Linux errors.
+
+**Windows hosting**
+- **Sharper picture at the same bitrate on NVIDIA.** The default NVENC preset is now P4, which keeps more detail per megabit. "Best quality" uses P5. VmaX steps down to a faster preset by itself at high resolutions and frame rates so the encoder never falls behind. Saved settings that used the old default move to the new one once.
+- **Fewer refresh waves at high frame rates.** At 120 or 144 FPS the picture refreshes as often in seconds as it does at 60 FPS, so less bitrate goes to refresh waves.
+- **Minecraft 1.8.9 and other LWJGL 2 games no longer spin the camera.** These games hide the mouse with an empty cursor that Windows still reports as showing. VmaX now sees that the cursor draws nothing and sends relative mouse moves, so the camera follows the mouse.
+
+**Linux**
+- **Errors name the missing package.** When hosting fails, VmaX names the screen sharing portal for your desktop (for example xdg-desktop-portal-hyprland, -wlr, -gnome or -kde), says when PipeWire isn't running, and names a missing VA-API driver: intel-media-driver on Intel, mesa or libva-mesa-driver on AMD. `vmax --self-test` reports all of these. The viewer's notices name gst-plugin-gtk or gstreamer1.0-gtk3.
+
+**Viewer**
+- **No more false "late frames" or "Unstable network" warnings every 10 seconds.** Frame counts now follow when frame reports arrive, so a busy app no longer makes one second look short. The friends list checks less often while you stream.
+
 ## VmaX 7.2.4
 
 Focus: smoother hosting on PCs without a hardware encoder.
