@@ -411,7 +411,9 @@ export function App() {
       try {
         const inbox = await invoke<{ requests: string[]; error: string | null }>("friend_inbox");
         if (active) {
-          setFriendRequests(inbox.requests);
+          // A new list with the same requests would redraw the whole app, stream included.
+          setFriendRequests((previous) => previous.length === inbox.requests.length
+            && previous.every((request, index) => request === inbox.requests[index]) ? previous : inbox.requests);
           setFriendInboxError(inbox.error);
         }
       } catch (error) {
@@ -420,10 +422,11 @@ export function App() {
         pending = false;
       }
     };
-    void refresh();
-    const timer = window.setInterval(refresh, 10_000);
+    if (!isStreaming) void refresh();
+    // Each check opens a new connection to the relay; during a stream once a minute is enough.
+    const timer = window.setInterval(refresh, isStreaming ? 60_000 : 10_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [canHost, saved]);
+  }, [canHost, saved, isStreaming]);
 
   useEffect(() => {
     if (!hasTauriRuntime() || view !== "lobby"
