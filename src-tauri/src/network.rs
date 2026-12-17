@@ -206,6 +206,8 @@ pub enum NetworkError {
     HolePunchTimeout,
     #[error("Relay-only hosting requires a VmaX server that supports media relay")]
     RelayUnavailable,
+    #[error("No direct connection could be made. Direct only is on, so VmaX did not use a relay.")]
+    DirectOnly,
     #[error("QUIC handshake did not complete")]
     HandshakeTimeout,
     #[error("saved connection rejected: {0}")]
@@ -269,6 +271,9 @@ pub struct NetworkConfig {
     pub enable_stun: bool,
     #[serde(default)]
     pub relay_only: bool,
+    /// Never stream through a relay: when no direct path opens, the viewer gets an error instead.
+    #[serde(default)]
+    pub direct_only: bool,
     pub bind_addr: SocketAddr,
     pub max_bitrate_bps: u32,
     pub initial_bitrate_bps: u32,
@@ -319,6 +324,7 @@ impl Default for NetworkConfig {
             ],
             enable_stun: true,
             relay_only: false,
+            direct_only: false,
             bind_addr: SocketAddr::from(([0, 0, 0, 0], 0)),
             max_bitrate_bps: MAX_VIDEO_BITRATE_BPS,
             initial_bitrate_bps: DEFAULT_INITIAL_BITRATE_BPS,
@@ -1778,6 +1784,9 @@ async fn run_p2p_session(
     let (endpoint, connection, _relay_task) = if let Some((endpoint, connection)) = attempt {
         (endpoint, connection, None)
     } else {
+        if config.direct_only {
+            return Err(NetworkError::DirectOnly);
+        }
         let signaling = relay.take().ok_or(NetworkError::HolePunchTimeout)?;
         let socket = UdpSocket::bind("127.0.0.1:0").await?;
         let bridge = UdpSocket::bind("127.0.0.1:0").await?;
