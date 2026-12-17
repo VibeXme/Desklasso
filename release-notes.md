@@ -1,3 +1,15 @@
+## VmaX 7.2.3
+
+Focus: hosting on any graphics card, old and low-end PCs included, and a viewer that draws with OpenGL.
+
+**Windows hosting**
+- **Old graphics cards can host.** Cards whose last driver is from before Windows 8, like the GeForce 210, Microsoft's basic display driver and broken driver installs block Windows' fast screen capture. VmaX now shares the screen through a slower backup capture instead of stopping with an error. Settings shows "compatibility capture" when it is in use.
+- **DirectX 10 cards can host.** VmaX no longer needs a DirectX 11 card to share the screen. With no hardware encoder, the CPU encodes.
+- **Slow PCs keep up.** When the encoder falls behind, VmaX lowers the resolution, and goes back to full size when it catches up. Locking the resolution in Settings turns this off. The same applies to Linux hosts.
+
+**Viewer**
+- **New "Viewer graphics" option** on Windows: Auto, Direct3D 11, Vulkan or OpenGL. Pick OpenGL if the picture stays black or the app crashes on start. Auto also switches to OpenGL by itself on PCs with no working Direct3D 11.
+
 ## VmaX 7.2.2
 
 Focus: more direct links, a relay that stays smooth, and a way to never use the relay.
