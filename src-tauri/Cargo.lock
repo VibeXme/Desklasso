@@ -3870,8 +3870,6 @@ dependencies = [
 [[package]]
 name = "mini-nvcodec"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "358bc0f8e8e6f75a500e0f9eae3df6dd9a8230405eb4d69d44df7e1cd7e75c2d"
 dependencies = [
  "libloading 0.9.0",
  "log",

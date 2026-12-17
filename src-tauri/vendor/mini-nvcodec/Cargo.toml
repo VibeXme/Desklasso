@@ -1,0 +1,34 @@
+# A copy of mini-nvcodec 0.1.0 (MIT OR Apache-2.0, by Adrian, from crates.io)
+# with one change: NVENC API 11.1 added to the version ladder, so Kepler cards
+# (GeForce 600/700, GT 730) on their last driver, R470, can use NVENC.
+# See VENDORED.md.
+[package]
+edition = "2024"
+rust-version = "1.88"
+name = "mini-nvcodec"
+version = "0.1.0"
+authors = ["Adrian <adrian.eddy@gmail.com>"]
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Minimal hand-written NVDEC (nvcuvid) and NVENC (nvEncodeAPI) bindings, loaded at run time."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/AdrianEddy/wgpu-interop"
+
+[lib]
+name = "mini_nvcodec"
+path = "src/lib.rs"
+
+[dependencies.libloading]
+version = "0.9"
+
+[dependencies.log]
+version = "0.4"
+
+[dependencies.mini-cuda]
+version = "0.1"
+
+[dependencies.thiserror]
+version = "2"

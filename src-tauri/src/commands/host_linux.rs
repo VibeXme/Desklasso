@@ -517,6 +517,20 @@ const VAAPI_LOW_POWER: Options = &[
     ("refs", "1"),
     ("keyframe-period", "1024"),
 ];
+// Intel Quick Sync through oneVPL (GStreamer 1.22 and newer).
+const QSV: Options = &[("rate-control", "cbr"), ("b-frames", "0"), ("ref-frames", "1"), ("gop-size", "1024")];
+// Intel Quick Sync through the older Media SDK plugin, for distributions that ship it.
+const MSDK: Options = &[
+    ("rate-control", "cbr"),
+    ("b-frames", "0"),
+    ("ref-frames", "1"),
+    ("gop-size", "1024"),
+    ("target-usage", "7"),
+    ("async-depth", "1"),
+];
+// V4L2 memory-to-memory encoders (Raspberry Pi, Rockchip and other ARM boards) take their
+// settings as driver controls; the bitrate goes in through `set_bitrate`.
+const V4L2: Options = &[];
 const X264: Options = &[
     ("tune", "zerolatency"),
     ("speed-preset", "superfast"),
@@ -540,11 +554,17 @@ const ENCODERS: &[EncoderKind] = &[
     // GStreamer before 1.22 has only vaapi, which needs telling when a chip (Intel 11th gen and
     // newer) has just the low-power encoder. Tried only after the line above fails.
     kind("vaapih265enc", "VA-API HEVC (low power)", VideoCodec::Hevc, true, VAAPI_LOW_POWER),
+    kind("qsvh265enc", "Intel Quick Sync HEVC", VideoCodec::Hevc, true, QSV),
+    kind("msdkh265enc", "Intel Quick Sync HEVC", VideoCodec::Hevc, true, MSDK),
+    kind("v4l2h265enc", "V4L2 HEVC", VideoCodec::Hevc, true, V4L2),
     kind("nvh264enc", "NVIDIA H.264", VideoCodec::H264, true, NVIDIA),
     kind("vah264enc", "VA-API H.264", VideoCodec::H264, true, VA),
     kind("vah264lpenc", "VA-API H.264 (low power)", VideoCodec::H264, true, VA),
     kind("vaapih264enc", "VA-API H.264", VideoCodec::H264, true, VAAPI),
     kind("vaapih264enc", "VA-API H.264 (low power)", VideoCodec::H264, true, VAAPI_LOW_POWER),
+    kind("qsvh264enc", "Intel Quick Sync H.264", VideoCodec::H264, true, QSV),
+    kind("msdkh264enc", "Intel Quick Sync H.264", VideoCodec::H264, true, MSDK),
+    kind("v4l2h264enc", "V4L2 H.264", VideoCodec::H264, true, V4L2),
     kind("x264enc", "Software H.264", VideoCodec::H264, false, X264),
     kind("openh264enc", "Software H.264", VideoCodec::H264, false, OPENH264),
 ];
@@ -673,6 +693,19 @@ fn element_on(kind: &EncoderKind, gpu: Option<&Gpu>) -> Option<String> {
     }
     let first = list_gpus().into_iter().find(|card| card.vendor_id != NVIDIA_VENDOR);
     first.is_some_and(|first| first.node == gpu.node).then(|| kind.element.to_owned())
+}
+
+/// The property and value that set an encoder's bitrate.
+fn bitrate_setting(element: &str, bps: u32) -> (&'static str, String) {
+    if element.starts_with("v4l2") {
+        // V4L2 encoders have no bitrate property, only driver controls: a constant bitrate
+        // (mode 1), with key frames only when asked for.
+        let gop = if element.contains("h264") { ",h264_i_frame_period=1024" } else { "" };
+        return ("extra-controls", format!("controls,video_bitrate={},video_bitrate_mode=1{gop}", bps.max(1)));
+    }
+    // openh264enc counts bits per second, all others kilobits.
+    let value = if element == "openh264enc" { bps } else { bps / 1000 };
+    ("bitrate", value.max(1).to_string())
 }
 
 struct AccessUnit {
@@ -814,9 +847,8 @@ impl Encoder {
     }
 
     fn set_bitrate(&self, bps: u32) {
-        // openh264enc counts bits per second, all others kilobits.
-        let value = if self.kind.element == "openh264enc" { bps } else { bps / 1000 };
-        set(&self.element, "bitrate", &value.max(1).to_string());
+        let (name, value) = bitrate_setting(self.kind.element, bps);
+        set(&self.element, name, &value);
     }
 
     fn force_keyframe(&self) {
@@ -1428,6 +1460,41 @@ mod tests {
         assert_eq!(element_on(nvenc, Some(&gpus[0])), None, "NVIDIA's encoder is not on an Intel card");
         assert_eq!(element_on(x264, Some(&gpus[0])).as_deref(), Some("x264enc"));
         assert_eq!(element_on(nvenc, None).as_deref(), Some("nvh265enc"));
+    }
+
+    /// Every kind of hardware encoder is tried before the CPU, for each codec: NVIDIA, VA-API
+    /// (AMD and Intel), Intel Quick Sync, and the V4L2 encoders of ARM boards like the Raspberry Pi.
+    #[test]
+    fn every_hardware_encoder_comes_before_software() {
+        for codec in [VideoCodec::Hevc, VideoCodec::H264] {
+            let kinds: Vec<&EncoderKind> = ENCODERS.iter().filter(|kind| kind.codec == codec).collect();
+            let first_software = kinds.iter().position(|kind| !kind.hardware).unwrap_or(kinds.len());
+            assert!(kinds[first_software..].iter().all(|kind| !kind.hardware), "{codec:?}: hardware after software");
+            let hardware: Vec<&str> = kinds[..first_software].iter().map(|kind| kind.element).collect();
+            for family in ["nv", "va", "vaapi", "qsv", "msdk", "v4l2"] {
+                assert!(hardware.iter().any(|element| element.starts_with(family)), "{codec:?}: no {family} encoder");
+            }
+        }
+        let names: Vec<&str> = ENCODERS.iter().map(|kind| kind.element).collect();
+        let at = |name| names.iter().position(|element| *element == name).unwrap();
+        assert!(at("x264enc") < at("openh264enc"), "x264 is faster than openh264");
+        assert!(at("v4l2h264enc") < at("x264enc"));
+    }
+
+    #[test]
+    fn each_encoder_gets_its_bitrate_in_its_own_units() {
+        assert_eq!(bitrate_setting("x264enc", 8_000_000), ("bitrate", "8000".to_string()));
+        assert_eq!(bitrate_setting("qsvh264enc", 8_000_000), ("bitrate", "8000".to_string()));
+        assert_eq!(bitrate_setting("openh264enc", 8_000_000), ("bitrate", "8000000".to_string()));
+        assert_eq!(
+            bitrate_setting("v4l2h264enc", 8_000_000),
+            ("extra-controls", "controls,video_bitrate=8000000,video_bitrate_mode=1,h264_i_frame_period=1024".to_string())
+        );
+        assert_eq!(
+            bitrate_setting("v4l2h265enc", 500),
+            ("extra-controls", "controls,video_bitrate=500,video_bitrate_mode=1".to_string())
+        );
+        assert_eq!(bitrate_setting("nvh264enc", 0).1, "1", "never zero");
     }
 
     #[test]
