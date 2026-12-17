@@ -26,6 +26,8 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 const GATHER_LIMIT: Duration = Duration::from_millis(1700);
 /// How long to wait for second opinions on this PC's public port, to spot a symmetric NAT.
 const NAT_CHECK: Duration = Duration::from_millis(400);
+/// With Direct only on there is no relay to save time for, so wait longer for those opinions.
+const NAT_CHECK_DIRECT_ONLY: Duration = Duration::from_millis(1000);
 // A path that answers ends the wait at once; only a stream that falls back waits it all.
 // 1 s often ended before a 5G radio woke from idle and opened its side, so it fell to the relay.
 const DIRECT_PROBE: Duration = Duration::from_millis(2500);
@@ -90,6 +92,9 @@ struct Candidates {
     /// Never use a relay: end the stream with an error when no direct path opens (7.2.2 and later).
     #[serde(default)]
     direct_only: bool,
+    /// With Direct only, tries port guessing both ways after a plain attempt fails (7.3.2 and later).
+    #[serde(default)]
+    guess_rounds: bool,
 }
 
 /// How a side helps when only one NAT changes its port for each destination.
@@ -292,7 +297,8 @@ pub(super) async fn negotiate(
         let predicted = match local.public_reflexive {
             Some(public) => {
                 let servers: Vec<&str> = stun.iter().map(String::as_str).collect();
-                predicted_targets(public, &ipv4_mappings(&socket, &servers, NAT_CHECK).await)
+                let check = if config.direct_only { NAT_CHECK_DIRECT_ONLY } else { NAT_CHECK };
+                predicted_targets(public, &ipv4_mappings(&socket, &servers, check).await)
             }
             None => Vec::new(),
         };
@@ -319,6 +325,7 @@ pub(super) async fn negotiate(
         hard_nat: ports_change,
         birthday: true,
         direct_only: config.direct_only && !config.relay_only,
+        guess_rounds: true,
     };
     signaling.send(&current).await?;
     let remote: Candidates = signaling.recv().await?;
@@ -334,7 +341,6 @@ pub(super) async fn negotiate(
     }
     // With no relay to fall back to, a slow path is still better than none, so wait longer.
     let direct_only = !relay_only && (current.direct_only || remote.direct_only);
-    let window = if spray == Spray::None && !direct_only { DIRECT_PROBE } else { SPRAY_PROBE };
     let why = |step: &str| Some(relay_reason(relay_only, found_public, ports_change, remote.hard_nat, step));
     let no_relay = |step: &str| {
         anyhow::anyhow!(
@@ -345,9 +351,29 @@ pub(super) async fn negotiate(
     if direct_only {
         tracing::info!("Direct only: this stream will not use a relay");
     }
-    let sockets = Sockets { main: &socket, extras: &extras, spray, window };
+    // Direct only, no relay to fall back to: when the plain attempt finds nothing, each side in
+    // turn opens many ports while the other guesses, in case STUN saw a NAT as easier than it is.
+    let rounds = if direct_only && current.guess_rounds && remote.guess_rounds && current.public.is_some() && remote.public.is_some() {
+        1 + GUESS_ROUNDS
+    } else {
+        1
+    };
+    let mut plan = spray;
     let mut winner = 0;
-    let decided: Option<Direct> = if host {
+    let mut decided: Option<Direct> = None;
+    for round in 0..rounds {
+    if round > 0 {
+        plan = guess_round(round, host, remote.public);
+        extras = match plan {
+            Spray::Open(_) => bind_extras(EXTRA_SOCKETS),
+            _ => Vec::new(),
+        };
+        *seen.lock().unwrap() = Seen::default();
+        tracing::info!(round, ?plan, extra_sockets = extras.len(), "Direct only: no answer yet, guessing ports");
+    }
+    let window = if plan == Spray::None && !direct_only { DIRECT_PROBE } else { SPRAY_PROBE };
+    let sockets = Sockets { main: &socket, extras: &extras, spray: plan, window };
+    decided = if host {
         let direct = if relay_only {
             None
         } else {
@@ -378,6 +404,10 @@ pub(super) async fn negotiate(
         }
         decided
     };
+    if decided.is_some() {
+        break;
+    }
+    }
     if winner > 0 && winner <= extras.len() {
         tracing::info!(socket = winner, "Direct link found on a guessed port");
         socket = extras.swap_remove(winner - 1);
@@ -423,16 +453,29 @@ pub(super) async fn negotiate(
         let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
         return Ok((Transport::Rtc(rtc), why("The direct link answered but did not start")));
     }
+    let waited = if rounds > 1 { SPRAY_PROBE * rounds as u32 } else if spray == Spray::None && !direct_only { DIRECT_PROBE } else { SPRAY_PROBE };
+    let guessed = if rounds > 1 { ", also with port guessing both ways" } else { "" };
     let step = if host {
-        format!("No direct answer from the viewer within {} s", window.as_secs_f32())
+        format!("No direct answer from the viewer within {} s{guessed}", waited.as_secs_f32())
     } else {
-        format!("The host got no direct answer from this PC within {} s", window.as_secs_f32())
+        format!("The host got no direct answer from this PC within {} s{guessed}", waited.as_secs_f32())
     };
     if direct_only {
         return Err(no_relay(&step));
     }
     let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
     Ok((Transport::Rtc(rtc), why(&step)))
+}
+
+/// Port guessing rounds after a failed plain attempt with Direct only: the viewer opens ports, then the host.
+const GUESS_ROUNDS: usize = 2;
+
+/// Who opens ports and who guesses in a Direct only retry round. Both sides compute the same plan.
+fn guess_round(round: usize, host: bool, peer: Option<SocketAddr>) -> Spray {
+    let Some(peer) = peer else { return Spray::None };
+    // Round 1: the viewer opens ports and the host guesses; round 2 swaps.
+    let opens = if round == 1 { !host } else { host };
+    if opens { Spray::Open(peer) } else { Spray::Guess(peer) }
 }
 
 /// Older versions refuse a longer list.
@@ -677,7 +720,7 @@ fn probe_packet(
 
 #[cfg(test)]
 fn candidates(direct: Vec<SocketAddr>, key: u8) -> Candidates {
-    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, public: None, hard_nat: false, birthday: true, direct_only: false }
+    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, public: None, hard_nat: false, birthday: true, direct_only: false, guess_rounds: true }
 }
 
 #[cfg(test)]
@@ -691,6 +734,16 @@ mod spray_tests {
 
     fn side(hard: bool, public: Option<&str>) -> Candidates {
         Candidates { hard_nat: hard, public: public.map(|text| text.parse().unwrap()), ..candidates(Vec::new(), 1) }
+    }
+
+    #[test]
+    fn direct_only_retries_open_ports_on_the_viewer_then_the_host() {
+        let peer: SocketAddr = "49.36.1.1:4000".parse().unwrap();
+        assert_eq!(guess_round(1, false, Some(peer)), Spray::Open(peer));
+        assert_eq!(guess_round(1, true, Some(peer)), Spray::Guess(peer));
+        assert_eq!(guess_round(2, false, Some(peer)), Spray::Guess(peer));
+        assert_eq!(guess_round(2, true, Some(peer)), Spray::Open(peer));
+        assert_eq!(guess_round(1, true, None), Spray::None);
     }
 
     #[test]

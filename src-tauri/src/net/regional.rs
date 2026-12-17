@@ -16,6 +16,9 @@ use url::Url;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// A read waits out the other side's work: a 5 s probe window (Direct only, port guessing) plus
+/// STUN, so it must be longer than that window, or the viewer gives up just as the host answers.
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const LABEL: &[u8] = b"vmax/regional-signal/1";
 // The server pings every 15 s and drops the room after 45 s of silence.
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(50);
@@ -235,7 +238,7 @@ impl Exchange {
     }
 
     pub(crate) async fn read<T: DeserializeOwned>(&mut self) -> Result<T> {
-        let ReplyFrame::Binary(mut bytes) = timeout(TIMEOUT, receive(&mut self.ws)).await?? else {
+        let ReplyFrame::Binary(mut bytes) = timeout(READ_TIMEOUT, receive(&mut self.ws)).await?? else {
             bail!("Expected an encrypted regional signaling message");
         };
         let data = self

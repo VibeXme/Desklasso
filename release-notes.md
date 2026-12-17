@@ -1,3 +1,10 @@
+## VmaX 7.3.2
+
+- Direct only connections work more often. The viewer no longer gives up at the same moment the host answers.
+- With Direct only, if the first try finds no path, both PCs now try again by guessing ports, first one way and then the other. It still never uses a relay.
+- VmaX waits longer to check how each router handles ports when Direct only is on.
+- Both PCs need 7.3.2 for the port guessing retries.
+
 ## VmaX 7.3.1
 
 - When a host ends a connection, the viewer now sees the host's real reason instead of only "Host connection closed".
