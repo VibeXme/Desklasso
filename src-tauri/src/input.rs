@@ -231,15 +231,134 @@ pub fn foreground_blocks_input() -> bool {
 }
 
 /// True while a game has hidden the cursor to read raw mouse movement.
+///
+/// Games on LWJGL 2, such as Minecraft 1.8.9, and many older engines never hide the cursor:
+/// they swap in an empty one, put it back in the middle of the window every frame and read
+/// how far it moved. Treating that cursor as visible sent the viewer's absolute position,
+/// which the game read as a long move away from the middle on every frame, so the camera
+/// spun without stopping.
 #[cfg(target_os = "windows")]
 pub fn cursor_hidden() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{CURSORINFO, GetCursorInfo};
+    use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo};
     let mut info = CURSORINFO {
         cbSize: std::mem::size_of::<CURSORINFO>() as u32,
         ..Default::default()
     };
+    if unsafe { GetCursorInfo(&mut info) }.is_err() {
+        return false;
+    }
     // flags == 0 is hidden; touch "suppressed" is a different value.
-    unsafe { GetCursorInfo(&mut info) }.is_ok() && info.flags.0 == 0
+    if info.flags.0 == 0 {
+        return true;
+    }
+    info.flags.0 & CURSOR_SHOWING.0 != 0 && (info.hCursor.is_invalid() || empty_cursor::is_empty(info.hCursor))
+}
+
+/// Whether a cursor draws nothing. Windows has several cursor formats (mask only, colour plus
+/// mask, alpha), so the cursor is drawn the way Windows draws it, once over black and once
+/// over white, and checked for any changed pixel. Cursor handles are stable, so the answer is
+/// kept for the last one.
+#[cfg(target_os = "windows")]
+mod empty_cursor {
+    use std::sync::Mutex;
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC, SelectObject,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HCURSOR, HICON};
+
+    /// Large enough for any cursor Windows draws, at any pointer size.
+    const SIZE: i32 = 256;
+
+    static LAST: Mutex<Option<(usize, bool)>> = Mutex::new(None);
+
+    pub(super) fn is_empty(cursor: HCURSOR) -> bool {
+        let key = cursor.0 as usize;
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((seen, empty)) = *last
+            && seen == key
+        {
+            return empty;
+        }
+        let empty = unsafe { draws_nothing(cursor) }.unwrap_or(false);
+        *last = Some((key, empty));
+        empty
+    }
+
+    /// `None` when the cursor could not be drawn; it then counts as visible, as before.
+    unsafe fn draws_nothing(cursor: HCURSOR) -> Option<bool> {
+        unsafe {
+            let screen = GetDC(None);
+            if screen.is_invalid() {
+                return None;
+            }
+            let memory = CreateCompatibleDC(Some(screen));
+            if memory.is_invalid() {
+                ReleaseDC(None, screen);
+                return None;
+            }
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: SIZE,
+                    biHeight: -SIZE,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let result = match CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+                Ok(bitmap) if !bits.is_null() => {
+                    let previous = SelectObject(memory, bitmap.into());
+                    let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), (SIZE * SIZE * 4) as usize);
+                    let mut empty = Some(true);
+                    for fill in [0x00, 0xff] {
+                        pixels.fill(fill);
+                        if DrawIconEx(memory, 0, 0, HICON(cursor.0), 0, 0, 0, None, DI_NORMAL).is_err() {
+                            empty = None;
+                            break;
+                        }
+                        let _ = GdiFlush();
+                        if !super::untouched(pixels, fill) {
+                            empty = Some(false);
+                            break;
+                        }
+                    }
+                    SelectObject(memory, previous);
+                    let _ = DeleteObject(bitmap.into());
+                    empty
+                }
+                Ok(bitmap) => {
+                    let _ = DeleteObject(bitmap.into());
+                    None
+                }
+                Err(_) => None,
+            };
+            let _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+            result
+        }
+    }
+}
+
+/// True when no colour in a BGRA picture changed from `fill`. Drawing may touch the unused
+/// fourth byte, so only colour is compared.
+#[cfg(any(target_os = "windows", test))]
+fn untouched(pixels: &[u8], fill: u8) -> bool {
+    pixels.chunks_exact(4).all(|pixel| pixel[..3].iter().all(|&channel| channel == fill))
+}
+
+#[cfg(test)]
+#[test]
+fn an_empty_cursor_leaves_both_backgrounds_alone() {
+    assert!(untouched(&[0, 0, 0, 0, 0, 0, 0, 255], 0));
+    assert!(untouched(&[255, 255, 255, 0], 255));
+    // One white pixel of an arrow on black, one black outline pixel on white.
+    assert!(!untouched(&[0, 0, 0, 0, 255, 255, 255, 255], 0));
+    assert!(!untouched(&[255, 255, 255, 255, 0, 0, 0, 255], 255));
 }
 
 /// True while a game has hidden the cursor to read raw mouse movement.
