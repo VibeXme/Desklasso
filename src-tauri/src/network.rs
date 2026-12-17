@@ -368,6 +368,9 @@ pub struct NetworkTelemetry {
     pub relayed: bool,
     #[serde(default)]
     pub connection_path: Option<ConnectionPath>,
+    /// Why this viewer's stream goes through a relay, for the diagnostics.
+    #[serde(default)]
+    pub relay_reason: Option<String>,
     #[serde(default)]
     pub active_players: u8,
     /// The viewers watching this host now (multi-viewer hosting only).
@@ -420,6 +423,7 @@ impl Default for NetworkTelemetry {
             active_peer_addr: None,
             relayed: false,
             connection_path: None,
+            relay_reason: None,
             active_players: 0,
             guests: Vec::new(),
             player_slot: None,

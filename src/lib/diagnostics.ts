@@ -45,6 +45,8 @@ export interface StreamDiagnostics {
   presentJitterMs?: number | null;
   supersededFrames?: number | null;
   transport?: string | null;
+  /** Why the stream goes through a relay. */
+  relayReason?: string | null;
   /** True when the Android MediaCodec surface feeds the screen instead of WebCodecs. */
   nativePath?: boolean;
   sharpness?: number | null;
@@ -152,6 +154,7 @@ export function buildDiagnosticsReport(
     "",
     "[network]",
     line("path", text(snapshot.transport)),
+    snapshot.relayReason ? line("why relay", snapshot.relayReason) : null,
     line("rtt", ms(snapshot.rttMs)),
     line("one-way", ms(snapshot.networkMs)),
     line("tx loss", pct(snapshot.packetLossPct)),

@@ -47,6 +47,8 @@ export interface NetworkTelemetry {
   active_peer_addr: string | null;
   relayed: boolean;
   connection_path?: ConnectionPath | null;
+  /** Why the stream goes through a relay, when it does. */
+  relay_reason?: string | null;
   active_players?: number;
   /** Viewers watching this host, with the name each gave and its ping. */
   guests?: GuestTelemetry[];

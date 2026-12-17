@@ -140,12 +140,26 @@ pub(super) enum Transport {
     Rtc(RtcLink),
 }
 
+/// Why `negotiate` chose the relay, in words the viewer's diagnostics show.
+fn relay_reason(relay_only: bool, found_public: bool, ports_change: bool, step: &str) -> String {
+    if relay_only {
+        return "Relay chosen in settings on this PC or the host".into();
+    }
+    let mut reason = step.to_string();
+    if !found_public {
+        reason.push_str("; this PC found no public address (STUN got no answer)");
+    } else if ports_change {
+        reason.push_str("; this PC's router gives each destination its own port");
+    }
+    reason
+}
+
 pub(super) async fn negotiate(
     carrier: Connection,
     mut signaling: Exchange,
     config: &NetworkConfig,
     host: bool,
-) -> Result<Transport> {
+) -> Result<(Transport, Option<String>)> {
     let bind = || -> std::io::Result<UdpSocket> {
         let bound = if config.bind_addr.ip().is_unspecified() {
             crate::wan_transport::bind_dual_stack(crate::wan_transport::DIRECT_PORT)
@@ -190,6 +204,8 @@ pub(super) async fn negotiate(
     } else {
         (gather_candidates(&socket, &[], false).await, Vec::new())
     };
+    let found_public = local.public_reflexive.is_some();
+    let ports_change = !predicted.is_empty();
     let mut key = [0; 32];
     getrandom::getrandom(&mut key).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let mut direct = local.ordered_targets();
@@ -208,6 +224,7 @@ pub(super) async fn negotiate(
     let remote: Candidates = signaling.recv().await?;
     ensure!(remote.direct.len() <= MAX_CANDIDATES, "Too many candidates");
     let relay_only = current.relay_only || remote.relay_only;
+    let why = |step: &str| Some(relay_reason(relay_only, found_public, ports_change, step));
     let decided: Option<Direct> = if host {
         let direct = if relay_only {
             None
@@ -246,9 +263,8 @@ pub(super) async fn negotiate(
         signaling.send(&valid).await?;
         let remote_valid: bool = signaling.recv().await?;
         if !valid || !remote_valid {
-            return Ok(Transport::Rtc(
-                RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?,
-            ));
+            let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
+            return Ok((Transport::Rtc(rtc), why("A direct address was refused as not the peer's")));
         }
         let raw = RawLink::new(socket, peer, media_key(key), media_key(remote.key), host).await.map(|mut raw| {
             raw.balance_groups(remote.balanced_groups);
@@ -260,12 +276,19 @@ pub(super) async fn negotiate(
             && remote_ready
         {
             signaling.finish().await?;
-            return Ok(Transport::Raw(raw));
+            return Ok((Transport::Raw(raw), None));
         }
         socket = bind()?;
+        let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
+        return Ok((Transport::Rtc(rtc), why("The direct link answered but did not start")));
     }
     let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
-    Ok(Transport::Rtc(rtc))
+    let step = if host {
+        "No direct answer from the viewer within 2.5 s"
+    } else {
+        "The host got no direct answer from this PC within 2.5 s"
+    };
+    Ok((Transport::Rtc(rtc), why(step)))
 }
 
 /// Older versions refuse a longer list.
@@ -419,6 +442,20 @@ fn probe_packet(
     let tag = hmac::sign(key, &bytes[..30]);
     bytes[30..].copy_from_slice(tag.as_ref());
     bytes
+}
+
+#[cfg(test)]
+mod relay_reason_tests {
+    use super::*;
+
+    #[test]
+    fn the_reason_names_what_this_pc_saw() {
+        assert!(relay_reason(true, false, true, "x").contains("settings"));
+        let step = "The host got no direct answer from this PC within 2.5 s";
+        assert!(relay_reason(false, false, false, step).ends_with("found no public address (STUN got no answer)"));
+        assert!(relay_reason(false, true, true, step).ends_with("its own port"));
+        assert_eq!(relay_reason(false, true, false, step), step);
+    }
 }
 
 #[cfg(test)]

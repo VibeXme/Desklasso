@@ -47,6 +47,10 @@ const REPAIRED_LOSS_PCT: f64 = 8.0;
 const RTT_WINDOW: Duration = Duration::from_secs(10);
 // Per window, so a queue that never drains is not taken for the new base RTT at once.
 const MAX_BASE_RTT_RISE: Duration = Duration::from_millis(100);
+// In all, over the lowest base this viewer ever had. A new route adds tens of milliseconds;
+// a relay that carries less than the floor rate holds seconds of queue that never drains,
+// and 100 ms per window let that become the base in five minutes.
+const MAX_BASE_RTT_TOTAL_RISE: Duration = Duration::from_millis(300);
 
 type Events = mpsc::UnboundedSender<NetworkEvent>;
 type Telemetry = Arc<Mutex<NetworkTelemetry>>;
@@ -132,7 +136,7 @@ struct Player {
     codecs: Vec<VideoCodec>,
     remote_loss: f64,
     min_rtt: Option<Duration>,
-    rtt_window: Option<(Duration, Instant)>,
+    rtt_window: Option<RttWindow>,
     last_relative_motion: Option<u64>,
     display: Option<crate::handshake::ClientDisplay>,
     /// The viewer's computer name, for the host's guest list.
@@ -498,7 +502,7 @@ impl Room {
             None
         };
         let exchange = setup::Exchange::select(send, recv, exchange).await?;
-        match setup::negotiate(connection.clone(), exchange, &self.config, true).await? {
+        match setup::negotiate(connection.clone(), exchange, &self.config, true).await?.0 {
             setup::Transport::Raw(link) => self.stream(link, slot, control_rx, rumble_rx).await,
             setup::Transport::Rtc(link) => self.stream(link, slot, control_rx, rumble_rx).await,
         }
@@ -825,14 +829,20 @@ fn seed_base_rtt(player: &mut Player, setup_rtt: Duration) {
     }
 }
 
-fn track_min_rtt(min: &mut Option<Duration>, window: &mut Option<(Duration, Instant)>, rtt: Duration, now: Instant) {
+/// The lowest round trip in the current window, when the window started, and the lowest
+/// base the viewer ever had.
+type RttWindow = (Duration, Instant, Duration);
+
+fn track_min_rtt(min: &mut Option<Duration>, window: &mut Option<RttWindow>, rtt: Duration, now: Instant) {
     let base = min.map_or(rtt, |min| min.min(rtt));
     *min = Some(base);
-    let (low, start) = window.get_or_insert((rtt, now));
+    let (low, start, origin) = window.get_or_insert((rtt, now, base));
     *low = (*low).min(rtt);
+    *origin = (*origin).min(base);
     if now.duration_since(*start) >= RTT_WINDOW {
-        *min = Some((*low).min(base + MAX_BASE_RTT_RISE));
-        *window = Some((rtt, now));
+        let origin = *origin;
+        *min = Some((*low).min(base + MAX_BASE_RTT_RISE).min(origin + MAX_BASE_RTT_TOTAL_RISE));
+        *window = Some((rtt, now, origin));
     }
 }
 
@@ -1134,7 +1144,12 @@ async fn connect_client(
                 None
             };
             let exchange = setup::Exchange::select(send, recv, region).await?;
-            match setup::negotiate(connection.clone(), exchange, &config, false).await? {
+            let (transport, why) = setup::negotiate(connection.clone(), exchange, &config, false).await?;
+            if let Some(why) = &why {
+                tracing::info!(reason = %why, "streaming through a relay");
+            }
+            telemetry.lock().await.relay_reason = why;
+            match transport {
                 setup::Transport::Raw(link) => client_stream(link, input, control, initial_controls, events, telemetry).await,
                 setup::Transport::Rtc(link) => client_stream(link, input, control, initial_controls, events, telemetry).await,
             }
@@ -1458,6 +1473,23 @@ mod tests {
             track_min_rtt(&mut min, &mut window, Duration::from_secs(2), start + Duration::from_millis(200 * tick));
         }
         assert!(min.unwrap() < Duration::from_secs(1), "a 2 s queue reads as a healthy link: {min:?}");
+    }
+
+    #[test]
+    fn a_relay_queue_that_never_drains_is_still_a_queue_ten_minutes_later() {
+        // The 7.2.1 relay session: a 150 ms relay holding 3.4 s of video. The base crept up
+        // 100 ms every 10 s, so after five minutes the queue read as the link's normal round
+        // trip, the rate went back to 25 Mbps and the picture ran at 2 fps.
+        let ms = Duration::from_millis;
+        let start = Instant::now();
+        let (mut min, mut window) = (Some(ms(150)), None);
+        for tick in 1..=3_000u64 {
+            track_min_rtt(&mut min, &mut window, ms(3_400), start + ms(200 * tick));
+        }
+        let base = min.unwrap();
+        assert!(base <= ms(450), "the base crept to {base:?}");
+        let report = LinkReport { rtt: ms(3_400), base_rtt: base, received_bps: Some(900_000), sent_bps: Some(1_000_000) };
+        assert!(report.congested(None));
     }
 
     fn config(relay_only: bool) -> NetworkConfig {
