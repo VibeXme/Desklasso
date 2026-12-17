@@ -31,7 +31,9 @@ export const MAX_STREAM_BITRATE_MBPS = 200;
 export const STREAM_FRAMERATES = [30, 60, 90, 120, 144] as const;
 
 const DEFAULT_NVENC: NvencSettings = {
-  preset: 3,
+  // P4 gives a sharper picture than P3 at the same bitrate; the host drops to P3 by itself
+  // above 1440p at 144 FPS, where P4 would slow the encoder.
+  preset: 4,
   vbr: false,
   vbvFrames: 1,
   aqStrength: 8,
@@ -290,6 +292,19 @@ export function migrateToBitrate20(config: VmaXConfig): VmaXConfig {
   return untouched ? { ...config, video: { ...v, bitrateMbps: 20 } } : config;
 }
 
+/** Set once untouched NVENC performance modes have moved one preset up (P3 to P4, P4 to P5). */
+const NVENC_P4_KEY = "vmax.migrated.nvencP4";
+
+/** Balanced was P3 and Best quality P4; both now get the next preset, unless tuned by hand. */
+export function migrateToNvencP4(config: VmaXConfig): VmaXConfig {
+  const n = config.video.nvenc;
+  const preset =
+    n.preset === 3 && n.quarterPass && n.aqStrength === 8 ? 4
+      : n.preset === 4 && n.quarterPass && n.aqStrength === 10 ? 5
+        : n.preset;
+  return preset === n.preset ? config : { ...config, video: { ...config.video, nvenc: { ...n, preset } } };
+}
+
 function loadSavedConfig(): VmaXConfig {
   let raw: string | null = null;
   try {
@@ -297,11 +312,15 @@ function loadSavedConfig(): VmaXConfig {
   } catch {
     // Restricted WebViews: fall back to defaults.
   }
-  const config = parseConfig(raw);
+  let config = parseConfig(raw);
   try {
     if (raw !== null && window.localStorage.getItem(BITRATE_20_KEY) === null) {
       window.localStorage.setItem(BITRATE_20_KEY, "1");
-      return migrateToBitrate20(config);
+      config = migrateToBitrate20(config);
+    }
+    if (raw !== null && window.localStorage.getItem(NVENC_P4_KEY) === null) {
+      window.localStorage.setItem(NVENC_P4_KEY, "1");
+      config = migrateToNvencP4(config);
     }
   } catch {
     // Restricted WebViews keep what was saved.
@@ -349,7 +368,7 @@ export function parseConfig(raw: string | null): VmaXConfig {
         constantFps: asBoolean(v.constantFps, DEFAULT_VMAX_CONFIG.video.constantFps),
         unlimitedBitrate: asBoolean(v.unlimitedBitrate, DEFAULT_VMAX_CONFIG.video.unlimitedBitrate),
         nvenc: {
-          preset: nvenc.preset === 2 || nvenc.preset === 3 || nvenc.preset === 4 ? nvenc.preset : DEFAULT_NVENC.preset,
+          preset: nvenc.preset === 2 || nvenc.preset === 3 || nvenc.preset === 4 || nvenc.preset === 5 ? nvenc.preset : DEFAULT_NVENC.preset,
           vbr: false,
           vbvFrames: Math.round(asClampedNumber(nvenc.vbvFrames, 1, 2, DEFAULT_NVENC.vbvFrames)),
           aqStrength: Math.round(asClampedNumber(nvenc.aqStrength, 0, 15, DEFAULT_NVENC.aqStrength)),

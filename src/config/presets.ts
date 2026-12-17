@@ -324,13 +324,13 @@ export const PERFORMANCE_MODES: readonly {
     id: "balanced",
     label: "Balanced",
     summary: "The default: good detail at a small encode cost.",
-    nvenc: { preset: 3, quarterPass: true, aqStrength: 8 },
+    nvenc: { preset: 4, quarterPass: true, aqStrength: 8 },
   },
   {
     id: "best_quality",
     label: "Best quality",
     summary: "Sharper picture for slower games. Needs a host GPU with encode time to spare.",
-    nvenc: { preset: 4, quarterPass: true, aqStrength: 10 },
+    nvenc: { preset: 5, quarterPass: true, aqStrength: 10 },
   },
 ];
 
