@@ -108,7 +108,10 @@ impl ScreenGrab {
             }
             let _ = GdiFlush();
         }
-        let pixels = self.pixels();
+        let len = self.width as usize * self.height as usize * 4;
+        // SAFETY: the DIB section holds width * height 32-bit pixels while self lives,
+        // and nothing writes to it before this slice's last use below.
+        let pixels = unsafe { std::slice::from_raw_parts(self.bits, len) };
         let changed = self.last.as_slice() != pixels;
         if changed {
             self.last.clear();
