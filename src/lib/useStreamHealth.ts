@@ -21,6 +21,13 @@ const RANK = { good: 0, fair: 1, poor: 2 };
 /** Checks the stream once a second. `active`: a picture is on screen and should be moving. */
 export function useStreamHealth(active: boolean, reading: StreamReading) {
   const latest = useRef(reading);
+  // The frame count comes in reports every 200 ms. Timed by this page's clock, a second that
+  // caught 4 reports instead of 5 read 20% short and showed up as late frames, so the count is
+  // timed by when its reports arrived.
+  const counted = useRef({ frames: reading.framesReceived, at: performance.now() });
+  if (reading.framesReceived !== latest.current.framesReceived) {
+    counted.current = { frames: reading.framesReceived, at: performance.now() };
+  }
   latest.current = reading;
   const [fps, setFps] = useState<number | null>(null);
   const [health, setHealth] = useState<StreamHealth | null>(null);
@@ -31,7 +38,8 @@ export function useStreamHealth(active: boolean, reading: StreamReading) {
     // Native FPS arrives every 200 ms, too short a window to judge on its own.
     let drawn: number[] = [];
     const hardware = listen<{ fps: number }>("vmax://hardware-telemetry", ({ payload }) => { drawn.push(payload.fps); });
-    let previous = { at: performance.now(), received: latest.current.framesReceived, lost: latest.current.framesLost };
+    let previous = { at: performance.now(), lost: latest.current.framesLost };
+    let previousCount = counted.current;
     let received: number[] = [];
     let pending: StreamSample | null = null;
     let calm = 0;
@@ -41,12 +49,16 @@ export function useStreamHealth(active: boolean, reading: StreamReading) {
       const now = latest.current;
       const at = performance.now();
       const seconds = (at - previous.at) / 1000;
-      const receivedFps = Math.max(0, now.framesReceived - previous.received) / seconds;
+      const count = counted.current;
+      const countSeconds = (count.at - previousCount.at) / 1000;
+      // No new report means no new frames; then the page's own clock is all there is.
+      const receivedFps = Math.max(0, count.frames - previousCount.frames) / (countSeconds > 0.5 ? countSeconds : seconds);
+      previousCount = count;
       const lostFrames = Math.max(0, now.framesLost - previous.lost);
       const nativeFps = drawn.length ? drawn.reduce((sum, value) => sum + value, 0) / drawn.length : null;
       const drawnFps = now.webFps ?? nativeFps;
       drawn = [];
-      previous = { at, received: now.framesReceived, lost: now.framesLost };
+      previous = { at, lost: now.framesLost };
       setFps(drawnFps === null ? null : Math.round(drawnFps));
       // A hidden window pauses timers and drawing, so that stretch says nothing about the stream.
       if (document.hidden || seconds > 3) { pending = null; return; }
