@@ -1,3 +1,14 @@
+## VmaX 7.2.4
+
+Focus: smoother hosting on PCs without a hardware encoder.
+
+**Windows hosting**
+- **No more 6 FPS slideshow on slow PCs.** "Lock resolution" is on by default, and it used to stop VmaX from lowering the resolution even when the CPU took over 100 ms per frame. Now a locked resolution holds through small slowdowns, but gives way when the stream would turn into a slideshow, and goes back to full size once the encoder catches up.
+- **The CPU encoder leaves a core free** for the network and runs at its fastest setting, so it keeps up better and replies to the viewer on time.
+
+**Viewer**
+- **Fewer false "Unstable network" warnings.** A ping that swings while frames still arrive on time is now shown as "Uneven ping" instead of an unstable network, and a slow host is called "Host is busy".
+
 ## VmaX 7.2.3
 
 Focus: hosting on any graphics card, old and low-end PCs included, and a viewer that draws with OpenGL.
