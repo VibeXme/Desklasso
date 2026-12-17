@@ -1,3 +1,13 @@
+## VmaX 7.2.2
+
+Focus: more direct links, a relay that stays smooth, and a way to never use the relay.
+
+**Connection**
+- **More friends connect directly over IPv4.** When one router gives each destination its own port, VmaX now opens 256 ports on that side and guesses ports from the other side, the way Tailscale does. Both sides need 7.2.2.
+- **New "Direct only, never relay" option** on the Sessions page. If either side turns it on and no direct path opens, the stream stops and says why instead of using the relay.
+- **The relay no longer builds up seconds of delay.** A standing queue on the relay could become the base ping and keep growing. VmaX now caps how far the base ping can rise.
+- **Diagnostics say why a stream uses the relay**, for example when both routers give each destination their own port.
+
 ## VmaX 7.2.1
 
 Focus: a steady picture when the screen starts moving.
