@@ -377,7 +377,7 @@ pub(super) async fn negotiate(
         let direct = if relay_only {
             None
         } else {
-            probe(&sockets, &current, &remote, true, &seen).await?
+            Box::pin(probe(&sockets, &current, &remote, true, &seen)).await?
         };
         if let Some((_, socket)) = direct {
             winner = socket;
@@ -390,7 +390,7 @@ pub(super) async fn negotiate(
     } else {
         // Answers the host's probes until the host has decided.
         let probes = async {
-            match probe(&sockets, &current, &remote, false, &seen).await {
+            match Box::pin(probe(&sockets, &current, &remote, false, &seen)).await {
                 Err(error) => error,
                 Ok(_) => std::future::pending().await,
             }
