@@ -161,7 +161,7 @@ export function FriendsPage(props: FriendsPageProps) {
         ) : (
           <div className="vmax-friend-me-text">
             <strong>{profile ? profile.name : "Setting up your friend ID…"}</strong>
-            {profile && <small>Friend ID <b className="vmax-mono">{profile.code}</b> · share it so friends can add you</small>}
+            {profile && <small>Friend ID <b className="vmax-mono">{profile.code}</b></small>}
           </div>
         )}
         {profile && !renaming && (
@@ -225,7 +225,7 @@ export function FriendsPage(props: FriendsPageProps) {
             </div>
           </div>
         )}
-        {accepted.length === 0 && <p className="vmax-status">No friends yet. Add one with their friend ID above.</p>}
+        {accepted.length === 0 && <p className="vmax-status">Add a friend with their ID.</p>}
         {accepted.length > 0 && shown.length === 0 && <p className="vmax-status">No friend matches.</p>}
         <div className="vmax-friend-list">
           {shown.map((friend) => (
@@ -308,7 +308,7 @@ export function FriendsPage(props: FriendsPageProps) {
             {outgoing.map((friend) => (
               <div className="vmax-computer" key={friend.uid}>
                 <div className="vmax-avatar" aria-hidden="true">{friend.name.charAt(0).toUpperCase()}</div>
-                <div><strong>{friend.name}</strong><small>#{friend.code} · waiting for them to accept</small></div>
+                <div><strong>{friend.name}</strong><small>#{friend.code} · pending</small></div>
                 <button type="button" className="vmax-secondary" disabled={!!working} onClick={() => profile && void run(friend.uid, () => removeFriend(profile, friend.uid))}>Cancel</button>
               </div>
             ))}

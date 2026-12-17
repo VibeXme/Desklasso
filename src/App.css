@@ -884,3 +884,58 @@ html[data-surface="light"] .vmax-presence { border-color: #fff; }
   .vmax-preview-buttons { grid-template-columns: repeat(2, 24px); gap: 6px; }
   .vmax-preview-buttons i { width: 24px; height: 24px; }
 }
+
+/* ---------- 7.3.1: simpler Appearance ---------- */
+.vmax-page-head h1 { margin: 0; }
+.vmax-studio .vmax-looks { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+.vmax-studio .vmax-look-swatch { height: 46px; }
+.vmax-studio .vmax-look-check { top: 14px; right: 14px; }
+.vmax-backdrops { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.vmax-backdrop-choice { height: 64px; }
+.vmax-backdrop-add {
+  align-items: center; justify-content: center; background: transparent; color: var(--vmax-muted); text-shadow: none;
+  border-style: dashed; border-color: var(--vmax-control-border);
+}
+.vmax-backdrop-add:hover { color: var(--vmax-accent); border-color: var(--vmax-accent); }
+.vmax-text-button {
+  display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 2px; border: 0; background: none;
+  color: var(--vmax-muted); font: inherit; font-size: 13px; cursor: pointer;
+}
+.vmax-text-button:hover, .vmax-text-button[aria-pressed="true"] { color: var(--vmax-accent); }
+.vmax-theme-dot {
+  width: 34px; height: 34px; border-radius: 50%; border: 2px solid; cursor: pointer;
+}
+.vmax-theme-dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--vmax-accent); }
+.vmax-swatch-auto, .vmax-swatch-custom {
+  display: inline-grid; place-items: center; background: color-mix(in srgb, var(--vmax-card), transparent 20%); color: var(--vmax-text);
+}
+.vmax-swatch-custom {
+  position: relative; overflow: hidden;
+  background: conic-gradient(from 0deg, #ff5f6d, #ffc371, #5fd38d, #2ad3e0, #4c8dff, #8b7bff, #ff6fae, #ff5f6d);
+}
+.vmax-swatch-custom input[type="color"] { position: absolute; inset: -6px; width: 200%; height: 200%; opacity: 0; cursor: pointer; }
+.vmax-swatch-auto[aria-pressed="true"] { color: var(--vmax-accent); }
+.vmax-more > summary, details.vmax-css-editor > summary {
+  display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; color: var(--vmax-muted); font-size: 13px;
+}
+.vmax-more > summary::-webkit-details-marker, details.vmax-css-editor > summary::-webkit-details-marker { display: none; }
+.vmax-more > summary::after, details.vmax-css-editor > summary::after { content: "›"; margin-left: auto; transition: rotate .15s; font-size: 16px; }
+.vmax-more[open] > summary::after, details.vmax-css-editor[open] > summary::after { rotate: 90deg; }
+.vmax-more[open] { display: grid; gap: 12px; }
+details.vmax-css-editor[open] { display: grid; gap: 12px; }
+details.vmax-css-editor > summary .vmax-section-label { margin: 0; }
+details.vmax-css-editor .vmax-code { min-height: 200px; }
+
+/* 7.3.1: the preset that fits this PC best */
+.vmax-best-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 999px; background: var(--vmax-accent, #22d3ee); box-shadow: 0 0 6px var(--vmax-accent, #22d3ee); vertical-align: middle; }
+
+/* 7.3.1: Stream Preview with PC and phone frames */
+.vmax-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9999px; border: 1px solid var(--vmax-glass-edge); background: #0004; }
+.vmax-seg button { min-width: 34px; padding: 5px 12px; border: 0; border-radius: 9999px; background: transparent; color: var(--vmax-muted); font-size: 13px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.vmax-seg button[aria-pressed="true"] { background: var(--vmax-accent); color: var(--vmax-accent-text, #000); }
+.vmax-preview-frame[data-device="phone"] { aspect-ratio: 19.5 / 9; max-width: 720px; margin-inline: auto; border-radius: 28px; border-width: 6px; border-color: #1b1f27; }
+.vmax-preview-hud button.stream-handle { cursor: pointer; font: inherit; color: inherit; }
+.vmax-preview-menu { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: var(--vmax-radius); background: #000c; color: #fff; font-size: 12px; }
+.vmax-preview-menu span { padding: 6px 10px; border-radius: 8px; background: #ffffff12; }
+@media (max-width: 640px) { .vmax-preview-frame[data-device="phone"] { aspect-ratio: 19.5 / 9; border-width: 4px; border-radius: 18px; } }
+.vmax-preview-frame[data-device="phone"] .vmax-preview-tag { left: 50%; transform: translateX(-50%); bottom: 12px; }

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ClipboardCopy, Download, ImagePlus, Paintbrush, Pipette, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Check, ClipboardCopy, ImagePlus, Pipette, RotateCcw, Trash2, Upload } from "lucide-react";
+import { copyDiagnostics } from "../lib/diagnostics";
 import {
   ACCENT_SWATCHES,
   BACKDROP_COLORS,
@@ -27,8 +28,6 @@ interface AppearanceStudioProps {
   onWallpaper: (dataUrl: string | null) => boolean;
   /** Colours grabbed from the last stream's picture, if any. */
   streamPalette: string[] | null;
-  /** The stream format, for the preview card. */
-  streamLabel: string;
 }
 
 const BACKDROPS: { id: Exclude<BackdropKind, "wallpaper">; name: string }[] = [
@@ -38,22 +37,32 @@ const BACKDROPS: { id: Exclude<BackdropKind, "wallpaper">; name: string }[] = [
   { id: "plain", name: "Plain" },
 ];
 
-/** Shrinks a picture to at most 1600 px wide so it fits in local storage. */
+/** The file as a data: URL. VmaX's content policy allows data: pictures but not blob: ones. */
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("unreadable"));
+    reader.onerror = () => reject(reader.error ?? new Error("unreadable"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Shrinks a picture to fit a 1920 px box so it fits in local storage. */
 async function downscale(file: File): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const scale = Math.min(1, 1600 / image.naturalWidth);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.82);
-  } finally {
-    URL.revokeObjectURL(url);
+  const image = new Image();
+  image.src = await readAsDataUrl(file);
+  await image.decode();
+  const scale = Math.min(1, 1920 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+  // Smaller steps until it fits comfortably in local storage (about 5 MB for the whole app).
+  for (const quality of [0.85, 0.72, 0.6]) {
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    if (dataUrl.length < 2_500_000) return dataUrl;
   }
+  return canvas.toDataURL("image/jpeg", 0.5);
 }
 
 async function wallpaperPalette(dataUrl: string, base: string): Promise<string[]> {
@@ -64,8 +73,7 @@ async function wallpaperPalette(dataUrl: string, base: string): Promise<string[]
   return pixels ? paletteFromPixels(pixels, base) : [];
 }
 
-export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper, streamPalette, streamLabel }: AppearanceStudioProps) {
-  const [tab, setTab] = useState<"visual" | "css">("visual");
+export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper, streamPalette }: AppearanceStudioProps) {
   const [grabbed, setGrabbed] = useState<string[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -76,7 +84,9 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
   const contrast = contrastRatio(appearance.accent, base.colors.base);
   const reduced = appearance.effects === "auto" && prefersReducedEffects();
 
-  const set = (patch: Partial<Appearance>, keepPreset = false) => onChange({ ...appearance, ...patch, preset: keepPreset ? appearance.preset : null });
+  const latest = useRef(appearance);
+  latest.current = appearance;
+  const set = (patch: Partial<Appearance>, keepPreset = false) => onChange({ ...latest.current, ...patch, preset: keepPreset ? latest.current.preset : null });
 
   async function regrab(from = appearance.sampleFrom) {
     setNote(null);
@@ -92,7 +102,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
     }
     if (!palette.length && from === "backdrop") setNote("The backdrop has no strong colours. Pick a swatch instead.");
     setGrabbed(palette);
-    if (palette[0]) onChange({ ...appearance, accentMode: "auto", sampleFrom: from, accent: palette[0], preset: null });
+    if (palette[0]) onChange({ ...latest.current, accentMode: "auto", sampleFrom: from, accent: palette[0], preset: null });
   }
 
   // Auto-Grab follows the backdrop as it changes.
@@ -131,198 +141,152 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
     });
   }
 
-  function exportCss() {
-    const blob = new Blob([appearance.customCss], { type: "text/css" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "vmax-theme.css";
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
+  const backdropTile = (id: BackdropKind, label: string, style?: CSSProperties) => (
+    <button key={id} type="button" className="vmax-backdrop-choice" data-backdrop-choice={id} aria-pressed={appearance.backdrop === id}
+      aria-label={label} title={label} style={style} onClick={() => set({ backdrop: id })}><span>{label}</span></button>
+  );
 
   return (
     <div className="vmax-studio">
       <header className="vmax-page-head">
-        <div>
-          <h1>Appearance Studio</h1>
-          <p>Glass, colour and backdrop for this device. Blur switches off by itself while a stream is on screen.</p>
-        </div>
-        <button type="button" className="vmax-secondary" onClick={() => { onWallpaper(null); onChange(DEFAULT_APPEARANCE); setGrabbed([]); }}>
-          <RotateCcw size={15} /> Reset defaults
+        <h1>Appearance</h1>
+        <button type="button" className="vmax-icon-button" aria-label="Reset to default" title="Reset to default"
+          onClick={() => { onWallpaper(null); onChange(DEFAULT_APPEARANCE); setGrabbed([]); }}>
+          <RotateCcw size={16} />
         </button>
       </header>
 
-      <div className="vmax-switch" role="tablist" aria-label="Appearance editor">
-        <button type="button" role="tab" aria-selected={tab === "visual"} aria-pressed={tab === "visual"} onClick={() => setTab("visual")}><Paintbrush size={15} /> Visual controls</button>
-        <button type="button" role="tab" aria-selected={tab === "css"} aria-pressed={tab === "css"} onClick={() => setTab("css")}><span aria-hidden="true">{"{ }"}</span> Custom CSS</button>
-      </div>
+      {note && <p className="vmax-error" role="status">{note}</p>}
 
-      {note && <p className="vmax-status" role="status">{note}</p>}
+      <section aria-label="Looks">
+        <div className="vmax-looks">
+          {PRESETS.map((preset) => (
+            <button key={preset.id} type="button" className="vmax-look" data-look={preset.id} aria-pressed={appearance.preset === preset.id}
+              title={preset.note} onClick={() => onChange({ ...appearance, ...preset.values, preset: preset.id })}>
+              <span className="vmax-look-swatch" aria-hidden="true" style={{ ["--look-accent" as string]: preset.values.accent }} />
+              <strong>{preset.name}</strong>
+              {appearance.preset === preset.id && <Check size={15} className="vmax-look-check" aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      </section>
 
-      {tab === "visual" ? (
-        <>
-          <section className="vmax-glass-card vmax-studio-preview" aria-label="Preview">
-            <div className="vmax-studio-preview-bg" aria-hidden="true" />
-            <div className="vmax-studio-preview-card vmax-glass-card">
-              <div className="vmax-row-tight">
-                <strong>Frosted surface preview</strong>
-                <span className="vmax-chip">{streamLabel}</span>
-              </div>
-              <small>Opacity {appearance.opacity}% · Blur {effectiveBlur(appearance)}px · Saturation {appearance.saturation}%{reduced ? " · reduced on this device" : ""}</small>
-              <div className="vmax-row-tight">
-                <span className="vmax-chip vmax-chip-accent"><span className="vmax-dot" style={{ background: appearance.accent }} />{appearance.accent.toUpperCase()}{appearance.accentMode === "auto" ? " · Auto-Grab" : ""}</span>
-                <button type="button" className="vmax-primary" onClick={() => void regrab()}><Pipette size={15} /> Grab accent</button>
-              </div>
-            </div>
-          </section>
+      <section className="vmax-glass-card" aria-label="Backdrop">
+        <h2 className="vmax-section-label">Backdrop</h2>
+        <div className="vmax-backdrops">
+          {BACKDROPS.map((backdrop) => backdropTile(backdrop.id, backdrop.name))}
+          {wallpaper && backdropTile("wallpaper", "Wallpaper", { backgroundImage: `url("${wallpaper}")` })}
+          <button type="button" className="vmax-backdrop-choice vmax-backdrop-add" aria-label={wallpaper ? "Change wallpaper" : "Add wallpaper"}
+            title={wallpaper ? "Change wallpaper" : "Add wallpaper"} onClick={() => wallpaperRef.current?.click()}>
+            <ImagePlus size={20} aria-hidden="true" />
+          </button>
+          <input ref={wallpaperRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden
+            onChange={(event) => { void pickWallpaper(event.target.files?.[0]); event.target.value = ""; }} />
+        </div>
+        {wallpaper && appearance.backdrop === "wallpaper" && (
+          <button type="button" className="vmax-text-button" onClick={() => { onWallpaper(null); set({ backdrop: "aurora" }); }}>
+            <Trash2 size={14} /> Remove wallpaper
+          </button>
+        )}
+      </section>
 
-          <section className="vmax-glass-card" aria-label="Glass">
-            <h2 className="vmax-section-label">Glass</h2>
-            {([
-              ["blur", "Blur", 0, 40, "px"],
-              ["opacity", "Surface opacity", 40, 100, "%"],
-              ["saturation", "Backdrop saturation", 100, 200, "%"],
-              ["radius", "Corner radius", 4, 20, "px"],
-            ] as const).map(([key, label, min, max, unit]) => (
-              <label key={key} className="vmax-slider">
-                <span>{label}<b>{appearance[key]}{unit}</b></span>
-                <input type="range" min={min} max={max} value={appearance[key]} onChange={(event) => set({ [key]: Number(event.target.value) })} />
-              </label>
-            ))}
-            <div className="vmax-row-tight">
-              <span>Effects<small className="vmax-status"> Auto lowers blur on phones and slower PCs</small></span>
-              <div className="vmax-switch vmax-switch-small" aria-label="Effects">
-                {(["auto", "full", "reduced"] as const).map((level) => (
-                  <button key={level} type="button" aria-pressed={appearance.effects === level} onClick={() => set({ effects: level }, true)}>
-                    {level === "auto" ? "Auto" : level === "full" ? "Full" : "Reduced"}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <section aria-label="Quick looks">
-            <h2 className="vmax-section-label">Quick looks</h2>
-            <div className="vmax-looks">
-              {PRESETS.map((preset) => (
-                <button key={preset.id} type="button" className="vmax-look" data-look={preset.id} aria-pressed={appearance.preset === preset.id}
-                  onClick={() => onChange({ ...appearance, ...preset.values, preset: preset.id })}>
-                  <span className="vmax-look-swatch" aria-hidden="true" style={{ ["--look-accent" as string]: preset.values.accent }} />
-                  <strong>{preset.name}</strong>
-                  <small>{preset.note}</small>
-                  {appearance.preset === preset.id && <Check size={15} className="vmax-look-check" aria-hidden="true" />}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="vmax-glass-card" aria-label="Theme and accent colour">
-            <h2 className="vmax-section-label">Theme &amp; automatic accent colour</h2>
-            <p className="vmax-field-label">Base surface theme</p>
-            <div className="vmax-chip-row">
-              {BASE_THEMES.map((theme) => (
-                <button key={theme.id} type="button" className="vmax-secondary vmax-base-choice" aria-pressed={appearance.base === theme.id}
-                  onClick={() => set({ base: theme.id })}>
-                  <span className="vmax-dot" style={{ background: theme.colors.card, borderColor: theme.colors.line }} aria-hidden="true" />{theme.name}
-                </button>
-              ))}
-            </div>
-            <div className="vmax-switch" aria-label="Accent colour">
-              <button type="button" aria-pressed={appearance.accentMode === "auto"} onClick={() => void regrab()}>Auto-Grab</button>
-              <button type="button" aria-pressed={appearance.accentMode === "swatch"} onClick={() => set({ accentMode: "swatch" })}>Swatches</button>
-              <button type="button" aria-pressed={appearance.accentMode === "custom"} onClick={() => set({ accentMode: "custom" })}>Custom</button>
-            </div>
-            {appearance.accentMode === "auto" && (
-              <div className="vmax-form">
-                <div className="vmax-row-tight">
-                  <div className="vmax-switch vmax-switch-small" aria-label="Sample from">
-                    <button type="button" aria-pressed={appearance.sampleFrom === "backdrop"} onClick={() => void regrab("backdrop")}>Sample from backdrop</button>
-                    <button type="button" aria-pressed={appearance.sampleFrom === "stream"} onClick={() => void regrab("stream")}>Last stream frame</button>
-                  </div>
-                  <button type="button" className="vmax-secondary" onClick={() => void regrab()}><RefreshCw size={15} /> Re-sample</button>
-                </div>
-                {grabbed.length > 0 && (
-                  <div className="vmax-chip-row" aria-label="Grabbed palette">
-                    {grabbed.map((color) => (
-                      <button key={color} type="button" className="vmax-swatch" style={{ background: color }} aria-label={`Use ${color}`} aria-pressed={appearance.accent === color}
-                        onClick={() => set({ accent: color, accentMode: "auto" })} />
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {appearance.accentMode === "swatch" && (
-              <div className="vmax-chip-row" aria-label="Swatches">
-                {ACCENT_SWATCHES.map((color) => (
-                  <button key={color} type="button" className="vmax-swatch" style={{ background: color }} aria-label={`Use ${color}`} aria-pressed={appearance.accent === color}
-                    onClick={() => set({ accent: color })} />
-                ))}
-              </div>
-            )}
-            {appearance.accentMode === "custom" && (
-              <div className="vmax-field-row">
-                <input type="color" aria-label="Accent colour" value={appearance.accent} onChange={(event) => set({ accent: event.target.value })} />
-                <input aria-label="Accent hex" defaultValue={appearance.accent} key={appearance.accent} spellCheck={false}
-                  onBlur={(event) => { const value = event.target.value.trim(); if (/^#[0-9a-f]{6}$/i.test(value)) set({ accent: value.toLowerCase() }); }} />
-              </div>
-            )}
-            <p className={contrast >= 4.5 ? "vmax-status" : "vmax-error"} role="status">
-              WCAG contrast {contrast.toFixed(1)}:1 {contrast >= 7 ? "· AAA" : contrast >= 4.5 ? "· AA" : "· too low for text, pick a lighter accent"}
-            </p>
-          </section>
-
-          <section className="vmax-glass-card" aria-label="Backdrop and atmosphere">
-            <div className="vmax-row-tight">
-              <h2 className="vmax-section-label">Backdrop &amp; atmosphere</h2>
-              <button type="button" className="vmax-secondary" onClick={() => wallpaperRef.current?.click()}><ImagePlus size={15} /> Upload wallpaper</button>
-              <input ref={wallpaperRef} type="file" accept="image/*" hidden onChange={(event) => { void pickWallpaper(event.target.files?.[0]); event.target.value = ""; }} />
-            </div>
-            <div className="vmax-backdrops">
-              {BACKDROPS.map((backdrop) => (
-                <button key={backdrop.id} type="button" className="vmax-backdrop-choice" data-backdrop-choice={backdrop.id} aria-pressed={appearance.backdrop === backdrop.id}
-                  onClick={() => set({ backdrop: backdrop.id })}><span>{backdrop.name}</span></button>
-              ))}
-              {wallpaper && (
-                <button type="button" className="vmax-backdrop-choice" aria-pressed={appearance.backdrop === "wallpaper"} style={{ backgroundImage: `url("${wallpaper}")` }}
-                  onClick={() => set({ backdrop: "wallpaper" })}><span>Your wallpaper</span></button>
-              )}
-            </div>
-            {wallpaper && <button type="button" className="vmax-secondary" onClick={() => { onWallpaper(null); if (appearance.backdrop === "wallpaper") set({ backdrop: "aurora" }); }}><Trash2 size={15} /> Remove wallpaper</button>}
-          </section>
-        </>
-      ) : (
-        <section className="vmax-glass-card vmax-css-editor" aria-label="Custom CSS">
-          <label className="vmax-row-tight">
-            <span><strong>Live CSS theme override</strong><small className="vmax-status"> {declarations} active declaration{declarations === 1 ? "" : "s"}</small></span>
-            <input type="checkbox" role="switch" checked={appearance.customCssOn} onChange={(event) => set({ customCssOn: event.target.checked }, true)} />
+      <section className="vmax-glass-card" aria-label="Colour">
+        <h2 className="vmax-section-label">Colour</h2>
+        <div className="vmax-chip-row" aria-label="Theme">
+          {BASE_THEMES.map((theme) => (
+            <button key={theme.id} type="button" className="vmax-theme-dot" aria-pressed={appearance.base === theme.id} title={theme.name} aria-label={theme.name}
+              style={{ background: theme.colors.card, borderColor: theme.colors.line }} onClick={() => set({ base: theme.id })} />
+          ))}
+        </div>
+        <div className="vmax-chip-row" aria-label="Accent">
+          <button type="button" className="vmax-swatch vmax-swatch-auto" aria-pressed={appearance.accentMode === "auto"}
+            title="Match the backdrop" aria-label="Match the backdrop" onClick={() => void regrab("backdrop")}>
+            <Pipette size={14} aria-hidden="true" />
+          </button>
+          {(appearance.accentMode === "auto" && grabbed.length ? grabbed : ACCENT_SWATCHES).map((color) => (
+            <button key={color} type="button" className="vmax-swatch" style={{ background: color }} aria-label={`Use ${color}`} aria-pressed={appearance.accent === color}
+              onClick={() => set({ accent: color, accentMode: appearance.accentMode === "auto" ? "auto" : "swatch" })} />
+          ))}
+          <label className="vmax-swatch vmax-swatch-custom" title="Any colour" aria-pressed={appearance.accentMode === "custom"}>
+            <input type="color" aria-label="Any colour" value={appearance.accent} onChange={(event) => set({ accent: event.target.value, accentMode: "custom" })} />
           </label>
-          <div className="vmax-chip-row" aria-label="CSS presets">
-            {CSS_PRESETS.map((preset) => (
-              <button key={preset.id} type="button" className="vmax-secondary" onClick={() => set({ customCss: preset.css, customCssOn: true }, true)}>{preset.name}</button>
-            ))}
+          {streamPalette && streamPalette.length > 0 && (
+            <button type="button" className="vmax-text-button" aria-pressed={appearance.sampleFrom === "stream" && appearance.accentMode === "auto"}
+              onClick={() => void regrab("stream")}>From last stream</button>
+          )}
+        </div>
+        {contrast < 4.5 && <p className="vmax-error" role="status">Hard to read on this theme. Try a lighter colour.</p>}
+      </section>
+
+      <section className="vmax-glass-card" aria-label="Glass">
+        <h2 className="vmax-section-label">Glass</h2>
+        {([
+          ["blur", "Blur", 0, 40, "px"],
+          ["opacity", "Opacity", 40, 100, "%"],
+        ] as const).map(([key, label, min, max, unit]) => (
+          <label key={key} className="vmax-slider">
+            <span>{label}<b>{key === "blur" && reduced ? `${effectiveBlur(appearance)} of ${appearance.blur}` : appearance[key]}{unit}</b></span>
+            <input type="range" min={min} max={max} value={appearance[key]} onChange={(event) => set({ [key]: Number(event.target.value) })} />
+          </label>
+        ))}
+        <details className="vmax-more">
+          <summary>More</summary>
+          {([
+            ["saturation", "Saturation", 100, 200, "%"],
+            ["radius", "Corners", 4, 20, "px"],
+          ] as const).map(([key, label, min, max, unit]) => (
+            <label key={key} className="vmax-slider">
+              <span>{label}<b>{appearance[key]}{unit}</b></span>
+              <input type="range" min={min} max={max} value={appearance[key]} onChange={(event) => set({ [key]: Number(event.target.value) })} />
+            </label>
+          ))}
+          <div className="vmax-row-tight">
+            <span>Effects</span>
+            <div className="vmax-switch vmax-switch-small" aria-label="Effects">
+              {(["auto", "full", "reduced"] as const).map((level) => (
+                <button key={level} type="button" aria-pressed={appearance.effects === level} onClick={() => set({ effects: level }, true)}
+                  title={level === "auto" ? "Lighter blur on phones and slower PCs" : undefined}>
+                  {level === "auto" ? "Auto" : level === "full" ? "Full" : "Off"}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="vmax-chip-row">
-            <button type="button" className="vmax-secondary" onClick={() => importRef.current?.click()}><Upload size={15} /> Import .css</button>
-            <input ref={importRef} type="file" accept=".css,text/css" hidden onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (file) void file.text().then((css) => set({ customCss: css.slice(0, 20_000), customCssOn: true }, true));
-            }} />
-            <button type="button" className="vmax-secondary" disabled={!appearance.customCss} onClick={exportCss}><Download size={15} /> Export</button>
-            <button type="button" className="vmax-secondary" disabled={!appearance.customCss} onClick={() => {
-              void navigator.clipboard.writeText(appearance.customCss).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500); }).catch(() => {});
-            }}><ClipboardCopy size={15} /> {copied ? "Copied" : "Copy"}</button>
-            <button type="button" className="vmax-secondary" aria-label="Clear custom CSS" disabled={!appearance.customCss} onClick={() => set({ customCss: "", customCssOn: false }, true)}><Trash2 size={15} /></button>
-          </div>
-          <textarea ref={cssRef} className="vmax-code" spellCheck={false} aria-label="Custom CSS" rows={12}
-            placeholder={":root {\n  --vmax-accent: #2ad3e0;\n}"}
-            value={appearance.customCss} onChange={(event) => set({ customCss: event.target.value.slice(0, 20_000) }, true)} />
-          <div className="vmax-chip-row" aria-label="Tokens">
-            {CSS_TOKENS.map((token) => <button key={token} type="button" className="vmax-token" onClick={() => insertToken(token)}>{token}</button>)}
-          </div>
-          <p className="vmax-status">Web addresses and @import are ignored, so a theme can't load anything from the internet.</p>
-        </section>
-      )}
+        </details>
+      </section>
+
+      <details className="vmax-glass-card vmax-css-editor" open={appearance.customCssOn || undefined}>
+        <summary>
+          <span className="vmax-section-label">Custom CSS</span>
+          <small className="vmax-status">{appearance.customCssOn ? `${declarations} rule${declarations === 1 ? "" : "s"} on` : "Off"}</small>
+        </summary>
+        <label className="vmax-row-tight">
+          <span>Use custom CSS</span>
+          <input type="checkbox" role="switch" checked={appearance.customCssOn} onChange={(event) => set({ customCssOn: event.target.checked }, true)} />
+        </label>
+        <div className="vmax-chip-row" aria-label="CSS presets">
+          {CSS_PRESETS.map((preset) => (
+            <button key={preset.id} type="button" className="vmax-secondary" onClick={() => set({ customCss: preset.css, customCssOn: true }, true)}>{preset.name}</button>
+          ))}
+        </div>
+        <textarea ref={cssRef} className="vmax-code" spellCheck={false} aria-label="Custom CSS" rows={10}
+          placeholder={":root {\n  --vmax-accent: #2ad3e0;\n}"}
+          value={appearance.customCss} onChange={(event) => set({ customCss: event.target.value.slice(0, 20_000) }, true)} />
+        <div className="vmax-chip-row" aria-label="Tokens">
+          {CSS_TOKENS.map((token) => <button key={token} type="button" className="vmax-token" onClick={() => insertToken(token)}>{token}</button>)}
+        </div>
+        <div className="vmax-chip-row">
+          <button type="button" className="vmax-secondary" onClick={() => importRef.current?.click()}><Upload size={15} /> Import</button>
+          <input ref={importRef} type="file" accept=".css,text/css,text/plain" hidden onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void file.text().then((css) => set({ customCss: css.slice(0, 20_000), customCssOn: true }, true));
+          }} />
+          <button type="button" className="vmax-secondary" disabled={!appearance.customCss} onClick={() => {
+            void copyDiagnostics(appearance.customCss).then((ok) => { if (ok) { setCopied(true); window.setTimeout(() => setCopied(false), 1500); } });
+          }}><ClipboardCopy size={15} /> {copied ? "Copied" : "Copy"}</button>
+          <button type="button" className="vmax-icon-button" aria-label="Clear custom CSS" title="Clear" disabled={!appearance.customCss} onClick={() => set({ customCss: "", customCssOn: false }, true)}><Trash2 size={15} /></button>
+        </div>
+      </details>
     </div>
   );
 }

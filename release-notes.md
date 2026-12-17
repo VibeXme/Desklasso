@@ -1,3 +1,11 @@
+## VmaX 7.3.1
+
+- When a host ends a connection, the viewer now sees the host's real reason instead of only "Host connection closed".
+- Custom wallpapers work again: pictures you add in Appearance now show up.
+- VmaX checks this PC's GPU, CPU, screen and upload speed and marks the best quality preset with a dot. On a new install it is applied once.
+- Stream Preview has PC and phone views, numbers that move like a live stream, and Good, Fair and Poor signal samples.
+- Appearance is one simple page, and Host, Connect and Friends use less text.
+
 ## VmaX 7.3.0
 
 Focus: a new glass look you can make your own, and friends you can connect to in one click.

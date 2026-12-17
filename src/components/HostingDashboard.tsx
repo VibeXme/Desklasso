@@ -117,7 +117,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             <div className="vmax-qr"><QRCodeSVG value={invite} size={124} level="M" /></div>
             <div className="vmax-form">
               <p className="vmax-section-label">{internet ? <Globe size={14} /> : <Wifi size={14} />} {internet ? "Local & internet invite" : "Local only · internet relay unavailable"}</p>
-              <p className="vmax-status">{auto ? "Anyone with the full invite link joins directly. Short code guests wait for your approval." : "Anyone with this link or code joins right away. Share it only with people you trust."}</p>
+              <p className="vmax-status">{auto ? "Link joins at once. Code asks you first." : "Share only with people you trust."}</p>
               <input id="vmax-share-link" aria-label="Invite link" readOnly value={invite} onFocus={(event) => event.currentTarget.select()} />
               <div className="vmax-chip-row">
                 <button type="button" className="vmax-primary" aria-label="Copy full invite link" onClick={() => void copy(invite, "link")}>
@@ -152,7 +152,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
           <section className="vmax-glass-card vmax-form" aria-label="Guest input controls">
             <fieldset className="vmax-form" disabled={updatingInput}>
               <legend className="vmax-section-label">Guest input controls</legend>
-              {auto && <p className="vmax-status">The first player uses the keyboard and mouse. Each player has their own controller slot.</p>}
+              
               <div className="vmax-chip-row">
                 {INPUTS.map(([device, label, Icon]) => (
                   <label key={device} className="vmax-check">
