@@ -284,7 +284,8 @@ pub mod win {
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Direct3D::{
-        D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+        D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_11_1,
     };
     use windows::Win32::Graphics::Direct3D11::{
         D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ,
@@ -629,10 +630,31 @@ pub mod win {
         ((high as i64) << 32) | (low as u64 as i64)
     }
 
+    /// DirectX 10 cards (Intel HD 2000/3000 and older laptop chips) duplicate the desktop too.
+    /// What they lack, GPU colour conversion and compute, falls back to the video processor or
+    /// the CPU, and their encoder is the software one.
+    const FEATURE_LEVELS: [D3D_FEATURE_LEVEL; 4] =
+        [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+
+    #[cfg(test)]
+    thread_local! {
+        /// Lets a test act as an older graphics card.
+        pub(crate) static TEST_FEATURE_LEVELS: std::cell::Cell<Option<&'static [D3D_FEATURE_LEVEL]>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    fn feature_levels() -> &'static [D3D_FEATURE_LEVEL] {
+        #[cfg(test)]
+        if let Some(levels) = TEST_FEATURE_LEVELS.with(std::cell::Cell::get) {
+            return levels;
+        }
+        &FEATURE_LEVELS
+    }
+
     fn create_d3d11_for_adapter(
         adapter: &IDXGIAdapter1,
     ) -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
-        let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+        let levels = feature_levels();
         let mut device: Option<ID3D11Device> = None;
         let mut context: Option<ID3D11DeviceContext> = None;
         let mut level = D3D_FEATURE_LEVEL::default();
@@ -644,7 +666,7 @@ pub mod win {
                 D3D_DRIVER_TYPE_UNKNOWN,
                 Default::default(),
                 flags,
-                Some(&levels),
+                Some(levels),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 Some(&mut level),
@@ -883,6 +905,37 @@ pub mod win {
         assert!(capturer.full_depth, "Windows refused DuplicateOutput1: HDR desktops would be clipped");
     }
 
+    /// A DirectX 10 card shares the screen like a DirectX 11 one: wherever the desktop can be
+    /// duplicated at all, it can be at feature level 10.0, and its pictures read back.
+    #[cfg(test)]
+    #[test]
+    fn a_directx_10_graphics_card_can_share_the_screen() {
+        const DX10: [D3D_FEATURE_LEVEL; 1] = [D3D_FEATURE_LEVEL_10_0];
+        let usual = DxgiCapturer::new(1280, 720, None).is_ok();
+        TEST_FEATURE_LEVELS.with(|levels| levels.set(Some(&DX10)));
+        let old = DxgiCapturer::new(1280, 720, None);
+        TEST_FEATURE_LEVELS.with(|levels| levels.set(None));
+        let mut capturer = match old {
+            Ok(capturer) => capturer,
+            Err(error) => {
+                assert!(!usual, "this PC shares its screen, but not at DirectX 10: {error}");
+                eprintln!("no capturable display; skipping");
+                return;
+            }
+        };
+        assert_eq!(unsafe { capturer.device.GetFeatureLevel() }, D3D_FEATURE_LEVEL_10_0);
+        let mut captured = false;
+        for _ in 0..30 {
+            captured |= capturer.capture_frame(50, true).unwrap_or(false);
+            if captured && capturer.has_valid_frame() {
+                break;
+            }
+        }
+        let mut bgra = Vec::new();
+        capturer.read_bgra_into(&mut bgra).expect("a DirectX 10 picture reads back");
+        assert_eq!(bgra.len(), capturer.encode_width as usize * capturer.encode_height as usize * 4);
+    }
+
     impl DxgiCapturer {
         pub fn new(max_width: u32, max_height: u32, display: Option<&str>) -> Result<Self, String> {
             unsafe {
@@ -943,7 +996,7 @@ pub mod win {
                         Ok(pair) => pair,
                         Err(error) => {
                             tracing::warn!(gpu = name, %error, "No DirectX 11 device");
-                            refused = Some(format!("{name} cannot share the screen: hosting needs a DirectX 11 graphics card with a working driver. If this PC also has built-in Intel or AMD graphics, connect the monitor to the motherboard instead. ({error})"));
+                            refused = Some(format!("{name} cannot share the screen: hosting needs a DirectX 10 or newer graphics card with a working driver. If this PC also has built-in Intel or AMD graphics, connect the monitor to the motherboard instead. ({error})"));
                             continue;
                         }
                     };

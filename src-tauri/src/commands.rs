@@ -117,6 +117,118 @@ impl EncodeFpsLimit {
     }
 }
 
+/// Trades pixels for encode time while the encoder cannot finish a frame inside the frame time,
+/// as on a low-end CPU encoding in software. Shrinks after 2 s over budget, grows back after 8 s
+/// well under it, and scales the picture really being encoded: scaling a ceiling above the
+/// screen's own size would change nothing.
+struct EncodeSizeGuard {
+    scale: f32,
+    over_since: Option<Instant>,
+    under_since: Option<Instant>,
+    last_change: Instant,
+}
+
+impl EncodeSizeGuard {
+    fn new(now: Instant) -> Self {
+        Self { scale: 1.0, over_since: None, under_since: None, last_change: now }
+    }
+
+    /// Feeds one loop pass; returns the old and new scale when it changed. `locked` is the
+    /// "lock resolution" setting, which keeps the configured size whatever the encode time.
+    fn update(&mut self, now: Instant, encode_ms: f32, frame_budget_ms: f32, locked: bool) -> Option<(f32, f32)> {
+        if locked {
+            let previous = self.scale;
+            *self = Self::new(now);
+            return (previous < 0.999).then_some((previous, 1.0));
+        }
+        if encode_ms > frame_budget_ms {
+            self.over_since.get_or_insert(now);
+            self.under_since = None;
+        } else if encode_ms > 0.0 && encode_ms < frame_budget_ms * 0.55 {
+            self.over_since = None;
+            self.under_since.get_or_insert(now);
+        } else {
+            self.over_since = None;
+            self.under_since = None;
+        }
+        let since_change = now.saturating_duration_since(self.last_change);
+        let lasted = |since: Option<Instant>, secs| since.is_some_and(|at| now.saturating_duration_since(at) >= Duration::from_secs(secs));
+        let shrink = lasted(self.over_since, 2) && since_change >= Duration::from_secs(4) && self.scale > MIN_ENCODE_FPS_SCALE;
+        let grow = lasted(self.under_since, 8) && since_change >= Duration::from_secs(6) && self.scale < 1.0;
+        if !(shrink || grow) {
+            return None;
+        }
+        let previous = self.scale;
+        self.scale = if shrink {
+            (self.scale - ENCODE_FPS_SCALE_STEP).max(MIN_ENCODE_FPS_SCALE)
+        } else {
+            (self.scale + ENCODE_FPS_SCALE_STEP).min(1.0)
+        };
+        self.last_change = now;
+        self.over_since = None;
+        self.under_since = None;
+        Some((previous, self.scale))
+    }
+
+    /// The size ceiling to encode at: `ceiling` as is at full scale, otherwise the picture the
+    /// screen of `native` size would get under `ceiling`, scaled down.
+    fn ceiling(&self, native: (u32, u32), ceiling: (u32, u32)) -> (u32, u32) {
+        if self.scale >= 0.999 {
+            return ceiling;
+        }
+        let (w, h) = crate::capture::fit_resolution(native.0, native.1, ceiling.0, ceiling.1);
+        (((w as f32 * self.scale) as u32 & !1).max(640), ((h as f32 * self.scale) as u32 & !1).max(360))
+    }
+}
+
+#[test]
+fn a_slow_encoder_gets_fewer_pixels_and_then_its_size_back() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut guard = EncodeSizeGuard::new(start);
+    // 40 ms per picture against a 33 ms frame time, as x264 on a dual-core laptop at 1080p.
+    for ms in (0..4000).step_by(100) {
+        assert_eq!(guard.update(at(ms), 40.0, 33.3, false), None);
+    }
+    assert_eq!(guard.update(at(4000), 40.0, 33.3, false), Some((1.0, 0.85)));
+    assert_eq!(guard.ceiling((1920, 1080), (1920, 1080)), (1632, 918));
+    // Another step only after 4 s, and never under half size.
+    assert_eq!(guard.update(at(6100), 40.0, 33.3, false), None);
+    let mut t = 8000;
+    while guard.scale > MIN_ENCODE_FPS_SCALE {
+        guard.update(at(t), 40.0, 33.3, false);
+        t += 500;
+        assert!(t < 60_000);
+    }
+    assert_eq!(guard.ceiling((1920, 1080), (1920, 1080)), (960, 540));
+    // Well under budget for 8 s gives pixels back.
+    let calm = t + 1000;
+    assert_eq!(guard.update(at(calm), 10.0, 33.3, false), None);
+    assert_eq!(guard.update(at(calm + 8000), 10.0, 33.3, false), Some((0.5, 0.65)));
+}
+
+#[test]
+fn the_size_guard_scales_the_real_picture_not_a_larger_ceiling() {
+    let start = Instant::now();
+    let mut guard = EncodeSizeGuard::new(start);
+    guard.scale = 0.85;
+    // A 4K setting on a 1080p laptop: scaling 3840x2160 would leave 1080p untouched.
+    assert_eq!(guard.ceiling((1920, 1080), (3840, 2160)), (1632, 918));
+    assert_eq!(guard.ceiling((1366, 768), (1920, 1080)), (1160, 652));
+    guard.scale = 0.5;
+    assert_eq!(guard.ceiling((1280, 720), (1920, 1080)), (640, 360));
+}
+
+#[test]
+fn locking_the_resolution_restores_full_size() {
+    let start = Instant::now();
+    let mut guard = EncodeSizeGuard::new(start);
+    guard.scale = 0.7;
+    assert_eq!(guard.update(start, 50.0, 16.6, true), Some((0.7, 1.0)));
+    assert_eq!(guard.ceiling((1920, 1080), (1920, 1080)), (1920, 1080));
+    assert_eq!(guard.update(start + Duration::from_secs(10), 50.0, 16.6, true), None);
+}
+
 #[test]
 fn slow_encoder_falls_back_to_thirty_fps_and_recovers() {
     let start = Instant::now();
@@ -1277,12 +1389,9 @@ async fn spawn_host_capture_thread(
             let mut active_ceiling = (active_max_w, active_max_h);
             let mut applied_sharpness = None;
             // Smoothness guard state: encode-throughput scaling with hysteresis.
-            let mut encode_fps_scale: f32 = 1.0;
+            let mut size_guard = EncodeSizeGuard::new(Instant::now());
             let mut encode_fps_limit = EncodeFpsLimit::default();
             let mut last_idr: Option<(Instant, Duration)> = None;
-            let mut last_scale_change = Instant::now();
-            let mut over_budget_since: Option<Instant> = None;
-            let mut under_budget_since: Option<Instant> = None;
 
             let mut backlog_skips = 0u32;
             let mut slot_started = Instant::now();
@@ -1447,44 +1556,8 @@ async fn spawn_host_capture_thread(
                     adaptive_resolution.ceiling(now, desired_bps, pace_fps, max_w, max_h, frame_pacing)
                 };
                 // Only adaptive resolution can trade pixels for encode time.
-                if lock_resolution {
-                    encode_fps_scale = 1.0;
-                    over_budget_since = None;
-                    under_budget_since = None;
-                    last_scale_change = now;
-                }
                 let frame_budget_ms = 1000.0 / f32::from(pace_fps.max(1));
-                let over_budget = !lock_resolution && ema_encode_ms > frame_budget_ms;
-                let well_under = !lock_resolution && ema_encode_ms > 0.0 && ema_encode_ms < frame_budget_ms * 0.55;
-                if over_budget {
-                    over_budget_since.get_or_insert(now);
-                    under_budget_since = None;
-                } else if well_under {
-                    over_budget_since = None;
-                    under_budget_since.get_or_insert(now);
-                } else {
-                    over_budget_since = None;
-                    under_budget_since = None;
-                }
-                let since_change = now.saturating_duration_since(last_scale_change);
-                let shrank = over_budget_since.is_some_and(|since| {
-                    now.saturating_duration_since(since) >= Duration::from_secs(2)
-                }) && since_change >= Duration::from_secs(4)
-                    && encode_fps_scale > MIN_ENCODE_FPS_SCALE;
-                let grew = under_budget_since.is_some_and(|since| {
-                    now.saturating_duration_since(since) >= Duration::from_secs(8)
-                }) && since_change >= Duration::from_secs(6)
-                    && encode_fps_scale < 1.0;
-                if shrank || grew {
-                    let previous = encode_fps_scale;
-                    encode_fps_scale = if shrank {
-                        (encode_fps_scale - ENCODE_FPS_SCALE_STEP).max(MIN_ENCODE_FPS_SCALE)
-                    } else {
-                        (encode_fps_scale + ENCODE_FPS_SCALE_STEP).min(1.0)
-                    };
-                    last_scale_change = now;
-                    over_budget_since = None;
-                    under_budget_since = None;
+                if let Some((previous, scale)) = size_guard.update(now, ema_encode_ms, frame_budget_ms, lock_resolution) {
                     emit_packet_log(
                         &app_thread,
                         "VIDEO",
@@ -1492,20 +1565,14 @@ async fn spawn_host_capture_thread(
                         format!(
                             "Encoder budget guard {:.0}% -> {:.0}% pixels ({:.1} ms encode / {:.1} ms frame)",
                             previous * 100.0,
-                            encode_fps_scale * 100.0,
+                            scale * 100.0,
                             ema_encode_ms,
                             frame_budget_ms
                         ),
                     );
                 }
-                let (next_max_w, next_max_h) = if encode_fps_scale < 0.999 {
-                    (
-                        ((next_max_w as f32 * encode_fps_scale) as u32 & !1).max(640),
-                        ((next_max_h as f32 * encode_fps_scale) as u32 & !1).max(360),
-                    )
-                } else {
-                    (next_max_w, next_max_h)
-                };
+                let native = capturer.as_ref().map_or((next_max_w, next_max_h), |cap| (cap.native_width, cap.native_height));
+                let (next_max_w, next_max_h) = size_guard.ceiling(native, (next_max_w, next_max_h));
                 let upscaling = crate::quality::UpscalingMode::from_u8(
                     controls.upscaling.load(Ordering::Relaxed),
                 );
@@ -4873,6 +4940,14 @@ pub async fn update_settings(
     if let Ok(mut guard) = state.runtime_settings.lock() {
         *guard = settings.clone();
     }
+    // The viewer's drawing path is picked when VmaX starts.
+    #[cfg(target_os = "windows")]
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        let requested = crate::graphics::Backend::parse(&settings.video.renderer);
+        if let Err(error) = crate::graphics::save_choice(&dir, requested) {
+            tracing::warn!(%error, "could not save the graphics choice");
+        }
+    }
 
     state
         .audio_denoise_flag
@@ -5065,7 +5140,7 @@ pub async fn layout_native_video(
             let state = app.state::<AppState>();
             let mut slot = state.native_viewer.lock().unwrap();
             let mut created = false;
-            if layout.visible && slot.is_none() {
+            if layout.visible && slot.is_none() && crate::graphics::native_d3d11_allowed() {
                 #[cfg(target_os = "windows")]
                 let parent = HWND(main.hwnd().map_err(|e| e.to_string())?.0);
                 #[cfg(target_os = "linux")]

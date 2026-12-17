@@ -26,6 +26,7 @@ import type {
   AudioSettings,
   CustomizationSettings,
   FramePacing,
+  GraphicsBackend,
   NetworkSettings,
   NvencSettings,
   ResolutionOption,
@@ -234,6 +235,17 @@ function SelectControl({
   );
 }
 
+interface GraphicsCaps {
+  d3d11: boolean;
+  d3d12: boolean;
+  vulkan: boolean;
+  opengl: boolean;
+  /** How the viewer draws this run. */
+  viewer: string;
+  effective: string;
+  note: string;
+}
+
 /** Select value for CPU encoding; graphics cards are listed by name. */
 const CPU_ENCODER = "cpu";
 const NVIDIA_VENDOR_ID = 0x10de;
@@ -385,18 +397,10 @@ export function SettingsModal({
       .catch(() => setEncoderGpus([]));
   }, [open]);
   const pickedGpu = encoderGpus.find(({ name }) => name === config.video.encoderGpu);
-  const [graphicsCaps, setGraphicsCaps] = useState<{
-    d3d11: boolean;
-    d3d12: boolean;
-    vulkan: boolean;
-    effective: string;
-    note: string;
-  } | null>(null);
+  const [graphicsCaps, setGraphicsCaps] = useState<GraphicsCaps | null>(null);
   useEffect(() => {
     if (!open || !hasTauriRuntime()) return;
-    void invoke<{ d3d11: boolean; d3d12: boolean; vulkan: boolean; effective: string; note: string }>(
-      "graphics_backends",
-    )
+    void invoke<GraphicsCaps>("graphics_backends")
       .then(setGraphicsCaps)
       .catch(() => setGraphicsCaps(null));
   }, [open]);
@@ -846,12 +850,34 @@ export function SettingsModal({
                   <span>Client · how this PC shows a stream</span>
                 </div>
                 <div className="space-y-3.5">
-                <SettingRow
-                  title="Graphics backend"
-                  hint={graphicsCaps?.note ?? "Detecting graphics backend…"}
-                >
-                  <span className="text-sm text-zinc-200">{graphicsCaps?.effective ?? "—"}</span>
-                </SettingRow>
+                {isWindows ? (
+                  <SettingRow
+                    title="Viewer graphics"
+                    hint={graphicsCaps
+                      ? `Drawing with ${graphicsCaps.viewer} now. ${graphicsCaps.d3d11 ? "" : "Direct3D 11 isn't working on this PC, so Auto uses OpenGL. "}Applies next time you open VmaX.`
+                      : "Applies next time you open VmaX."}
+                  >
+                    <SelectControl
+                      id="vmax-viewer-graphics"
+                      ariaLabel="Viewer graphics"
+                      value={video.renderer === "d3d12" ? "auto" : video.renderer}
+                      options={[
+                        { value: "auto", label: "Auto" },
+                        { value: "d3d11", label: "Direct3D 11" },
+                        ...(graphicsCaps?.vulkan === false && video.renderer !== "vulkan"
+                          ? [] : [{ value: "vulkan", label: "Vulkan" }]),
+                        { value: "opengl", label: "OpenGL · older graphics cards" },
+                      ]}
+                      onChangeValue={(value) => onUpdateVideo({ renderer: value as GraphicsBackend })} />
+                  </SettingRow>
+                ) : (
+                  <SettingRow
+                    title="Graphics backend"
+                    hint={graphicsCaps?.note ?? "Detecting graphics backend…"}
+                  >
+                    <span className="text-sm text-zinc-200">{graphicsCaps?.effective ?? "—"}</span>
+                  </SettingRow>
+                )}
                 <SettingRow title="Viewer sharpening" hint="Sharpens the picture on this device. 0% turns it off.">
                   <div className="flex items-center gap-2 text-xs text-white">
                     <input type="range" aria-label="Viewer sharpening" min={0} max={100} step={5}

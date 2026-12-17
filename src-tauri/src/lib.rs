@@ -457,8 +457,34 @@ fn set_run_as_admin(enabled: bool) -> Result<(), String> {
     }
 }
 
+/// On Windows the main window is opened here rather than from the config, so
+/// WebView2 can draw with OpenGL or Vulkan when Direct3D 11 does not work.
+#[cfg(target_os = "windows")]
+fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let requested = app
+        .path()
+        .app_local_data_dir()
+        .map_or(graphics::Backend::Auto, |dir| graphics::load_choice(&dir));
+    let startup = graphics::choose_startup(requested);
+    let Some(config) = app.config().app.windows.iter().find(|window| window.label == "main") else {
+        return Ok(());
+    };
+    let base = config.additional_browser_args.clone().unwrap_or_default();
+    tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+        .additional_browser_args(&graphics::webview_args(&base, startup.angle))
+        .build()?;
+    tracing::info!(
+        requested = requested.label(),
+        angle = startup.angle.unwrap_or("default"),
+        "viewer graphics chosen"
+    );
+    Ok(())
+}
+
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri_plugin_deep_link::DeepLinkExt;
+    #[cfg(target_os = "windows")]
+    open_main_window(app)?;
     #[cfg(target_os = "windows")]
     admin::accept_forwarded_links();
     let handle = app.handle().clone();
