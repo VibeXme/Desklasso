@@ -67,9 +67,18 @@ export function diagnose(sample: StreamSample): StreamHealth {
     }
     return { level: "poor", label: "This device is slow", text: "Frames arrive on time, but this device can’t show them all.", fix: "Close other apps, or lower the resolution or frame rate." };
   }
-  if (jitterMs >= 30) return { level: "poor", label: "Unstable network", text: "The network delay keeps changing, so the picture can stutter.", fix: networkFix, network: true };
   if (lossPct >= 2) return { level: "fair", label: "Packet loss", text: `${lossPct.toFixed(0)}% of packets are lost, but VmaX is repairing them.`, fix: networkFix };
-  if (jitterMs >= 12) return { level: "fair", label: "Uneven ping", text: "The network delay varies a little.", fix: networkFix };
+  // Every frame got here on time, so a swinging ping is not a problem with the picture yet.
+  // A busy host answers packets late too, which looks the same from here.
+  if (jitterMs >= 12) {
+    const busyHost = encodeMs !== null && receivedFps !== null && receivedFps > 0 && encodeMs * receivedFps >= 400;
+    return {
+      level: "fair",
+      label: "Uneven ping",
+      text: jitterMs >= 30 ? "The ping goes up and down a lot, but frames still arrive on time." : "The network delay varies a little.",
+      fix: busyHost ? "The host PC is busy encoding, which can delay its replies. Lower the resolution or frame rate on the host if the picture starts to stutter." : networkFix,
+    };
+  }
   if (pingMs >= 80) return { level: "fair", label: "High ping", text: "The picture is fine, but controls will feel delayed.", fix: relayed ? networkFix : "The distance to the host or its connection sets this." };
   return GOOD;
 }
