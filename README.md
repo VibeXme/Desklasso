@@ -7,55 +7,53 @@
   <a href="https://github.com/VibeXme/VmaX/releases"><img src="https://img.shields.io/github/downloads/VibeXme/VmaX/total?style=for-the-badge&color=19dceb&labelColor=0b1720" alt="Total downloads"></a>
 </p>
 
-<h1 align="center">VmaX: free remote desktop and PC game streaming</h1>
+<h1 align="center">VmaX: play your PC from your phone</h1>
 
-<p align="center"><b>Play and control your PC from your phone or another computer.</b><br>VmaX streams a Windows or Linux PC to Android, Windows or Linux with low latency, hardware video encoding on NVIDIA, AMD or Intel graphics, and controller, touch, keyboard and mouse input. Free, no ads, no account needed.</p>
+<p align="center"><b>Free remote desktop and PC game streaming for Windows, Linux and Android.</b><br>VmaX streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller. Free, no ads, no account needed.</p>
 
-<h3 align="center"><a href="https://vibexme.github.io/VmaX/">Try the demo in your browser</a></h3>
-<p align="center">Aim from the phone, set the ping yourself, and feel what 40 ms is like.</p>
+<p align="center">
+  <a href="https://vibexme.github.io/VmaX/"><b>Website and demo</b></a> ·
+  <a href="https://vibexme.github.io/VmaX/start.html">Your first stream</a> ·
+  <a href="https://vibexme.github.io/VmaX/linux.html">VmaX on Linux</a> ·
+  <a href="https://vibexme.github.io/VmaX/away.html">Play away from home</a> ·
+  <a href="release-notes.md">What's new</a>
+</p>
+
+<p align="center">The website has a demo you can play in your browser: aim from your phone, set the ping yourself, and feel what 40 ms is like.</p>
 
 ## Download
+
+Install VmaX on both devices: the PC you share, and the phone or computer you watch on. Both should run the same version.
 
 | Your device | File | What it does |
 | --- | --- | --- |
 | **Windows 10 or 11** | [VmaX.exe](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX.exe) | Host or view. One file, no installer |
-| **Android 8 or later** | [VmaX-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Android-arm64.apk) | View and control, with a touch mouse and controller |
-| **Linux, 64-bit** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage), [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb) or [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.rpm) | Host or view with the .deb or .rpm. The AppImage only views |
+| **Android 8 or later** | [VmaX-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Android-arm64.apk) | View and control, with a touch mouse, on-screen controller and PC key bar |
+| **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
+| **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
+| **Fedora** | [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.rpm) | Host or view. Also sets up the virtual keyboard, mouse and controller |
 | **Arch Linux** | [PKGBUILD](https://github.com/VibeXme/VmaX/releases/latest/download/PKGBUILD) and [vmax.install](https://github.com/VibeXme/VmaX/releases/latest/download/vmax.install) | Host or view. Put both in one folder and run `makepkg -si` |
 
+Older versions are on the [releases page](https://github.com/VibeXme/VmaX/releases).
+
 > [!NOTE]
-> VmaX isn't code-signed, so Windows shows "Unknown publisher". It also asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
+> VmaX isn't code-signed, so Windows shows "Unknown publisher". Download it only from the [website](https://vibexme.github.io/VmaX/#download) or the GitHub releases page. On Windows, VmaX asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
 
-VmaX keeps itself up to date. Windows and the AppImage update on their own. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version. You can turn this off in Settings.
+**Updates:** VmaX looks for new versions by itself. Windows and the AppImage download the update and use it the next time you open VmaX. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version. You can turn this off in Settings.
 
-<details>
-<summary><b>Host or view from Linux</b></summary>
+## Your first stream
 
-1. Install the .deb, .rpm or Arch package (not the AppImage: it can't host). The package also sets up the virtual keyboard, mouse and controller.
-2. Open **Host** and press **Start Hosting**. On Wayland, your desktop asks which screen to share.
-3. If viewers can watch but not control the PC, press **Install controller driver** on the Host page, then sign out and back in.
+1. **On the PC you want to share,** open **Host** and press **Start hosting**. On Linux with Wayland, your desktop asks which screen to share.
+2. **Send the invite.** Copy the invite link, show the QR code, or read out the short code.
+3. **On the other device,** open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
 
-If the viewer is stuck on **Awaiting keyframe**, your PC is missing the H.264 decoder:
-
-- Arch: `sudo pacman -S gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va gst-plugin-gtk` (add `intel-media-driver` for Intel graphics)
-- Ubuntu/Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
-- Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
-
-Linux hosting is new. Controllers don't rumble yet, text typed on a phone needs a US keyboard layout on the PC, and hosting over the internet needs a direct connection or a relay from Settings.
-
-</details>
-
-## Start in a minute
-
-1. On the PC you want to share, open **Host** and press **Start Hosting**.
-2. Copy the invite link, or show the QR code.
-3. On the other device, open the link or tap **Scan QR**.
+Someone who types only the short code waits until you allow them in. The [first stream guide](https://vibexme.github.io/VmaX/start.html) walks through it with pictures.
 
 > [!WARNING]
-> Treat the invite link like a password. Whoever has the full link joins without approval and can control your PC while you're hosting.
+> Treat the invite link like a password. Whoever has the full link joins right away, without asking, and can control your PC while you're hosting.
 
 <details>
-<summary><b>Join from your own devices without a link</b></summary>
+<summary><b>Join your own devices without a link</b></summary>
 
 1. Sign in to the same VmaX account on both devices.
 2. On your PC, open **Host** and turn on **Always available**.
@@ -65,22 +63,114 @@ There's no code and no approval, so use a strong password for your account.
 
 </details>
 
+## Screenshots
+
+| Host your PC | Send one link | Watch it live |
+| --- | --- | --- |
+| ![The Host page: pick a screen and press Start hosting](docs/screenshots/host.webp) | ![The invite: a link, a QR code and a short code](docs/screenshots/invite.webp) | ![Hosting: who joined, what they control, and how the link is doing](docs/screenshots/live.webp) |
+
+<details>
+<summary><b>On a phone, and the host settings</b></summary>
+
+<p>
+  <img src="docs/screenshots/phone-connect.webp" alt="The Connect page on an Android phone, with a box for an invite link or code" width="260">
+  <img src="docs/screenshots/settings.webp" alt="Host settings for resolution, frame rate and bitrate" width="520">
+</p>
+
+</details>
+
 ## What you get
 
+**Picture and sound**
 - **1080p at 60 FPS by default**, encoded and decoded on your graphics hardware. Presets go up to 1440p at 120 FPS on a home network.
-- **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, VmaX uses the processor. You can pick one in **Encode with** in host settings.
+- **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, VmaX uses the processor. Pick one in **Encode with** in host settings.
+- **HDR and 10-bit Windows desktops look right.** The host converts them to normal colour before encoding.
 - **The PC's sound comes with the picture.**
-- **Host from Windows or Linux**, and watch from Windows, Linux or Android.
-- **Play over the internet**, not only at home.
-- **A direct connection when possible.** A relay takes over only when the direct path fails or turns bad.
-- **Help on weak Wi-Fi.** Nearby connections resend lost packets, and the bitrate drops before your ping climbs.
-- **A phone that works as a mouse.** Swipe to look around in games, and hold Left or Right to drag or aim.
-- **Touchscreen PCs and tablets work too.** On a touchscreen PC a tap lands where your finger is, and the picture can match a tablet's screen shape.
-- **Up to four people on one PC**, each with a controller. The first one also gets the keyboard and mouse.
-- **Control over guests.** Keyboard, mouse and controller each have their own switch.
-- **No account needed.** Sign in only if you want your devices and settings to follow you.
+- **Watch any of the host's screens.** Switch while you stream with Ctrl+Shift+M, or Ctrl+Shift+D for the next one.
 
-Windows' own Yes/No prompts and the lock screen can't be controlled remotely. Someone has to answer those at the PC.
+**Control**
+- **Your phone is the mouse.** Swipe to look around in games, and hold Left or Right to drag or aim.
+- **PC keys on a phone.** A key bar adds Ctrl, Alt, Esc and the F keys, plus Alt+Tab and Task Manager in one tap.
+- **Bring your controller.** Xbox and PlayStation controllers work, phone controllers and rumble work on Android, and you get on-screen controls without one.
+- **A raw game mouse.** Mouse moves go out 1:1, with no Windows pointer acceleration. OTG and Bluetooth mice work on Android.
+- **Touchscreen PCs and tablets work too.** On a touchscreen PC a tap lands where your finger is, and the picture can match a tablet's screen shape.
+
+**Sharing**
+- **Four players, one PC.** Everyone gets a controller slot. The first to join also gets the keyboard and mouse.
+- **You decide what guests touch.** Keyboard, mouse and controller each have a switch, and one button takes all control back.
+- **Friends.** Share this computer with a friend, join theirs from the Friends page, and see who is watching and their ping.
+- **Your own devices, no codes.** Sign in if you like, and your PC shows up on your phone, ready to connect.
+
+**Everyday use**
+- **Host from Windows or Linux**, and watch from Windows, Linux or Android.
+- **Plain answers when it lags.** VmaX names the cause of a stutter while you stream, and suggests a fix.
+- **No account needed.** Sign in only if you want your devices and settings to follow you.
+- **Stays up to date** by itself.
+
+Windows' own Yes/No administrator prompts and the lock screen can't be controlled remotely. Someone has to answer those at the PC.
+
+## How it connects
+
+VmaX is built for Wi-Fi that isn't perfect, and for playing over the internet, not only at home.
+
+- **Direct first.** Your devices connect straight to each other when they can, over IPv6 or IPv4, with UPnP and port prediction for strict routers. A relay takes over only when the direct path fails or turns bad.
+- **Direct only, if you want it.** Turn on **Direct only, never relay** in **Host options** on the Host page. If no direct path opens, the stream stops and says why instead of using the relay.
+- **Lost packets come back.** On a nearby connection VmaX asks for the missing pieces again, so a dropped packet doesn't freeze the picture.
+- **Bitrate that backs off.** When the link fills up, VmaX lowers the bitrate to keep your ping down, down to 1 Mbps on a very slow link, then climbs back.
+- **Steadier far away with a free relay.** Guests never set anything up. On the host, a free relay account takes about three minutes. The [away from home guide](https://vibexme.github.io/VmaX/away.html) shows how, and the [setup guide](SETUP.md) covers every optional step, including a self-hosted relay.
+
+The overlay shows how the two devices found each other: **Direct IPv6** or **Direct IPv4** is the best case, and **Relay** means the backup is carrying the stream.
+
+## Security and privacy
+
+Letting someone control your computer takes trust. Here is what VmaX does, and what stays up to you.
+
+**What VmaX does**
+- **Encrypts the session.** The default connection is QUIC over UDP with TLS. The optional Legacy Raw UDP mode isn't encrypted.
+- **Checks who it talks to.** Each device verifies the other's certificate against a SHA-256 fingerprint, so neither trusts an unknown computer.
+- **Asks you about codes.** Someone who types only the short code waits until you allow them.
+- **Keeps your screen private.** No ads, no analytics, and we don't record or store your screen. See the [Privacy Policy](PRIVACY.md).
+
+**What stays up to you**
+- **Guard the invite link.** Whoever has the full link joins right away while you're hosting.
+- **Use a strong account password.** With **Always available** on, your account opens your PC without a code.
+- **Get VmaX from here or the website**, since it isn't code-signed.
+
+## VmaX on Linux
+
+Every Linux download can host and view, on X11 and Wayland. The [Linux guide](https://vibexme.github.io/VmaX/linux.html) covers installing, the self-test and fixes.
+
+```sh
+# AppImage: make it runnable, check it works, then open it
+chmod +x VmaX-Linux-x86_64.AppImage
+./VmaX-Linux-x86_64.AppImage --self-test
+./VmaX-Linux-x86_64.AppImage
+
+# Ubuntu or Debian
+sudo apt install ./VmaX-Linux-amd64.deb
+
+# Fedora
+sudo dnf install ./VmaX-Linux-x86_64.rpm
+```
+
+The self-test checks screen capture, video encoding and decoding on your PC.
+
+<details>
+<summary><b>Fixes for common Linux problems</b></summary>
+
+**Viewers can watch but not control the PC.** Press **Install controller driver** on the Host page, then sign out and back in.
+
+**The viewer is stuck on "Awaiting keyframe".** Your PC is missing the H.264 decoder:
+
+- Arch: `sudo pacman -S gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va gst-plugin-gtk` (add `intel-media-driver` for Intel graphics)
+- Ubuntu or Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
+- Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
+
+**Text typed on a phone comes out wrong.** Phone typing needs a US keyboard layout on the PC for now.
+
+**Not done yet on a Linux host:** controllers don't rumble, and hosting far away needs a direct connection or a relay from Settings.
+
+</details>
 
 ## If the stream stutters
 
@@ -92,30 +182,11 @@ Look at the stats bar at the top of the stream. It tells you where the trouble i
 | **Ping** keeps jumping | The connection is full or unstable | Lower the bitrate, and pause downloads and uploads |
 | **Encode** is above 16 ms and FPS is low | The host PC is busy | Limit the game's FPS, or lower the resolution |
 | **Decode** is above 16 ms | The viewing device is too slow | Lower the resolution or frame rate |
-| The connection says **Relay** | There is no direct path | [Add a free relay account](SETUP.md), or turn on UPnP on the host's router |
+| The connection says **Relay** | There is no direct path | [Add a free relay account](https://vibexme.github.io/VmaX/away.html), or turn on UPnP or IPv6 on the host's router |
 
-VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.
+A relay can't fix bad Wi-Fi, so move the host to a cable or 5 GHz Wi-Fi first. VmaX repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.
 
-## Screenshots
-
-| Connect | Host |
-| --- | --- |
-| ![The Connect page, with a box for an invite link or code](docs/screenshots/home.png) | ![The Host page, with the Start Hosting button](docs/screenshots/sessions.png) |
-
-<details>
-<summary><b>Streaming settings</b></summary>
-
-![Settings for resolution, frame rate and bitrate](docs/screenshots/settings.png)
-
-</details>
-
-## How it connects
-
-Your PC and the other device connect straight to each other over an encrypted link (QUIC over UDP). If that fails, the traffic goes through a relay instead.
-
-Each side checks the other's certificate against a SHA-256 fingerprint, so neither trusts an unknown computer.
-
-Playing over a long distance? The [setup guide](SETUP.md) shows how to add a free relay account in about three minutes.
+Still stuck? Press **Copy diagnostics** in the stream panel and [report a problem](https://github.com/VibeXme/VmaX/issues).
 
 ## Questions
 
@@ -129,7 +200,7 @@ Yes. VmaX is free to download and use, with no ads and no account needed. It's f
 <details>
 <summary><b>Is it like Parsec, Moonlight or Steam Remote Play?</b></summary>
 
-It does the same kind of job: your PC runs the game or app, and you see and control it from another device. VmaX streams the whole desktop, so any game or app works, and the Windows version is a single file with no installer.
+It does the same kind of job: your PC runs the game or app, and you see and control it from another device. VmaX streams the whole desktop, so any game or app works, it hosts from Windows and Linux, and the Windows version is a single file with no installer.
 
 </details>
 
@@ -143,7 +214,14 @@ Yes. Install VmaX on the PC and on the phone, start hosting on the PC, and open 
 <details>
 <summary><b>Does it work away from home?</b></summary>
 
-Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The [setup guide](SETUP.md) shows how.
+Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The [away from home guide](https://vibexme.github.io/VmaX/away.html) shows how.
+
+</details>
+
+<details>
+<summary><b>Can I host from Linux?</b></summary>
+
+Yes, with any of the Linux downloads, including the AppImage. Hosting on Linux is newer than on Windows: controllers don't rumble yet, and on Wayland your desktop asks which screen to share. See [VmaX on Linux](https://vibexme.github.io/VmaX/linux.html).
 
 </details>
 
@@ -164,7 +242,7 @@ Not at the moment. VmaX hosts on Windows and Linux, and you can watch from Windo
 <details>
 <summary><b>Can someone join my PC without me knowing?</b></summary>
 
-With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account. Treat the invite link like a password.
+With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account. Someone with only the short code waits until you allow them.
 
 </details>
 
@@ -308,6 +386,7 @@ and bandwidth depend on your hosting provider.
 | `relay-server/` | Signaling relay you can host yourself |
 | `src-tauri/shaders/` | HLSL shaders for NV12/CAS presentation |
 | `docs/screenshots/` | Screenshots used in this README |
+| `gh-pages` branch | Source of the website at vibexme.github.io/VmaX |
 | `tools/` | Asset generation helpers |
 | `build_vmax_release.ps1` | Windows + installer + Android build driver |
 | `setup_android_env.ps1` | Android SDK/JDK/NDK environment setup |
