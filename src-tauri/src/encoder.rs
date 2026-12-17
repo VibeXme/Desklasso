@@ -1564,6 +1564,47 @@ pub mod win {
             assert!(units >= 20 && keyframes >= 1);
         }
 
+        /// A GeForce 210 and other cards with pre-Windows 8 drivers refuse Desktop
+        /// Duplication: the screen comes through GDI and the software encoder.
+        #[test]
+        fn a_card_without_desktop_duplication_hosts_through_gdi() {
+            use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_1};
+            const DX10_1: [D3D_FEATURE_LEVEL; 1] = [D3D_FEATURE_LEVEL_10_1];
+            crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(Some(&DX10_1)));
+            crate::capture::win::TEST_GDI_CAPTURE.with(|gdi| gdi.set(true));
+            let capturer = DxgiCapturer::new(1280, 720, None);
+            crate::capture::win::TEST_GDI_CAPTURE.with(|gdi| gdi.set(false));
+            crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(None));
+            let Ok(mut capturer) = capturer else {
+                eprintln!("no capturable display; skipping");
+                return;
+            };
+            assert!(capturer.compatibility, "the screen comes through GDI");
+            assert!(capturer.desktop_format().contains("compatibility"));
+            let mut encoder = create_encoder(
+                &capturer,
+                EncoderModePreference::Hardware,
+                "",
+                &[VideoCodec::H264],
+                30,
+                4_000_000,
+                FramePacing::Motion,
+                Default::default(),
+            )
+            .expect("an encoder starts on GDI capture");
+            let mut keyframes = 0;
+            let mut units = 0;
+            for frame in 0..30u64 {
+                capturer.capture_frame(0, true).expect("a GDI grab");
+                if let Some(unit) = encoder.encode(&mut capturer, frame * 33_333).expect("encode a GDI picture") {
+                    units += 1;
+                    keyframes += usize::from(unit.is_keyframe);
+                }
+            }
+            eprintln!("GDI capture with {} gave {units} pictures, {keyframes} key frames", encoder.pipeline_label());
+            assert!(units >= 20 && keyframes >= 1);
+        }
+
         /// Every choice in Settings starts that encoder. Run with --ignored --nocapture.
         #[test]
         #[ignore]

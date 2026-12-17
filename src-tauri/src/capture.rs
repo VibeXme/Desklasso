@@ -279,12 +279,13 @@ pub mod win {
     pub use worker::CaptureWorker;
     mod display_mode { include!("capture/display_mode.rs"); }
     mod hdr { include!("capture/hdr.rs"); }
+    mod gdi { include!("capture/gdi.rs"); }
     pub(crate) use display_mode::DisplayMode;
     use super::{fit_resolution, is_constant_fps};
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Direct3D::{
-        D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
+        D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
         D3D_FEATURE_LEVEL_11_1,
     };
     use windows::Win32::Graphics::Direct3D11::{
@@ -622,6 +623,10 @@ pub mod win {
         display_checked: Option<Instant>,
         /// Turns HDR and 10-bit frames into 8-bit sRGB for the encoders.
         to_sdr: Option<hdr::ToSdr>,
+        /// GDI capture, when the graphics driver refuses Desktop Duplication.
+        gdi: Option<gdi::ScreenGrab>,
+        /// The screen is read through GDI: slower, paced by the capture thread.
+        pub compatibility: bool,
     }
 
     unsafe impl Send for DxgiCapturer {}
@@ -635,6 +640,12 @@ pub mod win {
     /// the CPU, and their encoder is the software one.
     const FEATURE_LEVELS: [D3D_FEATURE_LEVEL; 4] =
         [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+
+    #[cfg(test)]
+    thread_local! {
+        /// Shares the screen through GDI as if the driver had refused Desktop Duplication.
+        pub(crate) static TEST_GDI_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     #[cfg(test)]
     thread_local! {
@@ -689,6 +700,41 @@ pub mod win {
         }
 
         Ok((device, context))
+    }
+
+    /// Windows' software renderer: a device on any PC, even with no working graphics driver.
+    fn create_warp_device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
+        let mut device: Option<ID3D11Device> = None;
+        let mut context: Option<ID3D11DeviceContext> = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                Default::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+        }
+        .map_err(|e| format!("No software Direct3D device: {e}"))?;
+        Ok((
+            device.ok_or("D3D11CreateDevice returned no device")?,
+            context.ok_or("D3D11CreateDevice returned no context")?,
+        ))
+    }
+
+    /// Desktop Duplication refusals that a slower GDI capture gets around. The
+    /// others (a lock screen, too many capturing apps, a remote session) are
+    /// passing or need the person to act.
+    fn gdi_can_capture(code: windows_core::HRESULT) -> bool {
+        use windows::Win32::Foundation::{E_ACCESSDENIED, E_INVALIDARG};
+        code != E_ACCESSDENIED
+            && code != E_INVALIDARG
+            && code != DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
+            && code != DXGI_ERROR_SESSION_DISCONNECTED
     }
 
     pub fn create_bgra_texture(
@@ -865,7 +911,7 @@ pub mod win {
     fn duplication_help(code: windows_core::HRESULT) -> &'static str {
         use windows::Win32::Foundation::{E_ACCESSDENIED, E_INVALIDARG};
         match code {
-            DXGI_ERROR_UNSUPPORTED => "This PC runs VmaX on a different GPU than the screen. Open Windows Settings > System > Display > Graphics, add VmaX, choose Power saving (or High performance if that is already set), then restart VmaX.",
+            DXGI_ERROR_UNSUPPORTED => "Windows would not let VmaX capture this screen. On a laptop with two GPUs, open Windows Settings > System > Display > Graphics, add VmaX, choose Power saving (or High performance if that is already set), then restart VmaX. On an older graphics card, update its driver.",
             DXGI_ERROR_NOT_CURRENTLY_AVAILABLE => "Too many programs are capturing the screen. Close other recording or remote desktop programs and try again.",
             DXGI_ERROR_SESSION_DISCONNECTED => "This Windows session is not on the PC's own screen. Close Remote Desktop and sign in at the PC.",
             E_ACCESSDENIED => "The lock screen or a Windows permission prompt is open. Close it and try again.",
@@ -936,6 +982,26 @@ pub mod win {
         assert_eq!(bgra.len(), capturer.encode_width as usize * capturer.encode_height as usize * 4);
     }
 
+    #[test]
+    fn a_screen_without_desktop_duplication_comes_through_gdi() {
+        TEST_GDI_CAPTURE.with(|gdi| gdi.set(true));
+        let capturer = DxgiCapturer::new(1280, 720, None);
+        TEST_GDI_CAPTURE.with(|gdi| gdi.set(false));
+        let Ok(mut capturer) = capturer else {
+            eprintln!("no capturable display; skipping");
+            return;
+        };
+        assert!(capturer.compatibility);
+        assert!(capturer.reacquire_duplication(Duration::ZERO), "GDI needs no duplication");
+        assert!(capturer.capture_frame(0, false).expect("first GDI grab"), "the first picture is new");
+        assert!(capturer.has_valid_frame());
+        // A still desktop is not a new picture unless the encoder asks for one.
+        let _ = capturer.capture_frame(0, false);
+        let mut bgra = Vec::new();
+        capturer.read_bgra_into(&mut bgra).expect("a GDI picture reads back");
+        assert_eq!(bgra.len(), capturer.encode_width as usize * capturer.encode_height as usize * 4);
+    }
+
     impl DxgiCapturer {
         pub fn new(max_width: u32, max_height: u32, display: Option<&str>) -> Result<Self, String> {
             unsafe {
@@ -955,6 +1021,15 @@ pub mod win {
                 DXGI_ADAPTER_DESC1,
                 u32,
                 u32,
+                windows::Win32::Foundation::RECT,
+            )> = None;
+
+            // A display whose driver refused Desktop Duplication, for GDI capture.
+            let mut fallback: Option<(
+                ID3D11Device,
+                ID3D11DeviceContext,
+                IDXGIOutput1,
+                DXGI_ADAPTER_DESC1,
                 windows::Win32::Foundation::RECT,
             )> = None;
 
@@ -996,7 +1071,10 @@ pub mod win {
                         Ok(pair) => pair,
                         Err(error) => {
                             tracing::warn!(gpu = name, %error, "No DirectX 11 device");
-                            refused = Some(format!("{name} cannot share the screen: hosting needs a DirectX 10 or newer graphics card with a working driver. If this PC also has built-in Intel or AMD graphics, connect the monitor to the motherboard instead. ({error})"));
+                            refused = Some(format!("{name} cannot share the screen: Windows gave VmaX no graphics device for it. Install the graphics card's driver and try again. ({error})"));
+                            if fallback.is_none() && let Ok((device, context)) = create_warp_device() {
+                                fallback = Some((device, context, output1, adapter_desc, bounds));
+                            }
                             continue;
                         }
                     };
@@ -1038,9 +1116,20 @@ pub mod win {
                             let code = error.code();
                             tracing::warn!(gpu = name, %error, "Desktop Duplication refused");
                             refused = Some(format!("{} ({name}, 0x{:08X})", duplication_help(code), code.0));
+                            if fallback.is_none() && gdi_can_capture(code) {
+                                fallback = Some((device, context, output1, adapter_desc, bounds));
+                            }
                         }
                     }
                 }
+            }
+
+            #[cfg(test)]
+            if TEST_GDI_CAPTURE.get() && let Some((device, context, output1, (_, _), desc, _, _, bounds)) = chosen.take() {
+                fallback = Some((device, context, output1, desc, bounds));
+            }
+            if chosen.is_none() && let Some((device, context, output1, adapter_desc, bounds)) = fallback {
+                return Self::with_gdi(device, context, output1, adapter_desc, bounds, best_vram_bytes, max_width, max_height);
             }
 
             let Some((
@@ -1070,7 +1159,15 @@ pub mod win {
                 use windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_ROTATION;
                 let portrait = matches!(rotation, DXGI_MODE_ROTATION_ROTATE90 | DXGI_MODE_ROTATION_ROTATE270);
                 let (src_w, src_h) = if portrait { (native_h, native_w) } else { (native_w, native_h) };
-                let scaler = VideoScaler::new(&device, &context, &work_tex, src_w, src_h, encode_w, encode_h)?;
+                let scaler = match VideoScaler::new(&device, &context, &work_tex, src_w, src_h, encode_w, encode_h) {
+                    Ok(scaler) => scaler,
+                    Err(error) => {
+                        // Older drivers have no video processor to scale the screen with.
+                        tracing::warn!(%error, "No video scaler; sharing the screen through GDI");
+                        drop(dupl);
+                        return Self::with_gdi(device, context, output1, adapter_desc, desktop_bounds, best_vram_bytes, max_width, max_height);
+                    }
+                };
                 if rotation.0 > 1 {
                     unsafe { scaler.video_context.VideoProcessorSetStreamRotation(&scaler.processor, 0, true, D3D11_VIDEO_PROCESSOR_ROTATION(rotation.0 - 1)); }
                 }
@@ -1128,7 +1225,98 @@ pub mod win {
                 display: hdr::DisplayState::default(),
                 display_checked: None,
                 to_sdr: None,
+                gdi: None,
+                compatibility: false,
             })
+        }
+
+        /// Shares the screen through GDI when the driver refuses Desktop Duplication.
+        #[allow(clippy::too_many_arguments)]
+        fn with_gdi(
+            device: ID3D11Device,
+            context: ID3D11DeviceContext,
+            output1: IDXGIOutput1,
+            adapter_desc: DXGI_ADAPTER_DESC1,
+            desktop_bounds: windows::Win32::Foundation::RECT,
+            best_vram_bytes: usize,
+            max_width: u32,
+            max_height: u32,
+        ) -> Result<Self, String> {
+            let native_w = (desktop_bounds.right - desktop_bounds.left).max(64) as u32;
+            let native_h = (desktop_bounds.bottom - desktop_bounds.top).max(64) as u32;
+            let (encode_w, encode_h) = fit_resolution(native_w, native_h, max_width, max_height);
+            let grab = gdi::ScreenGrab::new(desktop_bounds, encode_w, encode_h)?;
+            let work_tex = create_bgra_texture(&device, encode_w, encode_h, false)?;
+            let name_len = adapter_desc.Description.iter().position(|&c| c == 0).unwrap_or(adapter_desc.Description.len());
+            let adapter_name = String::from_utf16_lossy(&adapter_desc.Description[..name_len]);
+            tracing::warn!(gpu = %adapter_name, "Desktop Duplication unavailable; sharing the screen through GDI");
+            let gdi_name = unsafe { output1.GetDesc() }.map(|desc| desc.DeviceName).unwrap_or_default();
+            Ok(Self {
+                device,
+                context,
+                acquired_frame: None,
+                capture_discontinuity: false,
+                duplication: None,
+                output1: Some(output1),
+                rotation: DXGI_MODE_ROTATION_IDENTITY,
+                work_tex,
+                staging_tex: None,
+                scaler: None,
+                native_width: native_w,
+                native_height: native_h,
+                desktop_bounds,
+                encode_width: encode_w,
+                encode_height: encode_h,
+                adapter_vendor_id: adapter_desc.VendorId,
+                adapter_luid: luid_to_i64(adapter_desc.AdapterLuid.LowPart, adapter_desc.AdapterLuid.HighPart),
+                vram_total_gb: (best_vram_bytes.max(adapter_desc.DedicatedVideoMemory) as f64 / (1024.0 * 1024.0 * 1024.0)) as f32,
+                adapter_name,
+                has_valid_frame: false,
+                surface_size: (0, 0),
+                static_screen: false,
+                refinement_frames_left: 2,
+                last_picture: Instant::now(),
+                pointer_shape: None,
+                pointer_position: (0, 0),
+                pointer_visible: false,
+                pointer_overlay: true,
+                pointer_staging: None,
+                gdi_name,
+                full_depth: false,
+                picture: hdr::Picture::Bgra,
+                display: hdr::DisplayState::default(),
+                display_checked: None,
+                to_sdr: None,
+                gdi: Some(grab),
+                compatibility: true,
+            })
+        }
+
+        /// One GDI frame: the pointer is drawn in by GDI, so Desktop
+        /// Duplication's pointer fields stay empty.
+        fn capture_gdi(&mut self, force_frame: bool) -> Result<bool, String> {
+            if let Some(output1) = &self.output1
+                && let Ok(desc) = unsafe { output1.GetDesc() }
+                && desc.DesktopCoordinates != self.desktop_bounds
+            {
+                let RECT { left, top, right, bottom } = desc.DesktopCoordinates;
+                return Err(format!("Display mode changed to {}x{}", right - left, bottom - top));
+            }
+            let pointer = self.pointer_overlay;
+            let Some(grab) = self.gdi.as_mut() else {
+                return Ok(false);
+            };
+            if !grab.grab(pointer)? && self.has_valid_frame {
+                return Ok(self.should_emit_static_frame(force_frame));
+            }
+            unsafe {
+                self.context.UpdateSubresource(&self.work_tex, 0, None, grab.pixels().as_ptr().cast(), grab.pitch(), 0);
+            }
+            self.static_screen = false;
+            self.has_valid_frame = true;
+            self.refinement_frames_left = 2;
+            self.last_picture = Instant::now();
+            Ok(true)
         }
 
         pub fn texture(&self) -> &ID3D11Texture2D {
@@ -1278,6 +1466,9 @@ pub mod win {
             timeout_ms: u32,
             force_frame: bool,
         ) -> Result<bool, String> {
+            if self.gdi.is_some() {
+                return self.capture_gdi(force_frame);
+            }
             if self.duplication.is_none() && !self.reacquire_duplication(Duration::ZERO) {
                 return if self.needs_recovery() {
                     Err("Desktop capture device was removed".into())
@@ -1414,6 +1605,9 @@ pub mod win {
 
         /// How the desktop is being read: "8-bit", "HDR (...)" and so on.
         pub fn desktop_format(&self) -> String {
+            if self.compatibility {
+                return "8-bit (compatibility capture: this graphics driver has no Desktop Duplication)".into();
+            }
             match self.picture {
                 hdr::Picture::Bgra if !self.full_depth => "8-bit (HDR would be clipped: Windows refused full-depth capture)".into(),
                 picture => picture.label(),
@@ -1421,7 +1615,7 @@ pub mod win {
         }
 
         pub fn reacquire_duplication(&mut self, budget: Duration) -> bool {
-            if self.duplication.is_some() {
+            if self.duplication.is_some() || self.gdi.is_some() {
                 return true;
             }
             let Some(output1) = self.output1.clone() else {
