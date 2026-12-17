@@ -158,7 +158,7 @@ pub mod win {
         NV_ENC_AV1_PROFILE_MAIN_GUID, NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_H264_GUID,
         NV_ENC_CODEC_HEVC_GUID, NV_ENC_H264_PROFILE_HIGH_GUID, NV_ENC_HEVC_PROFILE_FREXT_GUID,
         NV_ENC_HEVC_PROFILE_MAIN_GUID, NV_ENC_HEVC_PROFILE_MAIN10_GUID, NV_ENC_PRESET_P2_GUID,
-        NV_ENC_PRESET_P3_GUID,
+        NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P5_GUID,
     };
     use mini_nvcodec::nvenc_sys::*;
     use mini_nvcodec::nvenc_ver::{API_VERSION_LADDER, NvencApiVersion};
@@ -498,10 +498,12 @@ pub mod win {
         nvenc: crate::nvenc::NvencSettings,
     ) -> Option<Box<dyn WinVideoEncoder>> {
         let p4 = preset_p4_guid();
-        let presets = match nvenc.preset {
+        let preset = nvenc.preset_for(capturer.encode_width, capturer.encode_height, u32::from(fps));
+        let presets = match preset {
             2 => [NV_ENC_PRESET_P2_GUID, NV_ENC_PRESET_P3_GUID, p4],
-            4 => [p4, NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P2_GUID],
-            _ => [NV_ENC_PRESET_P3_GUID, p4, NV_ENC_PRESET_P2_GUID],
+            3 => [NV_ENC_PRESET_P3_GUID, p4, NV_ENC_PRESET_P2_GUID],
+            5 => [NV_ENC_PRESET_P5_GUID, p4, NV_ENC_PRESET_P3_GUID],
+            _ => [p4, NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P2_GUID],
         };
         for &codec in codecs {
             for preset in presets {
@@ -866,7 +868,7 @@ pub mod win {
             encode_config.version = rung.config_ver();
             let mut intra_refresh = crate::encoder_recovery::IntraRefreshConfig {
                 enabled: true,
-                period_frames: settings.refresh_period.clamp(2, 600),
+                period_frames: settings.refresh_period_at(u32::from(fps)),
                 refresh_frames: settings.refresh_frames.clamp(1, 60),
             }
             .sanitized();

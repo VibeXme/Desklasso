@@ -11,9 +11,8 @@
 //! * **Bounded bitrate.** CBR with a one-frame VBV, no lookahead, and a
 //!   rolling intra-refresh instead of periodic IDR spikes.
 
-/// Encoder tier: P4 is the balanced quality/latency preset the SDK documents
-/// for 60-120 FPS streaming; P3 gives more quality when the frame budget is
-/// comfortable (detail pacing at 60 FPS or below).
+/// Encoder tier. NVIDIA's presets run from P1 (fastest) to P7 (best picture per bit). P4 is
+/// the balanced one; P3 spends less encoder time and gives a softer picture at the same bitrate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
     P3,
@@ -38,7 +37,7 @@ pub struct NvencSettings {
 impl Default for NvencSettings {
     fn default() -> Self {
         Self {
-            preset: 3,
+            preset: 4,
             vbr: false,
             vbv_frames: 1,
             aq_strength: 8,
@@ -55,7 +54,36 @@ impl Default for NvencSettings {
     }
 }
 
+/// Pixels a second above which P4 falls back to P3: 1440p at 144 FPS. Up to there P4 costs well
+/// under a frame time even on entry-level cards, so the sharper picture adds no delay.
+const P4_MAX_PIXEL_RATE: u64 = 2560 * 1440 * 144;
+/// P5 searches harder still, so it keeps to 1440p at 60 FPS and uses P4 above that.
+const P5_MAX_PIXEL_RATE: u64 = 2560 * 1440 * 60;
+
 impl NvencSettings {
+    /// The preset to open the encoder with. Each step up gives a sharper picture at the same
+    /// bitrate for more encoder time, so past its pixel rate a preset drops a step to keep up.
+    pub fn preset_for(self, width: u32, height: u32, fps: u32) -> u8 {
+        let pixel_rate = u64::from(width) * u64::from(height) * u64::from(fps);
+        let mut preset = self.preset.clamp(2, 5);
+        if preset == 5 && pixel_rate > P5_MAX_PIXEL_RATE {
+            preset = 4;
+        }
+        if preset == 4 && pixel_rate > P4_MAX_PIXEL_RATE {
+            preset = 3;
+        }
+        preset
+    }
+
+    /// Frames between intra-refresh waves. The setting counts frames at 60 FPS: each wave
+    /// codes the whole picture without references, so at 144 FPS the same count spent
+    /// 2.4 times the bits on refreshes. The wave's own length stays in frames, so repairing a
+    /// lost frame is no slower, and below 60 FPS nothing changes.
+    pub fn refresh_period_at(self, fps: u32) -> u32 {
+        let scaled = u64::from(self.refresh_period) * u64::from(fps.max(60)) / 60;
+        scaled.clamp(2, 1440) as u32
+    }
+
     pub fn vbv_bits(self, bitrate_bps: u32, fps: u32) -> u32 {
         (bitrate_bps / fps.max(1)).max(1).saturating_mul(u32::from(self.vbv_frames.clamp(1, 2)))
     }
@@ -267,6 +295,41 @@ mod tests {
         let mut plan = plan;
         plan.set_bitrate(12_000_000, 120);
         assert_eq!(plan.rate_control.vbv_bits, 100_000);
+    }
+
+    #[test]
+    fn p4_is_the_default_until_the_encoder_would_fall_behind() {
+        let settings = NvencSettings::default();
+        assert_eq!(settings.preset, 4);
+        assert_eq!(settings.preset_for(1920, 1080, 144), 4);
+        assert_eq!(settings.preset_for(2560, 1440, 144), 4);
+        assert_eq!(settings.preset_for(3840, 2160, 60), 4);
+        assert_eq!(settings.preset_for(3840, 2160, 120), 3);
+        // A preset the host picked by hand is kept.
+        let p2 = NvencSettings { preset: 2, ..settings };
+        assert_eq!(p2.preset_for(1920, 1080, 60), 2);
+        let p3 = NvencSettings { preset: 3, ..settings };
+        assert_eq!(p3.preset_for(1280, 720, 60), 3);
+        let p5 = NvencSettings { preset: 5, ..settings };
+        assert_eq!(p5.preset_for(1920, 1080, 60), 5);
+        assert_eq!(p5.preset_for(2560, 1440, 60), 5);
+        assert_eq!(p5.preset_for(1920, 1080, 144), 4);
+        assert_eq!(p5.preset_for(3840, 2160, 144), 3);
+    }
+
+    #[test]
+    fn refresh_waves_come_as_often_at_144_fps_as_at_60() {
+        let settings = NvencSettings::default();
+        assert_eq!(settings.refresh_period_at(60), 120);
+        assert_eq!(settings.refresh_period_at(144), 288);
+        assert_eq!(settings.refresh_period_at(120), 240);
+        // Below 60 FPS waves are already rarer; they are not made more frequent.
+        assert_eq!(settings.refresh_period_at(30), 120);
+        assert_eq!(settings.refresh_period_at(0), 120);
+        let long = NvencSettings { refresh_period: 600, ..settings };
+        assert_eq!(long.refresh_period_at(144), 1440);
+        let short = NvencSettings { refresh_period: 1, ..settings };
+        assert_eq!(short.refresh_period_at(60), 2);
     }
 
     #[test]
