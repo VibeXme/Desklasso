@@ -1,3 +1,21 @@
+## VmaX 7.3.0
+
+Focus: a new glass look you can make your own, and friends you can connect to in one click.
+
+**Friends**
+- **Add friends by friend ID.** Everyone gets a short ID like Anuvab#K7M2QX. Share it, and friends send a request you can accept or decline. Your email stays private.
+- **See who's online and what they host.** The Friends page shows each friend's computers, whether they are online or hosting, with favourites, search and an "online only" filter.
+- **Ask to connect.** One press sends a knock to a friend's PC. They choose Allow or Decline, and VmaX starts hosting for them if it isn't already.
+- **Choose what each friend may use.** Controller, keyboard and mouse are set per friend, and controller only is the default. Trusted friends can connect without asking and can wake the PC when "Always available" is on. Unfriending takes their access away at once.
+- **Control guests while you host.** The hosting page lists each guest by friend name with live keyboard, mouse and controller switches for each one, a remove button, and how many of the 4 player slots are in use.
+- Friends need the new Firestore rules in firebase/firestore.rules deployed to the VmaX Firebase project.
+
+**New look**
+- **Glass interface.** A new title bar, side menu and frosted panels on Windows and Linux, with a bottom tab bar on phones.
+- **Appearance Studio.** Pick one of five looks or set the theme, accent, blur, opacity, saturation, corner radius and backdrop yourself, including your own wallpaper. The accent can follow your backdrop or the last stream you watched. Advanced users can add custom CSS, which can't load files from the internet.
+- **Stream preview.** See how the stats overlay and touch controls look before you connect, and tune their opacity and size.
+- **No cost to the stream.** All blur and glass switch off while a stream is on screen or a guest is connected, and phones and PCs with 4 cores or fewer use lighter blur by default.
+
 ## VmaX 7.2.5
 
 Focus: a sharper picture at the same bitrate, steadier stream warnings, games that lock the mouse, and clearer Linux errors.

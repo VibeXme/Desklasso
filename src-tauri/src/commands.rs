@@ -598,6 +598,8 @@ impl Default for VmaXSettingsPayload {
 #[derive(Clone, Default)]
 struct HostRuntimeControls {
     guest_input_mask: Arc<AtomicU8>,
+    /// Input the host took away from one guest (per player slot), on top of the global mask.
+    slot_input_blocked: Arc<[AtomicU8; crate::net::host::MAX_PLAYERS]>,
     host_only_input: Arc<AtomicBool>,
     /// A viewer that joined by code gets no video or input until the host allows it.
     viewer_allowed: Arc<AtomicBool>,
@@ -730,6 +732,15 @@ impl HostRuntimeControls {
             0
         } else {
             self.guest_input_mask.load(Ordering::Acquire)
+        }
+    }
+
+    /// What one guest may use: the global mask minus what the host took from that slot.
+    fn slot_guest_input(&self, slot: Option<usize>) -> u8 {
+        let allowed = self.effective_guest_input();
+        match slot.and_then(|slot| self.slot_input_blocked.get(slot)) {
+            Some(blocked) => allowed & !blocked.load(Ordering::Acquire),
+            None => allowed,
         }
     }
 }
@@ -1077,6 +1088,12 @@ pub async fn account_load_settings(app: AppHandle) -> Result<Option<crate::cloud
 #[tauri::command]
 pub async fn account_devices(app: AppHandle) -> Result<Vec<crate::cloud_sync::AccountDevice>, String> {
     crate::cloud_sync::list_devices(&sync_config(&app)?).await
+}
+
+/// One friends read or write in the user's Firebase project, as the signed-in user.
+#[tauri::command]
+pub async fn account_friends(app: AppHandle, call: crate::cloud_sync::FriendsCall) -> Result<crate::cloud_sync::FriendsReply, String> {
+    crate::cloud_sync::friends_request(&sync_config(&app)?, &call).await
 }
 
 /// Which relay keys are saved (never their values) and this month's Cloudflare usage.
@@ -2323,7 +2340,7 @@ fn register_session<'a>(
                         if let Some(host) = ctx.host_controls.as_ref() {
                             if let Some(group) = session_tx.hybrid.as_ref() {
                                 for (slot, pad) in player_pads.iter().enumerate() {
-                                    let motors = if settings.enabled && host.effective_guest_input() & GUEST_CONTROLLER != 0 {
+                                    let motors = if settings.enabled && host.slot_guest_input(Some(slot)) & GUEST_CONTROLLER != 0 {
                                         pad.as_ref().map_or(Rumble::default(), HostGamepad::rumble).scaled(settings.intensity)
                                     } else { Rumble::default() };
                                     if motors != Rumble::default() || player_rumble[slot] != motors {
@@ -2373,10 +2390,11 @@ fn register_session<'a>(
 
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if let Some(host) = ctx.host_controls.as_ref() {
-                            let allowed = host.effective_guest_input();
+                            // The desktop owner's own limits decide whether held keys and buttons go up.
+                            let allowed = host.slot_guest_input(desktop_seat(&seats));
                             if let Some(group) = session_tx.hybrid.as_ref() {
                                 for (slot, pad) in player_pads.iter_mut().enumerate() {
-                                    let port = if allowed & GUEST_CONTROLLER != 0 {
+                                    let port = if host.slot_guest_input(Some(slot)) & GUEST_CONTROLLER != 0 {
                                         pad.as_mut().and_then(HostGamepad::windows_port)
                                     } else {
                                         if let Some(pad) = pad.as_mut() { let _ = pad.neutralize(); }
@@ -2583,6 +2601,10 @@ fn register_session<'a>(
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         let owner = desktop_seat(&seats);
                         seats[presence.slot] = presence.joined;
+                        // Whoever takes the seat next starts without the last guest's limits.
+                        if let Some(blocked) = ctx.host_controls.as_ref().and_then(|host| host.slot_input_blocked.get(presence.slot)) {
+                            blocked.store(0, Ordering::Release);
+                        }
                         if !presence.joined {
                             screen_viewers[presence.slot] = false;
                         }
@@ -2911,7 +2933,7 @@ fn register_session<'a>(
                             continue;
                         }
                         if ctx.host_controls.as_ref().is_some_and(|host| {
-                            host.effective_guest_input() & guest_input_category(&pkt.event) == 0
+                            host.slot_guest_input(slot) & guest_input_category(&pkt.event) == 0
                         }) {
                             continue;
                         }
@@ -3679,6 +3701,7 @@ async fn start_host_session_internal(
         } else {
             GUEST_ALL
         })),
+        slot_input_blocked: Arc::default(),
         host_only_input: Arc::new(AtomicBool::new(params.host_only_input)),
         viewer_allowed: Arc::new(AtomicBool::new(viewer_trusted)),
         viewer_trusted,
@@ -4695,6 +4718,70 @@ pub fn set_guest_input_permissions(
     Ok(())
 }
 
+/// Limits one guest (player slot) to the listed devices, on top of the global guest settings.
+#[tauri::command]
+pub fn set_guest_slot_permissions(
+    state: State<'_, AppState>,
+    slot: usize,
+    keyboard: bool,
+    mouse: bool,
+    controller: bool,
+) -> Result<(), String> {
+    let pipeline = state
+        .active_pipeline
+        .lock()
+        .map_err(|err| err.to_string())?;
+    let controls = pipeline
+        .as_ref()
+        .and_then(|pipeline| pipeline.host_controls.as_ref())
+        .ok_or_else(|| "Start hosting before changing guest permissions.".to_string())?;
+    let blocked = controls
+        .slot_input_blocked
+        .get(slot)
+        .ok_or_else(|| "That guest left.".to_string())?;
+    blocked.store(slot_block_mask(keyboard, mouse, controller), Ordering::Release);
+    Ok(())
+}
+
+fn slot_block_mask(keyboard: bool, mouse: bool, controller: bool) -> u8 {
+    GUEST_ALL & !(u8::from(keyboard) * GUEST_KEYBOARD | u8::from(mouse) * GUEST_MOUSE | u8::from(controller) * GUEST_CONTROLLER)
+}
+
+/// Ends one guest's stream. Its input stops at once; the seat frees when the viewer leaves.
+#[tauri::command]
+pub async fn remove_guest(state: State<'_, AppState>, slot: usize) -> Result<(), String> {
+    {
+        let pipeline = state
+            .active_pipeline
+            .lock()
+            .map_err(|err| err.to_string())?;
+        if let Some(blocked) = pipeline
+            .as_ref()
+            .and_then(|pipeline| pipeline.host_controls.as_ref())
+            .and_then(|controls| controls.slot_input_blocked.get(slot))
+        {
+            blocked.store(GUEST_ALL, Ordering::Release);
+        }
+    }
+    let group = state
+        .active_tx
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|tx| tx.hybrid.clone())
+        .ok_or_else(|| "Only multi-player hosting can remove one guest. Stop hosting to end the stream.".to_string())?;
+    // Control datagrams can be lost: say it a few times.
+    for _ in 0..3 {
+        group.control(
+            slot,
+            ControlMessage::Disconnect {
+                reason: "The host ended your stream.".into(),
+            },
+        );
+    }
+    Ok(())
+}
+
 /// The host's answer to "Allow this viewer?". Returns true when it went to a single waiting
 /// viewer; otherwise a refusal is handled by the UI stopping the session.
 #[tauri::command]
@@ -5280,6 +5367,21 @@ fn only_the_hosts_own_account_switches_screens() {
 
 #[cfg(test)]
 #[test]
+fn one_guest_can_lose_input_without_the_others() {
+    let host = HostRuntimeControls::default();
+    host.guest_input_mask.store(GUEST_ALL, Ordering::Release);
+    host.viewer_allowed.store(true, Ordering::Release);
+    host.slot_input_blocked[1].store(slot_block_mask(false, false, true), Ordering::Release);
+    assert_eq!(host.slot_guest_input(Some(0)), GUEST_ALL);
+    assert_eq!(host.slot_guest_input(Some(1)), GUEST_CONTROLLER);
+    assert_eq!(host.slot_guest_input(None), GUEST_ALL);
+    assert_eq!(host.slot_guest_input(Some(99)), GUEST_ALL);
+    host.host_only_input.store(true, Ordering::Release);
+    assert_eq!(host.slot_guest_input(Some(0)), 0);
+}
+
+#[cfg(test)]
+#[test]
 fn unapproved_viewer_gets_no_input() {
     let host = HostRuntimeControls::default();
     host.guest_input_mask.store(GUEST_ALL, Ordering::Release);
@@ -5307,8 +5409,23 @@ fn screens_for(menu: &ControlMessage, owner: bool) -> ControlMessage {
     }
 }
 
+/// The name this viewer chose to show hosts (its VmaX friend name), if any.
+static VIEWER_LABEL: StdMutex<Option<String>> = StdMutex::new(None);
+
+/// Sets the name hosts see in their guest list; None goes back to the computer name.
+#[tauri::command]
+pub fn set_viewer_label(label: Option<String>) {
+    let label = label.and_then(|name| crate::protocol::guest_name(name.trim()));
+    if let Ok(mut current) = VIEWER_LABEL.lock() {
+        *current = label;
+    }
+}
+
 /// How this viewer appears in the host's guest list.
 fn viewer_name() -> Option<String> {
+    if let Some(label) = VIEWER_LABEL.lock().ok().and_then(|label| label.clone()) {
+        return Some(label);
+    }
     #[cfg(target_os = "android")]
     return Some("Android".into());
     #[cfg(not(target_os = "android"))]

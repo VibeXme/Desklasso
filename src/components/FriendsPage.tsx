@@ -1,0 +1,322 @@
+import { useRef, useState, type ReactNode } from "react";
+import { ArrowRight, Check, ChevronDown, Copy, Gamepad2, Keyboard, Monitor, MousePointer2, Pencil, RefreshCw, Search, ShieldAlert, Star, UserMinus, UserPlus, X } from "lucide-react";
+import {
+  FriendsError,
+  acceptFriend,
+  addFriend,
+  cancelKnock,
+  knock,
+  removeFriend,
+  renameProfile,
+  saveFriendPermissions,
+  setFavorite,
+  waitForGrant,
+  type Friend,
+  type FriendComputer,
+  type FriendPermissions,
+  type Profile,
+} from "../lib/friends";
+
+interface FriendsPageProps {
+  signedIn: boolean;
+  /** This build can sign in at all. */
+  accountsAvailable: boolean;
+  profile: Profile | null;
+  onProfile: (profile: Profile) => void;
+  friends: Friend[];
+  onFriends: (friends: Friend[]) => void;
+  error: string | null;
+  loading: boolean;
+  onRefresh: () => Promise<void>;
+  canConnect: boolean;
+  onSignIn: () => void;
+  /** Joins with an invite (wake links included), showing my friend name to the host. */
+  onConnect: (invite: string, friend: Friend, computer: FriendComputer) => Promise<void>;
+  /** Computers saved from earlier invite joins. */
+  savedComputers: ReactNode;
+}
+
+function ago(seconds: number): string {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - seconds);
+  if (!seconds) return "never";
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86_400)} d ago`;
+}
+
+function message(err: unknown): string {
+  return err instanceof FriendsError || err instanceof Error ? err.message : String(err);
+}
+
+export function FriendsPage(props: FriendsPageProps) {
+  const { signedIn, accountsAvailable, profile, friends, error, canConnect } = props;
+  const [addInput, setAddInput] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<{ friend: string; computer: string } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [nameInput, setNameInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<"all" | "online" | "favorites">("all");
+  const [copied, setCopied] = useState(false);
+  const [confirmUnfriend, setConfirmUnfriend] = useState<string | null>(null);
+  const cancelWait = useRef(false);
+
+  async function run(key: string, action: () => Promise<string | void>) {
+    setWorking(key);
+    setNotice(null);
+    try {
+      const result = await action();
+      if (result) setNotice(result);
+      await props.onRefresh();
+    } catch (err) {
+      setNotice(message(err));
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function connect(friend: Friend, computer: FriendComputer) {
+    if (!profile) return;
+    setNotice(null);
+    if (computer.invite) {
+      await props.onConnect(computer.invite, friend, computer);
+      return;
+    }
+    // Parsec's flow: ask, and the host's Allow sends a one-time invite.
+    cancelWait.current = false;
+    setWaiting({ friend: friend.uid, computer: computer.id });
+    try {
+      await knock(profile, friend, "connect", computer.id);
+      const invite = await waitForGrant(profile, friend.uid, () => cancelWait.current);
+      if (cancelWait.current) return;
+      if (!invite) {
+        setNotice(`${friend.name} didn't let you in this time.`);
+        await cancelKnock(profile, friend.uid).catch(() => {});
+        return;
+      }
+      await props.onConnect(invite, friend, computer);
+    } catch (err) {
+      setNotice(message(err));
+    } finally {
+      setWaiting(null);
+    }
+  }
+
+  async function updatePermissions(friend: Friend, patch: Partial<FriendPermissions>) {
+    if (!profile) return;
+    const permissions = { ...friend.permissions, ...patch };
+    props.onFriends(friends.map((item) => item.uid === friend.uid ? { ...item, permissions } : item));
+    await saveFriendPermissions(profile, friend.uid, permissions).catch((err) => setNotice(message(err)));
+  }
+
+  if (!accountsAvailable) {
+    return (
+      <section className="vmax-empty vmax-glass-card" aria-label="Friends">
+        <h2>Friends need a VmaX account</h2>
+        <p>This build has no account service set up. Saved computers below still work.</p>
+        {props.savedComputers}
+      </section>
+    );
+  }
+
+  if (!signedIn) {
+    return (
+      <>
+        <section className="vmax-empty vmax-glass-card" aria-label="Friends">
+          <UserPlus size={22} aria-hidden="true" />
+          <h2>Sign in to add friends</h2>
+          <p>Friends see when you're online, see your computers and ask to connect with one click. You choose what each friend can control.</p>
+          <button type="button" className="vmax-primary" onClick={props.onSignIn}>Sign in</button>
+        </section>
+        {props.savedComputers}
+      </>
+    );
+  }
+
+  const incoming = friends.filter((friend) => friend.status === "incoming");
+  const outgoing = friends.filter((friend) => friend.status === "outgoing");
+  const accepted = friends.filter((friend) => friend.status === "accepted");
+  const query = search.trim().toLowerCase();
+  const shown = accepted.filter((friend) =>
+    (!query || friend.name.toLowerCase().includes(query) || friend.code.toLowerCase().includes(query))
+    && (filter === "all" || (filter === "online" ? friend.online : friend.favorite)));
+  const onlineCount = accepted.filter((friend) => friend.online).length;
+
+  return (
+    <>
+      <section className="vmax-glass-card vmax-friend-me" aria-label="Your friend ID">
+        <div className="vmax-avatar" aria-hidden="true">{(profile?.name ?? "?").charAt(0).toUpperCase()}</div>
+        {renaming && profile ? (
+          <form className="vmax-field-row" onSubmit={(event) => {
+            event.preventDefault();
+            void run("rename", async () => { props.onProfile(await renameProfile(profile, nameInput)); setRenaming(false); });
+          }}>
+            <input aria-label="Your name for friends" value={nameInput} maxLength={32} autoFocus onChange={(event) => setNameInput(event.target.value)} />
+            <button type="submit" className="vmax-primary" disabled={working === "rename"}>Save</button>
+            <button type="button" className="vmax-secondary" onClick={() => setRenaming(false)}>Cancel</button>
+          </form>
+        ) : (
+          <div className="vmax-friend-me-text">
+            <strong>{profile ? profile.name : "Setting up your friend ID…"}</strong>
+            {profile && <small>Friend ID <b className="vmax-mono">{profile.code}</b> · share it so friends can add you</small>}
+          </div>
+        )}
+        {profile && !renaming && (
+          <div className="vmax-chip-row">
+            <button type="button" className="vmax-secondary" onClick={() => {
+              void navigator.clipboard.writeText(`${profile.name}#${profile.code}`).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500); }).catch(() => {});
+            }}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Copied" : "Copy ID"}</button>
+            <button type="button" className="vmax-secondary" aria-label="Change your name" onClick={() => { setNameInput(profile.name); setRenaming(true); }}><Pencil size={15} /></button>
+          </div>
+        )}
+      </section>
+
+      <form className="vmax-glass-card vmax-form" aria-label="Add a friend" onSubmit={(event) => {
+        event.preventDefault();
+        if (!profile || !addInput.trim()) return;
+        void run("add", async () => { const result = await addFriend(profile, addInput); setAddInput(""); return result; });
+      }}>
+        <label htmlFor="vmax-add-friend">Add a friend by their friend ID</label>
+        <div className="vmax-field-row">
+          <input id="vmax-add-friend" value={addInput} onChange={(event) => setAddInput(event.target.value)} placeholder="Name#K7Q2MX or K7Q2MX"
+            autoCapitalize="characters" autoCorrect="off" spellCheck={false} disabled={!profile} />
+          <button type="submit" className="vmax-primary" disabled={!profile || !addInput.trim() || working === "add"}><UserPlus size={16} /> Add</button>
+        </div>
+      </form>
+
+      {(notice || error) && <p className={error && !notice ? "vmax-error" : "vmax-status"} role="status">{notice ?? error}</p>}
+
+      {incoming.length > 0 && (
+        <section className="vmax-glass-card" aria-label="Friend requests">
+          <h2 className="vmax-section-label">Friend requests <span className="vmax-badge">{incoming.length}</span></h2>
+          <div className="vmax-list">
+            {incoming.map((friend) => (
+              <div className="vmax-computer" key={friend.uid}>
+                <div className="vmax-avatar" aria-hidden="true">{friend.name.charAt(0).toUpperCase()}</div>
+                <div><strong>{friend.name}</strong><small>#{friend.code} wants to be friends</small></div>
+                <div className="vmax-chip-row">
+                  <button type="button" className="vmax-primary" disabled={!!working} onClick={() => profile && void run(friend.uid, () => acceptFriend(profile, friend.uid))}>Accept</button>
+                  <button type="button" className="vmax-secondary" disabled={!!working} onClick={() => profile && void run(friend.uid, () => removeFriend(profile, friend.uid))}>Decline</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="vmax-glass-card" aria-label="Friends">
+        <div className="vmax-row-tight">
+          <h2 className="vmax-section-label">Friends <span className="vmax-muted-count">{onlineCount} online</span></h2>
+          <button type="button" className="vmax-secondary" aria-label="Refresh friends" disabled={props.loading} onClick={() => void props.onRefresh()}><RefreshCw size={15} /></button>
+        </div>
+        {accepted.length > 3 && (
+          <div className="vmax-field-row vmax-friend-tools">
+            <label className="vmax-search">
+              <Search size={15} aria-hidden="true" />
+              <input type="search" aria-label="Search friends" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} />
+            </label>
+            <div className="vmax-switch vmax-switch-small" aria-label="Filter friends">
+              {(["all", "online", "favorites"] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === "all" ? "All" : value === "online" ? "Online" : "Favorites"}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {accepted.length === 0 && <p className="vmax-status">No friends yet. Add one with their friend ID above.</p>}
+        {accepted.length > 0 && shown.length === 0 && <p className="vmax-status">No friend matches.</p>}
+        <div className="vmax-friend-list">
+          {shown.map((friend) => (
+            <div className="vmax-friend" key={friend.uid} data-online={friend.online}>
+              <div className="vmax-friend-head">
+                <div className="vmax-avatar" aria-hidden="true">{friend.name.charAt(0).toUpperCase()}<span className="vmax-presence" /></div>
+                <div className="vmax-friend-text">
+                  <strong>{friend.name}</strong>
+                  <small>{friend.hosting ? "Online · hosting" : friend.online ? "Online" : `Offline · seen ${ago(friend.lastSeen)}`}</small>
+                </div>
+                <button type="button" className="vmax-icon-button" aria-label={friend.favorite ? "Remove favorite" : "Add favorite"} aria-pressed={friend.favorite}
+                  onClick={() => { setFavorite(friend.uid, !friend.favorite); props.onFriends(friends.map((item) => item.uid === friend.uid ? { ...item, favorite: !friend.favorite } : item)); }}>
+                  <Star size={15} fill={friend.favorite ? "currentColor" : "none"} />
+                </button>
+                <button type="button" className="vmax-icon-button" aria-expanded={expanded === friend.uid} aria-label={`What ${friend.name} can do on your computers`}
+                  onClick={() => setExpanded(expanded === friend.uid ? null : friend.uid)}><ChevronDown size={16} /></button>
+              </div>
+
+              {friend.computers.length > 0 && (
+                <div className="vmax-friend-computers">
+                  {friend.computers.map((computer) => {
+                    const isWaiting = waiting?.friend === friend.uid && waiting.computer === computer.id;
+                    return (
+                      <div className="vmax-device-row" key={computer.id} data-state={computer.state}>
+                        <Monitor size={18} aria-hidden="true" />
+                        <span><b>{computer.name}</b><small>{computer.platform ? `${computer.platform} · ` : ""}
+                          {computer.state === "hosting" ? `Hosting · ${computer.players}/4 players` : computer.state === "ready" ? (computer.invite ? "Ready" : "Online") : `Offline · ${ago(computer.updated)}`}
+                        </small></span>
+                        {isWaiting ? (
+                          <button type="button" className="vmax-secondary" onClick={() => { cancelWait.current = true; setWaiting(null); if (profile) void cancelKnock(profile, friend.uid).catch(() => {}); }}>
+                            <X size={15} /> Waiting for {friend.name}…
+                          </button>
+                        ) : (
+                          <button type="button" className="vmax-primary" disabled={!canConnect || computer.state === "offline" || !!waiting}
+                            onClick={() => void connect(friend, computer)}>
+                            {computer.invite ? "Connect" : "Ask to connect"} <ArrowRight size={15} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {friend.computers.length === 0 && <p className="vmax-status">{friend.name} hasn't shared a computer yet.</p>}
+              {friend.theirPermissions && friend.computers.length > 0 && (
+                <p className="vmax-status">On their PC you can use {[
+                  friend.theirPermissions.controller && "a controller",
+                  friend.theirPermissions.keyboard && "the keyboard",
+                  friend.theirPermissions.mouse && "the mouse",
+                ].filter(Boolean).join(", ") || "nothing yet (watch only)"}{friend.theirPermissions.autoJoin ? ", without waiting for approval" : ""}.</p>
+              )}
+
+              {expanded === friend.uid && (
+                <fieldset className="vmax-friend-perms" disabled={!profile}>
+                  <legend>On your computers, {friend.name} can use</legend>
+                  <label><input type="checkbox" checked={friend.permissions.controller} onChange={(event) => void updatePermissions(friend, { controller: event.target.checked })} /><Gamepad2 size={15} /> Controller</label>
+                  <label><input type="checkbox" checked={friend.permissions.keyboard} onChange={(event) => void updatePermissions(friend, { keyboard: event.target.checked })} /><Keyboard size={15} /> Keyboard</label>
+                  <label><input type="checkbox" checked={friend.permissions.mouse} onChange={(event) => void updatePermissions(friend, { mouse: event.target.checked })} /><MousePointer2 size={15} /> Mouse</label>
+                  <label className="vmax-careful"><input type="checkbox" checked={friend.permissions.autoJoin} onChange={(event) => void updatePermissions(friend, { autoJoin: event.target.checked })} /><ShieldAlert size={15} /> Can connect without your approval (careful)</label>
+                  <small className="vmax-status">Without approval, {friend.name} can also wake this PC when “Always available” is on.</small>
+                  <button type="button" className="vmax-secondary vmax-danger-button" disabled={!!working}
+                    onClick={() => {
+                      if (confirmUnfriend !== friend.uid) { setConfirmUnfriend(friend.uid); return; }
+                      setConfirmUnfriend(null);
+                      if (profile) void run(friend.uid, () => removeFriend(profile, friend.uid));
+                    }}>
+                    <UserMinus size={15} /> {confirmUnfriend === friend.uid ? `Remove ${friend.name}? Press again` : "Unfriend"}
+                  </button>
+                </fieldset>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {outgoing.length > 0 && (
+        <section className="vmax-glass-card" aria-label="Sent requests">
+          <h2 className="vmax-section-label">Sent requests</h2>
+          <div className="vmax-list">
+            {outgoing.map((friend) => (
+              <div className="vmax-computer" key={friend.uid}>
+                <div className="vmax-avatar" aria-hidden="true">{friend.name.charAt(0).toUpperCase()}</div>
+                <div><strong>{friend.name}</strong><small>#{friend.code} · waiting for them to accept</small></div>
+                <button type="button" className="vmax-secondary" disabled={!!working} onClick={() => profile && void run(friend.uid, () => removeFriend(profile, friend.uid))}>Cancel</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {props.savedComputers}
+    </>
+  );
+}

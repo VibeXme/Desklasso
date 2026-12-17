@@ -71,6 +71,8 @@ interface SettingsModalProps {
   savedConnections: ReactNode;
   accountPanel: ReactNode;
   updatePanel: ReactNode;
+  /** Quick looks and a way into Appearance Studio. */
+  appearancePanel: ReactNode;
 }
 
 const NVENC_NUMBER_OPTIONS = [
@@ -86,48 +88,16 @@ const CATEGORIES: readonly {
   label: string;
   icon: typeof Monitor;
 }[] = [
-  { id: "account", label: "Account", icon: CircleUser },
+  { id: "customization", label: "Appearance", icon: LayoutGrid },
+  { id: "video", label: "Host", icon: Monitor },
+  { id: "client", label: "Client", icon: Eye },
+  { id: "network_audio", label: "Network & Audio", icon: Network },
+  { id: "controller", label: "Controller", icon: Gamepad2 },
+  { id: "relay", label: "Relay", icon: Server },
   { id: "general", label: "General", icon: Settings },
-  {
-    id: "video",
-    label: "Host",
-    icon: Monitor,
-  },
-  {
-    id: "client",
-    label: "Client",
-    icon: Eye,
-  },
-  {
-    id: "network_audio",
-    label: "Network & Audio",
-    icon: Network,
-  },
-  {
-    id: "relay",
-    label: "Relay",
-    icon: Server,
-  },
-  {
-    id: "customization",
-    label: "Appearance",
-    icon: LayoutGrid,
-  },
-  {
-    id: "connections",
-    label: "Friends",
-    icon: Users,
-  },
-  {
-    id: "controller",
-    label: "Controller",
-    icon: Gamepad2,
-  },
-  {
-    id: "advanced",
-    label: "Advanced",
-    icon: SlidersHorizontal,
-  },
+  { id: "account", label: "Account", icon: CircleUser },
+  { id: "connections", label: "Friends", icon: Users },
+  { id: "advanced", label: "Advanced", icon: SlidersHorizontal },
 ];
 
 const RESOLUTION_OPTIONS: readonly { value: ResolutionOption; label: string }[] = [
@@ -315,6 +285,7 @@ export function SettingsModal({
   savedConnections,
   accountPanel,
   updatePanel,
+  appearancePanel,
 }: SettingsModalProps) {
   const desktop = !/Android|iPhone|iPad/i.test(navigator.userAgent);
   const [presetName, setPresetName] = useState("");
@@ -488,7 +459,7 @@ export function SettingsModal({
                 id="vmax-settings-title"
                 className="text-sm font-semibold tracking-wide text-white"
               >
-                Settings
+                VmaX Settings
               </h2>
               {buildVersion && (
                 <p className="mt-0.5 text-[11px] leading-tight text-zinc-500">
@@ -1394,19 +1365,7 @@ export function SettingsModal({
                   <span>Customization</span>
                 </div>
 
-                <div className="space-y-3.5">
-                  <fieldset className="rounded-xl border border-zinc-700 bg-zinc-950 p-4">
-                    <legend className="px-2 text-sm font-semibold text-white">Theme</legend>
-                    <div className="vmax-theme-picker">
-                      {([["neon", "Neon"], ["blue", "Midnight Blue"], ["mono", "Graphite"]] as const).map(([value, label]) => (
-                        <button key={value} type="button" data-theme-choice={value} className="vmax-secondary"
-                          aria-pressed={config.customization.theme === value} onClick={() => onUpdateCustomization({ theme: value })}>
-                          <span className="vmax-theme-swatch" aria-hidden="true" />{label}
-                        </button>
-                      ))}
-                    </div>
-                  </fieldset>
-                </div>
+                {appearancePanel}
               </>
             )}
           </div>
@@ -1420,7 +1379,7 @@ export function SettingsModal({
             className="inline-flex items-center justify-center gap-2 min-h-[46px] sm:min-h-0 rounded-xl sm:rounded-lg border border-zinc-800 bg-zinc-900 px-4 sm:px-3.5 py-2.5 sm:py-2 text-sm sm:text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:text-white active:bg-zinc-800 transition-colors cursor-pointer touch-manipulation"
           >
             <RotateCcw className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-            <span>Reset</span>
+            <span>Reset all settings</span>
           </button>
 
           <button

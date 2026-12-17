@@ -1,0 +1,493 @@
+/*
+ * Friends, on the account's own Firebase project (see firebase/firestore.rules).
+ *
+ *   profiles/{uid}          name and friend ID, readable by any signed-in user
+ *   friendCodes/{ID}        friend ID → uid, so a friend can be added by ID
+ *   friendships/{a_b}       one request or friendship per pair (uids sorted)
+ *   presence/{uid}          online / hosting, readable by friends only
+ *   shares/{host_friend}    what a host shows one friend: computers, permissions, a one-time grant
+ *   knocks/{host_friend}    a friend asking to connect, or asking the host to start hosting
+ *
+ * Like Parsec, a friend's Connect waits for the host's Allow unless the host ticked
+ * "Can connect without approval" for that friend; only then does the share hold a live invite.
+ */
+import { invoke } from "@tauri-apps/api/core";
+
+export interface FriendsCall {
+  method: "GET" | "PATCH" | "DELETE" | "QUERY";
+  path?: string;
+  updateMask?: string[];
+  exists?: boolean;
+  body?: unknown;
+}
+
+interface FriendsReply {
+  uid: string;
+  status: number;
+  body: unknown;
+}
+
+export class FriendsError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const RULES_MESSAGE = "Friends need the new Firestore rules. Deploy firebase/firestore.rules to your Firebase project, then try again.";
+
+type Plain = string | number | boolean | null | Plain[] | { [key: string]: Plain };
+
+// ------------------------------------------------------- Firestore values ---
+
+export function toValue(value: Plain): unknown {
+  if (value === null) return { nullValue: null };
+  if (typeof value === "string") return { stringValue: value };
+  if (typeof value === "boolean") return { booleanValue: value };
+  if (typeof value === "number") return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(toValue) } };
+  return { mapValue: { fields: toFields(value) } };
+}
+
+export function toFields(object: { [key: string]: Plain }): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(object).map(([key, value]) => [key, toValue(value)]));
+}
+
+export function fromValue(value: unknown): Plain {
+  const v = (value ?? {}) as Record<string, unknown>;
+  if ("stringValue" in v) return String(v.stringValue);
+  if ("booleanValue" in v) return v.booleanValue === true;
+  if ("integerValue" in v) return Number(v.integerValue);
+  if ("doubleValue" in v) return Number(v.doubleValue);
+  if ("timestampValue" in v) return Date.parse(String(v.timestampValue)) / 1000;
+  if ("arrayValue" in v) return (((v.arrayValue as { values?: unknown[] })?.values) ?? []).map(fromValue);
+  if ("mapValue" in v) return fromFields(((v.mapValue as { fields?: Record<string, unknown> })?.fields) ?? {});
+  return null;
+}
+
+export function fromFields(fields: Record<string, unknown> | undefined): { [key: string]: Plain } {
+  return Object.fromEntries(Object.entries(fields ?? {}).map(([key, value]) => [key, fromValue(value)]));
+}
+
+function docData(body: unknown): { [key: string]: Plain } {
+  return fromFields((body as { fields?: Record<string, unknown> } | null)?.fields);
+}
+
+function docId(body: unknown): string {
+  const name = (body as { name?: string } | null)?.name ?? "";
+  return name.slice(name.lastIndexOf("/") + 1);
+}
+
+// --------------------------------------------------------------- requests ---
+
+let myUid: string | null = null;
+
+async function call(request: FriendsCall): Promise<FriendsReply> {
+  const reply = await invoke<FriendsReply>("account_friends", { call: { path: "", ...request } });
+  myUid = reply.uid;
+  if (reply.status === 403) throw new FriendsError(RULES_MESSAGE, 403);
+  return reply;
+}
+
+function ok(reply: FriendsReply, what: string): FriendsReply {
+  if (reply.status >= 200 && reply.status < 300) return reply;
+  const message = (reply.body as { error?: { message?: string } } | null)?.error?.message;
+  throw new FriendsError(`${what}: ${message ?? `error ${reply.status}`}`, reply.status);
+}
+
+async function getDoc(path: string): Promise<{ [key: string]: Plain } | null> {
+  const reply = await call({ method: "GET", path });
+  if (reply.status === 404) return null;
+  return docData(ok(reply, "Couldn't read friends").body);
+}
+
+async function setDoc(path: string, data: { [key: string]: Plain }, options: { exists?: boolean; mask?: string[] } = {}) {
+  const reply = await call({
+    method: "PATCH",
+    path,
+    exists: options.exists,
+    updateMask: options.mask ?? Object.keys(data).map(fieldPath),
+    body: { fields: toFields(data) },
+  });
+  return ok(reply, "Couldn't save");
+}
+
+async function deleteDoc(path: string) {
+  const reply = await call({ method: "DELETE", path });
+  if (reply.status !== 404) ok(reply, "Couldn't remove");
+}
+
+async function query(collection: string, field: string, op: "EQUAL" | "ARRAY_CONTAINS", value: string) {
+  const reply = ok(await call({
+    method: "QUERY",
+    body: { structuredQuery: {
+      from: [{ collectionId: collection }],
+      where: { fieldFilter: { field: { fieldPath: field }, op, value: toValue(value) } },
+      limit: 200,
+    } },
+  }), "Couldn't load friends");
+  return ((reply.body as { document?: unknown }[]) ?? [])
+    .filter((row) => row.document)
+    .map((row) => ({ id: docId(row.document), data: docData(row.document) }));
+}
+
+function fieldPath(key: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ? key : `\`${key}\``;
+}
+
+export function pairId(a: string, b: string): string {
+  return a < b ? `${a}_${b}` : `${b}_${a}`;
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+
+// ---------------------------------------------------------------- profile ---
+
+export interface Profile {
+  uid: string;
+  name: string;
+  code: string;
+}
+
+/** Friend IDs: 6 letters and digits that can't be misread (no 0/O, 1/I/L). */
+const ID_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+export function newFriendCode(random: () => number = Math.random): string {
+  return Array.from({ length: 6 }, () => ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length)]).join("");
+}
+
+export function normalizeFriendCode(input: string): string | null {
+  const code = input.trim().toUpperCase().replace(/^.*#/, "").replace(/[^0-9A-Z]/g, "");
+  return code.length === 6 && [...code].every((ch) => ID_ALPHABET.includes(ch)) ? code : null;
+}
+
+export function cleanName(name: string): string {
+  return name.replace(/[\u0000-\u001f#]/g, " ").replace(/\s+/g, " ").trim().slice(0, 32);
+}
+
+/** This account's friends profile, made on first use with a name taken from the email. */
+export async function ensureProfile(email: string | null): Promise<Profile> {
+  await call({ method: "GET", path: "profiles/_probe" }).catch(() => undefined);
+  const uid = myUid;
+  if (!uid) throw new FriendsError("Sign in to use friends.", 401);
+  const existing = await getDoc(`profiles/${uid}`);
+  if (existing && typeof existing.name === "string" && typeof existing.code === "string") {
+    return { uid, name: existing.name, code: existing.code };
+  }
+  const name = cleanName(email?.split("@")[0] ?? "") || "VmaX player";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = newFriendCode();
+    const claim = await call({ method: "PATCH", path: `friendCodes/${code}`, exists: false, updateMask: ["uid"], body: { fields: toFields({ uid }) } });
+    if (claim.status >= 300) continue; // Taken by someone else: try another.
+    await setDoc(`profiles/${uid}`, { name, code, updated: now() });
+    return { uid, name, code };
+  }
+  throw new FriendsError("Couldn't make a friend ID. Try again.", 500);
+}
+
+export async function renameProfile(profile: Profile, name: string): Promise<Profile> {
+  const clean = cleanName(name);
+  if (!clean) throw new FriendsError("Enter a name.", 400);
+  await setDoc(`profiles/${profile.uid}`, { name: clean, updated: now() });
+  return { ...profile, name: clean };
+}
+
+// ------------------------------------------------------------ friendships ---
+
+export interface FriendPermissions {
+  keyboard: boolean;
+  mouse: boolean;
+  controller: boolean;
+  /** "Can connect without your approval": the friend gets a live invite. */
+  autoJoin: boolean;
+}
+
+/** Parsec's default: a new friend may use a controller and nothing else, and always asks. */
+export const DEFAULT_FRIEND_PERMISSIONS: FriendPermissions = { keyboard: false, mouse: false, controller: true, autoJoin: false };
+
+export interface FriendComputer {
+  id: string;
+  name: string;
+  platform: string;
+  /** "hosting" with live players, "ready" to connect or wake, or "offline". */
+  state: "hosting" | "ready" | "offline";
+  players: number;
+  updated: number;
+  /** A live or wake invite: only when this friend may connect without approval. */
+  invite: string | null;
+}
+
+export interface Friend {
+  uid: string;
+  name: string;
+  code: string;
+  status: "accepted" | "incoming" | "outgoing";
+  online: boolean;
+  hosting: boolean;
+  lastSeen: number;
+  /** What I allow this friend on my computers. */
+  permissions: FriendPermissions;
+  /** What this friend shares with me. */
+  computers: FriendComputer[];
+  /** What this friend lets me do on their computers. */
+  theirPermissions: FriendPermissions | null;
+  /** A one-time invite the friend granted after I knocked. */
+  grant: { invite: string; deviceId: string; until: number } | null;
+  favorite: boolean;
+}
+
+export const ONLINE_SECONDS = 5 * 60;
+
+export async function addFriend(me: Profile, input: string): Promise<string> {
+  const code = normalizeFriendCode(input);
+  if (!code) throw new FriendsError("A friend ID is 6 letters and numbers, like K7Q2MX.", 400);
+  if (code === me.code) throw new FriendsError("That's your own friend ID.", 400);
+  const owner = await getDoc(`friendCodes/${code}`);
+  const uid = typeof owner?.uid === "string" ? owner.uid : null;
+  if (!uid) throw new FriendsError("No one has that friend ID.", 404);
+  const profile = await getDoc(`profiles/${uid}`);
+  const name = typeof profile?.name === "string" ? profile.name : "Friend";
+  const id = pairId(me.uid, uid);
+  const existing = await getDoc(`friendships/${id}`);
+  if (existing?.status === "accepted") return `${name} is already your friend.`;
+  if (existing?.status === "pending" && existing.to === me.uid) {
+    await acceptFriend(me, uid);
+    return `You and ${name} are now friends.`;
+  }
+  if (existing) return `Your request to ${name} is waiting for them.`;
+  const members = [me.uid, uid].sort();
+  await setDoc(`friendships/${id}`, { members, from: me.uid, to: uid, status: "pending", created: now() }, { exists: false });
+  return `Friend request sent to ${name}.`;
+}
+
+export async function acceptFriend(me: Profile, uid: string) {
+  await setDoc(`friendships/${pairId(me.uid, uid)}`, { status: "accepted", updated: now() }, { exists: true });
+  await saveFriendPermissions(me, uid, DEFAULT_FRIEND_PERMISSIONS);
+}
+
+/** Declines a request, cancels mine, or unfriends: the pair's record and both shares go. */
+export async function removeFriend(me: Profile, uid: string) {
+  await deleteDoc(`shares/${me.uid}_${uid}`).catch(() => undefined);
+  await deleteDoc(`knocks/${me.uid}_${uid}`).catch(() => undefined);
+  await deleteDoc(`knocks/${uid}_${me.uid}`).catch(() => undefined);
+  await deleteDoc(`friendships/${pairId(me.uid, uid)}`);
+}
+
+export async function saveFriendPermissions(me: Profile, uid: string, permissions: FriendPermissions) {
+  await setDoc(`shares/${me.uid}_${uid}`, {
+    host: me.uid,
+    friend: uid,
+    keyboard: permissions.keyboard,
+    mouse: permissions.mouse,
+    controller: permissions.controller,
+    autoJoin: permissions.autoJoin,
+    updated: now(),
+  });
+}
+
+function permissionsFrom(data: { [key: string]: Plain } | null): FriendPermissions | null {
+  if (!data) return null;
+  return {
+    keyboard: data.keyboard === true,
+    mouse: data.mouse === true,
+    controller: data.controller !== false,
+    autoJoin: data.autoJoin === true,
+  };
+}
+
+function computersFrom(data: { [key: string]: Plain } | null): FriendComputer[] {
+  const devices = (data?.devices ?? {}) as { [key: string]: Plain };
+  return Object.entries(devices).flatMap(([key, raw]) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+    const d = raw as { [key: string]: Plain };
+    const updated = typeof d.updated === "number" ? d.updated : 0;
+    const fresh = now() - updated < 15 * 60;
+    const invite = typeof d.invite === "string" && d.invite.startsWith("vmax://") ? d.invite : null;
+    const state = !fresh ? "offline" : d.hosting === true ? "hosting" : "ready";
+    return [{
+      id: key.replace(/^d_/, ""),
+      name: typeof d.name === "string" ? d.name : "Computer",
+      platform: typeof d.platform === "string" ? d.platform : "",
+      state,
+      players: typeof d.players === "number" ? d.players : 0,
+      updated,
+      invite: fresh ? invite : null,
+    } satisfies FriendComputer];
+  }).sort((a, b) => b.updated - a.updated);
+}
+
+function readFavorites(): string[] {
+  try { return JSON.parse(localStorage.getItem("vmax.friendFavorites") ?? "[]") as string[]; } catch { return []; }
+}
+
+export function setFavorite(uid: string, on: boolean) {
+  const next = new Set(readFavorites());
+  if (on) next.add(uid); else next.delete(uid);
+  try { localStorage.setItem("vmax.friendFavorites", JSON.stringify([...next])); } catch { /* Kept for this run only. */ }
+}
+
+/** Every request and friend, with presence and what each shares. One read per friend and doc. */
+export async function loadFriends(me: Profile): Promise<Friend[]> {
+  const rows = await query("friendships", "members", "ARRAY_CONTAINS", me.uid);
+  const favorites = readFavorites();
+  const friends = await Promise.all(rows.map(async ({ data }): Promise<Friend | null> => {
+    const members = Array.isArray(data.members) ? data.members.map(String) : [];
+    const uid = members.find((member) => member !== me.uid);
+    if (!uid) return null;
+    const accepted = data.status === "accepted";
+    const status = accepted ? "accepted" : data.to === me.uid ? "incoming" : "outgoing";
+    const profile = await getDoc(`profiles/${uid}`).catch(() => null);
+    const base: Friend = {
+      uid,
+      name: typeof profile?.name === "string" ? profile.name : "Friend",
+      code: typeof profile?.code === "string" ? profile.code : "",
+      status,
+      online: false,
+      hosting: false,
+      lastSeen: 0,
+      permissions: DEFAULT_FRIEND_PERMISSIONS,
+      computers: [],
+      theirPermissions: null,
+      grant: null,
+      favorite: favorites.includes(uid),
+    };
+    if (!accepted) return base;
+    const [presence, mine, theirs] = await Promise.all([
+      getDoc(`presence/${uid}`).catch(() => null),
+      getDoc(`shares/${me.uid}_${uid}`).catch(() => null),
+      getDoc(`shares/${uid}_${me.uid}`).catch(() => null),
+    ]);
+    const seen = typeof presence?.updated === "number" ? presence.updated : 0;
+    const grant = (theirs?.grant ?? null) as { [key: string]: Plain } | null;
+    return {
+      ...base,
+      online: now() - seen < ONLINE_SECONDS,
+      hosting: now() - seen < ONLINE_SECONDS && presence?.hosting === true,
+      lastSeen: seen,
+      permissions: permissionsFrom(mine) ?? DEFAULT_FRIEND_PERMISSIONS,
+      computers: computersFrom(theirs),
+      theirPermissions: permissionsFrom(theirs),
+      grant: grant && typeof grant.invite === "string" && typeof grant.until === "number" && grant.until > now()
+        ? { invite: grant.invite, deviceId: String(grant.deviceId ?? ""), until: grant.until }
+        : null,
+    };
+  }));
+  return friends.filter((friend): friend is Friend => !!friend).sort((a, b) =>
+    Number(b.favorite) - Number(a.favorite) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+}
+
+// ------------------------------------------------------ presence & sharing ---
+
+export interface MyComputer {
+  id: string;
+  name: string;
+  platform: string;
+  hosting: boolean;
+  players: number;
+  /** Live invite while hosting, wake link while idle with Always available, else null. */
+  invite: string | null;
+}
+
+export async function publishPresence(me: Profile, hosting: boolean) {
+  await setDoc(`presence/${me.uid}`, { updated: now(), hosting });
+}
+
+/**
+ * Shows this computer to every accepted friend. Friends who may connect without approval also
+ * get its invite; the rest see the computer and ask first.
+ */
+export async function publishComputer(me: Profile, friends: Friend[], computer: MyComputer | null) {
+  await Promise.all(friends.filter((friend) => friend.status === "accepted").map((friend) => {
+    const field = `d_${computer?.id ?? "none"}`;
+    if (!computer) return Promise.resolve();
+    const entry: { [key: string]: Plain } = {
+      name: computer.name,
+      platform: computer.platform,
+      hosting: computer.hosting,
+      players: computer.players,
+      updated: now(),
+      invite: friend.permissions.autoJoin ? computer.invite : null,
+    };
+    return setDoc(`shares/${me.uid}_${friend.uid}`, {
+      host: me.uid,
+      friend: friend.uid,
+      devices: { [field]: entry },
+    }, { mask: ["host", "friend", `devices.${fieldPath(field)}`] }).catch(() => undefined);
+  }));
+}
+
+// ---------------------------------------------------------------- knocks ---
+
+export interface Knock {
+  friendUid: string;
+  name: string;
+  /** "connect": let me in now. "host": please start hosting so I can join. */
+  kind: "connect" | "host";
+  deviceId: string;
+  at: number;
+}
+
+export const KNOCK_SECONDS = 90;
+
+export async function knock(me: Profile, friend: Friend, kind: Knock["kind"], deviceId: string) {
+  await setDoc(`knocks/${friend.uid}_${me.uid}`, { host: friend.uid, friend: me.uid, name: me.name, kind, deviceId, at: now() });
+}
+
+export async function cancelKnock(me: Profile, friendUid: string) {
+  await deleteDoc(`knocks/${friendUid}_${me.uid}`);
+}
+
+export async function loadKnocks(me: Profile): Promise<Knock[]> {
+  const rows = await query("knocks", "host", "EQUAL", me.uid);
+  return rows.flatMap(({ data }) => {
+    const at = typeof data.at === "number" ? data.at : 0;
+    if (now() - at > KNOCK_SECONDS || typeof data.friend !== "string") return [];
+    return [{
+      friendUid: data.friend,
+      name: cleanName(String(data.name ?? "")) || "A friend",
+      kind: data.kind === "host" ? "host" : "connect",
+      deviceId: String(data.deviceId ?? ""),
+      at,
+    } satisfies Knock];
+  });
+}
+
+/** Lets one friend in once: they get this invite for a short time, then it's gone. */
+export async function grantKnock(me: Profile, knockToAnswer: Knock, invite: string) {
+  await setDoc(`shares/${me.uid}_${knockToAnswer.friendUid}`, {
+    host: me.uid,
+    friend: knockToAnswer.friendUid,
+    grant: { invite, deviceId: knockToAnswer.deviceId, until: now() + KNOCK_SECONDS },
+  }, { mask: ["host", "friend", "grant"] });
+  await deleteDoc(`knocks/${me.uid}_${knockToAnswer.friendUid}`).catch(() => undefined);
+}
+
+export async function declineKnock(me: Profile, friendUid: string) {
+  await deleteDoc(`knocks/${me.uid}_${friendUid}`);
+}
+
+export async function clearGrant(me: Profile, friendUid: string) {
+  await setDoc(`shares/${me.uid}_${friendUid}`, { host: me.uid, friend: friendUid, grant: null }, { mask: ["host", "friend", "grant"] }).catch(() => undefined);
+}
+
+/** Waits for the host's Allow. Resolves with the one-time invite, or null when declined or timed out. */
+export async function waitForGrant(me: Profile, friendUid: string, cancelled: () => boolean): Promise<string | null> {
+  const deadline = Date.now() + KNOCK_SECONDS * 1000;
+  while (Date.now() < deadline && !cancelled()) {
+    await new Promise((resolve) => window.setTimeout(resolve, 2500));
+    const share = await getDoc(`shares/${friendUid}_${me.uid}`).catch(() => null);
+    const grant = (share?.grant ?? null) as { [key: string]: Plain } | null;
+    if (grant && typeof grant.invite === "string" && typeof grant.until === "number" && grant.until > now()) return grant.invite;
+    // The knock is gone and nothing was granted: the host said no.
+    const pending = await getDoc(`knocks/${friendUid}_${me.uid}`).catch(() => ({}));
+    if (pending === null) return null;
+  }
+  return null;
+}
+
+/** Guest names hosts see come from VmaX's own cleaning; match friends the same way. */
+export function sameGuestName(guest: string | null | undefined, friend: string): boolean {
+  const norm = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
+  return !!guest && norm(guest) === norm(friend);
+}

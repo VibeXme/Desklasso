@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -10,6 +10,8 @@ import {
   Star,
   Link2,
   Monitor,
+  MonitorPlay,
+  Palette,
   ScanLine,
   Radio,
   RefreshCw,
@@ -31,6 +33,23 @@ import { QrScanner } from "./components/QrScanner";
 import { StreamViewer } from "./components/StreamViewer";
 import { TitleBar } from "./components/TitleBar";
 import { FirstRun } from "./components/FirstRun";
+import { AppearanceStudio } from "./components/AppearanceStudio";
+import { FriendsPage } from "./components/FriendsPage";
+import { StreamPreview } from "./components/StreamPreview";
+import {
+  BASE_THEMES,
+  PRESETS,
+  applyAppearance,
+  loadAppearance,
+  loadWallpaper,
+  paletteFromPixels,
+  samplePixels,
+  saveAppearance,
+  saveWallpaper,
+  type Appearance,
+} from "./lib/appearance";
+import { declineKnock, grantKnock, type Knock, type MyComputer } from "./lib/friends";
+import { useFriends } from "./lib/useFriends";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
   AccountDevice,
@@ -140,6 +159,17 @@ function hasTauriRuntime(): boolean {
   );
 }
 
+type Page = "home" | "friends" | "sessions" | "preview" | "appearance";
+
+function storedPalette(): string[] | null {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem("vmax.streamPalette") ?? "null");
+    return Array.isArray(raw) && raw.length > 0 && raw.every((color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const isAndroid = /Android/i.test(navigator.userAgent);
   const canHost = /Windows|Linux x86_64/i.test(navigator.userAgent) && !isAndroid;
@@ -170,13 +200,46 @@ export function App() {
   }, [hapticsEnabled, hapticsIntensity]);
 
   const [view, setView] = useState<AppView>("lobby");
+
+  // Appearance Studio: CSS variables only, so nothing re-renders the stream.
+  const [appearance, setAppearanceState] = useState<Appearance>(loadAppearance);
+  const [wallpaper, setWallpaperState] = useState<string | null>(loadWallpaper);
+  const [streamPalette, setStreamPalette] = useState<string[] | null>(storedPalette);
+  useEffect(() => { applyAppearance(appearance, wallpaper); }, [appearance, wallpaper]);
+  function setAppearance(next: Appearance) {
+    setAppearanceState(next);
+    saveAppearance(next);
+  }
+  function setWallpaper(dataUrl: string | null): boolean {
+    if (!saveWallpaper(dataUrl)) return false;
+    setWallpaperState(dataUrl);
+    return true;
+  }
+  const baseColor = BASE_THEMES.find((theme) => theme.id === appearance.base)?.colors.base ?? "#0b0d12";
+  // Auto-Grab from the stream: one small read of the picture, never during playback frames.
+  function captureStreamPalette() {
+    const canvas = document.querySelector<HTMLCanvasElement>("#stream-canvas");
+    if (!canvas) return;
+    const pixels = samplePixels(canvas, canvas.width, canvas.height);
+    const palette = pixels ? paletteFromPixels(pixels, baseColor) : [];
+    if (!palette.length) return;
+    setStreamPalette(palette);
+    try { localStorage.setItem("vmax.streamPalette", JSON.stringify(palette)); } catch { /* Keep it for this run. */ }
+  }
+  useEffect(() => {
+    if (!streamPalette?.length || appearance.accentMode !== "auto" || appearance.sampleFrom !== "stream") return;
+    if (appearance.accent === streamPalette[0]) return;
+    setAppearance({ ...appearance, accent: streamPalette[0] });
+    // Only a new palette moves the accent.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streamPalette]);
   const [windowPreference, setWindowPreference] = useState({ fullscreen: false });
   const [streamFullscreen, setStreamFullscreen] = useState(false);
   const [windowModeError, setWindowModeError] = useState<string | null>(null);
   const windowModeRequest = useRef(Promise.resolve());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mode, setMode] = useState<"host" | "join">(defaultMode);
-  const [page, setPage] = useState<"home" | "friends" | "sessions">("home");
+  const [page, setPage] = useState<Page>("home");
   const [queuedLink, setQueuedLink] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("video");
   const [favorites, setFavorites] = useState<string[]>(() => {
@@ -314,6 +377,21 @@ export function App() {
     root.classList.toggle("vmax-native-video", view === "streaming");
     return () => root.classList.remove("vmax-native-video");
   }, [isAndroid, view]);
+
+  // Glass blur costs GPU time. While a stream plays here, or this PC encodes for a guest,
+  // every backdrop filter is switched off so the frames come first.
+  const streamingNow = view === "streaming" || (view === "hosting" && isConnected);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("vmax-streaming", streamingNow);
+    return () => root.classList.remove("vmax-streaming");
+  }, [streamingNow]);
+  useEffect(() => {
+    if (view !== "streaming" || !isConnected) return;
+    const timer = window.setTimeout(captureStreamPalette, 20_000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, isConnected]);
 
   useEffect(() => {
     if (!canChangeStreamWindow) return;
@@ -693,6 +771,10 @@ export function App() {
 
   async function handleJoin(device?: SavedDevice, automatic = false, override?: { code?: string; endpoint?: string }) {
     setUiError(null);
+    // A friend join shows my friend name to the host; every other join uses the usual name.
+    const asFriend = friendJoin.current;
+    friendJoin.current = false;
+    if (!asFriend && hasTauriRuntime()) await invoke("set_viewer_label", { label: null }).catch(() => {});
     const trimmed = (override?.code ?? inviteInput).trim();
     if (!device && !trimmed) {
       setUiError("Paste a VmaX invite URI or room code to join.");
@@ -825,6 +907,7 @@ export function App() {
   async function handleStop(keepApprovedHosting = false) {
     if (stopping.current) return;
     stopping.current = true;
+    if (view === "streaming" && isConnected) captureStreamPalette();
     setRequestedFriends([]);
     setAutoSuspended(!keepApprovedHosting);
     setDropRetries(null);
@@ -904,6 +987,67 @@ export function App() {
   const signedIn = !!account?.signed_in;
   const otherDevices = accountDevices.filter((device) => device.id !== thisDevice.current);
   const hostInvite = telemetry.role === "host" ? telemetry.invite_uri : null;
+
+  // Friends (Parsec-style): this PC as friends see it, their computers, and knocks.
+  const friendJoin = useRef(false);
+  const thisComputerName = accountDevices.find((device) => device.id === thisDevice.current)?.name
+    ?? (/Windows/i.test(navigator.userAgent) ? "Windows PC" : "Linux PC");
+  const hostingNow = telemetry.role === "host" && isSessionActive;
+  const activePlayers = telemetry.active_players ?? telemetry.guests?.length ?? 0;
+  const myComputer = useMemo<MyComputer | null>(() => canHost ? {
+    id: thisDevice.current,
+    name: thisComputerName,
+    platform: /Windows/i.test(navigator.userAgent) ? "windows" : "linux",
+    hosting: hostingNow,
+    players: hostingNow ? activePlayers : 0,
+    invite: hostInvite ?? wakeLink,
+  } : null, [canHost, thisComputerName, hostingNow, activePlayers, hostInvite, wakeLink]);
+  const friendsState = useFriends({
+    signedIn,
+    email: account?.email ?? null,
+    canHost,
+    computer: myComputer,
+    visible: page === "friends" && view === "lobby",
+    guests: telemetry.role === "host" ? telemetry.guests : undefined,
+  });
+  const pendingGrant = useRef<Knock | null>(null);
+  async function allowKnock(request: Knock) {
+    const me = friendsState.profile;
+    if (!me) return;
+    friendsState.setKnocks((previous) => previous.filter((item) => item.friendUid !== request.friendUid));
+    if (hostInvite) {
+      await grantKnock(me, request, hostInvite).catch((error) => setUiError(`Could not let ${request.name} in: ${String(error)}`));
+      return;
+    }
+    // Not hosting yet: start, then hand the invite over once it exists.
+    pendingGrant.current = request;
+    await handleStartHost();
+  }
+  useEffect(() => {
+    const request = pendingGrant.current;
+    const me = friendsState.profile;
+    if (!request || !me || !hostInvite) return;
+    pendingGrant.current = null;
+    void grantKnock(me, request, hostInvite).catch((error) => setUiError(`Could not let ${request.name} in: ${String(error)}`));
+  }, [hostInvite, friendsState.profile]);
+  async function connectToFriend(invite: string) {
+    if (hasTauriRuntime() && friendsState.profile) {
+      await invoke("set_viewer_label", { label: friendsState.profile.name }).catch(() => {});
+    }
+    let code = invite;
+    if (code.startsWith("vmax://wake")) code = await invoke<string>("wake_device", { link: code });
+    friendJoin.current = true;
+    await handleJoin(undefined, false, { code });
+  }
+  // Each page opens at its top.
+  useEffect(() => { document.querySelector(".vmax-workspace-content")?.scrollTo({ top: 0 }); }, [page]);
+  // Hosting always opens on the Host page, where its controls are.
+  useEffect(() => { if (view === "hosting") setPage("sessions"); }, [view]);
+  const sessionStatus = view === "streaming"
+    ? isConnected ? "Viewing a stream" : "Connecting"
+    : view === "hosting"
+      ? isConnected ? `Hosting live · ${activePlayers}/4` : "Hosting · waiting"
+      : "Ready";
 
   // A PC shares its live invite, or its wake link while idle, with the account's other devices.
   const publishedInvite = hostInvite ?? wakeLink;
@@ -1163,6 +1307,12 @@ export function App() {
       onOpenAccount={() => openSettings("account")}
       updateVersion={isSessionActive ? null : update?.version ?? null}
       onOpenUpdate={() => openSettings("general")}
+      status={sessionStatus}
+      live={isSessionActive}
+      onOpenAppearance={() => {
+        if (view === "streaming") openSettings("customization");
+        else setPage("appearance");
+      }}
     />
   );
 
@@ -1218,6 +1368,25 @@ export function App() {
           {friendInboxError && <p role="alert">{friendInboxError}</p>}
         </aside>
       )}
+      {canHost && friendsState.knocks.length > 0 && (
+        <aside aria-label="Friends asking to connect" className="vmax-knocks vmax-glass-card fixed z-[75] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-3 p-4 text-sm">
+          {friendsState.knocks.map((request) => (
+            <div key={request.friendUid} className="space-y-2">
+              <p><strong>{request.name}</strong> wants to connect to this PC.</p>
+              <p className="vmax-muted">{hostInvite
+                ? "Allow lets them in once, with the controls you set for them."
+                : "Allow starts hosting and lets them in once, with the controls you set for them."}</p>
+              <div className="vmax-chip-row">
+                <button type="button" className="vmax-primary" disabled={busy || view === "streaming"} onClick={() => void allowKnock(request)}>Allow</button>
+                <button type="button" className="vmax-secondary" onClick={() => {
+                  friendsState.setKnocks((previous) => previous.filter((item) => item.friendUid !== request.friendUid));
+                  if (friendsState.profile) void declineKnock(friendsState.profile, request.friendUid).catch(() => {});
+                }}>Decline</button>
+              </div>
+            </div>
+          ))}
+        </aside>
+      )}
       {view === "streaming" ? (
         <div className="vmax-stream-page flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-black">
           {canChangeStreamWindow && !streamFullscreen && (
@@ -1257,51 +1426,60 @@ export function App() {
             onDisconnect={() => void handleStop()}
           />
         </div>
-      ) : view === "hosting" ? (
-        <div className="vmax-shell">
-          {titleBar}
-          <HostingDashboard
-            telemetry={telemetry}
-            hardware={hardware}
-            pingSamples={sparklineSamples}
-            config={config}
-            logs={logs}
-            busy={busy}
-            hostOnlyInput={hostOnlyInput}
-            guestPermissions={guestPermissions}
-            onGuestPermissions={async (permissions) => {
-              await invoke("set_guest_input_permissions", { ...permissions });
-              setGuestPermissions(permissions);
-            }}
-            onToggleHostOnly={async () => {
-              await invoke("set_host_only_input", { enabled: !hostOnlyInput });
-              setHostOnlyInput(!hostOnlyInput);
-            }}
-            switchingToApprovedHosting={!!saved.autoHostEndpoint && !telemetry.saved_session && !autoSuspended}
-            onOpenFriends={isConnected && telemetry.peer_savable ? () => openSettings("connections") : undefined}
-            onStopHosting={() => { void handleStop(!!saved.autoHostEndpoint && !telemetry.saved_session && !autoSuspended); }}
-          />
-        </div>
       ) : (
         <div className="vmax-shell">
           {titleBar}
           <div className="vmax-workspace">
           <nav className="vmax-nav" aria-label="Main navigation">
             <button type="button" aria-pressed={page === "home"} onClick={() => { setPage("home"); setMode("join"); }}><Link2 size={20} />Connect</button>
-            {canHost && <button type="button" aria-pressed={page === "sessions"} onClick={openSessions}><Radio size={20} />Host</button>}
-            <button type="button" aria-pressed={page === "friends"} onClick={() => { setPage("friends"); setMode("join"); }}><Users size={20} />Friends</button>
+            {canHost && <button type="button" aria-pressed={page === "sessions"} onClick={openSessions}><Radio size={20} />Host{view === "hosting" && <span className="vmax-live-dot" data-live="true" aria-label="live" />}</button>}
+            <button type="button" aria-pressed={page === "friends"} onClick={() => { setPage("friends"); setMode("join"); }}><Users size={20} />Friends
+              {friendsState.friends.some((friend) => friend.status === "incoming") && <span className="vmax-nav-badge" aria-label="new requests">{friendsState.friends.filter((friend) => friend.status === "incoming").length}</span>}</button>
+            <button type="button" aria-pressed={page === "preview"} onClick={() => setPage("preview")}><MonitorPlay size={20} /><span>Stream <span className="vmax-nav-long">Preview</span></span></button>
+            <button type="button" aria-pressed={page === "appearance"} onClick={() => setPage("appearance")}><Palette size={20} />Appearance</button>
           </nav>
+          {view === "hosting" && page === "sessions" ? (
+              <HostingDashboard
+                telemetry={telemetry}
+                hardware={hardware}
+                pingSamples={sparklineSamples}
+                config={config}
+                logs={logs}
+                busy={busy}
+                hostOnlyInput={hostOnlyInput}
+                guestPermissions={guestPermissions}
+                onGuestPermissions={async (permissions) => {
+                  await invoke("set_guest_input_permissions", { ...permissions });
+                  setGuestPermissions(permissions);
+                }}
+                onToggleHostOnly={async () => {
+                  await invoke("set_host_only_input", { enabled: !hostOnlyInput });
+                  setHostOnlyInput(!hostOnlyInput);
+                }}
+                switchingToApprovedHosting={!!saved.autoHostEndpoint && !telemetry.saved_session && !autoSuspended}
+                onOpenFriends={isConnected && telemetry.peer_savable ? () => openSettings("connections") : undefined}
+                slotPermissions={friendsState.slotPermissions}
+                onSlotPermissions={async (slot, permissions) => {
+                  await invoke("set_guest_slot_permissions", { slot, ...permissions });
+                  friendsState.setSlotPermissions((previous) => ({ ...previous, [slot]: permissions }));
+                }}
+                onRemoveGuest={async (slot) => { await invoke("remove_guest", { slot }); }}
+                friendSlots={friendsState.friendSlots}
+                resolutionLabel={config.video.resolution === "native" ? "Native" : config.video.resolution}
+                onStopHosting={() => { void handleStop(!!saved.autoHostEndpoint && !telemetry.saved_session && !autoSuspended); }}
+              />
+          ) : (
           <main className="vmax-lobby vmax-workspace-content">
             <section className="vmax-panel">
               {page === "home" && (
                 <header className="vmax-home">
-                  <div><h1>Connect to a computer</h1><p>Paste the host’s invite, scan its QR code, or pick a computer on your network.</p></div>
+                  <div><p className="vmax-kicker">Connect</p><h1>Connect to a computer</h1><p>Paste the host’s invite, scan its QR code, or pick a computer on your network.</p></div>
                 </header>
               )}
               {page === "home" && signedIn && (
                 <section className="vmax-form" aria-label="My devices">
                   <div className="vmax-row">
-                    <span><strong>My devices</strong><small>Signed in with the same account. Connect without a code.</small></span>
+                    <span><strong>My devices{otherDevices.length > 0 && <span className="vmax-chip vmax-chip-accent">{otherDevices.filter(deviceReady).length} ready</span>}</strong><small>Signed in with the same account. Connect without a code.</small></span>
                     <button type="button" className="vmax-secondary" aria-label="Refresh my devices" onClick={() => void refreshAccountDevices()}><RefreshCw size={16} /></button>
                   </div>
                   {otherDevices.length === 0 && !accountDevicesError && (
@@ -1320,12 +1498,27 @@ export function App() {
                 </section>
               )}
               {page === "friends" && (
-                <header className="vmax-home">
-                  <div><h1>Friends</h1><p>Share this computer, or join a friend’s. Computers you joined before stay here.</p></div>
-                  {savedHosts.length > 0 && <button type="button" className="vmax-secondary" onClick={() => openSettings("connections")}>Manage</button>}
-                </header>
-              )}
-              {page === "friends" && canHost && (
+                <>
+                  <header className="vmax-home">
+                    <div><p className="vmax-kicker">Friends</p><h1>Friends</h1><p>See who’s online, connect to their computers in one click, and choose what each friend can control on yours.</p></div>
+                    {savedHosts.length > 0 && <button type="button" className="vmax-secondary" onClick={() => openSettings("connections")}>Manage saved</button>}
+                  </header>
+                  <FriendsPage
+                    signedIn={signedIn}
+                    accountsAvailable={!!account?.configured}
+                    profile={friendsState.profile}
+                    onProfile={friendsState.setProfile}
+                    friends={friendsState.friends}
+                    onFriends={friendsState.setFriends}
+                    error={friendsState.error}
+                    loading={friendsState.loading}
+                    onRefresh={friendsState.refresh}
+                    canConnect={!busy && !isSessionActive && view === "lobby"}
+                    onSignIn={() => openSettings("account")}
+                    onConnect={(invite) => connectToFriend(invite)}
+                    savedComputers={<>
+                      <h2 className="vmax-section-title">Saved computers and invites</h2>
+              {canHost && (
                 <section className="vmax-form" aria-label="This computer">
                   <div className="vmax-computer vmax-this-computer">
                     <Monitor size={20} />
@@ -1345,13 +1538,13 @@ export function App() {
                   </div>
                 </section>
               )}
-              {page === "friends" && savedHosts.length === 0 && (
+              {savedHosts.length === 0 && (
                 <section className="vmax-empty" aria-label="Friends">
                   <h2>No saved computers yet</h2>
                   <p>Join a friend once with their invite link or code below and their computer shows up here.</p>
                 </section>
               )}
-              {page === "friends" && savedHosts.length > 0 && (
+              {savedHosts.length > 0 && (
                 <section className="vmax-form" aria-label="Friends">
                   <div className="vmax-field-row vmax-friend-tools">
                     {savedHosts.length > 3 && (
@@ -1393,7 +1586,7 @@ export function App() {
                   {friendInboxError && !friendRequests.length && <p className="vmax-status">{friendInboxError}</p>}
                 </section>
               )}
-              {page === "friends" && (
+              {(
                 <form className="vmax-form" aria-label="Join a friend" onSubmit={(event) => { event.preventDefault(); if (!busy && !isSessionActive) void handleJoin(); }}>
                   <label htmlFor="vmax-friend-invite">Join with an invite link or code</label>
                   <div className="vmax-field-row vmax-friend-invite-row">
@@ -1404,10 +1597,14 @@ export function App() {
                   </div>
                 </form>
               )}
+                    </>}
+                  />
+                </>
+              )}
               {(page === "home" || page === "sessions") && (page === "sessions" && mode === "host" ? (
                 <>
                   <header className="vmax-home">
-                    <div><h1>Host this PC</h1><p>Share this screen at {config.video.resolution === "native" ? "native resolution" : config.video.resolution} and {config.video.framerate} FPS. {config.network.protocol === "auto" ? "Anyone with your full invite link joins right away; someone who types just the code has to be allowed by you." : "Anyone with your invite link or code joins right away, so share them only with people you trust."}</p></div>
+                    <div><p className="vmax-kicker">Host</p><h1>Host this PC</h1><p>Share this screen at {config.video.resolution === "native" ? "native resolution" : config.video.resolution} and {config.video.framerate} FPS. {config.network.protocol === "auto" ? "Anyone with your full invite link joins right away; someone who types just the code has to be allowed by you." : "Anyone with your invite link or code joins right away, so share them only with people you trust."}</p></div>
                   </header>
                   <div className="vmax-group vmax-form">
                     <div className="vmax-row">
@@ -1451,8 +1648,8 @@ export function App() {
               ) : (
                 <>
                   <div className="vmax-switch" aria-label="Join method">
-                    <button type="button" aria-pressed={joinTab === "invite"} onClick={() => setJoinTab("invite")}><Link2 size={16} /> Invite</button>
-                    <button type="button" aria-pressed={joinTab === "discover"} onClick={() => setJoinTab("discover")}><Wifi size={16} /> Nearby</button>
+                    <button type="button" aria-pressed={joinTab === "invite"} onClick={() => setJoinTab("invite")}><Link2 size={16} /> Invite link</button>
+                    <button type="button" aria-pressed={joinTab === "discover"} onClick={() => setJoinTab("discover")}><Wifi size={16} /> Nearby LAN</button>
                   </div>
 
                   {joinTab === "invite" ? (
@@ -1464,14 +1661,14 @@ export function App() {
                         <button type="button" className="vmax-secondary" aria-label="Scan QR" title="Scan QR" disabled={busy || isSessionActive} onClick={() => setQrOpen(true)}><ScanLine size={17} /></button>
                       </div>
                       {canChangeStreamWindow && (
-                        <label className="vmax-inline">Window
-                          <select aria-label="Stream window" value={windowPreference.fullscreen ? "fullscreen" : "windowed"} onChange={(event) => setWindowPreference({ fullscreen: event.target.value === "fullscreen" })}>
+                        <label className="vmax-inline">Viewer mode
+                          <select aria-label="Viewer mode" value={windowPreference.fullscreen ? "fullscreen" : "windowed"} onChange={(event) => setWindowPreference({ fullscreen: event.target.value === "fullscreen" })}>
                             <option value="windowed">Windowed</option>
                             <option value="fullscreen">Fullscreen</option>
                           </select>
                         </label>
                       )}
-                      <button type="submit" className="vmax-primary" disabled={busy || isSessionActive || !inviteInput.trim()}><ArrowRight size={17} /> Join</button>
+                      <button type="submit" className="vmax-primary vmax-join-button" disabled={busy || isSessionActive || !inviteInput.trim()}><ArrowRight size={17} /> Join stream</button>
                     </form>
                   ) : (
                     <div className="vmax-form">
@@ -1496,6 +1693,27 @@ export function App() {
                 </>
               ))}
 
+              {page === "preview" && (
+                <StreamPreview
+                  customization={config.customization}
+                  onUpdate={updateCustomization}
+                  resolutionLabel={config.video.resolution === "native" ? "Native" : config.video.resolution}
+                  framerate={config.video.framerate}
+                  bitrateMbps={config.video.bitrateMbps}
+                  streamPalette={streamPalette}
+                  onUseAccent={(color) => setAppearance({ ...appearance, accentMode: "custom", accent: color })}
+                />
+              )}
+              {page === "appearance" && (
+                <AppearanceStudio
+                  appearance={appearance}
+                  onChange={setAppearance}
+                  wallpaper={wallpaper}
+                  onWallpaper={setWallpaper}
+                  streamPalette={streamPalette}
+                  streamLabel={streamPalette ? "your last stream" : "a stream (connect once first)"}
+                />
+              )}
               {busy && <p role="status" className="vmax-status">Connecting…</p>}
               {(uiError || telemetry.last_error) && <p role="alert" className="vmax-error">{uiError ?? telemetry.last_error}</p>}
               {isSessionActive && <button type="button" className="vmax-secondary" disabled={busy} onClick={() => void handleStop()}><Square size={14} /> Disconnect</button>}
@@ -1504,7 +1722,7 @@ export function App() {
               )}
 
               {(page === "home" || page === "sessions") && <details className="vmax-disclosure">
-                <summary><SlidersHorizontal size={16} /> {page === "sessions" && mode === "host" ? "Host options" : "Network options"}<ChevronDown size={15} /></summary>
+                <summary><SlidersHorizontal size={16} /> {page === "sessions" && mode === "host" ? "Host options" : "Network & Relay Options"}<ChevronDown size={15} /></summary>
                 <div className="vmax-form vmax-options">
                   <p className="vmax-section-label">Connection</p>
                   <div className="vmax-group">
@@ -1602,6 +1820,7 @@ export function App() {
               </details>}
             </section>
           </main>
+          )}
           </div>
         </div>
       )}
@@ -1628,6 +1847,21 @@ export function App() {
         onAutomaticConfig={applyAutomaticConfig}
         onLongDistanceConfig={applyLongDistanceConfig}
         buildVersion={buildVersion}
+        appearancePanel={
+          <div className="vmax-form">
+            <div className="vmax-looks" aria-label="Quick looks">
+              {PRESETS.map((preset) => (
+                <button type="button" key={preset.id} className="vmax-look" data-look={preset.id} aria-pressed={appearance.preset === preset.id}
+                  onClick={() => setAppearance({ ...appearance, ...preset.values, preset: preset.id })}>
+                  <span className="vmax-look-swatch" aria-hidden="true" /><strong>{preset.name}</strong><small>{preset.note}</small>
+                </button>
+              ))}
+            </div>
+            <button type="button" className="vmax-primary" disabled={view === "streaming"} onClick={() => { setSettingsOpen(false); setPage("appearance"); }}>
+              <Palette size={16} /> Open Appearance Studio
+            </button>
+          </div>
+        }
         updatePanel={
           <UpdatePanel version={buildVersion} state={{
             update,

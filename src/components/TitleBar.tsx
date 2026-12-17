@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import appConfig from "../../src-tauri/tauri.conf.json";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { CircleUser, Minimize2, Minus, Settings, Square, X } from "lucide-react";
+import { CircleUser, Minimize2, Minus, Palette, Settings, Square, X } from "lucide-react";
 import { VmaXLogo } from "./VmaXLogo";
 
 interface TitleBarProps {
@@ -14,6 +14,10 @@ interface TitleBarProps {
   /** Version waiting to be installed or downloaded. */
   updateVersion: string | null;
   onOpenUpdate: () => void;
+  /** "Ready", "Hosting live", "Viewing a stream"… */
+  status: string;
+  live: boolean;
+  onOpenAppearance: () => void;
 }
 
 function getTauriWindow() {
@@ -30,7 +34,7 @@ function isMobileRuntime(): boolean {
   return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 }
 
-export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount, updateVersion, onOpenUpdate }: TitleBarProps) {
+export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount, updateVersion, onOpenUpdate, status, live, onOpenAppearance }: TitleBarProps) {
   const [version, setVersion] = useState(appConfig.version);
   const [isMaximized, setIsMaximized] = useState(false);
   const mobile = isMobileRuntime();
@@ -93,7 +97,7 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
   }
 
   return (
-    <div className={`sticky top-0 z-40 shrink-0 border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur flex items-center justify-between pl-4 pr-2 select-none ${mobile ? "h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]" : "h-10"}`}>
+    <div className={`vmax-titlebar sticky top-0 z-40 shrink-0 flex items-center justify-between pl-4 pr-2 select-none ${mobile ? "h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]" : "h-10"}`}>
       {/* Draggable Title & Spacer Region */}
       <div
         data-tauri-drag-region
@@ -102,10 +106,12 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
         <span className="pointer-events-none flex items-center">
           <VmaXLogo size={18} />
         </span>
-        <span className="pointer-events-none text-xs font-semibold tracking-wider text-zinc-200 uppercase">
+        <span className="pointer-events-none text-xs font-semibold tracking-wider text-zinc-200">
           VmaX
         </span>
-        <span className="pointer-events-none truncate rounded border border-zinc-700 px-1.5 font-mono text-[10px] text-zinc-300" aria-label={`Build version ${version}`}>v{version}</span>
+        <span className="vmax-titlebar-status pointer-events-none truncate" aria-label={`Version ${version}, ${status}`}>
+          <span className="vmax-live-dot" data-live={live} aria-hidden="true" />v{version} · {status}
+        </span>
       </div>
 
       {/* Right Action Strip: Settings Gear + Window Controls */}
@@ -113,6 +119,15 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
         {updateVersion && (
           <button type="button" className="vmax-titlebar-update" onClick={onOpenUpdate}>Update to {updateVersion}</button>
         )}
+        <button
+          type="button"
+          onClick={onOpenAppearance}
+          title="Appearance Studio"
+          aria-label="Open Appearance Studio"
+          className={`vmax-titlebar-button flex ${mobile ? "h-11 min-w-11" : "h-7"} items-center justify-center gap-1.5 rounded-md px-2 text-xs`}
+        >
+          <Palette className="h-3.5 w-3.5" />{!mobile && <span>Appearance</span>}
+        </button>
         {account && (
           <button
             type="button"
@@ -122,8 +137,8 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
             className={`flex ${mobile ? "h-11 min-w-11" : "h-7 min-w-8"} items-center justify-center gap-1.5 rounded-md px-2 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer`}
           >
             {account.signedIn
-              ? <span className="vmax-avatar vmax-avatar-small" aria-hidden="true">{(account.email ?? "V").charAt(0).toUpperCase()}</span>
-              : <><CircleUser className="h-4 w-4" />Sign in</>}
+              ? <><span className="vmax-avatar vmax-avatar-small" aria-hidden="true">{(account.email ?? "V").charAt(0).toUpperCase()}</span>{!mobile && account.email && <span className="vmax-titlebar-email">{account.email}</span>}</>
+              : <><CircleUser className="h-4 w-4" />{!mobile && "Sign in"}</>}
           </button>
         )}
         <button

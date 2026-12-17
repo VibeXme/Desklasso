@@ -1,11 +1,98 @@
 rules_version = '2';
-// VmaX optional account sync. Each user can read and write only /users/{their uid}.
-// The document holds AES-256-GCM ciphertext (keyed by the user's Sync PIN) and usage numbers.
+// VmaX accounts on your own Firebase project.
+//   /users/{uid}: account sync (ciphertext keyed by the Sync PIN, settings, own devices). Owner only.
+//   Friends (VmaX 7.3): profiles, friend IDs, friend requests, presence, shared computers, knocks.
+// Deploy with: firebase deploy --only firestore:rules
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    function signedIn() {
+      return request.auth != null;
     }
+    function me() {
+      return request.auth.uid;
+    }
+    function pairOf(a, b) {
+      return a < b ? a + '_' + b : b + '_' + a;
+    }
+    function friends(a, b) {
+      let path = /databases/$(database)/documents/friendships/$(pairOf(a, b));
+      return exists(path) && get(path).data.status == 'accepted';
+    }
+    function smallString(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    match /users/{userId} {
+      allow read, write: if signedIn() && me() == userId;
+    }
+
+    // A name and friend ID anyone signed in can look up. No email is stored here.
+    match /profiles/{uid} {
+      allow get: if signedIn();
+      allow write: if signedIn() && me() == uid
+        && smallString(request.resource.data.name, 32)
+        && smallString(request.resource.data.code, 6);
+    }
+
+    // Friend ID → uid. Claimed once, never moved to someone else.
+    match /friendCodes/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == me() && code.size() == 6;
+      allow delete: if signedIn() && resource.data.uid == me();
+    }
+
+    // One record per pair, id = both uids sorted and joined by "_".
+    match /friendships/{pair} {
+      allow get: if signedIn() && me() in pair.split('_');
+      allow list: if signedIn() && me() in resource.data.members;
+      allow create: if signedIn()
+        && request.resource.data.from == me()
+        && request.resource.data.to != me()
+        && request.resource.data.status == 'pending'
+        && pair == pairOf(me(), request.resource.data.to)
+        && request.resource.data.members == pair.split('_');
+      // Only the person asked can accept.
+      allow update: if signedIn()
+        && resource.data.to == me()
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updated']);
+      // Either side can decline, cancel or unfriend.
+      allow delete: if signedIn() && me() in resource.data.members;
+    }
+
+    // Online and hosting, for friends only.
+    match /presence/{uid} {
+      allow get: if signedIn() && (me() == uid || friends(me(), uid));
+      allow write: if signedIn() && me() == uid;
+    }
+
+    // What a host shows one friend, id = host + "_" + friend. Only the host writes it; the friend
+    // reads it while they are still friends, so an unfriended person loses any invite at once.
+    match /shares/{id} {
+      allow get: if signedIn()
+        && (me() == id.split('_')[0] || (me() == id.split('_')[1] && friends(id.split('_')[0], me())));
+      allow create, update: if signedIn()
+        && me() == id.split('_')[0]
+        && request.resource.data.host == me()
+        && request.resource.data.friend == id.split('_')[1]
+        && friends(me(), id.split('_')[1]);
+      allow delete: if signedIn() && me() == id.split('_')[0];
+    }
+
+    // A friend asking a host to let them in (or to start hosting), id = host + "_" + friend.
+    match /knocks/{id} {
+      allow get: if signedIn() && me() in id.split('_');
+      allow list: if signedIn() && resource.data.host == me();
+      allow create, update: if signedIn()
+        && me() == id.split('_')[1]
+        && request.resource.data.friend == me()
+        && request.resource.data.host == id.split('_')[0]
+        && smallString(request.resource.data.name, 32)
+        && friends(me(), id.split('_')[0]);
+      allow delete: if signedIn() && me() in id.split('_');
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
