@@ -462,6 +462,34 @@ pub mod win {
         assert_eq!(names("Intel UHD"), ["Intel UHD", "NVENC", "Radeon", "RTX 3050", "any"]);
     }
 
+    /// Kepler cards (GT 730, GTX 600/700) stop at driver R470, whose NVENC API is 11.1. The
+    /// stamps below are the `_VER` values from NVIDIA's SDK 11.1 header, so the GT 730's own
+    /// encoder opens instead of the CPU taking over.
+    #[cfg(test)]
+    #[test]
+    fn a_kepler_driver_still_gets_the_nvidia_encoder() {
+        let kepler = NvencApiVersion::V11_1;
+        assert_eq!(API_VERSION_LADDER.last(), Some(&kepler), "tried last, after every newer API");
+        assert!(kepler.supported_by(0xb1), "driver 474 reports API 11.1");
+        assert!(!kepler.supported_by(0xb0));
+        assert_eq!(kepler.nvencapi_version(), 0x0100_000b);
+        assert_eq!(kepler.open_encode_session_ex_params_ver(), 0x7101_000b);
+        assert_eq!(kepler.function_list_ver(), 0x7102_000b);
+        assert_eq!(kepler.initialize_params_ver(), 0xf105_000b);
+        assert_eq!(kepler.config_ver(), 0xf107_000b);
+        assert_eq!(kepler.preset_config_ver(), 0xf104_000b);
+        assert_eq!(kepler.rc_params_ver(), 0x7101_000b);
+        assert_eq!(kepler.caps_param_ver(), 0x7101_000b);
+        assert_eq!(kepler.register_resource_ver(), 0x7103_000b);
+        assert_eq!(kepler.map_input_resource_ver(), 0x7104_000b);
+        assert_eq!(kepler.create_bitstream_buffer_ver(), 0x7101_000b);
+        assert_eq!(kepler.pic_params_ver(), 0xf104_000b);
+        assert_eq!(kepler.lock_bitstream_ver(), 0x7101_000b);
+        assert_eq!(kepler.reconfigure_params_ver(), 0xf101_000b);
+        // Main10 needs 12.2, so an old driver is never asked for it.
+        assert!(kepler.major_minor() < (12, 2));
+    }
+
     fn try_nvenc(
         capturer: &DxgiCapturer,
         codecs: &[VideoCodec],

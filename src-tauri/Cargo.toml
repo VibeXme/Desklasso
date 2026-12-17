@@ -94,7 +94,8 @@ tauri-plugin-clipboard-manager = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 wasapi = "0.27.0"
-mini-nvcodec = "0.1.0"
+# Vendored to add NVENC API 11.1 for Kepler cards; see vendor/mini-nvcodec/VENDORED.md.
+mini-nvcodec = { path = "vendor/mini-nvcodec" }
 vigem-client = { version = "0.1.4", features = ["unstable_xtarget_notification"] }
 windows-core = "0.62"
 windows = { version = "0.62", features = [
