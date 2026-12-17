@@ -185,7 +185,7 @@ pub mod win {
         CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQualityVsSpeed,
         CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncH264CABACEnable,
         CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
-        CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
+        CODECAPI_AVEncNumWorkerThreads, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
         IMFMediaBuffer, IMFMediaEventGenerator, IMFSample, IMFShutdown, IMFTransform,
         METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
         MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NO_WAIT,
@@ -2004,11 +2004,21 @@ pub mod win {
             // Before the media types: AMD's H.264 encoder otherwise budgets for 30 fps
             // and sends twice the bitrate at 60.
             let plan = crate::encoder_quality::MftRateControl::for_stream(bitrate_bps, fps, quality_first, amd);
+            let is_hardware = unsafe { activate.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok();
             if let Ok(api) = transform.cast::<ICodecAPI>() {
                 let _ = Self::apply_rate_control(&api, plan, codec);
+                if !is_hardware {
+                    // Read before the media types are set.
+                    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+                    let threads = crate::encoder_quality::software_encoder_threads(cores);
+                    let applied = set_codec_u32(&api, &CODECAPI_AVEncNumWorkerThreads, threads);
+                    // The fastest search: on a CPU the frame time runs out long before the
+                    // bitrate does.
+                    let fastest = set_codec_u32(&api, &CODECAPI_AVEncCommonQualityVsSpeed, 0);
+                    tracing::info!(threads, cores, applied, fastest, "software encoder threads and speed");
+                }
             }
             Self::configure_mft(&transform, width, height, fps, bitrate_bps, Self::subtype(codec)?)?;
-            let is_hardware = unsafe { activate.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok();
             tracing::info!(
                 encoder = %friendly_name(activate),
                 hardware = is_hardware,

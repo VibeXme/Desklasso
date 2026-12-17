@@ -134,14 +134,12 @@ impl EncodeSizeGuard {
     }
 
     /// Feeds one loop pass; returns the old and new scale when it changed. `locked` is the
-    /// "lock resolution" setting, which keeps the configured size whatever the encode time.
+    /// "lock resolution" setting, on by default: it keeps the configured size through a slow
+    /// encoder, but not through one that cannot reach half the frame rate, as a weak CPU
+    /// encoding in software. A smaller picture beats a slideshow.
     fn update(&mut self, now: Instant, encode_ms: f32, frame_budget_ms: f32, locked: bool) -> Option<(f32, f32)> {
-        if locked {
-            let previous = self.scale;
-            *self = Self::new(now);
-            return (previous < 0.999).then_some((previous, 1.0));
-        }
-        if encode_ms > frame_budget_ms {
+        let over_budget = if locked { frame_budget_ms * 2.0 } else { frame_budget_ms };
+        if encode_ms > over_budget {
             self.over_since.get_or_insert(now);
             self.under_since = None;
         } else if encode_ms > 0.0 && encode_ms < frame_budget_ms * 0.55 {
@@ -220,13 +218,23 @@ fn the_size_guard_scales_the_real_picture_not_a_larger_ceiling() {
 }
 
 #[test]
-fn locking_the_resolution_restores_full_size() {
+fn a_locked_resolution_holds_through_a_slow_encoder_but_not_a_slideshow() {
     let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
     let mut guard = EncodeSizeGuard::new(start);
-    guard.scale = 0.7;
-    assert_eq!(guard.update(start, 50.0, 16.6, true), Some((0.7, 1.0)));
-    assert_eq!(guard.ceiling((1920, 1080), (1920, 1080)), (1920, 1080));
-    assert_eq!(guard.update(start + Duration::from_secs(10), 50.0, 16.6, true), None);
+    // 50 ms a picture at 30 FPS: slow, but the setting keeps the size.
+    for ms in (0..10_000).step_by(100) {
+        assert_eq!(guard.update(at(ms), 50.0, 33.3, true), None);
+    }
+    // 119 ms a picture, as Microsoft's software encoder on an old dual-core at 1360x768.
+    for ms in (10_000..12_000).step_by(100) {
+        assert_eq!(guard.update(at(ms), 119.0, 33.3, true), None);
+    }
+    assert_eq!(guard.update(at(12_000), 119.0, 33.3, true), Some((1.0, 0.85)));
+    assert_eq!(guard.ceiling((1360, 768), (1920, 1080)), (1156, 652));
+    // Well under the frame time again gives the size back.
+    assert_eq!(guard.update(at(20_000), 12.0, 33.3, true), None);
+    assert_eq!(guard.update(at(28_000), 12.0, 33.3, true), Some((0.85, 1.0)));
 }
 
 #[test]

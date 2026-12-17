@@ -77,6 +77,13 @@ fn gop_for(fps: u32) -> u32 {
     (fps.max(1) * GOP_SECONDS).clamp(MIN_GOP, MAX_GOP)
 }
 
+/// Threads for Microsoft's software encoder: every core but one. With all of them busy
+/// encoding, a slow PC answers network packets late, the viewer's ping swings by tens of
+/// milliseconds and it reports an unstable network that is really a busy host.
+pub fn software_encoder_threads(cores: usize) -> u32 {
+    cores.saturating_sub(1).clamp(1, 64) as u32
+}
+
 /// Which low-latency requests a Media Foundation encoder accepted.
 ///
 /// Vendor MFTs advertise `ICodecAPI` support they do not implement, so every
@@ -168,6 +175,15 @@ impl MftLatencyReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_software_encoder_leaves_a_core_for_the_network() {
+        assert_eq!(software_encoder_threads(1), 1);
+        assert_eq!(software_encoder_threads(2), 1);
+        assert_eq!(software_encoder_threads(4), 3);
+        assert_eq!(software_encoder_threads(16), 15);
+        assert_eq!(software_encoder_threads(0), 1);
+    }
 
     #[test]
     fn a_lower_frame_rate_gives_each_frame_more_bits() {
