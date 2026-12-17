@@ -200,7 +200,7 @@ async function av1HardwareDecodeAvailable(): Promise<boolean> {
 const LINUX_DESKTOP = /linux/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
   && !/android/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "");
 const NO_DECODER_NOTICE = LINUX_DESKTOP
-  ? "No video decoder found. Install the GStreamer plugins (Arch: gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va; Ubuntu/Debian: gstreamer1.0-libav gstreamer1.0-plugins-bad), then reconnect."
+  ? "No video decoder found. Install the GStreamer plugins (Arch: gst-libav gst-plugins-good gst-plugins-bad gst-plugin-va gst-plugin-gtk; Ubuntu/Debian: gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gtk3), then reconnect."
   : "This WebView has no video decoder. Update the system WebView to connect.";
 
 async function probeDecoder(candidates: string[]): Promise<VideoDecoderConfig | null> {

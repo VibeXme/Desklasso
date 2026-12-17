@@ -34,6 +34,12 @@ fn hardware_help() -> &'static str {
     }
 }
 
+/// Names the missing VA-API driver for this PC's graphics chips, such as intel-media-driver on 11th gen Intel.
+fn va_help() -> Option<&'static str> {
+    let vendors: Vec<u32> = list_gpus().iter().map(|gpu| gpu.vendor_id).collect();
+    super::linux_setup::va_driver_help(&vendors)
+}
+
 fn install_help() -> &'static str {
     if in_appimage() {
         "If this keeps happening, try the .deb, .rpm or Arch package, which use your system's GStreamer."
@@ -166,7 +172,10 @@ impl Screen {
                 ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => {
                     "Screen sharing was not allowed. Start hosting again and choose a screen in the system's dialog.".to_string()
                 }
-                error => format!("Your desktop could not share the screen ({error}). It needs PipeWire and xdg-desktop-portal."),
+                error => format!(
+                    "Your desktop could not share the screen ({error}). {}",
+                    super::linux_setup::screen_share_help()
+                ),
             });
         }
         let monitor = monitors
@@ -390,7 +399,11 @@ impl Capture {
             }
         }
         reasons.dedup();
-        Err(reasons.join("; "))
+        Err(format!(
+            "Screen capture could not start: {}. {}",
+            reasons.join("; "),
+            super::linux_setup::screen_share_help()
+        ))
     }
 
     fn start_gst(source: &Source, fps: u16, pointer: bool) -> Result<Self, String> {
@@ -741,7 +754,7 @@ impl Encoder {
         fps: u16,
         bitrate: u32,
     ) -> Result<Self, String> {
-        let mut reason = String::from("no H.264 or HEVC encoder is installed");
+        let mut reasons = Vec::new();
         let picked = (!gpu.is_empty()).then(|| list_gpus().into_iter().find(|card| card.name == gpu)).flatten();
         if !gpu.is_empty() && picked.is_none() {
             tracing::info!(gpu, "picked graphics card not found, using the best available");
@@ -763,11 +776,17 @@ impl Encoder {
                 Ok(encoder) => return Ok(encoder),
                 Err(error) => {
                     tracing::info!(encoder = kind.element, %error, "encoder not usable");
-                    reason = format!("{}: {error}", kind.element);
+                    reasons.push(format!("{}: {error}", kind.element));
                 }
             }
         }
-        Err(format!("This PC cannot encode video ({reason}). {}", install_help()))
+        let reason = if reasons.is_empty() {
+            "no H.264 or HEVC encoder is installed".to_string()
+        } else {
+            reasons.join("; ")
+        };
+        let driver = va_help().map(|help| format!(" {help}")).unwrap_or_default();
+        Err(format!("This PC cannot encode video ({reason}). {}{driver}", install_help()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -935,7 +954,9 @@ pub(super) async fn spawn(
         emit_packet_log(&app, "INPUT", "WARN", error);
     }
     let pointer = controls.hardware_cursor.load(Ordering::Relaxed);
-    let mut screen = Screen::open(&app, params.capture_display.as_deref(), pointer).await?;
+    let mut screen = Screen::open(&app, params.capture_display.as_deref(), pointer).await.inspect_err(|error| {
+        tracing::error!("hosting could not start: {error}");
+    })?;
     if let Ok(mut bounds) = controls.desktop_bounds.lock() {
         *bounds = Some(screen.area);
     }
@@ -965,16 +986,21 @@ pub(super) async fn spawn(
             emit_packet_log(&log, "CAPTURE", "INIT", format!("Initialized {label}"));
             // A graphics chip is present but its encoder is not reachable through GStreamer.
             if label.starts_with("Software") && std::path::Path::new("/dev/dri/renderD128").exists() {
-                emit_packet_log(&log, "CAPTURE", "WARN", hardware_help().into());
+                let help = va_help().map_or_else(|| hardware_help().to_string(), str::to_string);
+                tracing::warn!("{help}");
+                emit_packet_log(&log, "CAPTURE", "WARN", help);
             }
             Ok(thread)
         }
         other => {
             let _ = tokio::task::spawn_blocking(move || thread.join()).await;
-            Err(match other {
+            let error = match other {
                 Ok(Err(error)) => error,
                 _ => "Screen hosting stopped before it started".into(),
-            })
+            };
+            // The terminal shows why too, so `vmax 2>&1 | tee log.txt` captures it.
+            tracing::error!("hosting could not start: {error}");
+            Err(error)
         }
     }
 }
@@ -1393,17 +1419,21 @@ pub(crate) fn self_test() -> Result<String, String> {
         let found = gst::ElementFactory::find(element).is_some();
         report += &format!("{element}: {}\n", if found { "yes" } else { "no" });
     }
+    let vendors: Vec<u32> = list_gpus().iter().map(|gpu| gpu.vendor_id).collect();
+    report += &super::linux_setup::report(&vendors);
+    report.push('\n');
     let source = Source::X11 { x: 0, y: 0, width: 640, height: 480 };
-    let capture = Capture::start(&source, 30, true)?;
+    let capture = Capture::start(&source, 30, true).map_err(|e| format!("{report}{e}"))?;
     let mut picture = || {
         capture
             .wait(Instant::now() + Duration::from_secs(5))
             .ok_or_else(|| "the screen gave no picture".to_string())
     };
-    let first = picture()?;
+    let first = picture().map_err(|e| format!("{report}{e}"))?;
     let codecs = [VideoCodec::Hevc, VideoCodec::H264];
     let encoder =
-        Encoder::start(&first, (640, 480), &codecs, EncoderModePreference::Hardware, "", 30, 2_000_000)?;
+        Encoder::start(&first, (640, 480), &codecs, EncoderModePreference::Hardware, "", 30, 2_000_000)
+            .map_err(|e| format!("{report}{e}"))?;
     // The key frame from the encoder's start stayed there; the live host asks for a new one too.
     encoder.force_keyframe();
     let mut units = Vec::new();
