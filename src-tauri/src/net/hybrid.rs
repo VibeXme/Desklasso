@@ -37,6 +37,18 @@ use crate::{
 
 const ALPN: &[u8] = b"vmax/hybrid/1";
 const BANDWIDTH_CODE: u32 = 429;
+/// The host ended a viewer's session because something failed; the reason text says what.
+const CLOSED_CODE: u32 = 400;
+
+/// A short, single-line reason that fits in a QUIC close frame.
+fn close_text(error: &anyhow::Error) -> String {
+    let text = format!("{error:#}").replace(['\n', '\r'], " ");
+    let mut end = text.len().min(160);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
 const INVITE_PATH: &str = "/auto";
 const PLI_INTERVAL: Duration = Duration::from_millis(200);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -379,14 +391,15 @@ impl ProtocolHandler for Room {
             result = self.accept_peer(&connection) => result,
         };
         if let Err(error) = result {
-            tracing::debug!(%error, "Hybrid viewer left");
+            tracing::info!(%error, "Hybrid viewer left");
             if error.to_string() == crate::network::BANDWIDTH_FULL {
                 connection.close(
                     BANDWIDTH_CODE.into(),
                     crate::network::BANDWIDTH_FULL.as_bytes(),
                 );
             } else {
-                connection.close(400u32.into(), b"Session handshake or transport closed");
+                // The viewer shows this, so "host connection closed" always says why.
+                connection.close(CLOSED_CODE.into(), close_text(&error).as_bytes());
             }
         }
         Ok(())
@@ -1172,7 +1185,13 @@ fn join_error(
         {
             anyhow::anyhow!("{}", crate::network::BANDWIDTH_FULL)
         }
-        _ => source,
+        Some(iroh::endpoint::ConnectionError::ApplicationClosed(close))
+            if close.error_code == CLOSED_CODE.into() && !close.reason.is_empty() =>
+        {
+            anyhow::anyhow!("The host closed the connection: {}", String::from_utf8_lossy(&close.reason))
+        }
+        Some(reason) => anyhow::anyhow!("{source} ({reason})"),
+        None => source,
     }
 }
 
@@ -1386,6 +1405,15 @@ fn bitrate_decision(rate: u32, path: Option<Path>) -> BitrateDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_reasons_stay_short_and_on_one_line() {
+        let long = anyhow::anyhow!("{}\nsecond line", "é".repeat(200));
+        let text = close_text(&long);
+        assert!(text.len() <= 160);
+        assert!(!text.contains('\n'));
+        assert_eq!(close_text(&anyhow::anyhow!("Viewer stopped responding")), "Viewer stopped responding");
+    }
     use crate::network::{
         SessionHandle, TransportProtocol, start_client_session, start_host_session,
     };
