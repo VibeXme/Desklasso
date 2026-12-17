@@ -87,6 +87,9 @@ struct Candidates {
     /// Can open many ports or guess ports so two NATs meet (7.2.2 and later).
     #[serde(default)]
     birthday: bool,
+    /// Never use a relay: end the stream with an error when no direct path opens (7.2.2 and later).
+    #[serde(default)]
+    direct_only: bool,
 }
 
 /// How a side helps when only one NAT changes its port for each destination.
@@ -315,6 +318,7 @@ pub(super) async fn negotiate(
         public: local.public_reflexive.filter(SocketAddr::is_ipv4),
         hard_nat: ports_change,
         birthday: true,
+        direct_only: config.direct_only && !config.relay_only,
     };
     signaling.send(&current).await?;
     let remote: Candidates = signaling.recv().await?;
@@ -328,8 +332,19 @@ pub(super) async fn negotiate(
     if spray != Spray::None {
         tracing::info!(?spray, extra_sockets = extras.len(), "One NAT changes ports; guessing ports for a direct link");
     }
-    let window = if spray == Spray::None { DIRECT_PROBE } else { SPRAY_PROBE };
+    // With no relay to fall back to, a slow path is still better than none, so wait longer.
+    let direct_only = !relay_only && (current.direct_only || remote.direct_only);
+    let window = if spray == Spray::None && !direct_only { DIRECT_PROBE } else { SPRAY_PROBE };
     let why = |step: &str| Some(relay_reason(relay_only, found_public, ports_change, remote.hard_nat, step));
+    let no_relay = |step: &str| {
+        anyhow::anyhow!(
+            "No direct connection: {}. Direct only is on, so VmaX did not use a relay.",
+            relay_reason(false, found_public, ports_change, remote.hard_nat, step)
+        )
+    };
+    if direct_only {
+        tracing::info!("Direct only: this stream will not use a relay");
+    }
     let sockets = Sockets { main: &socket, extras: &extras, spray, window };
     let mut winner = 0;
     let decided: Option<Direct> = if host {
@@ -383,6 +398,9 @@ pub(super) async fn negotiate(
         signaling.send(&valid).await?;
         let remote_valid: bool = signaling.recv().await?;
         if !valid || !remote_valid {
+            if direct_only {
+                return Err(no_relay("A direct address was refused as not the peer's"));
+            }
             let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
             return Ok((Transport::Rtc(rtc), why("A direct address was refused as not the peer's")));
         }
@@ -398,16 +416,22 @@ pub(super) async fn negotiate(
             signaling.finish().await?;
             return Ok((Transport::Raw(raw), None));
         }
+        if direct_only {
+            return Err(no_relay("The direct link answered but did not start"));
+        }
         socket = bind()?;
         let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
         return Ok((Transport::Rtc(rtc), why("The direct link answered but did not start")));
     }
-    let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
     let step = if host {
         format!("No direct answer from the viewer within {} s", window.as_secs_f32())
     } else {
         format!("The host got no direct answer from this PC within {} s", window.as_secs_f32())
     };
+    if direct_only {
+        return Err(no_relay(&step));
+    }
+    let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
     Ok((Transport::Rtc(rtc), why(&step)))
 }
 
@@ -653,7 +677,7 @@ fn probe_packet(
 
 #[cfg(test)]
 fn candidates(direct: Vec<SocketAddr>, key: u8) -> Candidates {
-    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, public: None, hard_nat: false, birthday: true }
+    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, public: None, hard_nat: false, birthday: true, direct_only: false }
 }
 
 #[cfg(test)]
@@ -681,6 +705,14 @@ mod spray_tests {
         assert_eq!(spray_plan(&easy, &old), Spray::None);
         let relay = Candidates { relay_only: true, ..side(false, Some("49.36.1.1:4000")) };
         assert_eq!(spray_plan(&relay, &hard), Spray::None);
+    }
+
+    #[test]
+    fn an_older_peer_reads_as_no_guessing_and_relay_allowed() {
+        let old = format!(r#"{{"direct":[],"key":{:?},"relay_only":false}}"#, [7u8; 32]);
+        let old: Candidates = serde_json::from_str(&old).unwrap();
+        assert!(!old.birthday && !old.hard_nat && !old.direct_only && old.public.is_none());
+        assert_eq!(spray_plan(&side(false, Some("49.36.1.1:4000")), &old), Spray::None);
     }
 
     #[test]
