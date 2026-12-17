@@ -21,3 +21,8 @@ test("a swinging ping that costs frames is still an unstable network", () => {
   const health = diagnose({ ...good, receivedFps: 40, drawnFps: 40, jitterMs: 35 });
   assert.deepEqual([health.level, health.label], ["poor", "Unstable network"]);
 });
+
+test("an encoder that takes 119 ms a frame is the host's problem, not the network's", () => {
+  const health = diagnose({ ...good, captureFps: 6, receivedFps: 6, usualFps: 7, drawnFps: 6, encodeMs: 118.75, jitterMs: 35 });
+  assert.deepEqual([health.level, health.label], ["poor", "Host is busy"]);
+});

@@ -2012,7 +2012,10 @@ pub mod win {
                     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
                     let threads = crate::encoder_quality::software_encoder_threads(cores);
                     let applied = set_codec_u32(&api, &CODECAPI_AVEncNumWorkerThreads, threads);
-                    tracing::info!(threads, cores, applied, "software encoder threads");
+                    // The fastest search: on a CPU the frame time runs out long before the
+                    // bitrate does.
+                    let fastest = set_codec_u32(&api, &CODECAPI_AVEncCommonQualityVsSpeed, 0);
+                    tracing::info!(threads, cores, applied, fastest, "software encoder threads and speed");
                 }
             }
             Self::configure_mft(&transform, width, height, fps, bitrate_bps, Self::subtype(codec)?)?;

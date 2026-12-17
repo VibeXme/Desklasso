@@ -42,8 +42,10 @@ export function diagnose(sample: StreamSample): StreamHealth {
     ? "This session goes through a relay, which adds delay. A direct connection or a lower bitrate helps."
     : "Use 5 GHz Wi-Fi or a cable, move closer to the router, or lower the bitrate.";
   // Slow encoding alone is fine (an idle GPU clocks down); it has to fill the time and cost frames.
-  const hostBusy = encodeMs !== null && receivedFps !== null && receivedFps < 55 && encodeMs * receivedFps >= 900
-    && (captureFps === null || short(receivedFps, captureFps));
+  const hostBusy = encodeMs !== null && receivedFps !== null && receivedFps < 55 && (
+    (encodeMs * receivedFps >= 900 && (captureFps === null || short(receivedFps, captureFps)))
+    // 50 ms a frame caps the stream under 20 FPS whatever else is going on.
+    || (encodeMs >= 50 && receivedFps > 0 && receivedFps < 20));
 
   if (receivedFps === 0 && expected !== null && expected >= 20) {
     return { level: "poor", label: "No data", text: "Nothing is arriving from the host.", fix: "Check the Wi-Fi or mobile signal on both devices. If this keeps happening, lower the bitrate.", network: true };
