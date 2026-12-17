@@ -1,3 +1,7 @@
+## VmaX 7.3.3
+
+- No more false "Unstable network" or "late frames" warnings every 10 seconds while streaming. A friends check redrew the whole app every 10 seconds, stream included, even when nothing had changed. It now leaves the app alone unless a friend asks to connect or the friends list changes.
+
 ## VmaX 7.3.2
 
 - Direct only connections work more often. The viewer no longer gives up at the same moment the host answers.

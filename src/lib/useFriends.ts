@@ -38,6 +38,9 @@ interface Options {
  * Reads are spaced out (presence 2 min, list 1 min or 20 s while visible, knocks 10 s while
  * hosting-capable) to stay inside Firebase's free daily quota.
  */
+/** Plain data from the server: equal JSON means nothing changed. */
+export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 export function useFriends({ signedIn, email, canHost, computer, visible, guests }: Options) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -65,24 +68,26 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     return () => { cancelled = true; window.clearTimeout(retry); };
   }, [signedIn, email]);
 
-  async function refresh() {
+  // Every state change here redraws the whole app, stream included, so a check that finds
+  // nothing new must leave state alone. A redraw every 10 s showed up as late frames.
+  async function refresh(quiet = false) {
     if (!profile) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     try {
       const next = await loadFriends(profile);
-      setFriends(next);
+      setFriends((previous) => same(previous, next) ? previous : next);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }
 
   useEffect(() => {
     if (!profile) return;
     void refresh();
-    const timer = window.setInterval(() => void refresh(), visible ? 20_000 : 60_000);
+    const timer = window.setInterval(() => void refresh(true), visible ? 20_000 : 60_000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, visible]);
@@ -112,7 +117,7 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
   // Friends asking to connect to this PC.
   useEffect(() => {
     if (!profile || !canHost) return;
-    const check = () => void loadKnocks(profile).then(setKnocks).catch(() => {});
+    const check = () => void loadKnocks(profile).then((next) => setKnocks((previous) => same(previous, next) ? previous : next)).catch(() => {});
     check();
     const timer = window.setInterval(check, 10_000);
     return () => window.clearInterval(timer);
