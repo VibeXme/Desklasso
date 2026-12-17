@@ -207,7 +207,7 @@ export interface StreamVideoSettings {
   viewerSharpness: number;
   /** Spatial reconstruction tier (FSR render scale). */
   upscaling: UpscalingMode;
-  /** Graphics backend request: auto | d3d11 | d3d12 | vulkan. */
+  /** How the Windows viewer draws: auto | d3d11 | d3d12 | vulkan | opengl. Applies at next start. */
   renderer: GraphicsBackend;
   /** Stream at the host's resolution; never downscale for bandwidth. */
   lockResolution: boolean;
@@ -220,7 +220,7 @@ export interface StreamVideoSettings {
   chroma: "420" | "444";
 }
 
-export type GraphicsBackend = "auto" | "d3d11" | "d3d12" | "vulkan";
+export type GraphicsBackend = "auto" | "d3d11" | "d3d12" | "vulkan" | "opengl";
 
 export interface AudioSettings {
   streamComputerAudio: boolean;

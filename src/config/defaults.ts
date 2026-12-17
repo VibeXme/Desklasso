@@ -123,7 +123,9 @@ function asProtocol(val: unknown, fallback: TransportProtocol): TransportProtoco
 }
 
 function asGraphicsBackend(val: unknown, fallback: GraphicsBackend): GraphicsBackend {
-  return val === "auto" || val === "d3d11" || val === "d3d12" || val === "vulkan" ? val : fallback;
+  return val === "auto" || val === "d3d11" || val === "d3d12" || val === "vulkan" || val === "opengl"
+    ? val
+    : fallback;
 }
 
 function asUpscaling(val: unknown, fallback: UpscalingMode): UpscalingMode {

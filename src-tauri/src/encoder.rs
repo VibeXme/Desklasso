@@ -1527,6 +1527,43 @@ pub mod win {
             assert!(sent > 50 && waiting <= 1);
         }
 
+        /// A DirectX 10 graphics card with no hardware encoder still hosts: the software encoder
+        /// takes its pictures, converted on the CPU where the card can't.
+        #[test]
+        fn a_directx_10_card_hosts_with_the_software_encoder() {
+            use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0};
+            const DX10: [D3D_FEATURE_LEVEL; 1] = [D3D_FEATURE_LEVEL_10_0];
+            crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(Some(&DX10)));
+            let capturer = DxgiCapturer::new(1280, 720, None);
+            crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(None));
+            let Ok(mut capturer) = capturer else {
+                eprintln!("no capturable display; skipping");
+                return;
+            };
+            let mut encoder = create_encoder(
+                &capturer,
+                EncoderModePreference::Software,
+                "",
+                &[VideoCodec::H264],
+                30,
+                4_000_000,
+                FramePacing::Motion,
+                Default::default(),
+            )
+            .expect("the software encoder starts on a DirectX 10 card");
+            let mut keyframes = 0;
+            let mut units = 0;
+            for frame in 0..30u64 {
+                let _ = capturer.capture_frame(50, true);
+                if let Some(unit) = encoder.encode(&mut capturer, frame * 33_333).expect("software encode") {
+                    units += 1;
+                    keyframes += usize::from(unit.is_keyframe);
+                }
+            }
+            eprintln!("{} gave {units} pictures, {keyframes} key frames", encoder.pipeline_label());
+            assert!(units >= 20 && keyframes >= 1);
+        }
+
         /// Every choice in Settings starts that encoder. Run with --ignored --nocapture.
         #[test]
         #[ignore]

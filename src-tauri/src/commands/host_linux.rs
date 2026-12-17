@@ -996,6 +996,7 @@ fn run(
     let mut cadence = CaptureCadence::default();
     let mut resolution = CaptureResolution::default();
     let mut fps_limit = EncodeFpsLimit::default();
+    let mut size_guard = EncodeSizeGuard::new(started);
     let mut encoder_lost = false;
     let mut telemetry = crate::telemetry::TelemetryCore::new();
     let mut encode_ms = 0.0f32;
@@ -1127,11 +1128,24 @@ fn run(
             if constant { fps } else { cadence.fps(now, target_bps, fps, params.frame_pacing) };
         let pace_fps = fps_limit.fps(now, encode_ms, pace_fps);
         let (max_w, max_h) = size();
-        let ceiling = if crate::capture::is_lock_resolution() {
+        let locked = crate::capture::is_lock_resolution();
+        let ceiling = if locked {
             (max_w, max_h)
         } else {
             resolution.ceiling(now, target_bps, pace_fps, max_w, max_h, params.frame_pacing)
         };
+        // A CPU too slow for this size (software encoding on a low-end PC) gets fewer pixels,
+        // as on Windows; the frame rate alone stops at 30.
+        let budget_ms = 1000.0 / f32::from(pace_fps.max(1));
+        if let Some((previous, scale)) = size_guard.update(now, encode_ms, budget_ms, locked) {
+            let message = format!(
+                "Encoder budget guard {:.0}% -> {:.0}% pixels ({encode_ms:.1} ms encode / {budget_ms:.1} ms frame)",
+                previous * 100.0,
+                scale * 100.0
+            );
+            emit_packet_log(app, "VIDEO", "PACING", message);
+        }
+        let ceiling = size_guard.ceiling(picture_size(&picture).unwrap_or(ceiling), ceiling);
         let mut codecs_changed = false;
         if let Ok(mut pending) = controls.pending_codecs.lock()
             && let Some(viewer) = pending.take()
@@ -1284,6 +1298,12 @@ fn run(
         }
     }
     Ok(())
+}
+
+/// Width and height of a screen picture.
+fn picture_size(sample: &gst::Sample) -> Option<(u32, u32)> {
+    let info = gstreamer_video::VideoInfo::from_caps(sample.caps()?).ok()?;
+    Some((info.width(), info.height()))
 }
 
 /// Decodes a stream the way a Linux viewer does: GStreamer picks whatever decoder is installed.
