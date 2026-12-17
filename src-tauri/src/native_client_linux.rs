@@ -51,7 +51,7 @@ impl Viewer {
         gst::init().map_err(|e| e.to_string())?;
         prefer_hardware_decoder();
         let area = video_area(&window_box)?;
-        let mut last_error = String::from("No GTK video sink: install the GStreamer GTK plugin");
+        let mut last_error = String::from("No GTK video sink: install the GStreamer GTK plugin (Arch: gst-plugin-gtk; Ubuntu/Debian: gstreamer1.0-gtk3)");
         // GL first; the cairo sink still beats WebView decoding when GL is unavailable.
         for sink in ["glupload ! glcolorconvert ! gtkglsink", "videoconvert ! gtksink"] {
             let factory = sink.rsplit(' ').next().unwrap();

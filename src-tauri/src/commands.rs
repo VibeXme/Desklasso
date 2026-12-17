@@ -52,6 +52,8 @@ use windows::Win32::Foundation::HWND;
 mod host_linux;
 #[cfg(target_os = "linux")]
 mod pw_capture;
+#[cfg(target_os = "linux")]
+mod linux_setup;
 
 /// `vmax --self-test`: prints what this Linux build can capture, encode and decode; 0 when it works.
 #[cfg(target_os = "linux")]
