@@ -31,6 +31,15 @@ const NAT_CHECK: Duration = Duration::from_millis(400);
 const DIRECT_PROBE: Duration = Duration::from_millis(2500);
 /// After an IPv4 answer, how long the host still waits for IPv6, which needs no NAT.
 const IPV6_GRACE: Duration = Duration::from_millis(250);
+/// The probe window when one side guesses the other's ports, which takes longer than a plain answer.
+const SPRAY_PROBE: Duration = Duration::from_millis(5000);
+/// Extra sockets the side whose NAT changes ports opens, so the other side has 256 ports to find.
+const EXTRA_SOCKETS: usize = 256;
+/// Random ports the other side tries every 25 ms: about 3,000 over the window, which finds one
+/// of 256 open ports in a NAT's whole port range about 99.99% of the time.
+const GUESSES_PER_TICK: usize = 16;
+/// Half the guesses stay this close to the port STUN saw, since carrier NATs often hand each home a block of ports.
+const NEAR_PORTS: u16 = 1024;
 const MAX_MESSAGE: usize = 32 * 1024;
 
 pub(super) async fn write<T: Serialize>(send: &mut SendStream, message: &T) -> Result<()> {
@@ -69,6 +78,91 @@ struct Candidates {
     /// Understands evenly sized video repair groups (7.0.9 and later).
     #[serde(default)]
     balanced_groups: bool,
+    /// The public IPv4 address STUN saw (7.2.2 and later).
+    #[serde(default)]
+    public: Option<SocketAddr>,
+    /// This side's NAT gives each destination its own port.
+    #[serde(default)]
+    hard_nat: bool,
+    /// Can open many ports or guess ports so two NATs meet (7.2.2 and later).
+    #[serde(default)]
+    birthday: bool,
+    /// Never use a relay: end the stream with an error when no direct path opens (7.2.2 and later).
+    #[serde(default)]
+    direct_only: bool,
+}
+
+/// How a side helps when only one NAT changes its port for each destination.
+///
+/// The side behind that NAT cannot say which port the other side should use, so it opens many
+/// sockets toward the other side's public address, each with its own port. The other side keeps
+/// one port, so it guesses ports on the first side's address until one of those sockets answers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Spray {
+    None,
+    /// Open extra sockets toward this public address.
+    Open(SocketAddr),
+    /// Guess ports on this public address, starting near its port.
+    Guess(SocketAddr),
+}
+
+fn spray_plan(local: &Candidates, remote: &Candidates) -> Spray {
+    if !local.birthday || !remote.birthday || local.relay_only || remote.relay_only {
+        return Spray::None;
+    }
+    match (local.hard_nat, remote.hard_nat, local.public, remote.public) {
+        (true, false, Some(_), Some(peer)) => Spray::Open(peer),
+        (false, true, Some(_), Some(peer)) => Spray::Guess(peer),
+        _ => Spray::None,
+    }
+}
+
+/// IPv4 sockets for `Spray::Open`, as many as the system allows up to `count`.
+fn bind_extras(count: usize) -> Vec<UdpSocket> {
+    let mut sockets = Vec::with_capacity(count);
+    for _ in 0..count {
+        let Ok(bound) = std::net::UdpSocket::bind("0.0.0.0:0") else { break };
+        if bound.set_nonblocking(true).is_err() {
+            break;
+        }
+        let _ = crate::transport::tune_udp_socket(&bound);
+        match UdpSocket::from_std(bound) {
+            Ok(socket) => sockets.push(socket),
+            Err(_) => break,
+        }
+    }
+    sockets
+}
+
+/// What the probe saw, kept for after it ends.
+#[derive(Default)]
+struct Seen {
+    /// Host addresses the client saw on authenticated probes, which a symmetric NAT can make
+    /// differ from the address the host advertised.
+    peers: Vec<SocketAddr>,
+    /// Sockets (0 is the main one) that got a probe, with the public address the peer saw them as, if it said.
+    hits: Vec<(usize, Option<SocketAddr>)>,
+}
+
+impl Seen {
+    fn hit(&mut self, socket: usize, public: Option<SocketAddr>) {
+        if let Some(entry) = self.hits.iter_mut().find(|(index, _)| *index == socket) {
+            entry.1 = public.or(entry.1);
+        } else if self.hits.len() < 16 {
+            self.hits.push((socket, public));
+        }
+    }
+
+    /// The socket the peer reaches at `public`: the one it said it saw there, or the only one it reached.
+    fn socket_for(&self, public: SocketAddr) -> usize {
+        if let Some((index, _)) = self.hits.iter().find(|(_, seen)| *seen == Some(public)) {
+            return *index;
+        }
+        match self.hits.as_slice() {
+            [(index, _)] => *index,
+            _ => 0,
+        }
+    }
 }
 
 pub(super) enum Exchange {
@@ -141,15 +235,19 @@ pub(super) enum Transport {
 }
 
 /// Why `negotiate` chose the relay, in words the viewer's diagnostics show.
-fn relay_reason(relay_only: bool, found_public: bool, ports_change: bool, step: &str) -> String {
+fn relay_reason(relay_only: bool, found_public: bool, ports_change: bool, peer_ports_change: bool, step: &str) -> String {
     if relay_only {
         return "Relay chosen in settings on this PC or the host".into();
     }
     let mut reason = step.to_string();
     if !found_public {
         reason.push_str("; this PC found no public address (STUN got no answer)");
+    } else if ports_change && peer_ports_change {
+        reason.push_str("; both routers give each destination its own port, so IPv4 can't link them directly");
     } else if ports_change {
         reason.push_str("; this PC's router gives each destination its own port");
+    } else if peer_ports_change {
+        reason.push_str("; the other side's router gives each destination its own port");
     }
     reason
 }
@@ -173,9 +271,7 @@ pub(super) async fn negotiate(
         UdpSocket::from_std(bound)
     };
     let mut socket = bind()?;
-    // Host addresses the client saw on authenticated probes, which a symmetric NAT can make
-    // differ from the address the host advertised.
-    let seen = std::sync::Mutex::new(Vec::new());
+    let seen = std::sync::Mutex::new(Seen::default());
     // The regional relay's STUN first, then the public servers: one server that does not
     // answer must not leave this PC without a public address, which forces the relay.
     let mut stun: Vec<String> = signaling
@@ -219,18 +315,48 @@ pub(super) async fn negotiate(
         key,
         relay_only: config.relay_only,
         balanced_groups: true,
+        public: local.public_reflexive.filter(SocketAddr::is_ipv4),
+        hard_nat: ports_change,
+        birthday: true,
+        direct_only: config.direct_only && !config.relay_only,
     };
     signaling.send(&current).await?;
     let remote: Candidates = signaling.recv().await?;
     ensure!(remote.direct.len() <= MAX_CANDIDATES, "Too many candidates");
     let relay_only = current.relay_only || remote.relay_only;
-    let why = |step: &str| Some(relay_reason(relay_only, found_public, ports_change, step));
+    let spray = spray_plan(&current, &remote);
+    let mut extras = match spray {
+        Spray::Open(_) => bind_extras(EXTRA_SOCKETS),
+        _ => Vec::new(),
+    };
+    if spray != Spray::None {
+        tracing::info!(?spray, extra_sockets = extras.len(), "One NAT changes ports; guessing ports for a direct link");
+    }
+    // With no relay to fall back to, a slow path is still better than none, so wait longer.
+    let direct_only = !relay_only && (current.direct_only || remote.direct_only);
+    let window = if spray == Spray::None && !direct_only { DIRECT_PROBE } else { SPRAY_PROBE };
+    let why = |step: &str| Some(relay_reason(relay_only, found_public, ports_change, remote.hard_nat, step));
+    let no_relay = |step: &str| {
+        anyhow::anyhow!(
+            "No direct connection: {}. Direct only is on, so VmaX did not use a relay.",
+            relay_reason(false, found_public, ports_change, remote.hard_nat, step)
+        )
+    };
+    if direct_only {
+        tracing::info!("Direct only: this stream will not use a relay");
+    }
+    let sockets = Sockets { main: &socket, extras: &extras, spray, window };
+    let mut winner = 0;
     let decided: Option<Direct> = if host {
         let direct = if relay_only {
             None
         } else {
-            probe(&socket, &current, &remote, true, &seen).await?
+            probe(&sockets, &current, &remote, true, &seen).await?
         };
+        if let Some((_, socket)) = direct {
+            winner = socket;
+        }
+        let direct = direct.map(|(direct, _)| direct);
         signaling.send(&direct).await?;
         direct
     } else if relay_only {
@@ -238,16 +364,25 @@ pub(super) async fn negotiate(
     } else {
         // Answers the host's probes until the host has decided.
         let probes = async {
-            match probe(&socket, &current, &remote, false, &seen).await {
+            match probe(&sockets, &current, &remote, false, &seen).await {
                 Err(error) => error,
                 Ok(_) => std::future::pending().await,
             }
         };
-        tokio::select! {
+        let decided: Option<Direct> = tokio::select! {
             decided = signaling.recv() => decided?,
             error = probes => return Err(error),
+        };
+        if let Some(direct) = decided {
+            winner = seen.lock().unwrap().socket_for(direct.client);
         }
+        decided
     };
+    if winner > 0 && winner <= extras.len() {
+        tracing::info!(socket = winner, "Direct link found on a guessed port");
+        socket = extras.swap_remove(winner - 1);
+    }
+    drop(extras);
     if let Some(direct) = decided {
         let peer = if host { direct.client } else { direct.host };
         let local_addr = if host { direct.host } else { direct.client };
@@ -257,12 +392,15 @@ pub(super) async fn negotiate(
         let own = if host {
             valid_candidate(local_addr)
         } else {
-            remote.direct.contains(&peer) || seen.lock().unwrap().contains(&peer)
+            remote.direct.contains(&peer) || seen.lock().unwrap().peers.contains(&peer)
         };
         let valid = valid_candidate(peer) && own;
         signaling.send(&valid).await?;
         let remote_valid: bool = signaling.recv().await?;
         if !valid || !remote_valid {
+            if direct_only {
+                return Err(no_relay("A direct address was refused as not the peer's"));
+            }
             let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
             return Ok((Transport::Rtc(rtc), why("A direct address was refused as not the peer's")));
         }
@@ -278,17 +416,23 @@ pub(super) async fn negotiate(
             signaling.finish().await?;
             return Ok((Transport::Raw(raw), None));
         }
+        if direct_only {
+            return Err(no_relay("The direct link answered but did not start"));
+        }
         socket = bind()?;
         let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
         return Ok((Transport::Rtc(rtc), why("The direct link answered but did not start")));
     }
-    let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
     let step = if host {
-        "No direct answer from the viewer within 2.5 s"
+        format!("No direct answer from the viewer within {} s", window.as_secs_f32())
     } else {
-        "The host got no direct answer from this PC within 2.5 s"
+        format!("The host got no direct answer from this PC within {} s", window.as_secs_f32())
     };
-    Ok((Transport::Rtc(rtc), why(step)))
+    if direct_only {
+        return Err(no_relay(&step));
+    }
+    let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
+    Ok((Transport::Rtc(rtc), why(&step)))
 }
 
 /// Older versions refuse a longer list.
@@ -335,25 +479,76 @@ fn valid_candidate(addr: SocketAddr) -> bool {
         && !matches!(addr.ip(), IpAddr::V4(ip) if ip.is_broadcast())
 }
 
+/// The sockets a probe sends and listens on.
+struct Sockets<'a> {
+    main: &'a UdpSocket,
+    /// IPv4 sockets for `Spray::Open`; empty otherwise.
+    extras: &'a [UdpSocket],
+    spray: Spray,
+    /// How long the host waits for an answer.
+    window: Duration,
+}
+
+/// The next datagram on any of `sockets`, with the index of the socket it came on.
+async fn recv_any(
+    sockets: &[&UdpSocket],
+    buf: &mut [u8],
+    start: &mut usize,
+) -> (usize, std::io::Result<(usize, SocketAddr)>) {
+    std::future::poll_fn(|cx| {
+        let count = sockets.len();
+        for step in 0..count {
+            let index = (*start + step) % count;
+            let mut read = tokio::io::ReadBuf::new(buf);
+            if let std::task::Poll::Ready(result) = sockets[index].poll_recv_from(cx, &mut read) {
+                let size = read.filled().len();
+                // Start with the next socket next time, so one busy socket cannot starve the others.
+                *start = (index + 1) % count;
+                return std::task::Poll::Ready((index, result.map(|from| (size, from))));
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
+
+/// A port to try on a NAT that changes ports: near the one STUN saw half the time, anywhere otherwise.
+fn guess_port(rng: &mut impl rand::Rng, near: u16) -> u16 {
+    if rng.random_bool(0.5) {
+        let low = near.saturating_sub(NEAR_PORTS).max(1024);
+        let high = near.saturating_add(NEAR_PORTS).max(low);
+        rng.random_range(low..=high)
+    } else {
+        rng.random_range(1024..=u16::MAX)
+    }
+}
+
+/// Finds a direct path. The host returns it with the socket that found it (0 is the main one).
 async fn probe(
-    socket: &UdpSocket,
+    sockets: &Sockets<'_>,
     local: &Candidates,
     remote: &Candidates,
     host: bool,
-    seen: &std::sync::Mutex<Vec<SocketAddr>>,
-) -> Result<Option<Direct>> {
+    seen: &std::sync::Mutex<Seen>,
+) -> Result<Option<(Direct, usize)>> {
+    let socket = sockets.main;
+    let mut all = vec![socket];
+    all.extend(sockets.extras.iter());
     let outgoing = hmac::Key::new(hmac::HMAC_SHA256, &local.key);
     let incoming = hmac::Key::new(hmac::HMAC_SHA256, &remote.key);
     let ipv6 = socket.local_addr()?.is_ipv6();
+    let is_ipv6 = |index: usize| index == 0 && ipv6;
     const PROBE_DATA: usize = 30;
     let mut buf = [0; PROBE_DATA + 32];
     let mut ticks = interval(Duration::from_millis(25));
-    let deadline = tokio::time::sleep(DIRECT_PROBE);
+    let mut tick: usize = 0;
+    let mut start = 0;
+    let deadline = tokio::time::sleep(sockets.window);
     tokio::pin!(deadline);
     // Prefer IPv6 when both sides have it: an IPv4 answer waits a moment for one.
     let has_ipv6 = |list: &[SocketAddr]| list.iter().any(|addr| is_global(addr.ip()));
     let both_ipv6 = has_ipv6(&local.direct) && has_ipv6(&remote.direct);
-    let mut ipv4: Option<Direct> = None;
+    let mut ipv4: Option<(Direct, usize)> = None;
     let mut nonce = [0; 8];
     getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     // Host only: client addresses seen on authenticated probes but not advertised (peer-reflexive),
@@ -372,31 +567,65 @@ async fn probe(
                     let msg = probe_packet(&outgoing, 1, LEARNED, nonce, None);
                     let _ = socket.send_to(&msg, socket_target(target, ipv6)).await;
                 }
+                match sockets.spray {
+                    Spray::Open(target) => {
+                        // Every socket opens its port at once; after that a quarter of them each tick keeps it open.
+                        let msg = probe_packet(&outgoing, 1, SPRAY, nonce, None);
+                        for (index, extra) in sockets.extras.iter().enumerate() {
+                            if tick == 0 || index % 4 == tick % 4 {
+                                let _ = extra.send_to(&msg, target).await;
+                            }
+                        }
+                    }
+                    Spray::Guess(target) => {
+                        let msg = probe_packet(&outgoing, 1, SPRAY, nonce, None);
+                        let ports: Vec<u16> = {
+                            let mut rng = rand::rng();
+                            (0..GUESSES_PER_TICK).map(|_| guess_port(&mut rng, target.port())).collect()
+                        };
+                        for port in ports {
+                            let guess = SocketAddr::new(target.ip(), port);
+                            let _ = socket.send_to(&msg, socket_target(guess, ipv6)).await;
+                        }
+                    }
+                    Spray::None => {}
+                }
+                tick += 1;
             },
-            received = socket.recv_from(&mut buf) => {
+            (index, received) = recv_any(&all, &mut buf, &mut start) => {
                 let Ok((size, from)) = received else { continue };
                 if size != buf.len() || hmac::verify(&incoming, &buf[..PROBE_DATA], &buf[PROBE_DATA..]).is_err() { continue; }
                 let from = canonical_addr(from);
+                let on = all[index];
                 if buf[0] == 1 {
-                    if !host {
+                    {
                         let mut seen = seen.lock().unwrap();
-                        if seen.len() < 8 && !seen.contains(&from) {
-                            seen.push(from);
+                        if !host && seen.peers.len() < 8 && !seen.peers.contains(&from) {
+                            seen.peers.push(from);
                         }
+                        seen.hit(index, None);
                     }
                     let msg = probe_packet(&outgoing, 2, buf[1], buf[2..10].try_into()?, Some(from));
-                    let _ = socket.send_to(&msg, socket_target(from, ipv6)).await;
-                    if host && learned.len() < 4 && valid_candidate(from) && !remote.direct.contains(&from) && !learned.contains(&from) {
+                    let _ = on.send_to(&msg, socket_target(from, is_ipv6(index))).await;
+                    if index > 0 {
+                        // A guess got through: probe back at once so the answer does not wait for the next tick.
+                        let msg = probe_packet(&outgoing, 1, SPRAY, nonce, None);
+                        let _ = on.send_to(&msg, from).await;
+                    }
+                    if host && index == 0 && learned.len() < 4 && valid_candidate(from) && !remote.direct.contains(&from) && !learned.contains(&from) {
                         learned.push(from);
                     }
-                } else if host && buf[0] == 2 && buf[2..10] == nonce {
-                    if buf[1] != LEARNED && remote.direct.get(usize::from(buf[1])).is_none() { continue; }
+                } else if buf[0] == 2 && buf[2..10] == nonce {
+                    let probed = buf[1];
+                    if probed != LEARNED && probed != SPRAY && remote.direct.get(usize::from(probed)).is_none() { continue; }
                     let ip = std::net::Ipv6Addr::from(<[u8; 16]>::try_from(&buf[10..26])?);
-                    let host_addr = canonical_addr(SocketAddr::new(ip.into(), u16::from_be_bytes(buf[26..28].try_into()?)));
-                    // The client reports where this host's probe came from. Behind a symmetric NAT that is
-                    // not the advertised address, and it is the one the client must send to.
-                    if !valid_candidate(host_addr) { continue; }
-                    let found = Direct { host: host_addr, client: from };
+                    // The peer reports where this probe came from. Behind a symmetric NAT that is
+                    // not the advertised address, and it is the one the peer must send to.
+                    let observed = canonical_addr(SocketAddr::new(ip.into(), u16::from_be_bytes(buf[26..28].try_into()?)));
+                    if !valid_candidate(observed) { continue; }
+                    seen.lock().unwrap().hit(index, Some(observed));
+                    if !host { continue; }
+                    let found = (Direct { host: observed, client: from }, index);
                     if from.is_ipv6() || !both_ipv6 {
                         return Ok(Some(found));
                     }
@@ -420,6 +649,8 @@ fn is_global(ip: IpAddr) -> bool {
 
 /// Probe index for a peer-reflexive target the host learned; candidate lists hold at most 16.
 const LEARNED: u8 = 0xFF;
+/// Probe index for a guessed port or an extra socket's probe.
+const SPRAY: u8 = 0xFE;
 
 fn probe_packet(
     key: &hmac::Key,
@@ -445,16 +676,138 @@ fn probe_packet(
 }
 
 #[cfg(test)]
+fn candidates(direct: Vec<SocketAddr>, key: u8) -> Candidates {
+    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, public: None, hard_nat: false, birthday: true, direct_only: false }
+}
+
+#[cfg(test)]
+fn plain(main: &UdpSocket) -> Sockets<'_> {
+    Sockets { main, extras: &[], spray: Spray::None, window: DIRECT_PROBE }
+}
+
+#[cfg(test)]
+mod spray_tests {
+    use super::*;
+
+    fn side(hard: bool, public: Option<&str>) -> Candidates {
+        Candidates { hard_nat: hard, public: public.map(|text| text.parse().unwrap()), ..candidates(Vec::new(), 1) }
+    }
+
+    #[test]
+    fn only_one_changing_nat_gets_the_guessing() {
+        let (easy, hard) = (side(false, Some("49.36.1.1:4000")), side(true, Some("49.36.2.2:5000")));
+        assert_eq!(spray_plan(&hard, &easy), Spray::Open("49.36.1.1:4000".parse().unwrap()));
+        assert_eq!(spray_plan(&easy, &hard), Spray::Guess("49.36.2.2:5000".parse().unwrap()));
+        assert_eq!(spray_plan(&hard, &side(true, Some("49.36.1.1:4000"))), Spray::None);
+        assert_eq!(spray_plan(&easy, &side(false, Some("49.36.2.2:5000"))), Spray::None);
+        assert_eq!(spray_plan(&easy, &side(true, None)), Spray::None);
+        let old = Candidates { birthday: false, ..side(true, Some("49.36.2.2:5000")) };
+        assert_eq!(spray_plan(&easy, &old), Spray::None);
+        let relay = Candidates { relay_only: true, ..side(false, Some("49.36.1.1:4000")) };
+        assert_eq!(spray_plan(&relay, &hard), Spray::None);
+    }
+
+    #[test]
+    fn an_older_peer_reads_as_no_guessing_and_relay_allowed() {
+        let old = format!(r#"{{"direct":[],"key":{:?},"relay_only":false}}"#, [7u8; 32]);
+        let old: Candidates = serde_json::from_str(&old).unwrap();
+        assert!(!old.birthday && !old.hard_nat && !old.direct_only && old.public.is_none());
+        assert_eq!(spray_plan(&side(false, Some("49.36.1.1:4000")), &old), Spray::None);
+    }
+
+    #[test]
+    fn guesses_stay_on_real_ports_and_half_stay_near() {
+        let mut rng = rand::rng();
+        for near in [1024, 3000, 40000, u16::MAX] {
+            let guesses: Vec<u16> = (0..2000).map(|_| guess_port(&mut rng, near)).collect();
+            assert!(guesses.iter().all(|&port| port >= 1024));
+            let close = guesses.iter().filter(|&&port| port.abs_diff(near) <= NEAR_PORTS).count();
+            assert!(close > 900, "{close} of 2000 near {near}");
+        }
+    }
+
+    #[test]
+    fn the_socket_the_peer_named_wins() {
+        let mut seen = Seen::default();
+        let public: SocketAddr = "49.36.2.2:5123".parse().unwrap();
+        assert_eq!(seen.socket_for(public), 0);
+        seen.hit(7, None);
+        assert_eq!(seen.socket_for(public), 7, "the only socket reached");
+        seen.hit(0, None);
+        assert_eq!(seen.socket_for(public), 0, "two reached and neither named: keep the main one");
+        seen.hit(7, Some(public));
+        assert_eq!(seen.socket_for(public), 7);
+    }
+
+    async fn sockets(count: usize) -> Vec<UdpSocket> {
+        let mut list = Vec::new();
+        for _ in 0..count {
+            list.push(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        }
+        list
+    }
+
+    #[tokio::test]
+    async fn a_host_whose_nat_changes_ports_is_found_on_an_extra_socket() {
+        let (host, client) = (UdpSocket::bind("127.0.0.1:0").await.unwrap(), UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let extras = sockets(8).await;
+        // Neither main socket is reachable at what it advertised, as behind a NAT that changes ports.
+        let mut host_c = candidates(vec!["127.0.0.1:9".parse().unwrap()], 1);
+        host_c.hard_nat = true;
+        let client_c = candidates(vec!["127.0.0.1:9".parse().unwrap()], 2);
+        let host_s = Sockets { main: &host, extras: &extras, spray: Spray::Open(client.local_addr().unwrap()), window: SPRAY_PROBE };
+        let client_s = Sockets { main: &client, extras: &[], spray: Spray::Guess(host.local_addr().unwrap()), window: SPRAY_PROBE };
+        let (host_seen, client_seen) = Default::default();
+        let found = tokio::select! {
+            found = probe(&host_s, &host_c, &client_c, true, &host_seen) => found.unwrap(),
+            _ = probe(&client_s, &client_c, &host_c, false, &client_seen) => unreachable!(),
+        };
+        let (direct, socket) = found.expect("the host should find the client through an extra socket");
+        assert!(socket > 0, "found on the main socket, which nothing could reach");
+        assert_eq!(direct.host, extras[socket - 1].local_addr().unwrap());
+        assert_eq!(direct.client, client.local_addr().unwrap());
+        assert!(client_seen.lock().unwrap().peers.contains(&direct.host), "the client would refuse it");
+    }
+
+    #[tokio::test]
+    async fn a_viewer_whose_nat_changes_ports_uses_the_extra_socket_the_host_reached() {
+        let (host, client) = (UdpSocket::bind("127.0.0.1:0").await.unwrap(), UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let extras = sockets(8).await;
+        let host_c = candidates(vec!["127.0.0.1:9".parse().unwrap()], 1);
+        let mut client_c = candidates(vec!["127.0.0.1:9".parse().unwrap()], 2);
+        client_c.hard_nat = true;
+        let host_s = Sockets { main: &host, extras: &[], spray: Spray::Guess(client.local_addr().unwrap()), window: SPRAY_PROBE };
+        let client_s = Sockets { main: &client, extras: &extras, spray: Spray::Open(host.local_addr().unwrap()), window: SPRAY_PROBE };
+        let (host_seen, client_seen) = Default::default();
+        let client_probe = probe(&client_s, &client_c, &host_c, false, &client_seen);
+        tokio::pin!(client_probe);
+        let found = tokio::select! {
+            found = probe(&host_s, &host_c, &client_c, true, &host_seen) => found.unwrap(),
+            _ = &mut client_probe => unreachable!(),
+        };
+        // The decision reaches the viewer over the signaling channel, which takes a moment.
+        let _ = timeout(Duration::from_millis(200), &mut client_probe).await;
+        let (direct, socket) = found.expect("the host should find the viewer's extra socket");
+        assert_eq!(socket, 0);
+        let chosen = client_seen.lock().unwrap().socket_for(direct.client);
+        assert!(chosen > 0, "the viewer would stay on its main socket");
+        assert_eq!(extras[chosen - 1].local_addr().unwrap(), direct.client);
+    }
+}
+
+#[cfg(test)]
 mod relay_reason_tests {
     use super::*;
 
     #[test]
     fn the_reason_names_what_this_pc_saw() {
-        assert!(relay_reason(true, false, true, "x").contains("settings"));
+        assert!(relay_reason(true, false, true, false, "x").contains("settings"));
         let step = "The host got no direct answer from this PC within 2.5 s";
-        assert!(relay_reason(false, false, false, step).ends_with("found no public address (STUN got no answer)"));
-        assert!(relay_reason(false, true, true, step).ends_with("its own port"));
-        assert_eq!(relay_reason(false, true, false, step), step);
+        assert!(relay_reason(false, false, false, false, step).ends_with("found no public address (STUN got no answer)"));
+        assert!(relay_reason(false, true, true, false, step).ends_with("this PC's router gives each destination its own port"));
+        assert!(relay_reason(false, true, false, true, step).ends_with("the other side's router gives each destination its own port"));
+        assert!(relay_reason(false, true, true, true, step).contains("both routers"));
+        assert_eq!(relay_reason(false, true, false, false, step), step);
     }
 }
 
@@ -502,14 +855,15 @@ mod nat_prediction_tests {
         let mut direct = vec![addr("127.0.0.1:9")];
         direct.extend(predicted_targets(stun_saw, &[second_saw]));
         assert!(direct.contains(&client.local_addr().unwrap()));
-        let host_c = Candidates { direct: vec![host.local_addr().unwrap()], key: [1; 32], relay_only: false, balanced_groups: true };
-        let client_c = Candidates { direct, key: [2; 32], relay_only: false, balanced_groups: true };
+        let host_c = candidates(vec![host.local_addr().unwrap()], 1);
+        let client_c = candidates(direct, 2);
         let (host_seen, client_seen) = Default::default();
+        let (host_s, client_s) = (plain(&host), plain(&client));
         let selected = tokio::select! {
-            selected = probe(&host, &host_c, &client_c, true, &host_seen) => selected.unwrap(),
-            _ = probe(&client, &client_c, &host_c, false, &client_seen) => unreachable!(),
+            selected = probe(&host_s, &host_c, &client_c, true, &host_seen) => selected.unwrap(),
+            _ = probe(&client_s, &client_c, &host_c, false, &client_seen) => unreachable!(),
         };
-        assert_eq!(selected.map(|direct| direct.client), Some(client.local_addr().unwrap()));
+        assert_eq!(selected.map(|(direct, _)| direct.client), Some(client.local_addr().unwrap()));
     }
 }
 
@@ -521,17 +875,18 @@ mod peer_reflexive_tests {
     async fn host_selects_a_client_address_it_only_saw_on_probes() {
         let host = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let host_c = Candidates { direct: vec![host.local_addr().unwrap()], key: [1; 32], relay_only: false, balanced_groups: true };
+        let host_c = candidates(vec![host.local_addr().unwrap()], 1);
         // The client advertised a wrong port, as a symmetric NAT's STUN answer would give.
-        let client_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [2; 32], relay_only: false, balanced_groups: true };
+        let client_c = candidates(vec!["127.0.0.1:9".parse().unwrap()], 2);
         let (host_seen, client_seen) = Default::default();
+        let (host_s, client_s) = (plain(&host), plain(&client));
         let started = std::time::Instant::now();
         let selected = tokio::select! {
-            found = probe(&host, &host_c, &client_c, true, &host_seen) => found,
-            _ = probe(&client, &client_c, &host_c, false, &client_seen) => panic!("the host waited for the whole probe window"),
+            found = probe(&host_s, &host_c, &client_c, true, &host_seen) => found,
+            _ = probe(&client_s, &client_c, &host_c, false, &client_seen) => panic!("the host waited for the whole probe window"),
         };
         assert!(started.elapsed() < DIRECT_PROBE / 2);
-        let selected = selected.unwrap().expect("host should pick the learned client address");
+        let (selected, _) = selected.unwrap().expect("host should pick the learned client address");
         assert_eq!(selected.host, host.local_addr().unwrap());
         assert_eq!(selected.client, client.local_addr().unwrap());
     }
@@ -541,20 +896,21 @@ mod peer_reflexive_tests {
         let host = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         // The host's STUN answer named a port its NAT does not use toward this client.
-        let host_c = Candidates { direct: vec!["127.0.0.1:9".parse().unwrap()], key: [1; 32], relay_only: false, balanced_groups: true };
-        let client_c = Candidates { direct: vec![client.local_addr().unwrap()], key: [2; 32], relay_only: false, balanced_groups: true };
-        let seen = std::sync::Mutex::new(Vec::new());
+        let host_c = candidates(vec!["127.0.0.1:9".parse().unwrap()], 1);
+        let client_c = candidates(vec![client.local_addr().unwrap()], 2);
+        let seen = std::sync::Mutex::new(Seen::default());
         // The host is told the client's address, and the client learns the host's from its probes.
         let host_seen = Default::default();
-        let host_probe = probe(&host, &host_c, &client_c, true, &host_seen);
-        let client_probe = probe(&client, &client_c, &host_c, false, &seen);
+        let (host_s, client_s) = (plain(&host), plain(&client));
+        let host_probe = probe(&host_s, &host_c, &client_c, true, &host_seen);
+        let client_probe = probe(&client_s, &client_c, &host_c, false, &seen);
         let selected = tokio::select! {
             found = host_probe => found,
             _ = client_probe => panic!("the host gave up"),
         };
-        let selected = selected.unwrap().expect("the host should accept the address the client saw");
+        let (selected, _) = selected.unwrap().expect("the host should accept the address the client saw");
         assert_eq!(selected.host, host.local_addr().unwrap());
-        assert!(seen.lock().unwrap().contains(&selected.host), "the client would refuse it");
+        assert!(seen.lock().unwrap().peers.contains(&selected.host), "the client would refuse it");
     }
 
     #[test]

@@ -262,6 +262,9 @@ pub struct StartSessionParams {
     pub turn_password: String,
     #[serde(default)]
     pub relay_only: bool,
+    /// Never fall back to a relay; a viewer that can't connect directly gets an error.
+    #[serde(default)]
+    pub direct_only: bool,
     /// Self-hosted `vmax-relay udp` address (`host:port`); its secret stays in the secret store.
     #[serde(default)]
     pub custom_relay_url: String,
@@ -830,6 +833,7 @@ fn build_network_config(effective_signaling: String, params: &StartSessionParams
             (params.turn_server.clone(), params.turn_username.clone(), params.turn_password.clone())
         }),
         relay_plan: if role == SessionRole::Host { host_relay_plan(params) } else { Default::default() },
+        direct_only: params.direct_only && !params.relay_only,
         ..Default::default()
     }
 }

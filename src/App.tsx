@@ -191,6 +191,9 @@ export function App() {
   const [signalingUrl, setSignalingUrl] = useState(savedSignalingUrl);
   const [enableStun, setEnableStun] = useState(true);
   const [relayOnly, setRelayOnly] = useState(false);
+  // Never stream through a relay; a viewer that can't connect directly gets an error instead.
+  const [directOnly, setDirectOnly] = useState(() => storedFlag("vmax.directOnly"));
+  useEffect(() => { storeFlag("vmax.directOnly", directOnly); }, [directOnly]);
   const [relayTesting, setRelayTesting] = useState(false);
   const [relayTestResult, setRelayTestResult] = useState<string | null>(null);
   const [buildVersion, setBuildVersion] = useState<string | null>(null);
@@ -620,6 +623,7 @@ export function App() {
       capture_display: captureDisplay || null,
       match_viewer_display: !!captureDisplay && matchViewerDisplay,
       host_only_input: hostOnlyInput,
+      direct_only: directOnly,
       guest_controller_only: guestControllerOnly,
       audio_process_id: config.audio.gameOnly ? Number(config.audio.gamePid) : null,
       exclude_discord_audio: config.audio.excludeDiscord,
@@ -664,6 +668,7 @@ export function App() {
         params: {
           ...params,
           relay_only: relayOnly && (auto || /^wss:\/\//i.test(params.signaling_url)),
+          direct_only: directOnly && !relayOnly,
         },
         savedOnly: !!savedEndpoint,
       });
@@ -1097,7 +1102,7 @@ export function App() {
       document.removeEventListener("visibilitychange", connect);
       window.removeEventListener("online", connect);
     };
-  }, [saved, autoSuspended, automaticAttempts, settingsOpen, qrOpen, busy, friendAction, friendAccess, requestedFriends, isSessionActive, view, config, enableStun, relayOnly, canHost]);
+  }, [saved, autoSuspended, automaticAttempts, settingsOpen, qrOpen, busy, friendAction, friendAccess, requestedFriends, isSessionActive, view, config, enableStun, relayOnly, directOnly, canHost]);
 
   useEffect(() => {
     if (dropRetries === null || dropRetries >= 5 || !lastJoin || settingsOpen || qrOpen || busy || isSessionActive || view !== "lobby") return;
@@ -1517,7 +1522,8 @@ export function App() {
                         </label>
                         <label className="vmax-row">
                           <span><strong>Always use the relay</strong><small>Slower, but works on strict networks</small></span>
-                          <input type="checkbox" checked={relayOnly} disabled={busy || isSessionActive} onChange={(event) => setRelayOnly(event.target.checked)} />
+                          <input type="checkbox" checked={relayOnly} disabled={busy || isSessionActive}
+                            onChange={(event) => { setRelayOnly(event.target.checked); if (event.target.checked) setDirectOnly(false); }} />
                         </label>
                         <label className="vmax-row">
                           <span><strong>Guest controller only</strong><small>Guests get a controller but no keyboard or mouse</small></span>
@@ -1525,6 +1531,13 @@ export function App() {
                             onChange={(event) => setGuestControllerOnly(event.target.checked)} />
                         </label>
                       </>
+                    )}
+                    {page === "sessions" && (
+                      <label className="vmax-row">
+                        <span><strong>Direct only, never relay</strong><small>If no direct path opens, the stream stops with the reason instead of using the relay</small></span>
+                        <input type="checkbox" checked={directOnly} disabled={busy || isSessionActive}
+                          onChange={(event) => { setDirectOnly(event.target.checked); if (event.target.checked) setRelayOnly(false); }} />
+                      </label>
                     )}
                   </div>
                   <div className="vmax-chip-row">
