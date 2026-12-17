@@ -109,6 +109,8 @@ impl CaptureWorker {
             display: source.display,
             display_checked: None,
             to_sdr: None,
+            gdi: None,
+            compatibility: source.compatibility,
         };
         let mut worker = Self {
             view,
@@ -154,7 +156,12 @@ impl CaptureWorker {
                         // lock for the whole wait and stalls every GPU call of the encoder.
                         let result = source.capture_frame(0, false);
                         let capture_time = started.elapsed();
-                        if !matches!(result, Ok(true)) || source.static_screen {
+                        if source.compatibility {
+                            // A GDI grab copies the whole screen through the CPU: once per
+                            // frame is all the encoder can use.
+                            let period = Duration::from_millis(u64::from(1000 / u32::from(target_fps)).max(1));
+                            thread::sleep(period.saturating_sub(capture_time));
+                        } else if !matches!(result, Ok(true)) || source.static_screen {
                             thread::sleep(Duration::from_millis(1));
                         }
                         let retry = matches!(&result, Ok(false)) && !source.has_valid_frame();
