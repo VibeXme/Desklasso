@@ -515,7 +515,8 @@ impl Room {
             None
         };
         let exchange = setup::Exchange::select(send, recv, exchange).await?;
-        match setup::negotiate(connection.clone(), exchange, &self.config, true).await?.0 {
+        // Boxed: the setup future is large, and a debug build ran out of stack on a worker.
+        match Box::pin(setup::negotiate(connection.clone(), exchange, &self.config, true)).await?.0 {
             setup::Transport::Raw(link) => self.stream(link, slot, control_rx, rumble_rx).await,
             setup::Transport::Rtc(link) => self.stream(link, slot, control_rx, rumble_rx).await,
         }
@@ -1157,7 +1158,7 @@ async fn connect_client(
                 None
             };
             let exchange = setup::Exchange::select(send, recv, region).await?;
-            let (transport, why) = setup::negotiate(connection.clone(), exchange, &config, false).await?;
+            let (transport, why) = Box::pin(setup::negotiate(connection.clone(), exchange, &config, false)).await?;
             if let Some(why) = &why {
                 tracing::info!(reason = %why, "streaming through a relay");
             }
