@@ -500,6 +500,95 @@ fn masked(doc_url: &str, fields: &[&str]) -> String {
     url.to_string()
 }
 
+// ---------------------------------------------------------------- friends ---
+
+/// Collections the friends feature reads and writes. Firestore rules decide who may touch which
+/// document; this list only keeps the app from being turned into a general Firestore client.
+pub const FRIEND_COLLECTIONS: &[&str] = &["profiles", "friendCodes", "presence", "friendships", "shares", "knocks"];
+
+/// A friends request from the UI: `path` is `collection/docId`, or empty for a `runQuery`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendsCall {
+    pub method: String,
+    #[serde(default)]
+    pub path: String,
+    /// Field paths for a PATCH that sets only some fields.
+    #[serde(default)]
+    pub update_mask: Vec<String>,
+    /// For a create that must not overwrite: `Some(false)`; for an update of an existing doc: `Some(true)`.
+    #[serde(default)]
+    pub exists: Option<bool>,
+    #[serde(default)]
+    pub body: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FriendsReply {
+    pub uid: String,
+    /// HTTP status; 404 means the document isn't there.
+    pub status: u16,
+    pub body: Value,
+}
+
+fn plain_segment(part: &str) -> bool {
+    (1..=128).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Checks a friends request and returns its Firestore URL under `documents/`.
+pub fn friends_url(config: &FirebaseConfig, call: &FriendsCall) -> Result<(reqwest::Method, String), String> {
+    let base = format!("https://firestore.googleapis.com/v1/projects/{}/databases/(default)/documents", config.project_id);
+    let method = match call.method.as_str() {
+        "GET" => reqwest::Method::GET,
+        "PATCH" => reqwest::Method::PATCH,
+        "DELETE" => reqwest::Method::DELETE,
+        "QUERY" => reqwest::Method::POST,
+        _ => return Err("Unsupported friends request.".into()),
+    };
+    if call.method == "QUERY" {
+        if !call.path.is_empty() {
+            return Err("Unsupported friends request.".into());
+        }
+        let from = call.body.as_ref().and_then(|body| body.pointer("/structuredQuery/from/0/collectionId")).and_then(Value::as_str);
+        if !from.is_some_and(|name| FRIEND_COLLECTIONS.contains(&name)) {
+            return Err("Unsupported friends request.".into());
+        }
+        return Ok((method, format!("{base}:runQuery")));
+    }
+    let mut parts = call.path.split('/');
+    let (Some(collection), Some(doc), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err("Unsupported friends request.".into());
+    };
+    if !FRIEND_COLLECTIONS.contains(&collection) || !plain_segment(doc) {
+        return Err("Unsupported friends request.".into());
+    }
+    let mut url = url::Url::parse(&format!("{base}/{collection}/{doc}")).map_err(|e| e.to_string())?;
+    for field in &call.update_mask {
+        if !field.split('.').all(|part| plain_segment(part) || (part.starts_with('`') && part.ends_with('`') && plain_segment(&part[1..part.len() - 1]))) {
+            return Err("Unsupported friends request.".into());
+        }
+        url.query_pairs_mut().append_pair("updateMask.fieldPaths", field);
+    }
+    if let Some(exists) = call.exists {
+        url.query_pairs_mut().append_pair("currentDocument.exists", if exists { "true" } else { "false" });
+    }
+    Ok((method, url.to_string()))
+}
+
+/// Runs one friends request as the signed-in user.
+pub async fn friends_request(config: &FirebaseConfig, call: &FriendsCall) -> Result<FriendsReply, String> {
+    let (method, url) = friends_url(config, call)?;
+    let (token, uid) = id_token(config).await?;
+    let mut request = http().request(method, url).bearer_auth(token);
+    if let Some(body) = &call.body {
+        request = request.json(body);
+    }
+    let response = request.send().await.map_err(|e| format!("No connection to Firebase: {e}"))?;
+    let status = response.status().as_u16();
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    Ok(FriendsReply { uid, status, body })
+}
+
 // ------------------------------------------------------- account devices ---
 
 /// One of the account's own devices. `invite` is its live host invite, if it is hosting.
@@ -807,5 +896,25 @@ mod tests {
         std::fs::write(dir.join("firebase.config.json"), r#"{"apiKey":"k","projectId":"bad/../x"}"#).unwrap();
         assert!(FirebaseConfig::load(Some(&dir)).is_none() || option_env!("VMAX_FIREBASE_PROJECT_ID").is_some());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn friends_requests_stay_inside_the_friend_collections() {
+        let config = FirebaseConfig { api_key: "k".into(), project_id: "p".into(), ..Default::default() };
+        let call = |method: &str, path: &str| FriendsCall { method: method.into(), path: path.into(), update_mask: vec![], exists: None, body: None };
+        assert!(friends_url(&config, &call("GET", "profiles/abc123")).is_ok());
+        assert!(friends_url(&config, &call("GET", "users/abc123")).is_err());
+        assert!(friends_url(&config, &call("GET", "profiles/../users/x")).is_err());
+        assert!(friends_url(&config, &call("GET", "profiles")).is_err());
+        assert!(friends_url(&config, &call("POST", "profiles/abc")).is_err());
+        let query = FriendsCall { body: Some(json!({"structuredQuery": {"from": [{"collectionId": "users"}]}})), ..call("QUERY", "") };
+        assert!(friends_url(&config, &query).is_err());
+        let query = FriendsCall { body: Some(json!({"structuredQuery": {"from": [{"collectionId": "friendships"}]}})), ..call("QUERY", "") };
+        assert!(friends_url(&config, &query).unwrap().1.ends_with("documents:runQuery"));
+        let patch = FriendsCall { update_mask: vec!["perms.keyboard".into(), "`d_1`".into()], exists: Some(false), ..call("PATCH", "shares/a_b") };
+        let (_, url) = friends_url(&config, &patch).unwrap();
+        assert!(url.contains("updateMask.fieldPaths=perms.keyboard") && url.contains("currentDocument.exists=false"));
+        let bad = FriendsCall { update_mask: vec!["a b".into()], ..call("PATCH", "shares/a_b") };
+        assert!(friends_url(&config, &bad).is_err());
     }
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Download, Globe, Radio, Square, Users, Wifi } from "lucide-react";
+import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MousePointer2, Square, UserX, Users, Wifi } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { QRCodeSVG } from "qrcode.react";
 import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
@@ -25,6 +25,13 @@ interface HostingDashboardProps {
   guestPermissions: GuestPermissions;
   onGuestPermissions: (permissions: GuestPermissions) => Promise<void>;
   switchingToApprovedHosting: boolean;
+  /** Limits set for one guest, by player slot (missing = everything the global settings allow). */
+  slotPermissions: Record<number, GuestPermissions>;
+  onSlotPermissions: (slot: number, permissions: GuestPermissions) => Promise<void>;
+  onRemoveGuest: (slot: number) => Promise<void>;
+  /** Guests recognised as friends, by slot. */
+  friendSlots: Record<number, string>;
+  resolutionLabel: string;
 }
 
 export interface GuestPermissions {
@@ -44,11 +51,19 @@ const PHASE_LABEL: Record<ConnectionPhase, string> = {
   failed: "Couldn’t connect",
 };
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestPermissions, onGuestPermissions }: HostingDashboardProps) {
+const ALL_INPUT: GuestPermissions = { keyboard: true, mouse: true, controller: true };
+const INPUTS = [
+  ["controller", "Controller", Gamepad2],
+  ["keyboard", "Keyboard", Keyboard],
+  ["mouse", "Mouse", MousePointer2],
+] as const;
+
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestPermissions, onGuestPermissions, slotPermissions, onSlotPermissions, onRemoveGuest, friendSlots, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   const connected = telemetry.phase === "connected";
   const [inputError, setInputError] = useState("");
   const [updatingInput, setUpdatingInput] = useState(false);
+  const [removing, setRemoving] = useState<number | null>(null);
   const auto = telemetry.invite_uri?.startsWith("vmax://join/auto?") ?? false;
   const invite = (telemetry.phase === "waiting_for_peer" || (auto && connected)) && !telemetry.saved_session
     ? telemetry.invite_uri : null;
@@ -74,86 +89,56 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
     relayed: telemetry.relayed,
   });
 
+  const guests = telemetry.guests ?? [];
+  const ownerSlot = guests.length ? Math.min(...guests.map((item) => item.slot)) : null;
+  const playerCount = auto ? telemetry.active_players ?? guests.length : connected ? 1 : 0;
+  const bitrate = (connected ? telemetry.target_bitrate_bps / 1_000_000 : config.video.bitrateMbps).toFixed(1);
+
   return (
-    <main className="vmax-lobby">
+    <main className="vmax-lobby vmax-workspace-content">
       <section className="vmax-panel vmax-host-panel">
-        <div className="vmax-session-head">
-          <div className="vmax-intro">
-            <div className="vmax-symbol"><Radio size={21} /></div>
-            <div><h1>Hosting</h1><p role="status">{auto && connected ? `${telemetry.active_players ?? 0}/4 players connected` : PHASE_LABEL[telemetry.phase]}</p></div>
+        <header className="vmax-page-head">
+          <div>
+            <p className="vmax-kicker"><span className="vmax-live-dot" data-live={connected} aria-hidden="true" />{connected ? "Live" : PHASE_LABEL[telemetry.phase]}</p>
+            <h1>Hosting live session</h1>
+            <p role="status">{resolutionLabel} · {config.video.framerate} FPS · {bitrate} Mbps · {playerCount}/{auto ? 4 : 1} {auto ? "players" : "viewer"} connected</p>
           </div>
           <div className="vmax-chip-row">
-            {onOpenFriends && <button type="button" className="vmax-secondary" onClick={onOpenFriends}><Users size={16} /> Friends</button>}
-            <button type="button" className="vmax-secondary" disabled={busy} onClick={onStopHosting}><Square size={15} /> {switchingToApprovedHosting ? "Switch to friends-only hosting" : "Stop Hosting"}</button>
+            {onOpenFriends && <button type="button" className="vmax-secondary" onClick={onOpenFriends}><Users size={16} /> Save as friend</button>}
+            <button type="button" className="vmax-secondary vmax-danger-button" disabled={busy} onClick={onStopHosting}><Square size={15} /> {switchingToApprovedHosting ? "Switch to friends-only hosting" : "Stop hosting"}</button>
           </div>
-        </div>
+        </header>
 
         {telemetry.last_error && <p className="vmax-error" role="alert">{telemetry.last_error}</p>}
         {inputError && <p className="vmax-error" role="alert">{inputError}</p>}
-        {connected && (
-          <fieldset className="vmax-form" disabled={updatingInput}>
-            <legend>Guest input</legend>
-            {auto && <p className="vmax-status">Player 1 uses the keyboard and mouse. Each player has a separate controller slot.</p>}
-            <div className="vmax-chip-row">
-              {(["keyboard", "mouse", "controller"] as const).map((device) => (
-                <label key={device} className="vmax-secondary capitalize">
-                  <input type="checkbox" checked={guestPermissions[device]} disabled={hostOnlyInput} onChange={(event) => {
-                    setInputError("");
-                    setUpdatingInput(true);
-                    void onGuestPermissions({ ...guestPermissions, [device]: event.target.checked })
-                      .catch((err) => setInputError(String(err))).finally(() => setUpdatingInput(false));
-                  }} /> {device}
-                </label>
-              ))}
-            </div>
-          <button type="button" className="vmax-secondary" aria-pressed={hostOnlyInput}
-            onClick={() => {
-              setInputError("");
-              void onToggleHostOnly().catch((err) => setInputError(String(err)));
-            }}>
-            {hostOnlyInput ? "Give guests control back" : "Only I control this PC"}
-          </button>
-          </fieldset>
-        )}
 
         {invite && (
-          <div className="vmax-invite">
-            <div className="vmax-qr"><QRCodeSVG value={invite} size={112} level="M" /></div>
+          <section className="vmax-glass-card vmax-invite">
+            <div className="vmax-qr"><QRCodeSVG value={invite} size={124} level="M" /></div>
             <div className="vmax-form">
-              <label htmlFor="vmax-share-link">{internet ? <Globe size={15} /> : <Wifi size={15} />} {internet ? "Local and internet invite" : "Local only · internet relay unavailable"}</label>
-              <input id="vmax-share-link" readOnly value={invite} onFocus={(event) => event.currentTarget.select()} />
-              <button type="button" className="vmax-primary" aria-label="Copy full invite link" onClick={() => void copy(invite, "link")}>
-                {copyState === "link" ? <Check size={16} /> : <Copy size={16} />}
-                {copyState === "link" ? "Copied" : "Copy full invite link"}
-              </button>
-              {(!internet || auto) && telemetry.room_code && <button type="button" className="vmax-secondary" aria-label="Copy room code" onClick={() => void copy(telemetry.room_code!, "code")}>
-                {copyState === "code" ? "Code copied" : telemetry.room_code}
-              </button>}
+              <p className="vmax-section-label">{internet ? <Globe size={14} /> : <Wifi size={14} />} {internet ? "Local & internet invite" : "Local only · internet relay unavailable"}</p>
+              <p className="vmax-status">{auto ? "Anyone with the full invite link joins directly. Short code guests wait for your approval." : "Anyone with this link or code joins right away. Share it only with people you trust."}</p>
+              <input id="vmax-share-link" aria-label="Invite link" readOnly value={invite} onFocus={(event) => event.currentTarget.select()} />
+              <div className="vmax-chip-row">
+                <button type="button" className="vmax-primary" aria-label="Copy full invite link" onClick={() => void copy(invite, "link")}>
+                  {copyState === "link" ? <Check size={16} /> : <Copy size={16} />}
+                  {copyState === "link" ? "Copied" : "Copy invite link"}
+                </button>
+                {(!internet || auto) && telemetry.room_code && <button type="button" className="vmax-secondary vmax-mono" aria-label="Copy room code" onClick={() => void copy(telemetry.room_code!, "code")}>
+                  {copyState === "code" ? "Code copied" : telemetry.room_code}
+                </button>}
+              </div>
               {copyState === "failed" && <p className="vmax-status" role="status">Select the link and copy it manually.</p>}
             </div>
-          </div>
-        )}
-
-        {connected && (telemetry.guests?.length ?? 0) > 0 && (
-          <section className="vmax-form" aria-label="Guests">
-            <h2 className="vmax-section-label">Guests</h2>
-            <ul className="vmax-guests">
-              {telemetry.guests!.map((guest) => (
-                <li key={guest.slot}>
-                  <span>{guest.name ?? `Player ${guest.slot + 1}`}{guest.slot === Math.min(...telemetry.guests!.map((item) => item.slot)) ? " · keyboard and mouse" : ""}</span>
-                  <span>{guest.rtt_ms > 0 ? `${Math.round(guest.rtt_ms)} ms` : "—"}</span>
-                </li>
-              ))}
-            </ul>
           </section>
         )}
 
-        {telemetry.saved_session && !connected && <p className="vmax-status">Waiting for an approved device.</p>}
         {connected && (
-          <dl className="vmax-metrics">
-            <div><dt>Connection</dt><dd>{connectionPathLabel(telemetry.connection_path, telemetry.relayed)}</dd></div>
-            <div><dt>Ping</dt><dd>{telemetry.rtt_ms.toFixed(1)} ms</dd></div>
-            <div><dt>Video</dt><dd>{hardware.fps} FPS</dd></div>
+          <dl className="vmax-tiles">
+            <div className="vmax-glass-card"><dt>Path</dt><dd>{connectionPathLabel(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr)}</dd></div>
+            <div className="vmax-glass-card"><dt>Round-trip ping</dt><dd>{telemetry.rtt_ms.toFixed(1)} ms</dd></div>
+            <div className="vmax-glass-card"><dt>Encoder output</dt><dd>{hardware.fps} FPS</dd></div>
+            <div className="vmax-glass-card"><dt>Target bitrate</dt><dd>{bitrate} Mbps</dd></div>
           </dl>
         )}
         {connected && (
@@ -162,6 +147,69 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             <div><p>{health.text}</p>{health.fix && <p className="vmax-status">{health.fix}</p>}</div>
           </div>
         )}
+
+        {connected && (
+          <section className="vmax-glass-card vmax-form" aria-label="Guest input controls">
+            <fieldset className="vmax-form" disabled={updatingInput}>
+              <legend className="vmax-section-label">Guest input controls</legend>
+              {auto && <p className="vmax-status">The first player uses the keyboard and mouse. Each player has their own controller slot.</p>}
+              <div className="vmax-chip-row">
+                {INPUTS.map(([device, label, Icon]) => (
+                  <label key={device} className="vmax-check">
+                    <input type="checkbox" checked={guestPermissions[device]} disabled={hostOnlyInput} onChange={(event) => {
+                      setInputError("");
+                      setUpdatingInput(true);
+                      void onGuestPermissions({ ...guestPermissions, [device]: event.target.checked })
+                        .catch((err) => setInputError(String(err))).finally(() => setUpdatingInput(false));
+                    }} /><Icon size={15} /> {label}
+                  </label>
+                ))}
+                <button type="button" className="vmax-secondary" aria-pressed={hostOnlyInput}
+                  onClick={() => {
+                    setInputError("");
+                    void onToggleHostOnly().catch((err) => setInputError(String(err)));
+                  }}>
+                  {hostOnlyInput ? "Give guests control back" : "Only I control this PC"}
+                </button>
+              </div>
+            </fieldset>
+
+            {guests.length > 0 && (
+              <ul className="vmax-guest-list" aria-label="Guests">
+                {guests.map((guest) => {
+                  const mine = slotPermissions[guest.slot] ?? ALL_INPUT;
+                  const name = guest.name ?? `Player ${guest.slot + 1}`;
+                  return (
+                    <li key={guest.slot}>
+                      <div className="vmax-avatar" aria-hidden="true">{name.charAt(0).toUpperCase()}</div>
+                      <span className="vmax-guest-text">
+                        <b>{name}{friendSlots[guest.slot] && <span className="vmax-chip">Friend</span>}</b>
+                        <small>Controller slot {guest.slot + 1}{guest.slot === ownerSlot ? " · keyboard and mouse" : ""} · {guest.rtt_ms > 0 ? `${Math.round(guest.rtt_ms)} ms` : "—"}</small>
+                      </span>
+                      <span className="vmax-guest-perms" role="group" aria-label={`What ${name} can use`}>
+                        {INPUTS.map(([device, label, Icon]) => (
+                          <button key={device} type="button" className="vmax-icon-button" aria-label={`${label} for ${name}`} aria-pressed={mine[device] && guestPermissions[device] && !hostOnlyInput}
+                            disabled={hostOnlyInput || !guestPermissions[device]}
+                            onClick={() => {
+                              setInputError("");
+                              void onSlotPermissions(guest.slot, { ...mine, [device]: !mine[device] }).catch((err) => setInputError(String(err)));
+                            }}><Icon size={15} /></button>
+                        ))}
+                        {auto && <button type="button" className="vmax-icon-button vmax-danger-button" aria-label={`Remove ${name}`} disabled={removing === guest.slot}
+                          onClick={() => {
+                            setRemoving(guest.slot);
+                            void onRemoveGuest(guest.slot).catch((err) => setInputError(String(err))).finally(() => setRemoving(null));
+                          }}><UserX size={15} /></button>}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {telemetry.saved_session && !connected && <p className="vmax-status">Waiting for an approved device.</p>}
 
         {logs.some((entry) => entry.summary.includes("ViGEmBus")) && (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
