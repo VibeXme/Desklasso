@@ -58,6 +58,8 @@ mod turn_relay;
 mod updater;
 mod relay_usage;
 mod secret_store;
+mod service_client;
+mod service_proto;
 mod cloud_sync;
 mod vmax_relay_client;
 pub mod vmax_relay_wire;
@@ -783,6 +785,8 @@ pub fn run() {
             commands::controller_driver_status,
             commands::install_controller_driver,
             commands::restart_as_administrator,
+            commands::uac_service_status,
+            commands::control_uac_service,
             commands::join_session,
             commands::stop_session,
             commands::get_network_snapshot,

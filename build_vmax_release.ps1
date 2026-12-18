@@ -154,6 +154,15 @@ function Build-Windows {
     if ($imports -match '^\s*(WebView2Loader|VCRUNTIME\w*|MSVCP\w*)\.dll\s*$') {
         throw 'The Windows executable still requires a companion loader or Visual C++ runtime DLL.'
     }
+    & cargo build --manifest-path (Join-Path $PSScriptRoot 'src-tauri\Cargo.toml') --release --bin vmax-service --target $target --locked
+    if ($LASTEXITCODE) { throw "Windows service build failed with exit code $LASTEXITCODE." }
+    $serviceExe = Join-Path (Get-CargoTargetDirectory) "$target\release\vmax-service.exe"
+    if (-not (Test-Path $serviceExe)) { throw "Windows service executable was not produced at $serviceExe." }
+    $svcImports = & dumpbin.exe /nologo /dependents $serviceExe
+    if ($LASTEXITCODE) { throw 'Could not verify the Windows service executable dependencies.' }
+    if ($svcImports -match '^\s*(WebView2Loader|VCRUNTIME\w*|MSVCP\w*)\.dll\s*$') {
+        throw 'The Windows service executable still requires a companion loader or Visual C++ runtime DLL.'
+    }
     $destination = Join-Path $PSScriptRoot 'VmaX.exe'
     try {
         Copy-Item -LiteralPath $exe -Destination $destination -Force
@@ -178,15 +187,24 @@ function Build-WindowsInstaller {
 
     # Stage app files for NSIS
     $target = 'x86_64-pc-windows-msvc'
-    $exe = Join-Path (Get-CargoTargetDirectory) "$target\release\vmax.exe"
+    $targetDir = Get-CargoTargetDirectory
+    $exe = Join-Path $PSScriptRoot 'VmaX.exe'
+    if (-not (Test-Path $exe)) {
+        $exe = Join-Path $targetDir "$target\release\vmax.exe"
+    }
     if (-not (Test-Path $exe)) { throw "Windows executable not found at $exe. Run Build-Windows first." }
+    $serviceExe = Join-Path $targetDir "$target\release\vmax-service.exe"
+    if (-not (Test-Path $serviceExe)) { throw "Windows service executable not found at $serviceExe. Run Build-Windows first." }
 
     $stagingDir = Join-Path $PSScriptRoot 'src-tauri\windows\nsis\app'
     Remove-LockedDirectory $stagingDir
     New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
 
-    # Copy the executable and any companion files (none expected, but be safe)
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $stagingDir 'VmaX.exe') -Force
+    $stagedExe = Join-Path $stagingDir 'VmaX.exe'
+    $stagedService = Join-Path $stagingDir 'VmaXService.exe'
+    Copy-Item -LiteralPath $exe -Destination $stagedExe -Force
+    Copy-Item -LiteralPath $serviceExe -Destination $stagedService -Force
+    & (Join-Path $PSScriptRoot 'tools\sign-windows.ps1') -Path @($stagedService)
 
     # The WebView2 bootstrapper is embedded straight from this folder by vmax.nsi.
     $prereqDir = Join-Path $PSScriptRoot 'src-tauri\windows\nsis'

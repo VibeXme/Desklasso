@@ -1,5 +1,10 @@
 ## Unreleased
 
+- **More looks, backdrops, and wallpaper controls.** Added Sakura Glass, Forest Mist and Cyber Noir looks; Nebula, Ocean, Ember and Cyber backdrops; a live theme preview card in Appearance Studio; wallpaper Fill/Fit framing, dim scrim and softness blur sliders; and light-theme polish across Paper, Manga Ink and Frost Light.
+- **Tidy Settings.** Removed duplicate TURN fields (keep ExpressTURN testing inside Relay), grouped Network & Audio clearly, unified switches and light-theme styling across every tab.
+- **Profile pictures, VIP crown and Admin Console.** Upload/crop a profile photo in Account or Friends, display VIP crowns granted by verified admins, and unlock a Firestore-gated Admin Console (`admins/{uid}`) with VIP badge management, avatar moderation and global announcements.
+- **Automatic update notification.** Windows and desktop builds now post a system notification when a new update is ready or available, never interrupting active sessions.
+- **Opt-in UAC & lock-screen control (Windows service).** `VmaX-Setup.exe` and Settings → General now let you opt in to installing `VmaXService.exe` so remote guests can see and interact with Windows UAC prompts and the lock screen (with an explicit security warning).
 - **New looks: Paper, Retro Anime and Manga Ink.** Pick them in Appearance. Paper is warm cream with ink text and no blur, Retro Anime is a 90s sunset with neon pink, and Manga Ink is black and white with halftone dots and sharp corners.
 - **Five more built-in backdrops.** Sunset, Sakura, Forest, Paper and Halftone join Aurora, Cobalt and Amber.
 - **Windows installer.** Releases now include `VmaX-Setup.exe` next to the portable `VmaX.exe`. It installs for the current user without an administrator prompt, installs the WebView2 Runtime only if it is missing, and adds Start Menu and optional desktop shortcuts plus an uninstaller.

@@ -92,15 +92,33 @@ jobs:
             exit $status
           }
 
-      - name: Build Windows executable
+      - name: Build Windows executable and UAC service helper
         shell: pwsh
         run: |
           npm.cmd run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --manifest-path src-tauri/Cargo.toml --release --bin vmax-service --target x86_64-pc-windows-msvc --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $meta = cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --no-deps --locked | ConvertFrom-Json
           $exe = Join-Path $meta.target_directory 'x86_64-pc-windows-msvc\release\vmax.exe'
           if (-not (Test-Path $exe)) { throw "Windows executable was not produced at $exe" }
+          $serviceExe = Join-Path $meta.target_directory 'x86_64-pc-windows-msvc\release\vmax-service.exe'
+          if (-not (Test-Path $serviceExe)) { throw "Windows service executable was not produced at $serviceExe" }
           Copy-Item -LiteralPath $exe -Destination 'VmaX.exe' -Force
+          $staging = 'src-tauri\windows\nsis\app'
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item -LiteralPath $serviceExe -Destination (Join-Path $staging 'VmaXService.exe') -Force
+
+      - name: Sign Windows executables before packaging installer
+        shell: pwsh
+        env:
+          VMAX_SIGN_CERT_PFX_BASE64: ${{ secrets.VMAX_SIGN_CERT_PFX_BASE64 }}
+          VMAX_SIGN_CERT_PASSWORD: ${{ secrets.VMAX_SIGN_CERT_PASSWORD }}
+          VMAX_SIGN_CERT_THUMBPRINT: ${{ secrets.VMAX_SIGN_CERT_THUMBPRINT }}
+          VMAX_SIGN_TIMESTAMP_URL: ${{ secrets.VMAX_SIGN_TIMESTAMP_URL }}
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX.exe', 'src-tauri\windows\nsis\app\VmaXService.exe'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Build Windows installer
         shell: pwsh
@@ -126,7 +144,7 @@ jobs:
           if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
           Copy-Item -LiteralPath (Join-Path $nsisDir 'VmaX-Setup.exe') -Destination 'VmaX-Setup.exe' -Force
 
-      - name: Sign Windows executable and installer
+      - name: Sign Windows installer
         shell: pwsh
         env:
           VMAX_SIGN_CERT_PFX_BASE64: ${{ secrets.VMAX_SIGN_CERT_PFX_BASE64 }}
@@ -134,8 +152,6 @@ jobs:
           VMAX_SIGN_CERT_THUMBPRINT: ${{ secrets.VMAX_SIGN_CERT_THUMBPRINT }}
           VMAX_SIGN_TIMESTAMP_URL: ${{ secrets.VMAX_SIGN_TIMESTAMP_URL }}
         run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX.exe'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX-Setup.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 

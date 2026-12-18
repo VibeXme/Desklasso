@@ -43,7 +43,7 @@ export function PingGraph({ samples, currentMs, minMs }: PingGraphProps) {
           <span>Ping</span>
         </div>
         <div className="text-right">
-          <div className="text-3xl font-semibold tracking-tight text-white tabular-nums">
+          <div className="text-3xl font-semibold tracking-tight text-[var(--vmax-text)] tabular-nums">
             {currentMs.toFixed(1)}
             <span className="ml-1 text-xs font-normal text-zinc-500">ms</span>
           </div>

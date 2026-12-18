@@ -18,7 +18,10 @@
   --vmax-ok: #6fd39a;
   --vmax-warm: #e8a04a;
   --vmax-glow: var(--vmax-surface);
-  --vmax-control-border: color-mix(in srgb, var(--vmax-line), #ffffff 8%);
+  --vmax-control-border: color-mix(in srgb, var(--vmax-line), var(--vmax-text) 10%);
+  --vmax-wallpaper-fit: cover;
+  --vmax-wallpaper-dim: 0.24;
+  --vmax-wallpaper-blur: 0px;
   --vmax-radius: 8px;
   --vmax-radius-lg: 12px;
   /* Glass: Appearance Studio overrides these on <html>. */
@@ -207,15 +210,15 @@ html.vmax-native-video .vmax-stream {
   background: var(--vmax-accent);
   color: var(--vmax-accent-text);
 }
-.vmax-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--vmax-accent), white 14%); }
+.vmax-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--vmax-accent), var(--vmax-text) 14%); }
 .vmax-secondary, .vmax-tile, .vmax-device {
   border: 1px solid var(--vmax-control-border);
   background: var(--vmax-card);
   color: var(--vmax-text);
 }
 .vmax-secondary:hover:not(:disabled), .vmax-tile:hover:not(:disabled), .vmax-device:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--vmax-control-border), white 18%);
-  background: color-mix(in srgb, var(--vmax-card), white 3%);
+  border-color: color-mix(in srgb, var(--vmax-control-border), var(--vmax-text) 18%);
+  background: color-mix(in srgb, var(--vmax-card), var(--vmax-text) 5%);
 }
 .vmax-secondary[aria-pressed="true"] {
   border-color: var(--vmax-accent);
@@ -230,7 +233,7 @@ html.vmax-native-video .vmax-stream {
 .vmax-tile, .vmax-device { justify-content: flex-start; text-align: left; padding: 10px 14px; }
 .vmax-tile { min-height: 56px; }
 .vmax-tile-primary:not(:disabled) { background: var(--vmax-accent); color: var(--vmax-accent-text); border-color: transparent; }
-.vmax-tile-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--vmax-accent), white 14%); }
+.vmax-tile-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--vmax-accent), var(--vmax-text) 14%); }
 .vmax-tile > span, .vmax-device > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .vmax-tile > svg, .vmax-device > svg { flex: none; }
 .vmax-tile small, .vmax-device small { display: block; margin-top: 2px; font-size: 12px; font-weight: 450; opacity: .75; }
@@ -288,7 +291,7 @@ html.vmax-native-video .vmax-stream {
   border-radius: var(--vmax-radius);
   border: 1px solid color-mix(in srgb, var(--vmax-danger), transparent 60%);
   background: color-mix(in srgb, var(--vmax-danger), transparent 90%);
-  color: #ffd5d5;
+  color: color-mix(in srgb, var(--vmax-danger), var(--vmax-text) 42%);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -440,17 +443,54 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 .vmax-preset-panel { border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius-lg); background: var(--vmax-surface); padding: 12px; }
 .vmax-preset-row { gap: 6px; }
 .vmax-preset-chip { display: inline-flex; align-items: stretch; border: 1px solid var(--vmax-control-border); border-radius: 9999px; background: var(--vmax-card); overflow: hidden; }
-.vmax-preset-chip:hover { border-color: color-mix(in srgb, var(--vmax-control-border), white 18%); }
+.vmax-preset-chip:hover { border-color: color-mix(in srgb, var(--vmax-control-border), var(--vmax-text) 18%); }
 .vmax-preset-chip > button { min-height: 32px; padding: 0 12px; border: 0; background: transparent; color: var(--vmax-text); font-size: 12.5px; }
 .vmax-preset-chip > button[aria-pressed="true"] { color: var(--vmax-accent-text); background: var(--vmax-accent); }
 .vmax-preset-chip > .vmax-preset-remove { padding-inline: 6px 10px; color: var(--vmax-muted); border-left: 1px solid var(--vmax-control-border); }
 .vmax-preset-chip > .vmax-preset-remove:hover { color: var(--vmax-danger); }
 
 [data-stream-controls] button { border-color: var(--vmax-control-border); }
-[data-stream-controls] button[aria-label="Disconnect"] { color: #ffd5d5; border-color: color-mix(in srgb, var(--vmax-danger), transparent 40%); }
+[data-stream-controls] button[aria-label="Disconnect"] { color: var(--vmax-danger); border-color: color-mix(in srgb, var(--vmax-danger), transparent 40%); }
 
-.vmax-avatar { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; color: var(--vmax-accent-text); background: var(--vmax-accent); font-weight: 650; }
+.vmax-avatar {
+  position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex: none;
+  border-radius: 50%; color: var(--vmax-accent-text); background: var(--vmax-accent);
+  font-weight: 650; overflow: hidden;
+}
+.vmax-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .vmax-avatar-small { width: 20px; height: 20px; font-size: 11px; }
+.vmax-avatar-wrap { position: relative; display: inline-flex; flex: none; }
+.vmax-avatar-wrap .vmax-presence { right: -1px; bottom: -1px; }
+.vmax-vip-crown {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px; border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, #f5b942, transparent 45%);
+  background: color-mix(in srgb, #f5b942, transparent 84%);
+  color: #f5b942; font-size: 11px; font-weight: 700; letter-spacing: .02em; white-space: nowrap;
+}
+html[data-surface="light"] .vmax-vip-crown {
+  border-color: color-mix(in srgb, #9a6700, transparent 55%);
+  background: color-mix(in srgb, #f5b942, transparent 74%);
+  color: #7c4d00;
+}
+.vmax-vip-crown svg { flex: none; }
+.vmax-announcement {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--vmax-accent), transparent 55%);
+  border-radius: var(--vmax-radius-lg);
+  background: color-mix(in srgb, var(--vmax-accent), var(--vmax-surface) 90%);
+  color: var(--vmax-text); font-size: 13px;
+}
+.vmax-announcement[data-kind="warn"] {
+  border-color: color-mix(in srgb, var(--vmax-warm), transparent 50%);
+  background: color-mix(in srgb, var(--vmax-warm), var(--vmax-surface) 88%);
+}
+.vmax-warning-box {
+  padding: 10px 12px; border-radius: var(--vmax-radius);
+  border: 1px solid color-mix(in srgb, var(--vmax-warm), transparent 55%);
+  background: color-mix(in srgb, var(--vmax-warm), transparent 89%);
+  color: var(--vmax-text); font-size: 12.5px; line-height: 1.45;
+}
 .vmax-titlebar-update { height: 24px; padding: 0 10px; border-radius: var(--vmax-radius); color: var(--vmax-accent-text); background: var(--vmax-accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .vmax-account-panel { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .vmax-account-panel input:not([type="checkbox"]) { max-width: 100%; }
@@ -580,6 +620,31 @@ html[data-backdrop="forest"] {
     radial-gradient(50% 50% at 88% 22%, color-mix(in srgb, #1d7a8c 30%, transparent), transparent 70%),
     radial-gradient(60% 55% at 52% 100%, color-mix(in srgb, #9fbf4a 22%, transparent), transparent 72%);
 }
+html[data-backdrop="nebula"] {
+  --vmax-backdrop-image:
+    radial-gradient(58% 50% at 16% 12%, color-mix(in srgb, #a855f7 34%, transparent), transparent 70%),
+    radial-gradient(52% 48% at 84% 28%, color-mix(in srgb, #38bdf8 30%, transparent), transparent 70%),
+    radial-gradient(64% 58% at 45% 96%, color-mix(in srgb, #f472b6 26%, transparent), transparent 72%);
+}
+html[data-backdrop="ocean"] {
+  --vmax-backdrop-image:
+    radial-gradient(60% 50% at 15% 15%, color-mix(in srgb, #0284c7 36%, transparent), transparent 70%),
+    radial-gradient(55% 52% at 88% 35%, color-mix(in srgb, #2dd4bf 28%, transparent), transparent 70%),
+    radial-gradient(62% 55% at 45% 100%, color-mix(in srgb, #1d4ed8 28%, transparent), transparent 72%);
+}
+html[data-backdrop="ember"] {
+  --vmax-backdrop-image:
+    radial-gradient(55% 48% at 14% 12%, color-mix(in srgb, #ef4444 30%, transparent), transparent 70%),
+    radial-gradient(52% 50% at 86% 26%, color-mix(in srgb, #f97316 28%, transparent), transparent 70%),
+    radial-gradient(60% 54% at 50% 98%, color-mix(in srgb, #eab308 18%, transparent), transparent 72%);
+}
+html[data-backdrop="cyber"] {
+  --vmax-backdrop-image:
+    linear-gradient(to right, color-mix(in srgb, #35d0ff 9%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, #35d0ff 9%, transparent) 1px, transparent 1px),
+    radial-gradient(60% 55% at 18% 15%, color-mix(in srgb, #35d0ff 28%, transparent), transparent 70%),
+    radial-gradient(55% 50% at 86% 78%, color-mix(in srgb, #a855f7 26%, transparent), transparent 70%);
+}
 html[data-backdrop="paper"] {
   --vmax-backdrop-image:
     radial-gradient(60% 50% at 12% 8%, color-mix(in srgb, #c9a26b 26%, transparent), transparent 70%),
@@ -593,12 +658,45 @@ html[data-backdrop="halftone"] {
     radial-gradient(60% 55% at 14% 10%, color-mix(in srgb, #111111 12%, transparent), transparent 70%),
     linear-gradient(160deg, #fbfbf9, #e7e7e2);
 }
-html[data-backdrop="wallpaper"] { --vmax-backdrop-image: var(--vmax-wallpaper); }
+html[data-backdrop="wallpaper"] {
+  --vmax-backdrop-image:
+    linear-gradient(rgb(0 0 0 / var(--vmax-wallpaper-dim)), rgb(0 0 0 / var(--vmax-wallpaper-dim))),
+    var(--vmax-wallpaper);
+}
 html[data-surface="light"][data-backdrop] { --vmax-glass-edge: color-mix(in srgb, var(--vmax-line), transparent 10%); }
 
 .vmax-shell {
-  background: var(--vmax-backdrop-image) center / cover no-repeat fixed, var(--vmax-base);
+  position: relative;
+  isolation: isolate;
+  background: var(--vmax-base);
 }
+.vmax-shell::before {
+  content: "";
+  position: fixed;
+  inset: -28px;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--vmax-base);
+  background-image: var(--vmax-backdrop-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+html[data-backdrop="cyber"] .vmax-shell::before {
+  background-size: 36px 36px, 36px 36px, cover, cover;
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+}
+html[data-backdrop="halftone"] .vmax-shell::before {
+  background-size: 10px 10px, cover, cover;
+  background-repeat: repeat, no-repeat, no-repeat;
+}
+html[data-backdrop="wallpaper"] .vmax-shell::before {
+  background-size: cover, var(--vmax-wallpaper-fit);
+  filter: blur(var(--vmax-wallpaper-blur));
+}
+html.vmax-no-blur .vmax-shell::before { filter: none; }
+html.vmax-streaming .vmax-shell::before,
+html.vmax-native-video .vmax-shell::before { content: none; }
 html.vmax-streaming .vmax-shell { background: var(--vmax-base); }
 
 /* The surfaces that turn to glass. */
@@ -609,7 +707,8 @@ html.vmax-streaming .vmax-shell { background: var(--vmax-base); }
 .vmax-invite,
 .vmax-this-computer,
 .vmax-titlebar,
-.vmax-knocks {
+.vmax-knocks,
+.vmax-settings-panel {
   background: var(--vmax-glass);
   border-color: var(--vmax-glass-edge);
   -webkit-backdrop-filter: blur(var(--vmax-glass-blur)) saturate(var(--vmax-glass-saturation));
@@ -622,8 +721,9 @@ html.vmax-streaming .vmax-shell { background: var(--vmax-base); }
   padding: 16px;
   border: 1px solid var(--vmax-glass-edge);
   border-radius: var(--vmax-radius-lg);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 6%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--vmax-text) 7%, transparent);
 }
+.vmax-settings-panel { background: color-mix(in srgb, var(--vmax-surface) max(var(--vmax-glass-alpha), 84%), transparent); }
 .vmax-titlebar { border-bottom: 1px solid var(--vmax-glass-edge); }
 .vmax-knocks { border: 1px solid var(--vmax-glass-edge); border-radius: var(--vmax-radius-lg); color: var(--vmax-text); box-shadow: 0 16px 40px rgb(0 0 0 / 35%); }
 .vmax-nav { border-right-color: var(--vmax-glass-edge); }
@@ -721,36 +821,79 @@ label.vmax-row-tight { cursor: pointer; }
 
 .vmax-studio, .vmax-preview-page { display: grid; gap: 16px; min-width: 0; }
 .vmax-studio > *, .vmax-preview-page > *, .vmax-panel > * { min-width: 0; }
-.vmax-studio-preview { position: relative; overflow: hidden; min-height: 168px; padding: 24px; align-content: center; }
-.vmax-studio-preview-bg { position: absolute; inset: 0; background: var(--vmax-backdrop-image) center / cover, var(--vmax-base); }
+.vmax-studio-preview { position: relative; overflow: hidden; min-height: 148px; padding: 20px; align-content: center; }
+.vmax-studio-preview-bg {
+  position: absolute; inset: 0;
+  background-color: var(--vmax-base);
+  background-image: var(--vmax-backdrop-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+html[data-backdrop="wallpaper"] .vmax-studio-preview-bg { background-size: cover, var(--vmax-wallpaper-fit); }
+html[data-backdrop="cyber"] .vmax-studio-preview-bg { background-size: 28px 28px, 28px 28px, cover, cover; background-repeat: repeat, repeat, no-repeat, no-repeat; }
+html[data-backdrop="halftone"] .vmax-studio-preview-bg { background-size: 8px 8px, cover, cover; background-repeat: repeat, no-repeat, no-repeat; }
 html[data-backdrop="plain"] .vmax-studio-preview-bg { background: linear-gradient(135deg, color-mix(in srgb, var(--vmax-accent), transparent 80%), transparent 60%), var(--vmax-base); }
-.vmax-studio-preview-card { position: relative; max-width: 420px; }
-.vmax-studio-preview-card small { color: var(--vmax-muted); font-size: 12px; }
+.vmax-studio-preview-card { position: relative; max-width: 440px; }
+.vmax-studio-preview-card small { display: block; color: var(--vmax-muted); font-size: 12px; }
 .vmax-looks { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; }
 .vmax-look {
-  position: relative; display: grid; gap: 4px; justify-items: start; padding: 10px;
+  position: relative; display: grid; gap: 3px; justify-items: start; align-content: start; padding: 10px;
   border: 1px solid var(--vmax-glass-edge); border-radius: var(--vmax-radius-lg);
   background: var(--vmax-glass); color: var(--vmax-text); text-align: left; cursor: pointer;
 }
 .vmax-look:hover { border-color: var(--vmax-control-border); }
 .vmax-look[aria-pressed="true"] { border-color: var(--vmax-accent); box-shadow: 0 0 0 1px var(--vmax-accent); }
 .vmax-look strong { font-size: 13px; font-weight: 600; }
-.vmax-look small { color: var(--vmax-muted); font-size: 11.5px; }
+.vmax-look small { color: var(--vmax-muted); font-size: 11px; line-height: 1.3; }
 .vmax-look-swatch {
   display: block; width: 100%; height: 54px; margin-bottom: 4px; border-radius: var(--vmax-radius);
   background:
     radial-gradient(60% 80% at 20% 20%, color-mix(in srgb, var(--look-accent, var(--vmax-accent)), transparent 40%), transparent 70%),
-    linear-gradient(135deg, var(--look-base, #0b0f12), color-mix(in srgb, var(--look-base, #0b0f12), var(--look-accent, var(--vmax-accent)) 18%));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 10%, transparent);
+    linear-gradient(135deg, var(--look-base, #0b0f12), color-mix(in srgb, var(--look-base, #0b0f12), var(--look-accent, var(--vmax-accent)) 22%));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vmax-text) 14%, transparent);
 }
 [data-look="frosted-obsidian"] { --look-accent: #2ad3e0; --look-base: #0b0f12; }
 [data-look="cobalt-glass"] { --look-accent: #4c8dff; --look-base: #0a0f1c; }
 [data-look="amber-dusk"] { --look-accent: #f2a541; --look-base: #120d0b; }
 [data-look="zero-blur"] { --look-accent: #2ad3e0; --look-base: #111113; }
-[data-look="daylight-frost"] { --look-accent: #0e7c86; --look-base: #dfe7ec; }
+[data-look="daylight-frost"] { --look-accent: #0b6f78; --look-base: #dfe7ec; }
 [data-look="paper"] { --look-accent: #9a4a2e; --look-base: #f1e9d8; }
+[data-look="paper"] .vmax-look-swatch {
+  background:
+    radial-gradient(70% 70% at 20% 20%, color-mix(in srgb, #9a4a2e, transparent 62%), transparent 70%),
+    repeating-linear-gradient(115deg, #6b543a14 0 1px, transparent 1px 6px),
+    linear-gradient(180deg, #faf3e4, #eadcc3);
+}
 [data-look="retro-anime"] { --look-accent: #ff5fa2; --look-base: #140f2b; }
+[data-look="retro-anime"] .vmax-look-swatch {
+  background:
+    radial-gradient(50% 60% at 75% 32%, #ff9a5a88, transparent 70%),
+    linear-gradient(160deg, #1b1140 0%, #3b1c5a 55%, #ff5fa288 100%);
+}
 [data-look="manga-ink"] { --look-accent: #141414; --look-base: #f4f4f2; }
+[data-look="manga-ink"] .vmax-look-swatch {
+  background:
+    radial-gradient(circle at 1px 1px, #11111138 1.2px, transparent 1.6px) 0 0 / 6px 6px,
+    linear-gradient(150deg, #ffffff 0%, #ecece6 65%, #14141422 100%);
+  box-shadow: inset 0 0 0 1.5px #141414;
+}
+[data-look="sakura-glass"] { --look-accent: #ff86bf; --look-base: #171019; }
+[data-look="sakura-glass"] .vmax-look-swatch {
+  background:
+    radial-gradient(60% 75% at 25% 25%, #ffb7d588, transparent 70%),
+    radial-gradient(50% 60% at 85% 75%, #b98cff55, transparent 70%),
+    #1b1121;
+}
+[data-look="forest-mist"] { --look-accent: #45d694; --look-base: #0a1612; }
+[data-look="cyber-noir"] { --look-accent: #35d0ff; --look-base: #0a0f1c; }
+[data-look="cyber-noir"] .vmax-look-swatch {
+  background:
+    linear-gradient(to right, #35d0ff22 1px, transparent 1px) 0 0 / 10px 10px,
+    linear-gradient(to bottom, #35d0ff22 1px, transparent 1px) 0 0 / 10px 10px,
+    radial-gradient(65% 65% at 25% 25%, #35d0ff55, transparent 70%),
+    #0a0f1c;
+}
 .vmax-look-check { position: absolute; top: 16px; right: 16px; color: var(--vmax-accent); }
 .vmax-base-choice { min-height: 34px; }
 .vmax-swatch {
@@ -778,6 +921,10 @@ html[data-backdrop="plain"] .vmax-studio-preview-bg { background: linear-gradien
 [data-backdrop-choice="sunset"] { background: radial-gradient(70% 70% at 15% 15%, #ff6fae99, transparent 70%), radial-gradient(70% 70% at 90% 30%, #ff9a5a88, transparent 70%), radial-gradient(80% 80% at 50% 100%, #7b4bff88, transparent 70%), #1a0f2b; }
 [data-backdrop-choice="sakura"] { background: radial-gradient(70% 70% at 15% 15%, #ffb7d599, transparent 70%), radial-gradient(70% 70% at 90% 40%, #ff8fb888, transparent 70%), #2a1722; }
 [data-backdrop-choice="forest"] { background: radial-gradient(70% 70% at 15% 15%, #2f9e6f99, transparent 70%), radial-gradient(70% 70% at 90% 40%, #1d7a8c88, transparent 70%), #0a1714; }
+[data-backdrop-choice="nebula"] { background: radial-gradient(70% 70% at 18% 18%, #a855f799, transparent 70%), radial-gradient(70% 70% at 88% 45%, #38bdf888, transparent 70%), #120d24; }
+[data-backdrop-choice="ocean"] { background: radial-gradient(70% 70% at 18% 20%, #0284c799, transparent 70%), radial-gradient(70% 70% at 86% 65%, #2dd4bf77, transparent 70%), #071626; }
+[data-backdrop-choice="ember"] { background: radial-gradient(70% 70% at 18% 20%, #ef444499, transparent 70%), radial-gradient(70% 70% at 86% 55%, #f9731688, transparent 70%), #1a0b09; }
+[data-backdrop-choice="cyber"] { background: linear-gradient(to right, #35d0ff22 1px, transparent 1px) 0 0 / 12px 12px, linear-gradient(to bottom, #35d0ff22 1px, transparent 1px) 0 0 / 12px 12px, radial-gradient(70% 70% at 20% 20%, #35d0ff66, transparent 70%), #0a0f1c; }
 [data-backdrop-choice="paper"] { background: radial-gradient(70% 70% at 15% 15%, #c9a26b66, transparent 70%), repeating-linear-gradient(115deg, #6b543a10 0 1px, transparent 1px 7px), linear-gradient(180deg, #f6eee0, #e8d9c0); color: #2c2418; text-shadow: none; }
 [data-backdrop-choice="halftone"] { background: radial-gradient(circle at 1px 1px, #11111133 1.2px, transparent 1.6px) 0 0 / 8px 8px, linear-gradient(160deg, #fbfbf9, #e7e7e2); color: #0e0e0e; text-shadow: none; }
 [data-backdrop-choice="plain"] { background: var(--vmax-base); color: var(--vmax-text); text-shadow: none; }
@@ -887,12 +1034,69 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-guest-text small { display: block; color: var(--vmax-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .vmax-guest-perms { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 
-/* ---------- Light surfaces ---------- */
+/* ---------- Light surfaces & Theme signatures ---------- */
 
-html[data-surface="light"] .vmax-error { color: #8a1c1c; }
-html[data-surface="light"] .vmax-glass-card { box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
-html[data-surface="light"] .vmax-code { background: #f3f6f8; }
-html[data-surface="light"] .vmax-presence { border-color: #fff; }
+html[data-surface="light"] {
+  --vmax-danger: #b93838;
+  --vmax-ok: #1b7f4b;
+  --vmax-warm: #a3590c;
+  --vmax-control-border: color-mix(in srgb, var(--vmax-line), var(--vmax-text) 14%);
+}
+html[data-surface="light"] .vmax-error {
+  color: #8a1c1c;
+  background: color-mix(in srgb, var(--vmax-danger), #ffffff 88%);
+}
+html[data-surface="light"] .vmax-glass-card {
+  box-shadow: 0 2px 10px rgb(15 23 42 / 6%), inset 0 1px 0 rgb(255 255 255 / 72%);
+}
+html[data-surface="light"] .vmax-code { background: color-mix(in srgb, var(--vmax-base), var(--vmax-surface) 60%); }
+html[data-surface="light"] .vmax-presence { border-color: var(--vmax-card); }
+html[data-surface="light"] .vmax-nav button[aria-pressed="true"] {
+  box-shadow: 0 1px 3px rgb(15 23 42 / 7%);
+}
+
+html:not(.vmax-streaming)[data-base="paper"] .vmax-glass-card,
+html:not(.vmax-streaming)[data-base="paper"] .vmax-group,
+html:not(.vmax-streaming)[data-base="paper"] .vmax-list,
+html:not(.vmax-streaming)[data-base="paper"] .vmax-settings-panel {
+  border-color: color-mix(in srgb, #9a4a2e 16%, var(--vmax-line));
+  box-shadow: 0 2px 10px rgb(68 48 24 / 8%), inset 0 1px 0 rgb(255 253 248 / 75%);
+}
+html:not(.vmax-streaming)[data-base="paper"] .vmax-primary:not(:disabled) {
+  box-shadow: 0 2px 0 color-mix(in srgb, #9a4a2e 55%, #000);
+}
+
+html:not(.vmax-streaming)[data-base="retro"] .vmax-glass-card,
+html:not(.vmax-streaming)[data-base="retro"] .vmax-settings-panel {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vmax-accent) 26%, transparent),
+    0 10px 28px rgb(10 4 28 / 38%);
+}
+@media (min-width: 761px) and (pointer: fine) {
+  html:not(.vmax-streaming)[data-base="retro"] .vmax-nav button[aria-pressed="true"] {
+    box-shadow: inset 3px 0 0 var(--vmax-accent);
+  }
+}
+
+html:not(.vmax-streaming)[data-base="ink"] .vmax-glass-card,
+html:not(.vmax-streaming)[data-base="ink"] .vmax-group,
+html:not(.vmax-streaming)[data-base="ink"] .vmax-list,
+html:not(.vmax-streaming)[data-base="ink"] .vmax-settings-panel {
+  border-width: 1.5px;
+  border-color: #20201f;
+  box-shadow: 2px 2px 0 color-mix(in srgb, #0e0e0e, transparent 78%);
+}
+html:not(.vmax-streaming)[data-base="ink"] .vmax-primary:not(:disabled) {
+  box-shadow: 2px 2px 0 color-mix(in srgb, #0e0e0e, transparent 58%);
+}
+
+html:not(.vmax-streaming)[data-base="frost"] .vmax-glass-card {
+  background: color-mix(in srgb, var(--vmax-card) var(--vmax-glass-alpha), rgb(255 255 255 / 40%));
+}
+
+html.vmax-streaming :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-primary, .vmax-nav button, .vmax-settings-panel) {
+  box-shadow: none !important;
+}
 
 /* ---------- Phones ---------- */
 

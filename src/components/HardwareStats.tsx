@@ -15,13 +15,13 @@ export function HardwareStats({ stats, rnnoiseEnabled }: HardwareStatsProps) {
       <dl className="grid grid-cols-3 gap-3 text-xs">
         <div>
           <dt className="text-zinc-500">Encode</dt>
-          <dd className="tabular-nums font-semibold text-white">
+          <dd className="tabular-nums font-semibold text-[var(--vmax-text)]">
             {stats.encodeLatencyMs > 0 ? `${stats.encodeLatencyMs.toFixed(2)} ms` : "—"}
           </dd>
         </div>
         <div>
           <dt className="text-zinc-500">Decode</dt>
-          <dd className="tabular-nums font-semibold text-white">
+          <dd className="tabular-nums font-semibold text-[var(--vmax-text)]">
             {stats.decodeLatencyMs > 0 ? `${stats.decodeLatencyMs.toFixed(2)} ms` : "—"}
           </dd>
         </div>

@@ -27,7 +27,7 @@ Install VmaX on both devices: the PC you share, and the phone or computer you wa
 
 | Your device | File | What it does |
 | --- | --- | --- |
-| **Windows 10 or 11** | [VmaX.exe](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX.exe) | Host or view. One file, no installer |
+| **Windows 10 or 11** | [VmaX.exe](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX.exe) or [VmaX-Setup.exe](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Setup.exe) | Host or view. Portable `VmaX.exe` or installer with Start Menu shortcuts and optional UAC service |
 | **Android 8 or later** | [VmaX-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Android-arm64.apk) | View and control, with a touch mouse, on-screen controller and PC key bar |
 | **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
 | **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
@@ -107,7 +107,7 @@ There's no code and no approval, so use a strong password for your account.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
 - **Stays up to date** by itself.
 
-Windows' own Yes/No administrator prompts and the lock screen can't be controlled remotely. Someone has to answer those at the PC.
+By default, Windows' own Yes/No administrator prompts (UAC) and the lock screen are protected from ordinary apps. You can opt in to installing the `VmaXService` background service during `VmaX-Setup.exe` or in **Settings → General** (note: anyone you allow to control your PC — including friends with Skip approval — can answer administrator prompts while it is enabled).
 
 ## How it connects
 

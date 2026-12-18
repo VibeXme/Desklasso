@@ -3,13 +3,16 @@ import { getVersion } from "@tauri-apps/api/app";
 import appConfig from "../../src-tauri/tauri.conf.json";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CircleUser, Minimize2, Minus, Palette, Settings, Square, X } from "lucide-react";
+import type { UserBadge } from "../lib/friends";
+import { UserAvatar } from "./UserAvatar";
+import { VipCrown } from "./VipCrown";
 import { VmaXLogo } from "./VmaXLogo";
 
 interface TitleBarProps {
   settingsOpen: boolean;
   onOpenSettings: () => void;
   /** Null hides the account button: this build has no accounts. */
-  account: { email: string | null; signedIn: boolean } | null;
+  account: { email: string | null; signedIn: boolean; name?: string | null; avatar?: string | null; badge?: UserBadge | null } | null;
   onOpenAccount: () => void;
   /** Version waiting to be installed or downloaded. */
   updateVersion: string | null;
@@ -106,7 +109,7 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
         <span className="pointer-events-none flex items-center">
           <VmaXLogo size={18} />
         </span>
-        <span className="pointer-events-none text-xs font-semibold tracking-wider text-zinc-200">
+        <span className="pointer-events-none text-xs font-semibold tracking-wider text-[var(--vmax-text)]">
           VmaX
         </span>
         <span className="vmax-titlebar-status pointer-events-none truncate" aria-label={`Version ${version}, ${status}`}>
@@ -132,13 +135,21 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
           <button
             type="button"
             onClick={onOpenAccount}
-            title={account.signedIn ? account.email ?? "Your account" : "Sign in"}
-            aria-label={account.signedIn ? `Account: ${account.email ?? "signed in"}` : "Sign in to VmaX"}
-            className={`flex ${mobile ? "h-11 min-w-11" : "h-7 min-w-8"} items-center justify-center gap-1.5 rounded-md px-2 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer`}
+            title={account.signedIn ? account.name ?? account.email ?? "Your account" : "Sign in"}
+            aria-label={account.signedIn ? `Account: ${account.name ?? account.email ?? "signed in"}` : "Sign in to VmaX"}
+            className={`vmax-titlebar-button flex ${mobile ? "h-11 min-w-11" : "h-7 min-w-8"} items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors cursor-pointer`}
           >
-            {account.signedIn
-              ? <><span className="vmax-avatar vmax-avatar-small" aria-hidden="true">{(account.email ?? "V").charAt(0).toUpperCase()}</span>{!mobile && account.email && <span className="vmax-titlebar-email">{account.email}</span>}</>
-              : <><CircleUser className="h-4 w-4" />{!mobile && "Sign in"}</>}
+            {account.signedIn ? (
+              <>
+                <UserAvatar name={account.name ?? account.email ?? "V"} avatar={account.avatar} size="sm" />
+                {account.badge?.vip && <VipCrown badge={account.badge} compact />}
+                {!mobile && (account.name || account.email) && (
+                  <span className="vmax-titlebar-email">{account.name || account.email}</span>
+                )}
+              </>
+            ) : (
+              <><CircleUser className="h-4 w-4" />{!mobile && "Sign in"}</>
+            )}
           </button>
         )}
         <button
@@ -148,8 +159,8 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
           aria-label="Open settings"
           className={`flex ${mobile ? "h-11 w-11" : "h-7 w-8"} items-center justify-center rounded-md transition-colors cursor-pointer ${
             settingsOpen
-              ? "bg-zinc-800 text-white"
-              : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
+              ? "bg-[var(--vmax-card)] text-[var(--vmax-text)]"
+              : "vmax-titlebar-button"
           }`}
         >
           <Settings className="h-3.5 w-3.5" />
@@ -157,14 +168,14 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
 
         {!mobile && (
           <>
-            <div className="mx-1 h-4 w-px bg-zinc-800" aria-hidden="true" />
+            <div className="mx-1 h-4 w-px bg-[var(--vmax-line)]" aria-hidden="true" />
 
             <button
               type="button"
               onClick={handleMinimize}
               title="Minimize"
               aria-label="Minimize window"
-              className="flex h-7 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer"
+              className="vmax-titlebar-button flex h-7 w-8 items-center justify-center rounded-md transition-colors cursor-pointer"
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
@@ -174,7 +185,7 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
               onClick={handleToggleMaximize}
               title={isMaximized ? "Restore" : "Maximize"}
               aria-label={isMaximized ? "Restore window" : "Maximize window"}
-              className="flex h-7 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer"
+              className="vmax-titlebar-button flex h-7 w-8 items-center justify-center rounded-md transition-colors cursor-pointer"
             >
               {isMaximized ? (
                 <Minimize2 className="h-3.5 w-3.5" />
@@ -188,7 +199,7 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
               onClick={handleClose}
               title="Close"
               aria-label="Close window"
-              className="flex h-7 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors cursor-pointer"
+              className="vmax-titlebar-button flex h-7 w-8 items-center justify-center rounded-md transition-colors cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>

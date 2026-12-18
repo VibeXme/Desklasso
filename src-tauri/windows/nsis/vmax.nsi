@@ -14,6 +14,7 @@
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "Sections.nsh"
 
 Unicode true
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
@@ -101,15 +102,38 @@ Section /o "Desktop shortcut" SEC_DESKTOP
     CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 SectionEnd
 
+Section /o "UAC & lock-screen control (service)" SEC_UAC_SERVICE
+    DetailPrint "Installing VmaX Secure Desktop Service (administrator approval required)..."
+    ExecShellWait "runas" "$INSTDIR\VmaXService.exe" "--install" SW_HIDE
+SectionEnd
+
+Function .onInit
+    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VmaXService" "ImagePath"
+    ${If} $0 != ""
+        SectionGetFlags ${SEC_UAC_SERVICE} $1
+        IntOp $1 $1 | ${SF_SELECTED}
+        SectionSetFlags ${SEC_UAC_SERVICE} $1
+    ${EndIf}
+FunctionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "VmaX itself, plus the Microsoft Edge WebView2 Runtime if it is missing."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "VmaX itself (plus VmaXService helper) and Microsoft Edge WebView2 Runtime if missing."
     !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Put a VmaX shortcut on your desktop."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_UAC_SERVICE} "Opt-in Windows service (needs Admin UAC) so VmaX can see and click UAC prompts and the lock screen. Warning: anyone you let control your PC, including a friend with Skip approval, can click Yes on admin prompts."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
     SetShellVarContext current
     nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "${APP_EXE}" /F /T'
     Sleep 500
+    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VmaXService" "ImagePath"
+    ${If} $0 != ""
+        ${If} ${FileExists} "$INSTDIR\VmaXService.exe"
+            ExecShellWait "runas" "$INSTDIR\VmaXService.exe" "--uninstall" SW_HIDE
+        ${ElseIf} ${FileExists} "$PROGRAMFILES64\VmaX\VmaXService.exe"
+            ExecShellWait "runas" "$PROGRAMFILES64\VmaX\VmaXService.exe" "--uninstall" SW_HIDE
+        ${EndIf}
+    ${EndIf}
     RMDir /r "$SMPROGRAMS\${PRODUCT_NAME}"
     Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
     RMDir /r "$INSTDIR"

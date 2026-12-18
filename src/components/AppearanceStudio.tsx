@@ -37,6 +37,10 @@ const BACKDROPS: { id: Exclude<BackdropKind, "wallpaper">; name: string }[] = [
   { id: "sunset", name: "Sunset" },
   { id: "sakura", name: "Sakura" },
   { id: "forest", name: "Forest" },
+  { id: "nebula", name: "Nebula" },
+  { id: "ocean", name: "Ocean" },
+  { id: "ember", name: "Ember" },
+  { id: "cyber", name: "Cyber" },
   { id: "paper", name: "Paper" },
   { id: "halftone", name: "Halftone" },
   { id: "plain", name: "Plain" },
@@ -163,13 +167,40 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
 
       {note && <p className="vmax-error" role="status">{note}</p>}
 
+      <section className="vmax-glass-card vmax-studio-preview" aria-label="Live theme preview">
+        <div className="vmax-studio-preview-bg" aria-hidden="true" />
+        <div className="vmax-glass-card vmax-studio-preview-card">
+          <div className="vmax-row-tight">
+            <span>
+              <strong>{PRESETS.find((item) => item.id === appearance.preset)?.name ?? base.name}</strong>
+              <small>
+                {base.name} &middot; {contrast >= 4.5 ? `${contrast.toFixed(1)}:1 contrast` : `${contrast.toFixed(1)}:1 low contrast`}
+              </small>
+            </span>
+            <span className="vmax-chip vmax-chip-accent">{base.light ? "Light" : "Dark"}</span>
+          </div>
+          <div className="vmax-chip-row">
+            <span className="vmax-primary" style={{ minHeight: 30, paddingInline: 12, fontSize: 12.5, cursor: "default" }}>Primary action</span>
+            <span className="vmax-secondary" style={{ minHeight: 30, paddingInline: 12, fontSize: 12.5, cursor: "default" }}>Glass surface</span>
+          </div>
+        </div>
+      </section>
+
       <section aria-label="Looks">
         <div className="vmax-looks">
           {PRESETS.map((preset) => (
             <button key={preset.id} type="button" className="vmax-look" data-look={preset.id} aria-pressed={appearance.preset === preset.id}
               title={preset.note} onClick={() => onChange({ ...appearance, ...preset.values, preset: preset.id })}>
-              <span className="vmax-look-swatch" aria-hidden="true" style={{ ["--look-accent" as string]: preset.values.accent }} />
+              <span
+                className="vmax-look-swatch"
+                aria-hidden="true"
+                style={{
+                  ["--look-accent" as string]: preset.values.accent,
+                  ["--look-base" as string]: BASE_THEMES.find((t) => t.id === preset.values.base)?.colors.base,
+                }}
+              />
               <strong>{preset.name}</strong>
+              <small>{preset.note}</small>
               {appearance.preset === preset.id && <Check size={15} className="vmax-look-check" aria-hidden="true" />}
             </button>
           ))}
@@ -189,9 +220,29 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
             onChange={(event) => { void pickWallpaper(event.target.files?.[0]); event.target.value = ""; }} />
         </div>
         {wallpaper && appearance.backdrop === "wallpaper" && (
-          <button type="button" className="vmax-text-button" onClick={() => { onWallpaper(null); set({ backdrop: "aurora" }); }}>
-            <Trash2 size={14} /> Remove wallpaper
-          </button>
+          <div className="vmax-options" style={{ display: "grid", gap: 10 }}>
+            <div className="vmax-row-tight">
+              <span><strong>Wallpaper framing</strong></span>
+              <div className="vmax-switch vmax-switch-small" aria-label="Wallpaper framing">
+                {([["cover", "Fill"], ["contain", "Fit"]] as const).map(([fit, label]) => (
+                  <button key={fit} type="button" aria-pressed={appearance.wallpaperFit === fit} onClick={() => set({ wallpaperFit: fit }, true)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="vmax-slider">
+              <span>Backdrop dim<b>{appearance.wallpaperDim}%</b></span>
+              <input type="range" min={0} max={75} value={appearance.wallpaperDim} onChange={(event) => set({ wallpaperDim: Number(event.target.value) }, true)} />
+            </label>
+            <label className="vmax-slider">
+              <span>Wallpaper softness<b>{appearance.effects === "reduced" ? `0 of ${appearance.wallpaperBlur}` : appearance.wallpaperBlur}px</b></span>
+              <input type="range" min={0} max={24} value={appearance.wallpaperBlur} onChange={(event) => set({ wallpaperBlur: Number(event.target.value) }, true)} />
+            </label>
+            <button type="button" className="vmax-text-button" onClick={() => { onWallpaper(null); set({ backdrop: "aurora" }); }}>
+              <Trash2 size={14} /> Remove wallpaper
+            </button>
+          </div>
         )}
       </section>
 

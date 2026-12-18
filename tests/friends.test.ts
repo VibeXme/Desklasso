@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanName, fromFields, newFriendCode, normalizeFriendCode, pairId, sameGuestName, toFields } from "../src/lib/friends.ts";
+import { cleanName, fromFields, newFriendCode, normalizeFriendCode, pairId, parseAnnouncement, parseBadge, sameGuestName, toFields } from "../src/lib/friends.ts";
 
 test("friend IDs accept a name#ID, any case and spacing, and refuse look-alike characters", () => {
   assert.equal(normalizeFriendCode("Riya#k7q2mx"), "K7Q2MX");
@@ -31,4 +31,22 @@ test("names are cleaned and guests match friends regardless of spacing and case"
   assert.ok(sameGuestName(" riya  k ", "Riya K"));
   assert.ok(!sameGuestName(null, "Riya"));
   assert.ok(!sameGuestName("Riyaa", "Riya"));
+});
+
+test("badges and global announcements parse safely", () => {
+  assert.equal(parseBadge(null), null);
+  assert.equal(parseBadge({ vip: false, label: "VIP" }), null);
+  assert.deepEqual(parseBadge({ vip: true, label: "  Founder  ", tier: "gold" }), {
+    vip: true,
+    label: "Founder",
+    tier: "gold",
+  });
+  assert.equal(parseAnnouncement(null), null);
+  assert.equal(parseAnnouncement({ title: "  ", body: "" }), null);
+  assert.deepEqual(parseAnnouncement({ title: "Maintenance", body: "Relay update tonight", kind: "warn", updated: 1234 }), {
+    title: "Maintenance",
+    body: "Relay update tonight",
+    kind: "warn",
+    updated: 1234,
+  });
 });

@@ -161,6 +161,9 @@ impl CaptureWorker {
                             // frame is all the encoder can use.
                             let period = Duration::from_millis(u64::from(1000 / u32::from(target_fps)).max(1));
                             thread::sleep(period.saturating_sub(capture_time));
+                        } else if crate::service_client::is_secure_desktop_active() {
+                            // Cap secure-desktop pipe capture to ~30 FPS so UAC/lock screens stay responsive without hammering IPC.
+                            thread::sleep(Duration::from_millis(33).saturating_sub(capture_time));
                         } else if !matches!(result, Ok(true)) || source.static_screen {
                             thread::sleep(Duration::from_millis(1));
                         }
@@ -302,6 +305,7 @@ impl Drop for CaptureWorker {
             thread.thread().unpark();
             let _ = thread.join();
         }
+        crate::service_client::set_secure_desktop_active(false);
     }
 }
 
