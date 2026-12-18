@@ -117,7 +117,9 @@ jobs:
           VMAX_SIGN_CERT_THUMBPRINT: ${{ secrets.VMAX_SIGN_CERT_THUMBPRINT }}
           VMAX_SIGN_TIMESTAMP_URL: ${{ secrets.VMAX_SIGN_TIMESTAMP_URL }}
         run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX.exe', 'src-tauri\windows\nsis\app\VmaXService.exe'
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX.exe'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'src-tauri\windows\nsis\app\VmaXService.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Build Windows installer
