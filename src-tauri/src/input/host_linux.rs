@@ -93,6 +93,7 @@ fn rel(code: RelativeAxisCode, value: i32) -> Raw {
 /// AT set 1 scan code to Linux key code. Plain codes are the same number up to F12.
 fn key_code(scan: u32) -> Option<KeyCode> {
     let code = match scan {
+        0x45 => 119, // Pause, as the Windows viewer sends it
         0x01..=0x53 | 0x56..=0x58 => scan as u16,
         0x70 => 93,   // Katakana/Hiragana
         0x73 => 89,   // Ro

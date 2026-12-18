@@ -62,8 +62,10 @@ mod service_client;
 mod service_proto;
 mod cloud_sync;
 mod vmax_relay_client;
+pub mod voice;
 pub mod vmax_relay_wire;
 pub mod signaling;
+pub mod social;
 pub mod stun;
 pub mod telemetry;
 pub mod transport;
@@ -809,7 +811,13 @@ pub fn run() {
             commands::send_remote_text,
             commands::set_stream_input_paused,
             commands::set_host_only_input,
-            commands::set_guest_input_permissions,
+            commands::set_exclusive_input,
+            social::send_chat,
+            social::offer_file,
+            social::answer_file,
+            social::send_file_part,
+            social::cancel_file,
+            social::set_voice,
             commands::set_guest_slot_permissions,
             commands::remove_guest,
             commands::set_viewer_label,

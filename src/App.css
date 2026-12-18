@@ -49,7 +49,7 @@
     height: 100%;
     background-color: var(--vmax-base);
     color: var(--vmax-text);
-    font-family: "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--vmax-font, "Segoe UI Variable Text"), "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, ui-sans-serif, system-ui, sans-serif;
     font-size: 14px;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -583,7 +583,14 @@ html[data-surface="light"][data-backdrop] { --vmax-glass-edge: color-mix(in srgb
   background-image: var(--vmax-backdrop-image);
   background-position: center;
   background-size: var(--vmax-backdrop-size, cover);
+  opacity: var(--vmax-backdrop-strength, 1);
 }
+/* Size and spacing from Appearance. The stream itself is never scaled. */
+.vmax-workspace, .vmax-settings-panel { zoom: var(--vmax-scale, 1); }
+html.vmax-compact .vmax-glass-card { gap: 8px; padding: 10px 12px; }
+html.vmax-compact .vmax-row { min-height: 0; padding-block: 7px; }
+html.vmax-compact .vmax-panel { gap: 10px; }
+html.vmax-compact .vmax-looks { gap: 8px; }
 html[data-backdrop="wallpaper"] .vmax-shell::before {
   background-size: cover, var(--vmax-wallpaper-fit);
   background-repeat: no-repeat;
@@ -726,6 +733,8 @@ label.vmax-row-tight { cursor: pointer; }
   border: 1px solid var(--vmax-glass-edge); border-radius: var(--vmax-radius-lg);
   background: var(--vmax-glass-strong); color: var(--vmax-text); text-align: left; cursor: pointer;
 }
+.vmax-my-look { position: relative; display: grid; }
+.vmax-my-look > .vmax-icon-button { position: absolute; top: 8px; right: 8px; }
 .vmax-look:hover { border-color: color-mix(in srgb, var(--vmax-control-border), var(--vmax-text) 25%); }
 .vmax-look[aria-pressed="true"] { border-color: var(--vmax-accent); box-shadow: 0 0 0 1px var(--vmax-accent); }
 .vmax-look > strong { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; padding-inline: 3px; font-size: 13px; font-weight: 600; }
@@ -873,6 +882,33 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-guest-text strong { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; overflow-wrap: anywhere; }
 .vmax-guest-text small { display: block; color: var(--vmax-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .vmax-guest-perms { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---------- Chat, files and voice ---------- */
+
+.vmax-social { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; gap: 8px; min-height: 0; height: 100%; color: var(--vmax-text); font-size: 13px; }
+.vmax-social header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vmax-people { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.vmax-people li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border: 1px solid var(--vmax-line); border-radius: 9999px; color: var(--vmax-muted); font-size: 12px; overflow-wrap: anywhere; }
+.vmax-people li[data-voice="true"] { color: var(--vmax-text); }
+.vmax-people li[data-speaking="true"] { border-color: var(--vmax-ok); box-shadow: 0 0 0 1px var(--vmax-ok); }
+.vmax-chat { display: flex; flex-direction: column; gap: 8px; min-height: 0; margin: 0; padding: 2px 4px 2px 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; user-select: text; }
+.vmax-chat > li { max-width: 90%; align-self: flex-start; }
+.vmax-chat > li[data-mine="true"] { align-self: flex-end; }
+.vmax-chat small { display: block; color: var(--vmax-muted); font-size: 11.5px; }
+.vmax-chat p, .vmax-chat-file { margin: 0; padding: 7px 10px; border-radius: 10px; background: var(--vmax-card); overflow-wrap: anywhere; white-space: pre-wrap; }
+.vmax-chat > li[data-mine="true"] p { background: color-mix(in srgb, var(--vmax-accent) 24%, var(--vmax-card)); }
+.vmax-chat-file { display: flex; align-items: center; gap: 8px; white-space: normal; }
+.vmax-chat-file b { display: block; font-weight: 600; }
+.vmax-chat-file svg { flex: none; }
+.vmax-social form { display: flex; gap: 6px; }
+.vmax-social form input:not([type="file"]) { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
+.vmax-host-social { height: 22rem; }
+/* Solid, like the stats bar: anything see-through shows black over native video. */
+.stream-social {
+  position: absolute; top: 4px; right: 12px; bottom: 12px; z-index: 40;
+  width: min(19rem, calc(100vw - 1.5rem)); max-height: 40rem; padding: 10px;
+  border: 1px solid var(--vmax-line); border-radius: 6px; background: var(--vmax-base);
+}
 
 /* ---------- Light surfaces & Theme signatures ---------- */
 

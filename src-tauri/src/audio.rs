@@ -836,7 +836,86 @@ fn capture_process_audio(
     result.map_err(|err| format!("Filtered audio unavailable for PID {pid}: {err}"))
 }
 
+/// The default microphone as 10 ms mono packets with the background noise taken out.
+pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCaptureHandle, String> {
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let rnnoise_flag = Arc::new(AtomicBool::new(true));
+    let stop_worker = Arc::clone(&stop_flag);
+    let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let thread = std::thread::Builder::new()
+        .name("vmax-microphone".to_string())
+        .spawn(move || {
+            let sequence = Arc::new(AtomicU32::new(1));
+            keep_capturing(&stop_worker, &init_tx, || {
+                let device = cpal::default_host()
+                    .default_input_device()
+                    .ok_or("No microphone was found.")?;
+                let config = device
+                    .default_input_config()
+                    .map_err(|e| format!("The microphone can't be opened: {e}"))?;
+                let format = config.sample_format();
+                let stream_cfg: StreamConfig = config.clone().into();
+                let mut processor =
+                    HostAudioProcessor::new(config.sample_rate(), usize::from(config.channels()), 1, false);
+                let lost = Arc::new(AtomicBool::new(false));
+                let lost_cb = Arc::clone(&lost);
+                let on_error = move |err: cpal::Error| {
+                    debug!(error = %err, "microphone stream error");
+                    if matches!(
+                        err.kind(),
+                        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
+                    ) {
+                        lost_cb.store(true, Ordering::Relaxed);
+                    }
+                };
+                let (tx, seq) = (audio_tx.clone(), Arc::clone(&sequence));
+                macro_rules! input_stream {
+                    ($sample:ty) => {
+                        device.build_input_stream(
+                            stream_cfg,
+                            move |data: &[$sample], _| {
+                                let samples: Vec<f32> =
+                                    data.iter().map(|s| cpal::Sample::to_sample::<f32>(*s)).collect();
+                                processor.push_and_emit(&samples, true, &seq, &tx);
+                            },
+                            on_error,
+                            None,
+                        )
+                    };
+                }
+                let stream = match format {
+                    SampleFormat::F32 => input_stream!(f32),
+                    SampleFormat::I16 => input_stream!(i16),
+                    SampleFormat::U16 => input_stream!(u16),
+                    SampleFormat::I32 => input_stream!(i32),
+                    other => return Err(format!("This microphone's format is not supported: {other:?}")),
+                }
+                .map_err(|e| format!("The microphone can't be opened: {e}"))?;
+                stream.play().map_err(|e| format!("The microphone can't start: {e}"))?;
+                let _ = init_tx.send(Ok(()));
+                while !stop_worker.load(Ordering::Relaxed) {
+                    if lost.load(Ordering::Relaxed) {
+                        return Err("the microphone disconnected".to_string());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Ok(())
+            });
+        })
+        .map_err(|e| e.to_string())?;
+    let handle = AudioCaptureHandle { stop_flag, rnnoise_flag, thread: Some(thread) };
+    match init_rx.recv() {
+        Ok(Ok(())) => Ok(handle),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err("The microphone can't start.".to_string()),
+    }
+}
+
 pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
+    start_playback(PLAYBACK_PREFILL_MS)
+}
+
+pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let ring = Arc::new(Mutex::new(PlaybackBuffer::new()));
     let stop_worker = Arc::clone(&stop_flag);
@@ -867,7 +946,7 @@ pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
             let sample_format = cfg.sample_format();
             let stream_cfg: StreamConfig = cfg.into();
             let prefill =
-                (target_rate as usize * PLAYBACK_PREFILL_MS / 1_000) * usize::from(target_channels);
+                (target_rate as usize * prefill_ms / 1_000) * usize::from(target_channels);
 
             let err_cb = move |err: cpal::Error| {
                 debug!(error = %err, "client audio playback stream error");

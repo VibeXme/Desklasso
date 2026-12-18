@@ -31,7 +31,7 @@ interface AdminConsoleProps {
 function AccountChips({ user }: { user: AdminUserLookup }) {
   return (
     <>
-      {user.role && <span className="vmax-chip vmax-chip-accent">{user.role === "owner" ? "Owner" : "Admin"}</span>}
+      {user.role && <span className="vmax-chip vmax-chip-accent">{user.role === "owner" ? "Moderator" : "Admin"}</span>}
       {user.blocked !== null && <span className="vmax-chip">Blocked</span>}
     </>
   );
@@ -107,9 +107,9 @@ export function AdminConsole({
     <>
       <header className="vmax-home">
         <div>
-          <p className="vmax-kicker"><Shield size={13} aria-hidden="true" /> Admin Console</p>
+          <p className="vmax-kicker"><Shield size={13} aria-hidden="true" /> {owner ? "Moderator" : "Admin"}</p>
           <h1>Admin Console</h1>
-          <p>{owner ? "You are the owner." : "You are an admin."} Manage accounts, VIP crowns and app-wide notices.</p>
+          <p>{owner ? "You are the moderator. You can add admins." : "You are an admin."}</p>
         </div>
       </header>
 

@@ -667,24 +667,14 @@ impl StreamTransport for RtcLink {
             Some(ChannelId::Input) => {
                 InputPacket::decode(&packet).is_ok_and(|input| input.is_realtime())
             }
-            Some(ChannelId::Control) => false,
+            Some(ChannelId::Control | ChannelId::Social) => false,
             _ => true,
         };
-        let id = if fast { self.motion } else { self.control };
-        if let Some(id) = id
-            && let Some(mut channel) = self.rtc.channel(id)
-        {
-            let sent = channel.write(true, &packet)?;
-            self.copy_input = !fast && packet.first() == Some(&(ChannelId::Input as u8));
-            let drained = self.drain().await;
-            self.copy_input = false;
-            drained?;
-            ensure!(
-                sent || fast,
-                "The WebRTC control channel exceeded its send limit"
-            );
-        }
-        Ok(())
+        self.write(packet, fast).await
+    }
+
+    async fn send_in_order(&mut self, packet: Bytes) -> Result<()> {
+        self.write(packet, false).await
     }
 
     async fn next(&mut self) -> Result<Incoming> {
@@ -708,6 +698,28 @@ impl StreamTransport for RtcLink {
     }
     fn take_sent_packets(&mut self) -> u64 {
         std::mem::take(&mut self.sent)
+    }
+}
+
+impl RtcLink {
+    async fn write(&mut self, packet: Bytes, fast: bool) -> Result<()> {
+        let id = if fast { self.motion } else { self.control };
+        if let Some(id) = id
+            && let Some(mut channel) = self.rtc.channel(id)
+        {
+            let sent = channel.write(true, &packet)?;
+            self.copy_input = !fast && packet.first() == Some(&(ChannelId::Input as u8));
+            let drained = self.drain().await;
+            self.copy_input = false;
+            drained?;
+            // A file piece that finds no room fails that file, never the stream.
+            let may_drop = fast || packet.first() == Some(&(ChannelId::Social as u8));
+            ensure!(
+                sent || may_drop,
+                "The WebRTC control channel exceeded its send limit"
+            );
+        }
+        Ok(())
     }
 }
 

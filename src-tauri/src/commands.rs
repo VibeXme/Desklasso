@@ -374,6 +374,8 @@ pub struct StartSessionParams {
     pub host_only_input: bool,
     #[serde(default)]
     pub guest_controller_only: bool,
+    #[serde(default = "default_true")]
+    pub exclusive_input: bool,
     pub signaling_url: String,
     pub enable_stun: bool,
     #[serde(default)]
@@ -597,10 +599,13 @@ impl Default for VmaXSettingsPayload {
 
 #[derive(Clone, Default)]
 struct HostRuntimeControls {
-    guest_input_mask: Arc<AtomicU8>,
-    /// Input the host took away from one guest (per player slot), on top of the global mask.
+    /// What a new guest may not use.
+    default_blocked: u8,
+    /// Input the host took away from one guest (per player slot; a single viewer is slot 0).
     slot_input_blocked: Arc<[AtomicU8; crate::net::host::MAX_PLAYERS]>,
     host_only_input: Arc<AtomicBool>,
+    /// One person at a time uses the keyboard and mouse (see [`crate::input::turn`]).
+    exclusive_input: Arc<AtomicBool>,
     /// A viewer that joined by code gets no video or input until the host allows it.
     viewer_allowed: Arc<AtomicBool>,
     /// Saved or invited viewers were already approved, so they skip the prompt.
@@ -670,7 +675,7 @@ impl HostRuntimeControls {
 
     /// Only the viewer at the keyboard and mouse may move the picture to another screen.
     fn may_switch_display(&self) -> bool {
-        self.owner_viewer && self.effective_guest_input() & (GUEST_KEYBOARD | GUEST_MOUSE) != 0
+        self.owner_viewer && self.slot_guest_input(None) & (GUEST_KEYBOARD | GUEST_MOUSE) != 0
     }
 
     /// The menu a viewer shows, and the version it reflects.
@@ -725,23 +730,16 @@ fn guest_input_category(event: &InputEvent) -> u8 {
 }
 
 impl HostRuntimeControls {
-    fn effective_guest_input(&self) -> u8 {
+    /// What one guest may use. A single viewer has no slot number and counts as the first.
+    fn slot_guest_input(&self, slot: Option<usize>) -> u8 {
         if self.host_only_input.load(Ordering::Acquire)
             || !self.viewer_allowed.load(Ordering::Acquire)
         {
-            0
-        } else {
-            self.guest_input_mask.load(Ordering::Acquire)
+            return 0;
         }
-    }
-
-    /// What one guest may use: the global mask minus what the host took from that slot.
-    fn slot_guest_input(&self, slot: Option<usize>) -> u8 {
-        let allowed = self.effective_guest_input();
-        match slot.and_then(|slot| self.slot_input_blocked.get(slot)) {
-            Some(blocked) => allowed & !blocked.load(Ordering::Acquire),
-            None => allowed,
-        }
+        self.slot_input_blocked
+            .get(slot.unwrap_or(0))
+            .map_or(0, |blocked| GUEST_ALL & !blocked.load(Ordering::Acquire))
     }
 }
 
@@ -855,6 +853,8 @@ pub struct AppState {
     active_pipeline: Arc<StdMutex<Option<ActivePipelineHandles>>>,
     host_auto_rehost: Arc<AtomicBool>,
     last_host_config: Arc<StdMutex<Option<LastHostConfig>>>,
+    pub(crate) social: Arc<crate::social::Social>,
+    pub(crate) voice: Arc<StdMutex<Option<crate::voice::Voice>>>,
 }
 
 impl AppState {
@@ -891,6 +891,8 @@ impl Default for AppState {
             active_pipeline: Arc::new(StdMutex::new(None)),
             host_auto_rehost: Arc::new(AtomicBool::new(false)),
             last_host_config: Arc::new(StdMutex::new(None)),
+            social: Arc::default(),
+            voice: Arc::default(),
         }
     }
 }
@@ -2235,6 +2237,8 @@ fn register_session<'a>(
         *state.active_tx.lock().await = Some(session_tx.clone());
         *state.telemetry.lock().await = Some(Arc::clone(&handle.telemetry));
 
+        let social = state.social.clone();
+        let voice = state.voice.clone();
         let haptics = state.haptics.clone();
         #[cfg(target_os = "android")]
         let touch = state.touch_gamepad.clone();
@@ -2256,7 +2260,13 @@ fn register_session<'a>(
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut last_pad_reconnect: Option<Instant> = None;
             #[cfg(any(target_os = "windows", target_os = "linux"))]
-            let mut held_inputs = HeldRemoteInputs::default();
+            let mut held_inputs: [HeldRemoteInputs; crate::net::host::MAX_PLAYERS] = Default::default();
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let mut turn = crate::input::turn::InputTurn::default();
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let mut shown_turn: Option<usize> = None;
+            #[cfg(target_os = "windows")]
+            let _host_activity = (ctx.role == SessionRole::Host).then(crate::input::host_activity::Watch::start);
             let mut seats = [false; crate::net::host::MAX_PLAYERS];
             // Viewers that show a menu of the host's screens, and the menu they last got.
             let mut screen_viewers = [false; crate::net::host::MAX_PLAYERS];
@@ -2319,6 +2329,22 @@ fn register_session<'a>(
                         None => break,
                     },
                     _ = rumble_tick.tick() => {
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
+                        if let Some(host) = ctx.host_controls.as_ref() {
+                            let exclusive = host.exclusive_input.load(Ordering::Relaxed);
+                            let host_used = last_host_input();
+                            let now = Instant::now();
+                            // The host took over: whatever the guest held down goes up at once.
+                            if exclusive && crate::input::turn::host_active(now, host_used) {
+                                held_inputs.iter_mut().for_each(HeldRemoteInputs::release_all);
+                            }
+                            let holding = turn.last().is_some_and(|slot| held_inputs[slot].holding());
+                            let holder = turn.holder(now, holding, host_used).filter(|_| exclusive);
+                            if holder != shown_turn {
+                                shown_turn = holder;
+                                let _ = ctx.app.emit("vmax://input-turn", holder);
+                            }
+                        }
                         if let Some(host) = ctx.host_controls.as_ref()
                             && (legacy_screen_viewer || screen_viewers.contains(&true))
                         {
@@ -2349,7 +2375,7 @@ fn register_session<'a>(
                                     }
                                 }
                             }
-                            let motors = if settings.enabled && host.effective_guest_input() & GUEST_CONTROLLER != 0 {
+                            let motors = if settings.enabled && host.slot_guest_input(None) & GUEST_CONTROLLER != 0 {
                                 gamepad.as_ref().map_or(Rumble::default(), HostGamepad::rumble).scaled(settings.intensity)
                             } else { Rumble::default() };
                             if motors != Rumble::default() || last_host_rumble != motors {
@@ -2390,8 +2416,17 @@ fn register_session<'a>(
 
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if let Some(host) = ctx.host_controls.as_ref() {
-                            // The desktop owner's own limits decide whether held keys and buttons go up.
-                            let allowed = host.slot_guest_input(desktop_seat(&seats));
+                            // Each guest's own limits decide whether its held keys and buttons go up.
+                            for (slot, held) in held_inputs.iter_mut().enumerate() {
+                                let allowed = host.slot_guest_input(Some(slot));
+                                if allowed & GUEST_KEYBOARD == 0 {
+                                    held.release_keyboard();
+                                }
+                                if allowed & GUEST_MOUSE == 0 {
+                                    held.release_mouse();
+                                }
+                            }
+                            let allowed = host.slot_guest_input(None);
                             if let Some(group) = session_tx.hybrid.as_ref() {
                                 for (slot, pad) in player_pads.iter_mut().enumerate() {
                                     let port = if host.slot_guest_input(Some(slot)) & GUEST_CONTROLLER != 0 {
@@ -2419,12 +2454,6 @@ fn register_session<'a>(
                                     .is_ok()
                             {
                                 reported_port = port;
-                            }
-                            if allowed & GUEST_KEYBOARD == 0 {
-                                held_inputs.release_keyboard();
-                            }
-                            if allowed & GUEST_MOUSE == 0 {
-                                held_inputs.release_mouse();
                             }
                             if allowed & GUEST_CONTROLLER == 0
                                 && let Some(pad) = gamepad.as_mut()
@@ -2593,17 +2622,24 @@ fn register_session<'a>(
                     NetworkEvent::InviteReady { .. } => {
                         emit_packet_log(&ctx.app, "SIGNAL", "LOCAL", "Invite ready".into());
                     }
+                    NetworkEvent::Social(bytes) => {
+                        if bytes.first() == Some(&(crate::protocol::ChannelId::Voice as u8)) {
+                            if let Some(voice) = voice.lock().ok().as_deref().and_then(Option::as_ref) {
+                                voice.receive(&bytes);
+                            }
+                        } else if let Some(reply) = social.receive(&ctx.app, &bytes) {
+                            session_tx.send_social(reply);
+                        }
+                    }
                     NetworkEvent::JoinRequest => {
                         let _ = ctx.app.emit("vmax://join-request", ());
                     }
                     NetworkEvent::PlayerPresence(presence) => {
                         let _ = ctx.app.emit(crate::net::host::PLAYER_PRESENCE_EVENT, presence);
-                        #[cfg(any(target_os = "windows", target_os = "linux"))]
-                        let owner = desktop_seat(&seats);
                         seats[presence.slot] = presence.joined;
                         // Whoever takes the seat next starts without the last guest's limits.
-                        if let Some(blocked) = ctx.host_controls.as_ref().and_then(|host| host.slot_input_blocked.get(presence.slot)) {
-                            blocked.store(0, Ordering::Release);
+                        if let Some(host) = ctx.host_controls.as_ref() {
+                            host.slot_input_blocked[presence.slot].store(host.default_blocked, Ordering::Release);
                         }
                         if !presence.joined {
                             screen_viewers[presence.slot] = false;
@@ -2614,10 +2650,11 @@ fn register_session<'a>(
                             player_ports[presence.slot] = None;
                             player_rumble[presence.slot] = Rumble::default();
                         }
-                        // A new owner starts with nothing held and its own packet numbers.
+                        // A new guest starts with nothing held and its own packet numbers.
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
-                        if desktop_seat(&seats) != owner {
-                            held_inputs = HeldRemoteInputs::default();
+                        {
+                            held_inputs[presence.slot] = HeldRemoteInputs::default();
+                            turn.leave(presence.slot);
                             cursor_was_hidden = false;
                         }
                     }
@@ -2670,7 +2707,7 @@ fn register_session<'a>(
                             reported_port = None;
                             last_pad_reconnect = None;
                             if !is_live {
-                                held_inputs = HeldRemoteInputs::default();
+                                held_inputs = Default::default();
                                 if let Some(ref taps) = remote_taps {
                                     taps.send_replace(None);
                                 }
@@ -2926,16 +2963,23 @@ fn register_session<'a>(
                             NetworkEvent::InputEventReceived(packet) => (None, packet),
                             _ => unreachable!(),
                         };
-                        // A Windows desktop only has one keyboard and pointer.
-                        // The first taken seat owns those devices: a viewer that rejoins before its
-                        // old seat times out gets them back. Controllers are per seat.
-                        if slot.is_some_and(|slot| desktop_seat(&seats) != Some(slot)) && !matches!(pkt.event, InputEvent::GamepadState { .. }) {
-                            continue;
-                        }
                         if ctx.host_controls.as_ref().is_some_and(|host| {
                             host.slot_guest_input(slot) & guest_input_category(&pkt.event) == 0
                         }) {
                             continue;
+                        }
+                        // A desktop has one keyboard and pointer, so guests take turns on them.
+                        // Controllers are per guest.
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
+                        let seat = slot.unwrap_or(0).min(crate::net::host::MAX_PLAYERS - 1);
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
+                        if !matches!(pkt.event, InputEvent::GamepadState { .. })
+                            && ctx.host_controls.as_ref().is_some_and(|host| host.exclusive_input.load(Ordering::Relaxed))
+                        {
+                            let holding = turn.last().is_some_and(|slot| held_inputs[slot].holding());
+                            if !turn.admit(seat, Instant::now(), holding, last_host_input()) {
+                                continue;
+                            }
                         }
                         input_rx_count += 1;
                         if ctx.role == SessionRole::Host {
@@ -2945,9 +2989,9 @@ fn register_session<'a>(
                                     host.desktop_bounds.lock().ok().and_then(|bounds| *bounds)
                                 });
                                 let accepted = if slot.is_some() && matches!(pkt.event, InputEvent::MouseMoveRel { .. }) {
-                                    held_inputs.inject_ordered_relative_motion(&pkt.event, bounds)
+                                    held_inputs[seat].inject_ordered_relative_motion(&pkt.event, bounds)
                                 } else {
-                                    held_inputs.inject(&pkt, bounds)
+                                    held_inputs[seat].inject(&pkt, bounds)
                                 };
                                 let hidden = crate::input::cursor_hidden();
                                 if hidden != cursor_was_hidden
@@ -3006,9 +3050,9 @@ fn register_session<'a>(
                                     host.desktop_bounds.lock().ok().and_then(|bounds| *bounds)
                                 });
                                 let accepted = if slot.is_some() && matches!(pkt.event, InputEvent::MouseMoveRel { .. }) {
-                                    held_inputs.inject_ordered_relative_motion(&pkt.event, bounds)
+                                    held_inputs[seat].inject_ordered_relative_motion(&pkt.event, bounds)
                                 } else {
-                                    held_inputs.inject(&pkt, bounds)
+                                    held_inputs[seat].inject(&pkt, bounds)
                                 };
                                 let hidden = crate::input::cursor_hidden();
                                 if hidden != cursor_was_hidden
@@ -3147,7 +3191,7 @@ fn register_session<'a>(
                         #[cfg(any(target_os = "windows", target_os = "linux"))]
                         if matches!(&msg, ControlMessage::ReconnectGamepad)
                             && let Some(host) = ctx.host_controls.as_ref()
-                            && host.effective_guest_input() & GUEST_CONTROLLER != 0
+                            && host.slot_guest_input(None) & GUEST_CONTROLLER != 0
                             && gamepad.is_some()
                             && last_pad_reconnect
                                 .is_none_or(|last| last.elapsed() >= Duration::from_secs(3))
@@ -3250,6 +3294,7 @@ fn register_session<'a>(
             if ctx.role == SessionRole::Client {
                 haptics::deliver_android(Rumble::default(), false);
             }
+            crate::social::end(&social, &voice);
             if ctx.role == SessionRole::Host && session_tx.hybrid.is_none() {
                 if guest_connected {
                     let _ = ctx.app.emit(
@@ -3715,13 +3760,11 @@ async fn start_host_session_internal(
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let (max_w, max_h) = parse_resolution_ceiling(&params.resolution);
+    let default_blocked = if params.guest_controller_only { GUEST_KEYBOARD | GUEST_MOUSE } else { 0 };
     let controls = HostRuntimeControls {
-        guest_input_mask: Arc::new(AtomicU8::new(if params.guest_controller_only {
-            GUEST_CONTROLLER
-        } else {
-            GUEST_ALL
-        })),
-        slot_input_blocked: Arc::default(),
+        default_blocked,
+        slot_input_blocked: Arc::new(std::array::from_fn(|_| AtomicU8::new(default_blocked))),
+        exclusive_input: Arc::new(AtomicBool::new(params.exclusive_input)),
         host_only_input: Arc::new(AtomicBool::new(params.host_only_input)),
         viewer_allowed: Arc::new(AtomicBool::new(viewer_trusted)),
         viewer_trusted,
@@ -3818,6 +3861,10 @@ async fn start_host_session_internal(
         .host_auto_rehost
         .store(invited_client.is_none() && !auto, Ordering::Release);
 
+    if let Some(room) = handle.tx.hybrid.as_ref() {
+        room.set_host_person(|me| me.name = viewer_name());
+        state.social.receive(&app, &room.host_roster());
+    }
     register_session(
         handle,
         state,
@@ -3985,6 +4032,7 @@ pub async fn join_session(
 
 async fn stop_active_internal(state: &AppState) {
     state.touch_gamepad.set(None);
+    crate::social::end(&state.social, &state.voice);
     if let Some(forwarder) = state.active_forwarder.lock().await.take() {
         forwarder.abort();
         let _ = forwarder.await;
@@ -4600,6 +4648,7 @@ pub async fn set_fullscreen_keyboard_capture(
         result.await.map_err(|error| error.to_string())??;
         let seq_counter = Arc::clone(&state.seq_counter);
         tauri::async_runtime::spawn(async move {
+            let mut by_user = false;
             loop {
                 tokio::select! {
                     _ = tx.input_tx.closed() => break,
@@ -4614,11 +4663,12 @@ pub async fn set_fullscreen_keyboard_capture(
                         Some(CaptureEvent::NextScreen) => {
                             let _ = app.emit("vmax://next-host-screen", ());
                         }
-                        _ => break,
+                        Some(CaptureEvent::Released(asked)) => { by_user = asked; break; }
+                        None => break,
                     }
                 }
             }
-            let _ = app.emit("vmax://keyboard-capture-released", capture_id);
+            let _ = app.emit("vmax://keyboard-capture-released", serde_json::json!({ "id": capture_id, "byUser": by_user }));
         });
         Ok(())
     }
@@ -4653,7 +4703,7 @@ pub async fn set_fullscreen_keyboard_capture(
             .run_on_main_thread(move || {
                 let started = target.gtk_window().map_err(|error| error.to_string()).and_then(|gtk| {
                     start(capture_id, gtk, move |id| {
-                        let _ = app.emit("vmax://keyboard-capture-released", id);
+                        let _ = app.emit("vmax://keyboard-capture-released", serde_json::json!({ "id": id, "byUser": false }));
                     })
                 });
                 let _ = ready.send(started);
@@ -4716,29 +4766,7 @@ pub async fn send_remote_text(state: State<'_, AppState>, text: String) -> Resul
     Ok(())
 }
 
-#[tauri::command]
-pub fn set_guest_input_permissions(
-    state: State<'_, AppState>,
-    keyboard: bool,
-    mouse: bool,
-    controller: bool,
-) -> Result<(), String> {
-    let pipeline = state
-        .active_pipeline
-        .lock()
-        .map_err(|err| err.to_string())?;
-    let controls = pipeline
-        .as_ref()
-        .and_then(|pipeline| pipeline.host_controls.as_ref())
-        .ok_or_else(|| "Start hosting before changing guest permissions.".to_string())?;
-    let mask = u8::from(keyboard) * GUEST_KEYBOARD
-        | u8::from(mouse) * GUEST_MOUSE
-        | u8::from(controller) * GUEST_CONTROLLER;
-    controls.guest_input_mask.store(mask, Ordering::Release);
-    Ok(())
-}
-
-/// Limits one guest (player slot) to the listed devices, on top of the global guest settings.
+/// Limits one guest (player slot) to the listed devices.
 #[tauri::command]
 pub fn set_guest_slot_permissions(
     state: State<'_, AppState>,
@@ -4767,7 +4795,7 @@ fn slot_block_mask(keyboard: bool, mouse: bool, controller: bool) -> u8 {
     GUEST_ALL & !(u8::from(keyboard) * GUEST_KEYBOARD | u8::from(mouse) * GUEST_MOUSE | u8::from(controller) * GUEST_CONTROLLER)
 }
 
-/// Ends one guest's stream. Its input stops at once; the seat frees when the viewer leaves.
+/// Ends one guest's stream. Its input stops at once, and coming back needs the host's yes.
 #[tauri::command]
 pub async fn remove_guest(state: State<'_, AppState>, slot: usize) -> Result<(), String> {
     {
@@ -4790,16 +4818,7 @@ pub async fn remove_guest(state: State<'_, AppState>, slot: usize) -> Result<(),
         .as_ref()
         .and_then(|tx| tx.hybrid.clone())
         .ok_or_else(|| "Only multi-player hosting can remove one guest. Stop hosting to end the stream.".to_string())?;
-    // Control datagrams can be lost: say it a few times.
-    for _ in 0..3 {
-        group.control(
-            slot,
-            ControlMessage::Disconnect {
-                reason: "The host ended your stream.".into(),
-            },
-        );
-    }
-    Ok(())
+    if group.remove(slot) { Ok(()) } else { Err("That guest already left.".into()) }
 }
 
 /// The host's answer to "Allow this viewer?". Returns true when it went to a single waiting
@@ -4838,6 +4857,20 @@ pub fn set_host_only_input(state: State<'_, AppState>, enabled: bool) -> Result<
         .and_then(|pipeline| pipeline.host_controls.as_ref())
         .ok_or_else(|| "Start hosting before changing live input permissions.".to_string())?;
     controls.host_only_input.store(enabled, Ordering::Release);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_exclusive_input(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let pipeline = state
+        .active_pipeline
+        .lock()
+        .map_err(|err| err.to_string())?;
+    let controls = pipeline
+        .as_ref()
+        .and_then(|pipeline| pipeline.host_controls.as_ref())
+        .ok_or_else(|| "Start hosting before changing live input permissions.".to_string())?;
+    controls.exclusive_input.store(enabled, Ordering::Release);
     Ok(())
 }
 
@@ -5372,7 +5405,6 @@ pub async fn clear_crash_log() -> Result<(), String> {
 #[test]
 fn only_the_hosts_own_account_switches_screens() {
     let mut host = HostRuntimeControls::default();
-    host.guest_input_mask.store(GUEST_ALL, Ordering::Release);
     host.viewer_allowed.store(true, Ordering::Release);
     host.publish_screens(Some(vec![
         crate::protocol::HostDisplay { id: "a".into(), width: 1920, height: 1080, main: true },
@@ -5389,13 +5421,12 @@ fn only_the_hosts_own_account_switches_screens() {
 #[test]
 fn one_guest_can_lose_input_without_the_others() {
     let host = HostRuntimeControls::default();
-    host.guest_input_mask.store(GUEST_ALL, Ordering::Release);
     host.viewer_allowed.store(true, Ordering::Release);
     host.slot_input_blocked[1].store(slot_block_mask(false, false, true), Ordering::Release);
     assert_eq!(host.slot_guest_input(Some(0)), GUEST_ALL);
     assert_eq!(host.slot_guest_input(Some(1)), GUEST_CONTROLLER);
     assert_eq!(host.slot_guest_input(None), GUEST_ALL);
-    assert_eq!(host.slot_guest_input(Some(99)), GUEST_ALL);
+    assert_eq!(host.slot_guest_input(Some(99)), 0);
     host.host_only_input.store(true, Ordering::Release);
     assert_eq!(host.slot_guest_input(Some(0)), 0);
 }
@@ -5404,10 +5435,9 @@ fn one_guest_can_lose_input_without_the_others() {
 #[test]
 fn unapproved_viewer_gets_no_input() {
     let host = HostRuntimeControls::default();
-    host.guest_input_mask.store(GUEST_ALL, Ordering::Release);
-    assert_eq!(host.effective_guest_input(), 0);
+    assert_eq!(host.slot_guest_input(None), 0);
     host.viewer_allowed.store(true, Ordering::Release);
-    assert_eq!(host.effective_guest_input(), GUEST_ALL);
+    assert_eq!(host.slot_guest_input(None), GUEST_ALL);
 }
 
 /// Earliest time for the picture after the one encoded at `started`. The 0.2% slack
@@ -5454,7 +5484,17 @@ fn viewer_name() -> Option<String> {
         .and_then(|name| crate::protocol::guest_name(&name))
 }
 
-/// The seat that controls the keyboard and mouse: the lowest one taken.
+/// When this PC's own keyboard or mouse was last used.
+/// shortcut: Windows only; on Linux guests still take turns, but the host does not come first.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn last_host_input() -> Option<Instant> {
+    #[cfg(target_os = "windows")]
+    return crate::input::host_activity::last();
+    #[cfg(target_os = "linux")]
+    None
+}
+
+/// The seat that may move the picture to another screen: the lowest one taken.
 fn desktop_seat(seats: &[bool]) -> Option<usize> {
     seats.iter().position(|taken| *taken)
 }

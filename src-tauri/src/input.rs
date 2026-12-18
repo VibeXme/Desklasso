@@ -30,6 +30,9 @@ pub mod keyboard_grab_linux;
 #[path = "input/text_focus_linux.rs"]
 pub mod text_focus_linux;
 pub mod touch_gamepad;
+#[cfg(target_os = "windows")]
+pub mod host_activity;
+pub mod turn;
 
 /// Typed IPC input payload sent from Client frontend (`StreamViewer`) to Rust backend.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -454,6 +457,16 @@ pub fn desktop_point(
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 impl HeldRemoteInputs {
+    /// A key or mouse button is down right now.
+    pub fn holding(&self) -> bool {
+        !self.keys.is_empty() || !self.buttons.is_empty()
+    }
+
+    pub fn release_all(&mut self) {
+        self.release_keyboard();
+        self.release_mouse();
+    }
+
     pub(crate) fn inject_ordered_relative_motion(
         &self,
         event: &InputEvent,
@@ -622,7 +635,7 @@ mod win32 {
         MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
         MOUSEEVENTF_MOVE_NOCOALESCE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
         MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
-        SendInput, VIRTUAL_KEY,
+        SendInput, VIRTUAL_KEY, VK_PAUSE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -691,7 +704,7 @@ mod win32 {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0),
+                    wVk: if flags.contains(KEYEVENTF_SCANCODE) || flags.contains(KEYEVENTF_UNICODE) { VIRTUAL_KEY(0) } else { VK_PAUSE },
                     wScan: scan_code,
                     dwFlags: flags,
                     time: 0,
@@ -788,9 +801,14 @@ mod win32 {
                     return true;
                 }
                 // Bit 8 (0xE0xx) signals an extended AT/PS2 scan code (e.g., arrows, RAlt, RCtrl, Insert/Delete).
-                let is_extended = (scan_code & 0xFF00) == 0xE000;
+                // Num Lock is the odd one: keyboards report it as extended, Windows only injects it as plain.
+                let is_extended = (scan_code & 0xFF00) == 0xE000 && scan_code != 0xE045;
                 let hw_scan = (scan_code & 0xFF) as u16;
                 let mut flags: KEYBD_EVENT_FLAGS = KEYEVENTF_SCANCODE;
+                if scan_code == 0x45 {
+                    // Pause has no single scan code of its own.
+                    flags = KEYBD_EVENT_FLAGS(0);
+                }
                 if is_extended {
                     flags |= KEYEVENTF_EXTENDEDKEY;
                 }

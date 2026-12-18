@@ -132,7 +132,7 @@ export function AccountPanel({
       <form className="vmax-account-panel grid max-w-md gap-3" onSubmit={(event) => { event.preventDefault(); void signIn(false); }}>
         <div>
           <h3 className="text-base font-semibold text-[var(--vmax-text)]">Sign in to VmaX</h3>
-          <p className="vmax-status">Your PCs and phone find each other without a code, and your settings follow you. An account is optional.</p>
+          <p className="vmax-status">Optional. Your devices find each other without a code.</p>
         </div>
         {account.google && (
           <>
@@ -173,7 +173,7 @@ export function AccountPanel({
                 {isAdmin && <span className="vmax-chip vmax-chip-accent">Admin</span>}
               </strong>
               <small className="text-xs text-[var(--vmax-muted)]">
-                {account.email || "Signed in"}. App settings sync automatically.
+                {account.email || "Signed in"}
               </small>
             </span>
           </span>
@@ -181,7 +181,7 @@ export function AccountPanel({
             <input
               ref={avatarInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/*"
               hidden
               onChange={(event) => { void pickAvatar(event.target.files?.[0]); event.target.value = ""; }}
             />
@@ -204,7 +204,7 @@ export function AccountPanel({
         </div>
         {canHost && (
           <label className="vmax-row">
-            <span><strong>Keep this PC available</strong><small>Your signed-in devices can start a session while VmaX is open here</small></span>
+            <span><strong>Keep this PC available</strong><small>Your devices can start a session</small></span>
             <input type="checkbox" checked={alwaysAvailable} onChange={(event) => onAlwaysAvailable(event.target.checked)} />
           </label>
         )}
@@ -233,7 +233,7 @@ export function AccountPanel({
       <details className="vmax-disclosure">
         <summary>Back up relay keys <ChevronDown size={15} /></summary>
         <div className="grid gap-3">
-          <p className="vmax-status">Only needed if you added your own relay keys. They are encrypted on this device with a PIN you choose. If you lose the PIN, you enter the keys again.</p>
+          <p className="vmax-status">Only for your own relay keys, locked with a PIN you choose. A lost PIN can’t be recovered.</p>
           <input type="password" aria-label="Sync PIN" autoComplete="off" placeholder="Sync PIN (6+ characters)" value={pin} onChange={(event) => setPin(event.target.value)} />
           <div className="vmax-chip-row">
             <button type="button" className="vmax-secondary" disabled={busy || pin.length < 6} onClick={() => void uploadKeys()}>Back up</button>

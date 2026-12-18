@@ -525,6 +525,8 @@ pub enum NetworkEvent {
     /// A viewer that can pick the host's screen joined: send it the list.
     DisplaysWanted { slot: usize },
     RumbleReceived(crate::haptics::Rumble),
+    /// A chat, file or voice packet (see [`crate::social`]).
+    Social(Bytes),
     KeyframeRequested {
         last_good_frame_id: Option<u32>,
         reason: String,
@@ -661,12 +663,27 @@ pub struct SessionTx {
     pub input_tx: mpsc::Sender<InputPacket>,
     pub control_tx: mpsc::Sender<ControlMessage>,
     pub haptics_tx: watch::Sender<crate::haptics::Rumble>,
+    social_tx: mpsc::Sender<Bytes>,
     shutdown_tx: watch::Sender<bool>,
     overrides: RuntimeOverrides,
     pub(crate) hybrid: Option<crate::net::hybrid::HostControl>,
 }
 
 impl SessionTx {
+    /// Sends a chat, file or voice packet. False when it could not leave, as on the older
+    /// single-viewer connection, which has no chat.
+    pub(crate) fn send_social(&self, bytes: Bytes) -> bool {
+        match &self.hybrid {
+            Some(host) => host.send_social(&bytes),
+            None => self.social_tx.try_send(bytes).is_ok(),
+        }
+    }
+
+    /// The connection can carry chat, files and voice.
+    pub(crate) fn has_social(&self) -> bool {
+        self.hybrid.is_some() || !self.social_tx.is_closed()
+    }
+
     pub fn close(&self) {
         let _ = self.shutdown_tx.send(true);
     }
@@ -1288,6 +1305,7 @@ async fn spawn_session_inner(
     let (input_tx, input_rx) = mpsc::channel::<InputPacket>(32);
     let (control_tx, control_rx) = mpsc::channel::<ControlMessage>(64);
     let (haptics_tx, haptics_rx) = watch::channel(crate::haptics::Rumble::default());
+    let (social_tx, social_rx) = mpsc::channel::<Bytes>(128);
     let (event_tx, event_rx) = mpsc::unbounded_channel::<NetworkEvent>();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
@@ -1319,6 +1337,7 @@ async fn spawn_session_inner(
         input_tx,
         control_tx,
         haptics_tx,
+        social_tx,
         shutdown_tx,
         overrides,
         hybrid,
@@ -1331,8 +1350,11 @@ async fn spawn_session_inner(
         let res = if let Some(host) = hybrid_host {
             crate::net::hybrid::run_host(host, config, video_rx, audio_rx, control_rx, event_tx.clone(), telemetry_ref.clone(), shutdown_rx).await
         } else if let Some(invite) = hybrid_invite {
-            crate::net::hybrid::run_client(config, invite, input_rx, control_rx, event_tx.clone(), telemetry_ref.clone(), shutdown_rx).await
-        } else { run_p2p_session(
+            crate::net::hybrid::run_client(config, invite, input_rx, control_rx, social_rx, event_tx.clone(), telemetry_ref.clone(), shutdown_rx).await
+        } else {
+            // This path has no chat: closing the queue says so.
+            drop(social_rx);
+            run_p2p_session(
             role,
             config,
             invite,
@@ -2286,6 +2308,8 @@ fn handle_inbound_media_datagram(
                 let _ = event_tx.send(NetworkEvent::RumbleReceived(rumble));
             }
         }
+        // The single-viewer path has no chat.
+        Ok(ChannelId::Social | ChannelId::Voice) => {}
         Ok(ChannelId::Nack) => {
             if let (Some(sink), Some(nack)) = (nack_sink, crate::protocol::VideoNack::decode_datagram(dgram)) {
                 let _ = sink.send(nack);

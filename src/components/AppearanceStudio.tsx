@@ -8,16 +8,22 @@ import {
   CSS_PRESETS,
   CSS_TOKENS,
   DEFAULT_APPEARANCE,
+  FONTS,
   PRESETS,
   backdropStyle,
   contrastRatio,
   countDeclarations,
   effectiveBlur,
+  loadMyLooks,
+  lookCode,
+  lookFromCode,
   paletteFromPixels,
   prefersReducedEffects,
   readableAccent,
   samplePixels,
+  saveMyLooks,
   textOn,
+  withMyLook,
   type Appearance,
   type BackdropKind,
   type BaseTheme,
@@ -33,11 +39,12 @@ interface AppearanceStudioProps {
   streamPalette: string[] | null;
 }
 
-type Customize = "colour" | "backdrop" | "glass" | "css";
+type Customize = "colour" | "backdrop" | "glass" | "layout" | "css";
 const CUSTOMIZE: { id: Customize; label: string }[] = [
   { id: "colour", label: "Colours" },
   { id: "backdrop", label: "Backdrop" },
   { id: "glass", label: "Glass" },
+  { id: "layout", label: "Text & size" },
   { id: "css", label: "CSS" },
 ];
 
@@ -82,6 +89,57 @@ export function LookPicker({ appearance, onChange }: Pick<AppearanceStudioProps,
         </section>
       ))}
     </>
+  );
+}
+
+/** Looks the user saved, and looks sent as text. */
+function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "appearance" | "onChange"> & { onNote: (note: string | null) => void }) {
+  const [looks, setLooks] = useState(loadMyLooks);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const keep = (next: typeof looks) => { setLooks(next); saveMyLooks(next); };
+
+  return (
+    <section className="vmax-glass-card" aria-label="My looks">
+      <div className="vmax-row-tight">
+        <h2 className="vmax-section-label">My looks</h2>
+        <button type="button" className="vmax-secondary" onClick={() => {
+          void copyDiagnostics(lookCode(appearance)).then((ok) => onNote(ok ? "Code copied. Send it to a friend." : "Couldn't copy the code."));
+        }}><ClipboardCopy size={15} /> Copy look code</button>
+      </div>
+      {looks.length > 0 && (
+        <div className="vmax-looks">
+          {looks.map((item) => (
+            <div key={item.name} className="vmax-my-look">
+              <button type="button" className="vmax-look" onClick={() => onChange({ ...item.look, customCss: appearance.customCss, customCssOn: appearance.customCssOn })}>
+                <LookThumbnail base={item.look.base} accent={item.look.accent} backdrop={item.look.backdrop} radius={item.look.radius} />
+                <strong>{item.name}</strong>
+              </button>
+              <button type="button" className="vmax-icon-button" aria-label={`Delete ${item.name}`} title="Delete" onClick={() => keep(looks.filter((look) => look !== item))}><Trash2 size={14} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      <form className="vmax-field-row" onSubmit={(event) => {
+        event.preventDefault();
+        keep(withMyLook(looks, name.trim(), appearance));
+        setName("");
+      }}>
+        <input aria-label="Name for this look" placeholder="Name this look" maxLength={24} value={name} onChange={(event) => setName(event.target.value)} />
+        <button type="submit" className="vmax-secondary" disabled={!name.trim()}>Save</button>
+      </form>
+      <form className="vmax-field-row" onSubmit={(event) => {
+        event.preventDefault();
+        const look = lookFromCode(code, appearance);
+        onNote(look ? null : "That isn't a VmaX look code.");
+        if (!look) return;
+        onChange(look);
+        setCode("");
+      }}>
+        <input aria-label="Look code from a friend" placeholder="Paste a look code" value={code} onChange={(event) => setCode(event.target.value)} />
+        <button type="submit" className="vmax-secondary" disabled={!code.trim()}>Use</button>
+      </form>
+    </section>
   );
 }
 
@@ -206,7 +264,6 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
       <header className="vmax-page-head">
         <div>
           <h1>Appearance</h1>
-          <p>Pick a look, then change anything you like below.</p>
         </div>
         <button type="button" className="vmax-secondary"
           onClick={() => { onChange({ ...DEFAULT_APPEARANCE, customCss: appearance.customCss }); setGrabbed([]); }}>
@@ -217,6 +274,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
       {note && <p className="vmax-error" role="status">{note}</p>}
 
       <LookPicker appearance={appearance} onChange={onChange} />
+      <MyLooks appearance={appearance} onChange={onChange} onNote={setNote} />
 
       <div className="vmax-studio-customize">
         <h2 className="vmax-section-title">Customize{appearance.preset ? "" : " (your own look)"}</h2>
@@ -281,6 +339,10 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
           <input ref={wallpaperRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden
             onChange={(event) => { void pickWallpaper(event.target.files?.[0]); event.target.value = ""; }} />
         </div>
+        <label className="vmax-slider">
+          <span>Strength<b>{appearance.backdropStrength}%</b></span>
+          <input type="range" min={0} max={100} value={appearance.backdropStrength} onChange={(event) => set({ backdropStrength: Number(event.target.value) }, true)} />
+        </label>
         {wallpaper && appearance.backdrop === "wallpaper" && (
           <div className="vmax-studio-controls">
             <div className="vmax-row-tight">
@@ -323,7 +385,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
           </label>
         ))}
         <div className="vmax-row-tight">
-          <span><strong>Effects</strong><small className="vmax-status">Off is lightest on your graphics card. Auto uses less blur on phones and slower PCs.</small></span>
+          <span><strong>Effects</strong><small className="vmax-status">Off is lightest on your graphics card</small></span>
           <div className="vmax-switch vmax-switch-small" role="group" aria-label="Effects">
             {(["auto", "full", "reduced"] as const).map((level) => (
               <button key={level} type="button" aria-pressed={appearance.effects === level} onClick={() => set({ effects: level }, true)}>
@@ -332,6 +394,27 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
             ))}
           </div>
         </div>
+      </section>
+      )}
+
+      {customize === "layout" && (
+      <section className="vmax-glass-card" aria-label="Text and size">
+        <label className="vmax-slider">
+          <span>Size<b>{appearance.scale}%</b></span>
+          <input type="range" min={85} max={130} step={5} value={appearance.scale} onChange={(event) => set({ scale: Number(event.target.value) }, true)} />
+        </label>
+        <div className="vmax-row-tight">
+          <span><strong>Font</strong></span>
+          <div className="vmax-switch vmax-switch-small" role="group" aria-label="Font">
+            {FONTS.map((font) => (
+              <button key={font.id} type="button" style={{ fontFamily: font.stack || undefined }} aria-pressed={appearance.font === font.id} onClick={() => set({ font: font.id }, true)}>{font.name}</button>
+            ))}
+          </div>
+        </div>
+        <label className="vmax-row-tight">
+          <span><strong>Compact spacing</strong></span>
+          <input type="checkbox" role="switch" checked={appearance.compact} onChange={(event) => set({ compact: event.target.checked }, true)} />
+        </label>
       </section>
       )}
 

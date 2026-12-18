@@ -25,7 +25,7 @@ mod win {
     use core::ffi::c_void;
     use std::io::{self, Read, Write};
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
     use windows::Win32::Foundation::{
@@ -86,7 +86,7 @@ mod win {
         MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
         MOUSEEVENTF_MOVE_NOCOALESCE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
         MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
-        MOUSEINPUT, SendInput, VIRTUAL_KEY,
+        MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_PAUSE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo,
@@ -97,7 +97,8 @@ mod win {
 
     static STOP_SERVICE: AtomicBool = AtomicBool::new(false);
     static SESSION_DIRTY: AtomicBool = AtomicBool::new(false);
-    static STATUS_HANDLE: AtomicU32 = AtomicU32::new(0);
+    // A handle is pointer-sized: cut to 32 bits, Windows never heard that the service is stopping.
+    static STATUS_HANDLE: AtomicUsize = AtomicUsize::new(0);
     static SERVICE_CHECKPOINT: AtomicU32 = AtomicU32::new(1);
 
     pub fn run() -> i32 {
@@ -354,7 +355,7 @@ mod win {
         _event_data: *mut c_void,
         _context: *mut c_void,
     ) -> u32 {
-        let handle = SERVICE_STATUS_HANDLE(STATUS_HANDLE.load(Ordering::Acquire) as usize as *mut c_void);
+        let handle = SERVICE_STATUS_HANDLE(STATUS_HANDLE.load(Ordering::Acquire) as *mut c_void);
         match control {
             SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
                 STOP_SERVICE.store(true, Ordering::Release);
@@ -448,7 +449,7 @@ mod win {
         }) else {
             return;
         };
-        STATUS_HANDLE.store(handle.0 as usize as u32, Ordering::Release);
+        STATUS_HANDLE.store(handle.0 as usize, Ordering::Release);
         report_status(handle, SERVICE_RUNNING, 0);
 
         let mut helper: Option<(u32, HANDLE)> = None;
@@ -810,7 +811,7 @@ mod win {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0),
+                    wVk: if flags.contains(KEYEVENTF_SCANCODE) || flags.contains(KEYEVENTF_UNICODE) { VIRTUAL_KEY(0) } else { VK_PAUSE },
                     wScan: scan_code,
                     dwFlags: flags,
                     time: 0,
@@ -920,9 +921,14 @@ mod win {
                 if scan_code == 0 {
                     return true;
                 }
-                let is_extended = (scan_code & 0xFF00) == 0xE000;
+                // Num Lock is the odd one: keyboards report it as extended, Windows only injects it as plain.
+                let is_extended = (scan_code & 0xFF00) == 0xE000 && scan_code != 0xE045;
                 let hw_scan = (scan_code & 0xFF) as u16;
                 let mut flags = KEYEVENTF_SCANCODE;
+                if scan_code == 0x45 {
+                    // Pause has no single scan code of its own.
+                    flags = KEYBD_EVENT_FLAGS(0);
+                }
                 if is_extended {
                     flags |= KEYEVENTF_EXTENDEDKEY;
                 }
@@ -937,6 +943,11 @@ mod win {
     fn spawn_input_worker() -> mpsc::SyncSender<InputJob> {
         let (tx, rx) = mpsc::sync_channel::<InputJob>(32);
         std::thread::spawn(move || {
+            // VmaX sends the screen's real pixels. Without this, Windows gives scaled ones here
+            // and on a 125% or 150% screen every click lands away from Yes and No.
+            unsafe {
+                let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
             let mut desktop_name = String::new();
             let mut desk_handle: Option<HDESK> = None;
             while let Ok(job) = rx.recv() {

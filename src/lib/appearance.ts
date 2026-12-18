@@ -19,10 +19,15 @@ export type BackdropKind =
   | "cyber"
   | "paper"
   | "halftone"
+  | "bokeh"
+  | "carbon"
+  | "horizon"
+  | "prism"
   | "plain"
   | "wallpaper";
 export type EffectsLevel = "auto" | "full" | "reduced";
 export type WallpaperFit = "cover" | "contain";
+export type FontChoice = "default" | "rounded" | "serif" | "mono";
 
 export interface Appearance {
   preset: string | null;
@@ -46,6 +51,12 @@ export interface Appearance {
   wallpaperBlur: number;
   wallpaperFit: WallpaperFit;
   effects: EffectsLevel;
+  /** Size of everything outside the stream in %, 85 to 130. */
+  scale: number;
+  font: FontChoice;
+  compact: boolean;
+  /** How strongly the backdrop shows in %, 0 to 100. */
+  backdropStrength: number;
   customCss: string;
   customCssOn: boolean;
 }
@@ -80,6 +91,10 @@ export const DEFAULT_APPEARANCE: Appearance = {
   wallpaperBlur: 0,
   wallpaperFit: "cover",
   effects: "auto",
+  scale: 100,
+  font: "default",
+  compact: false,
+  backdropStrength: 100,
   customCss: "",
   customCssOn: false,
 };
@@ -95,10 +110,25 @@ export const PRESETS: { id: string; name: string; note: string; values: Partial<
   { id: "manga-ink", name: "Manga Ink", note: "Black and white, sharp corners", values: { base: "ink", accentMode: "swatch", accent: "#141414", blur: 0, opacity: 100, saturation: 100, radius: 4, backdrop: "halftone" } },
   { id: "sakura-glass", name: "Sakura Glass", note: "Warm plum, soft blossom glow", values: { base: "plum", accentMode: "swatch", accent: "#ff86bf", blur: 20, opacity: 74, saturation: 145, radius: 14, backdrop: "sakura" } },
   { id: "forest-mist", name: "Forest Mist", note: "Evergreen slate, calm emerald", values: { base: "evergreen", accentMode: "swatch", accent: "#45d694", blur: 18, opacity: 76, saturation: 138, radius: 12, backdrop: "forest" } },
+  { id: "city-lights", name: "City Lights", note: "Soft bokeh, warm gold", values: { base: "graphite", accentMode: "swatch", accent: "#ffc46b", blur: 24, opacity: 70, saturation: 150, radius: 16, backdrop: "bokeh" } },
+  { id: "carbon", name: "Carbon", note: "Woven black, racing red", values: { base: "graphite", accentMode: "swatch", accent: "#ff6b5e", blur: 0, opacity: 94, saturation: 100, radius: 6, backdrop: "carbon" } },
+  { id: "first-light", name: "First Light", note: "Calm dawn over blue hills", values: { base: "midnight", accentMode: "swatch", accent: "#ffb08a", blur: 20, opacity: 74, saturation: 135, radius: 14, backdrop: "horizon" } },
+  { id: "prism-day", name: "Prism", note: "Light, with a touch of colour", values: { base: "frost", accentMode: "swatch", accent: "#6a3fd0", blur: 22, opacity: 74, saturation: 140, radius: 16, backdrop: "prism" } },
   { id: "cyber-noir", name: "Cyber Noir", note: "Clean gridlines, electric cyan", values: { base: "midnight", accentMode: "swatch", accent: "#35d0ff", blur: 16, opacity: 78, saturation: 155, radius: 8, backdrop: "cyber" } },
 ];
 
+/** Fonts that come with the system, so nothing is downloaded. */
+export const FONTS: { id: FontChoice; name: string; stack: string }[] = [
+  { id: "default", name: "Default", stack: "" },
+  { id: "rounded", name: "Rounded", stack: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Nunito", "Trebuchet MS", system-ui, sans-serif' },
+  { id: "serif", name: "Serif", stack: 'ui-serif, Georgia, Cambria, "Noto Serif", serif' },
+  { id: "mono", name: "Mono", stack: 'ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace' },
+];
+
 const STORAGE_KEY = "vmax.appearance";
+const MY_LOOKS_KEY = "vmax.looks";
+const MAX_MY_LOOKS = 12;
+const LOOK_CODE = "VMAX-";
 const WALLPAPER_KEY = "vmax.wallpaper";
 const CUSTOM_STYLE_ID = "vmax-custom-css";
 
@@ -126,6 +156,10 @@ export function parseAppearance(raw: unknown): Appearance {
     wallpaperBlur: clamp(value.wallpaperBlur, 0, 24, d.wallpaperBlur),
     wallpaperFit: oneOf(value.wallpaperFit, ["cover", "contain"] as const, d.wallpaperFit),
     effects: oneOf(value.effects, ["auto", "full", "reduced"] as const, d.effects),
+    scale: clamp(value.scale, 85, 130, d.scale),
+    font: oneOf(value.font, FONTS.map((font) => font.id), d.font),
+    compact: value.compact === true,
+    backdropStrength: clamp(value.backdropStrength, 0, 100, d.backdropStrength),
     customCss: typeof value.customCss === "string" ? value.customCss.slice(0, 20_000) : "",
     customCssOn: value.customCssOn === true,
   };
@@ -141,6 +175,50 @@ export function loadAppearance(): Appearance {
 
 export function saveAppearance(appearance: Appearance) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appearance)); } catch { /* Private mode: applies for this run. */ }
+}
+
+export interface MyLook {
+  name: string;
+  look: Appearance;
+}
+
+export function loadMyLooks(): MyLook[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(MY_LOOKS_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved.slice(0, MAX_MY_LOOKS)
+      .filter((item) => typeof item?.name === "string")
+      .map((item) => ({ name: item.name.slice(0, 24), look: parseAppearance(item.look) })) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Adds a look, or replaces the one with the same name; the oldest goes when there are too many. */
+export function withMyLook(looks: MyLook[], name: string, look: Appearance): MyLook[] {
+  return [...looks.filter((item) => item.name !== name), { name, look }].slice(-MAX_MY_LOOKS);
+}
+
+export function saveMyLooks(looks: MyLook[]) {
+  try { localStorage.setItem(MY_LOOKS_KEY, JSON.stringify(looks)); } catch { /* Kept for this run. */ }
+}
+
+/** A look as text to send to a friend. Custom CSS and the picture stay on this device. */
+export function lookCode(look: Appearance): string {
+  const { customCss: _css, customCssOn: _on, ...shared } = look;
+  return LOOK_CODE + btoa(JSON.stringify({ ...shared, backdrop: look.backdrop === "wallpaper" ? "aurora" : look.backdrop }));
+}
+
+/** The look in a pasted code, or null when it isn't one. Keeps this device's own custom CSS. */
+export function lookFromCode(code: string, current: Appearance): Appearance | null {
+  const text = code.trim();
+  if (!text.startsWith(LOOK_CODE) || text.length > 4000) return null;
+  try {
+    const value: unknown = JSON.parse(atob(text.slice(LOOK_CODE.length)));
+    if (!value || typeof value !== "object") return null;
+    return { ...parseAppearance(value), customCss: current.customCss, customCssOn: current.customCssOn };
+  } catch {
+    return null;
+  }
 }
 
 export function loadWallpaper(): string | null {
@@ -328,6 +406,23 @@ export const BACKDROPS: Backdrop[] = [
   { id: "halftone", name: "Halftone", colors: [], sizes: ["12px 12px"], layers: [
     dots("var(--vmax-text)", 17, 1.6), glow(100, 100, 80, 80, "var(--vmax-text)", 18),
   ] },
+  { id: "bokeh", name: "City Lights", colors: ["#ffc46b", "#ff7f6b", "#6bb8ff"], layers: [
+    shape(12, 78, 8, 13, "#ffc46b", 16), shape(26, 92, 11, 18, "#ff7f6b", 13), shape(84, 84, 10, 16, "#6bb8ff", 13), shape(70, 94, 7, 11, "#ffc46b", 18),
+    shape(93, 62, 5, 8, "#ff7f6b", 17), shape(45, 88, 6, 10, "#6bb8ff", 12), glow(50, 108, 100, 60, "#ffc46b", 20),
+  ] },
+  { id: "carbon", name: "Carbon", colors: ["#ff6b5e"], sizes: ["8px 8px", "8px 8px"], layers: [
+    "linear-gradient(45deg, color-mix(in srgb, var(--vmax-text) 7%, transparent) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--vmax-text) 7%, transparent) 75%)",
+    "linear-gradient(-45deg, color-mix(in srgb, var(--vmax-text) 4%, transparent) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--vmax-text) 4%, transparent) 75%)",
+    glow(50, 0, 90, 60, "#ff6b5e", 12),
+  ] },
+  { id: "horizon", name: "First Light", colors: ["#ffb08a", "#7aa2ff", "#4a5fc1"], layers: [
+    shape(18, 122, 70, 46, "#22306b", 55), shape(80, 124, 80, 54, "#3a4c99", 40), shape(50, 128, 120, 70, "#4a5fc1", 24),
+    glow(50, 62, 80, 45, "#ffb08a", 26), glow(50, 0, 100, 60, "#7aa2ff", 14),
+  ] },
+  { id: "prism", name: "Prism", colors: ["#6a3fd0", "#ff7ab8", "#2fb9d6"], layers: [
+    "linear-gradient(118deg, color-mix(in srgb, #ff7ab8 20%, transparent), transparent 34%, color-mix(in srgb, #ffd166 16%, transparent) 50%, transparent 66%, color-mix(in srgb, #2fb9d6 22%, transparent))",
+    glow(88, 4, 60, 70, "#6a3fd0", 22), glow(4, 100, 60, 60, "#2fb9d6", 20),
+  ] },
   { id: "plain", name: "Plain", colors: [], layers: [] },
 ];
 
@@ -385,6 +480,8 @@ export function applyAppearance(appearance: Appearance, wallpaper: string | null
     "--vmax-wallpaper-dim": `${appearance.wallpaperDim / 100}`,
     "--vmax-wallpaper-blur": `${appearance.effects === "reduced" ? 0 : appearance.wallpaperBlur}px`,
     "--vmax-wallpaper-fit": appearance.wallpaperFit,
+    "--vmax-scale": `${appearance.scale / 100}`,
+    "--vmax-backdrop-strength": `${appearance.backdropStrength / 100}`,
   };
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
   root.style.setProperty("--vmax-wallpaper", appearance.backdrop === "wallpaper" && wallpaper ? `url("${wallpaper}")` : "none");
@@ -398,6 +495,10 @@ export function applyAppearance(appearance: Appearance, wallpaper: string | null
     root.style.setProperty("--vmax-backdrop-size", backdrop.size);
   }
   root.dataset.backdrop = appearance.backdrop === "wallpaper" && !wallpaper ? "plain" : appearance.backdrop;
+  const font = FONTS.find((item) => item.id === appearance.font)?.stack;
+  if (font) root.style.setProperty("--vmax-font", font);
+  else root.style.removeProperty("--vmax-font");
+  root.classList.toggle("vmax-compact", appearance.compact);
   root.dataset.base = theme.id;
   root.dataset.look = appearance.preset ?? "";
   root.dataset.surface = theme.light ? "light" : "dark";

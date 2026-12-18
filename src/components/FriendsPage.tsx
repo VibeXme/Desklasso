@@ -145,7 +145,7 @@ export function FriendsPage(props: FriendsPageProps) {
         <section className="vmax-empty vmax-glass-card" aria-label="Friends">
           <UserPlus size={22} aria-hidden="true" />
           <h2>Sign in to add friends</h2>
-          <p>Friends see when you're online, see your computers and ask to connect with one click. You choose what each friend can control.</p>
+          <p>See who is online and connect in one click.</p>
           <button type="button" className="vmax-primary" onClick={props.onSignIn}>Sign in</button>
         </section>
         {props.savedComputers}
@@ -169,7 +169,7 @@ export function FriendsPage(props: FriendsPageProps) {
         <input
           ref={avatarInputRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept="image/*"
           hidden
           onChange={(event) => { void pickPhoto(event.target.files?.[0]); event.target.value = ""; }}
         />

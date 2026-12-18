@@ -33,7 +33,8 @@ pub enum CaptureEvent {
     Key(FrontendInputPayload),
     ToggleOverlay,
     NextScreen,
-    Released,
+    /// Capture ended; true when the user asked for it.
+    Released(bool),
 }
 
 struct Capture {
@@ -43,6 +44,7 @@ struct Capture {
     shortcut: (u32, u8),
     last_escape: Option<Instant>,
     held: HashSet<u32>,
+    by_user: bool,
     sender: mpsc::UnboundedSender<CaptureEvent>,
 }
 
@@ -124,7 +126,7 @@ impl Drop for Capture {
                     modifiers: 0,
                 }));
         }
-        let _ = self.sender.send(CaptureEvent::Released);
+        let _ = self.sender.send(CaptureEvent::Released(self.by_user));
     }
 }
 
@@ -182,6 +184,7 @@ pub fn start(
                     shortcut,
                     last_escape: None,
                     held: HashSet::new(),
+                    by_user: false,
                     sender,
                 });
             });
@@ -241,6 +244,7 @@ unsafe extern "system" fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPAR
                     Action::Forward => true,
                     Action::PassThrough => false,
                     Action::Release => {
+                        capture.by_user = true;
                         slot.take();
                         unsafe { PostQuitMessage(0) };
                         true
@@ -266,6 +270,7 @@ fn keys_held_before_capture_are_released_by_the_page() {
         shortcut: (0x58, 6),
         last_escape: None,
         held: HashSet::new(),
+        by_user: false,
         sender,
     };
     let now = Instant::now();
@@ -297,6 +302,7 @@ fn only_a_quick_second_escape_releases_capture() {
         shortcut: (0x58, 6),
         last_escape: None,
         held: HashSet::new(),
+        by_user: false,
         sender,
     };
     let start = Instant::now();

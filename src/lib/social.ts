@@ -1,0 +1,114 @@
+/* Chat, files and voice of one room, as src-tauri/src/social.rs reports them. */
+
+/** The host in the people list; guests are 0 to 3, by player slot. */
+export const HOST_ID = 0xfe;
+export const MAX_FILE_BYTES = 1024 ** 3;
+
+export interface Person {
+  id: number;
+  name: string | null;
+  /** False when this guest's VmaX is too old for chat. */
+  social: boolean;
+  voice: boolean;
+  muted: boolean;
+}
+
+/** Bytes that arrived, or how it ended. */
+export type Transfer = number | "done" | "stopped";
+
+export type ChatItem = { key: string; from: number; name: string; mine: boolean } & (
+  | { kind: "text"; text: string }
+  | {
+    kind: "file"; id: number; file: string; size: number;
+    /** For my own file: how far each person who took it is. */
+    sent: Record<number, Transfer>;
+    /** For somebody else's: null until I answer. */
+    got: Transfer | null;
+  }
+);
+
+export type SocialEvent =
+  | { from: number; message:
+    | { type: "roster"; you: number; people: Person[] }
+    | { type: "chat"; text: string }
+    | { type: "file_offer"; id: number; name: string; size: number }
+    | { type: "file_accept" | "file_cancel"; id: number }
+    | { type: "voice" } }
+  | { from: number; id: number; received: number; path: string | null };
+
+export interface SocialState {
+  /** My own id, or null without a room that can chat. */
+  me: number | null;
+  people: Person[];
+  items: ChatItem[];
+}
+
+export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [] };
+/** Old lines go first. */
+const MAX_ITEMS = 300;
+
+export function personName(people: readonly Person[], id: number): string {
+  const name = people.find((person) => person.id === id)?.name;
+  return name || (id === HOST_ID ? "Host" : `Player ${id + 1}`);
+}
+
+export function addItem(state: SocialState, item: ChatItem): SocialState {
+  return { ...state, items: [...state.items, item].slice(-MAX_ITEMS) };
+}
+
+/** Changes one file's progress: mine towards `peer`, or the one `peer` offered. */
+export function setTransfer(state: SocialState, peer: number, id: number, next: Transfer): SocialState {
+  return {
+    ...state,
+    items: state.items.map((item) => {
+      if (item.kind !== "file" || item.id !== id) return item;
+      const now = item.mine ? item.sent[peer] : item.from === peer ? item.got : "done";
+      // Something that ended stays ended.
+      if (now === "done" || now === "stopped") return item;
+      return item.mine ? { ...item, sent: { ...item.sent, [peer]: next } } : { ...item, got: next };
+    }),
+  };
+}
+
+export function applySocial(state: SocialState, event: SocialEvent, key: string): SocialState {
+  const { from } = event;
+  if (!("message" in event)) return setTransfer(state, from, event.id, event.path ? "done" : event.received);
+  const { message } = event;
+  const about = { key, from, name: personName(state.people, from), mine: false };
+  switch (message.type) {
+    case "roster": {
+      const here = new Set(message.people.map((person) => person.id));
+      let next: SocialState = { ...state, me: message.you, people: message.people };
+      // A transfer with someone who left is over.
+      for (const item of state.items) {
+        if (item.kind !== "file") continue;
+        for (const peer of item.mine ? Object.keys(item.sent).map(Number) : [item.from]) {
+          if (!here.has(peer)) next = setTransfer(next, peer, item.id, "stopped");
+        }
+      }
+      return next;
+    }
+    case "chat":
+      return addItem(state, { ...about, kind: "text", text: message.text });
+    case "file_offer":
+      return addItem(state, { ...about, kind: "file", id: message.id, file: message.name, size: message.size, sent: {}, got: null });
+    case "file_cancel":
+      return setTransfer(state, from, message.id, "stopped");
+    default:
+      return state;
+  }
+}
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+/** "42%", "Done" or "Stopped". */
+export function transferLabel(transfer: Transfer, size: number): string {
+  if (transfer === "done") return "Done";
+  if (transfer === "stopped") return "Stopped";
+  return `${Math.min(99, Math.floor((transfer / size) * 100))}%`;
+}

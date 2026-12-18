@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -20,13 +20,13 @@ import {
   Share2,
   Shield,
   SlidersHorizontal,
-  Square,
   Wifi,
   Users,
   X,
 } from "lucide-react";
 import "./App.css";
-import { HostingDashboard, type GuestPermissions } from "./components/HostingDashboard";
+import { AdminPrompts } from "./components/AdminPrompts";
+import { HostingDashboard } from "./components/HostingDashboard";
 import { HostSetup } from "./components/HostSetup";
 import { AccountPanel } from "./components/AccountPanel";
 import { INSTALL_NOTE, UpdateButton, UpdatePanel, type AppUpdate } from "./components/UpdatePanel";
@@ -54,7 +54,9 @@ import {
   type Appearance,
 } from "./lib/appearance";
 import { declineKnock, grantKnock, type Knock, type MyComputer } from "./lib/friends";
+import { updateProfileAvatar } from "./lib/friends";
 import { useFriends } from "./lib/useFriends";
+import { useSocial } from "./lib/useSocial";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
   AccountDevice,
@@ -279,7 +281,7 @@ export function App() {
   const [mode, setMode] = useState<"host" | "join">(defaultMode);
   const [page, setPage] = useState<Page>("home");
   const [queuedLink, setQueuedLink] = useState<string | null>(null);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("video");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const value: unknown = JSON.parse(localStorage.getItem("vmax.favorites") ?? "[]");
@@ -321,13 +323,15 @@ export function App() {
   const [matchViewerDisplay, setMatchViewerDisplay] = useState(false);
   const [hostOnlyInput, setHostOnlyInput] = useState(() => storedFlag("vmax.hostOnlyInput"));
   const [guestControllerOnly, setGuestControllerOnly] = useState(() => storedFlag("vmax.guestControllerOnly"));
+  // One person at a time on the keyboard and mouse, the host first.
+  const [exclusiveInput, setExclusiveInput] = useState(() => !storedFlag("vmax.everyoneControls"));
   // Automatic hosting after a restart must keep these limits.
   useEffect(() => {
     storeFlag("vmax.hostOnlyInput", hostOnlyInput);
     storeFlag("vmax.guestControllerOnly", guestControllerOnly);
-  }, [hostOnlyInput, guestControllerOnly]);
+    storeFlag("vmax.everyoneControls", !exclusiveInput);
+  }, [hostOnlyInput, guestControllerOnly, exclusiveInput]);
   const [viewerRequest, setViewerRequest] = useState(false);
-  const [guestPermissions, setGuestPermissions] = useState<GuestPermissions>({ keyboard: true, mouse: true, controller: true });
   const [displayError, setDisplayError] = useState("");
 
   async function refreshDisplays() {
@@ -355,6 +359,12 @@ export function App() {
   const [pingHistory, setPingHistory] = useState<number[]>([]);
   const [logs, setLogs] = useState<PacketLogEntry[]>([]);
   const [playerNotices, setPlayerNotices] = useState<{ id: number; text: string; expires: number }[]>([]);
+  const nextNotice = useRef(0);
+  const notify = useCallback((text: string) => {
+    const notice = { id: nextNotice.current++, text, expires: Date.now() + 4_000 };
+    setPlayerNotices((previous) => [...previous.slice(-7), notice]);
+  }, []);
+  const social = useSocial(telemetry.phase === "connected", notify);
   const [uiError, setUiError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<SavedConnections>(EMPTY_SAVED);
@@ -582,14 +592,8 @@ export function App() {
       return;
     }
 
-    let nextNotice = 0;
     const unlistenPresence = listen<{ slot: number; joined: boolean }>("vmax://player-presence", ({ payload }) => {
-      const notice = {
-        id: nextNotice++,
-        text: `Player ${payload.slot + 1} ${payload.joined ? "joined" : "left"}`,
-        expires: Date.now() + 4_000,
-      };
-      setPlayerNotices((previous) => [...previous.slice(-7), notice]);
+      notify(`Player ${payload.slot + 1} ${payload.joined ? "joined" : "left"}`);
       if (!payload.joined && payload.slot === 0) setViewerRequest(false);
     });
     const unlistenJoin = listen("vmax://join-request", () => setViewerRequest(true));
@@ -742,6 +746,7 @@ export function App() {
       capture_display: captureDisplay || null,
       match_viewer_display: !!captureDisplay && matchViewerDisplay,
       host_only_input: hostOnlyInput,
+      exclusive_input: exclusiveInput,
       direct_only: directOnly,
       guest_controller_only: guestControllerOnly,
       audio_process_id: config.audio.gameOnly ? Number(config.audio.gamePid) : null,
@@ -782,7 +787,6 @@ export function App() {
         }).catch(() => DEFAULT_SIGNALING_URL);
       }
       const params = buildStartSessionParams(endpoint);
-      setGuestPermissions({ keyboard: !guestControllerOnly, mouse: !guestControllerOnly, controller: true });
       const snap = await invoke<NetworkTelemetry>("start_host_session", {
         params: {
           ...params,
@@ -1049,12 +1053,25 @@ export function App() {
     guests: telemetry.role === "host" ? telemetry.guests : undefined,
   });
   const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
+  // A picture chosen before the profile had loaded is sent once it has.
+  const pendingAvatar = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    setLocalAvatar(loadLocalAvatar(friendsState.profile?.uid));
+    const { profile, setProfile } = friendsState;
+    const next = pendingAvatar.current;
+    if (!profile || next === undefined) {
+      setLocalAvatar(loadLocalAvatar(profile?.uid));
+      return;
+    }
+    pendingAvatar.current = undefined;
+    saveLocalAvatar(next, profile.uid);
+    void updateProfileAvatar(profile, next).then(setProfile)
+      .catch((error) => setUiError(`Your picture is only on this device: ${error instanceof Error ? error.message : String(error)}`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [friendsState.profile?.uid]);
   function handleAvatarChange(next: string | null) {
     setLocalAvatar(next);
     saveLocalAvatar(next, friendsState.profile?.uid);
+    if (!friendsState.profile) pendingAvatar.current = next;
   }
   const [dismissedAnnAt, setDismissedAnnAt] = useState<number | null>(() => {
     try {
@@ -1266,7 +1283,7 @@ export function App() {
     }
   }
 
-  function openSettings(tab: SettingsTab = "video") {
+  function openSettings(tab: SettingsTab = "general") {
     setSettingsTab(tab);
     setSettingsOpen(true);
   }
@@ -1391,7 +1408,7 @@ export function App() {
       )}
       <div role="log" aria-label="Player activity" className="pointer-events-none fixed inset-x-4 top-14 z-[80] flex flex-col items-end gap-2">
         {playerNotices.map(({ id, text }) => (
-          <div key={id} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 shadow-lg">
+          <div key={id} data-native-video-overlay className="max-w-sm break-words rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 shadow-lg">
             {text}
           </div>
         ))}
@@ -1487,6 +1504,8 @@ export function App() {
             onOpenSettings={() => openSettings()}
             onOpenFriends={isConnected ? () => openSettings("connections") : undefined}
             onDisconnect={() => void handleStop()}
+            social={social}
+            onNotice={notify}
           />
         </div>
       ) : (
@@ -1513,11 +1532,13 @@ export function App() {
                 logs={logs}
                 busy={busy}
                 hostOnlyInput={hostOnlyInput}
-                guestPermissions={guestPermissions}
-                onGuestPermissions={async (permissions) => {
-                  await invoke("set_guest_input_permissions", { ...permissions });
-                  setGuestPermissions(permissions);
+                guestControllerOnly={guestControllerOnly}
+                exclusiveInput={exclusiveInput}
+                onExclusiveInput={async (enabled) => {
+                  await invoke("set_exclusive_input", { enabled });
+                  setExclusiveInput(enabled);
                 }}
+                social={social}
                 onToggleHostOnly={async () => {
                   await invoke("set_host_only_input", { enabled: !hostOnlyInput });
                   setHostOnlyInput(!hostOnlyInput);
@@ -1563,7 +1584,7 @@ export function App() {
               )}
               {page === "home" && (
                 <header className="vmax-home">
-                  <div><p className="vmax-kicker">Connect</p><h1>Connect to a computer</h1><p>Paste an invite, scan a QR code or pick a device.</p></div>
+                  <div><p className="vmax-kicker">Connect</p><h1>Connect to a computer</h1></div>
                 </header>
               )}
               {page === "home" && signedIn && (
@@ -1697,11 +1718,11 @@ export function App() {
               {(page === "home" || page === "sessions") && (page === "sessions" && mode === "host" ? (
                 <>
                   <header className="vmax-home">
-                    <div><p className="vmax-kicker">Host</p><h1>Host this PC</h1><p>Share this screen at {config.video.resolution === "native" ? "native resolution" : config.video.resolution} and {config.video.framerate} FPS.</p></div>
+                    <div><p className="vmax-kicker">Host</p><h1>Host this PC</h1><p>{config.video.resolution === "native" ? "Native resolution" : config.video.resolution} · {config.video.framerate} FPS</p></div>
                   </header>
                   <div className="vmax-group vmax-form">
                     <div className="vmax-row">
-                      <span><strong><label htmlFor="vmax-capture-display">Monitor to share</label></strong><small>Auto picks the main display</small></span>
+                      <span><strong><label htmlFor="vmax-capture-display">Monitor to share</label></strong></span>
                     <div className="vmax-field-row">
                       <select id="vmax-capture-display" value={captureDisplay} disabled={busy || isSessionActive}
                         onChange={(event) => setCaptureDisplay(event.target.value)}>
@@ -1722,7 +1743,7 @@ export function App() {
                         onChange={(event) => setMatchViewerDisplay(event.target.checked)} />
                     </label>
                     <label className="vmax-row">
-                      <span><strong>Host-only input</strong><small>Viewers only watch</small></span>
+                      <span><strong>Host-only input</strong><small>Guests only watch</small></span>
                       <input type="checkbox" checked={hostOnlyInput} disabled={busy || isSessionActive}
                         onChange={(event) => setHostOnlyInput(event.target.checked)} />
                     </label>
@@ -1734,6 +1755,7 @@ export function App() {
                     </label>
                   </div>
                   {displayError && <p className="vmax-error" role="alert">{displayError}</p>}
+                  <AdminPrompts compact disabled={busy || isSessionActive} />
                   <button type="button" aria-label="Start hosting" className="vmax-tile vmax-tile-primary" disabled={busy || isSessionActive} onClick={() => void handleStartHost()}>
                     <Globe size={20} /><span>Start hosting<small>Home network or internet</small></span><ArrowRight size={16} />
                   </button>
@@ -1823,7 +1845,6 @@ export function App() {
               )}
               {busy && <p role="status" className="vmax-status">Connecting…</p>}
               {(uiError || telemetry.last_error) && <p role="alert" className="vmax-error">{uiError ?? telemetry.last_error}</p>}
-              {isSessionActive && <button type="button" className="vmax-secondary" disabled={busy} onClick={() => void handleStop()}><Square size={14} /> Disconnect</button>}
               {lastJoin && !isSessionActive && (!('fingerprint' in lastJoin) || savedHosts.some((host) => host.fingerprint === lastJoin.fingerprint)) && (
                 <button type="button" className="vmax-secondary" disabled={busy} onClick={rejoinLastStream}>Rejoin last stream</button>
               )}
@@ -1912,13 +1933,6 @@ export function App() {
                       <p className="vmax-section-label">Tools</p>
                       <div className="vmax-chip-row">
                         <HostSetup disabled={isSessionActive || busy} />
-                        <button type="button" className="vmax-secondary" disabled={busy || isSessionActive} onClick={async () => {
-                          setUiError(null);
-                          setBusy(true);
-                          try { await invoke("restart_as_administrator"); }
-                          catch (error) { setUiError(String(error)); }
-                          finally { setBusy(false); }
-                        }}>Restart as administrator</button>
                         <button type="button" className="vmax-secondary" disabled={busy || isSessionActive} onClick={() => void handleToggleRelay()}>{relayStatus.running ? "Stop local relay" : "Start local relay"}</button>
                       </div>
                     </>

@@ -24,6 +24,7 @@ import {
   Keyboard,
   LogOut,
   Maximize,
+  MessageCircle,
   Monitor,
   Minimize,
   MousePointer2,
@@ -67,6 +68,9 @@ import {
 import { hevcSequence, type VideoSize } from "../config/hevc";
 import { useDesktopTouch, type StreamPoint } from "./useDesktopTouch";
 
+import type { Social } from "../lib/useSocial";
+import { SocialPanel } from "./SocialPanel";
+
 interface StreamViewerProps {
   connected: boolean;
   relayed: boolean;
@@ -99,6 +103,9 @@ interface StreamViewerProps {
   onOpenSettings: () => void;
   onOpenFriends?: () => void;
   onDisconnect: () => void;
+  /** Chat, files and voice, once the host can do them. */
+  social: Social;
+  onNotice: (text: string) => void;
 }
 
 /** One-tap bitrate caps in the stream panel. The last one means "whatever the host allows". */
@@ -256,12 +263,13 @@ function normalizeBinaryFrame(payload: unknown): Uint8Array | null {
 
 let inputTransitions: Promise<void> = Promise.resolve();
 
-function dispatchRemoteInput(input: RemoteInputPayload) {
+/** `inOrder` waits for the keys and buttons before it, as a position just before a click must. */
+function dispatchRemoteInput(input: RemoteInputPayload, inOrder = input.kind === "key" || input.kind === "mouse_button") {
   if (!hasTauriRuntime()) {
     return Promise.resolve();
   }
   const send = () => invoke<void>("send_input_event", { input }).catch(() => {});
-  if (input.kind === "key" || input.kind === "mouse_button") {
+  if (inOrder) {
     inputTransitions = inputTransitions.then(send);
     return inputTransitions;
   }
@@ -378,6 +386,8 @@ export function StreamViewer({
   onOpenSettings,
   onOpenFriends,
   onDisconnect,
+  social,
+  onNotice,
 }: StreamViewerProps) {
   const sharpnessRef = useRef(viewerSharpness / 100);
   sharpnessRef.current = viewerSharpness / 100;
@@ -549,6 +559,10 @@ export function StreamViewer({
     }, KEY_PRESS_MS);
   }, [sendKey]);
 
+  // The user asked for the shortcuts back, so only a click on the stream sends them away again.
+  const keptByUser = useRef(false);
+  const captureHinted = useRef(false);
+  const [socialOpen, setSocialOpen] = useState(false);
   const releaseKeyboardCapture = useCallback(() => {
     const captureId = captureRequest.current;
     captureRequest.current = 0;
@@ -605,8 +619,9 @@ export function StreamViewer({
 
   useEffect(() => {
     if (!shortcutCaptureClient) return;
-    const subscription = listen<number>("vmax://keyboard-capture-released", ({ payload }) => {
-      if (payload !== captureRequest.current) return;
+    const subscription = listen<{ id: number; byUser: boolean }>("vmax://keyboard-capture-released", ({ payload }) => {
+      if (payload.id !== captureRequest.current) return;
+      keptByUser.current ||= payload.byUser;
       captureRequest.current = 0;
       keyboardCaptured.current = false;
       setKeyboardCapture(false);
@@ -739,7 +754,7 @@ export function StreamViewer({
       document.removeEventListener("visibilitychange", update);
     };
     // Re-run on overlay changes so the hole opens with the overlay, not up to 100 ms later.
-  }, [windowsClient, androidClient, linuxClient, connected, inputBlocked, viewerSharpness, overlayVisible, connectionOpen, pictureFit]);
+  }, [windowsClient, androidClient, linuxClient, connected, inputBlocked, viewerSharpness, overlayVisible, connectionOpen, pictureFit, socialOpen]);
 
   useEffect(() => {
     if (!connected || inputBlocked) releaseKeyboardCapture();
@@ -759,10 +774,12 @@ export function StreamViewer({
   }
 
   const toggleKeyboardCapture = async () => {
+    keptByUser.current = keyboardCaptured.current;
     if (keyboardCaptured.current) {
       releaseKeyboardCapture();
       return;
     }
+    setOverlayVisible(false);
     await captureShortcuts();
   };
 
@@ -794,13 +811,39 @@ export function StreamViewer({
         return;
       }
       setKeyboardCapture(true);
-      setOverlayVisible(false);
+      if (!captureHinted.current) {
+        captureHinted.current = true;
+        onNotice("Alt+Tab and Win go to the host. Press Esc twice to keep them here.");
+      }
     } catch (error) {
       if (request !== captureRequest.current) return;
       keyboardCaptured.current = false;
       setCaptureError(String(error));
     }
   };
+
+  const captureLatest = useRef(captureShortcuts);
+  captureLatest.current = captureShortcuts;
+  // Shortcuts belong to the host from the first picture on, and again whenever the window comes
+  // back to the front, until the user takes them back. Typing in a panel keeps them here.
+  useEffect(() => {
+    if (!shortcutCaptureClient || !connected || !hasFirstFrame || inputBlocked || touchFirst) return;
+    const capture = () => {
+      if (!keptByUser.current && document.hasFocus() && !document.activeElement?.closest("[data-stream-controls]"))
+        void captureLatest.current();
+    };
+    const typing = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.matches("input, textarea, select") && event.target.closest("[data-stream-controls]"))
+        releaseKeyboardCapture();
+    };
+    capture();
+    window.addEventListener("focus", capture);
+    document.addEventListener("focusin", typing);
+    return () => {
+      window.removeEventListener("focus", capture);
+      document.removeEventListener("focusin", typing);
+    };
+  }, [shortcutCaptureClient, connected, hasFirstFrame, inputBlocked, touchFirst, socialOpen, releaseKeyboardCapture]);
 
   const changeKeyboard = useCallback((visible: boolean) => {
     const field = keyboardRef.current;
@@ -1687,6 +1730,7 @@ export function StreamViewer({
         if (doubleEscape || (event.ctrlKey && event.altKey && event.code === releaseKeyRef.current)) {
           event.preventDefault();
           releaseHeldKeys();
+          keptByUser.current = true;
           releaseKeyboardCapture();
           return;
         }
@@ -1840,6 +1884,7 @@ export function StreamViewer({
     setOverlayVisible(false);
     if (event.pointerType === "touch") {
       // On a Windows touch-screen PC a tap, like a click, sends Alt+Tab and Win to the host.
+      keptByUser.current = false;
       if (!touchFirst) void captureShortcuts();
       if (desktopTouchEnabled && mouseMode === "direct") {
         const point = mapCanvasPointerNormalized(
@@ -1856,6 +1901,7 @@ export function StreamViewer({
       return;
     }
     const canvas = canvasRef.current;
+    keptByUser.current = false;
     void captureShortcuts();
     if (androidClient && event.pointerType === "mouse" && remoteCursorHidden.current && !pointerLocked) {
       autoLocked.current = true;
@@ -1878,7 +1924,7 @@ export function StreamViewer({
           kind: "mouse_move_abs",
           xNorm: coords.xNorm,
           yNorm: coords.yNorm,
-        });
+        }, true);
       }
     }
     if (document.pointerLockElement !== canvas) {
@@ -1894,6 +1940,8 @@ export function StreamViewer({
     if (!connected || inputBlocked || event.button < 0 || event.button > 4) return;
     event.preventDefault();
     pressedMouse.current.add(event.button);
+    // The press has to land where the movement before it ended.
+    void flushMouseMotion();
     void dispatchRemoteInput({ kind: "mouse_button", button: event.button, pressed: true });
   };
 
@@ -2263,7 +2311,7 @@ export function StreamViewer({
             )
               event.preventDefault();
           }}
-          className="pointer-events-none absolute top-1 left-3 z-40 flex w-max *:pointer-events-auto max-w-[calc(100vw-1.5rem)] flex-col items-start gap-2 pt-[env(safe-area-inset-top)]"
+          className="pointer-events-none absolute top-1 left-3 z-40 grid w-max grid-cols-[auto_auto_1fr] *:pointer-events-auto max-w-[calc(100vw-1.5rem)] items-start justify-items-start gap-2 pt-[env(safe-area-inset-top)]"
         >
           <button
             type="button"
@@ -2300,11 +2348,19 @@ export function StreamViewer({
             </>}
             <ChevronDown size={20} className={overlayVisible ? "rotate-180" : ""} />
           </button>
+          {social.me !== null && (overlayVisible || socialOpen || social.unread > 0 || social.voice.joined) && (
+            <button type="button" className="stream-handle" aria-pressed={socialOpen} data-compact
+              aria-label={social.unread > 0 ? `Chat, ${social.unread} new` : "Chat and voice"} title="Chat and voice"
+              onClick={() => setSocialOpen(!socialOpen)}>
+              <MessageCircle size={18} />
+              {social.unread > 0 && <span className="vmax-nav-badge">{social.unread}</span>}
+            </button>
+          )}
 
           {overlayVisible && touchFirst && (
             <div
               id="stream-touch-toolbar"
-              className="stream-toolbar"
+              className="stream-toolbar col-span-3"
               role="toolbar"
               aria-label="Stream controls"
             >
@@ -2458,7 +2514,7 @@ export function StreamViewer({
           <div
             id="stream-overlay-panel"
             aria-label={touchFirst ? "Connection details" : "Stream controls"}
-            className={overlayVisible && (!touchFirst || connectionOpen) ? "stream-panel" : "hidden"}
+            className={overlayVisible && (!touchFirst || connectionOpen) ? "stream-panel col-span-3" : "hidden"}
           >
             <section className="stream-panel-section">
               <div className="flex items-start gap-2.5">
@@ -2498,7 +2554,7 @@ export function StreamViewer({
                   "Raw reads the mouse itself, so the pointer speed and acceleration settings on this computer don't change how far the game turns")}
               </dl>
               {pathLabel === "Relay" && <p className="text-xs text-amber-300">
-                This session goes through a TCP relay, so lost packets freeze the video for a moment. For a steadier stream, add a UDP relay on the host in Settings → Network &amp; Audio, or turn on UPnP on its router.
+                Relayed. For a steadier stream, turn on UPnP on the host’s router.
               </p>}
             </section>
 
@@ -2707,9 +2763,7 @@ export function StreamViewer({
                         ))}
                       </select>
                     </label>
-                    <p className="text-xs text-zinc-400">
-                      Click the stream to send every key to the host, Alt+Tab and Win too. Esc goes to the game. Press Esc twice quickly to get your mouse and keyboard back.
-                    </p>
+                    <p className="text-xs text-zinc-400">Esc twice gives you the keyboard and mouse back.</p>
                     {captureError && (
                       <div role="alert" className="text-xs text-red-300">
                         {captureError}
@@ -2749,10 +2803,15 @@ export function StreamViewer({
             )}
           </div>
           {(pointerLockError || windowModeError) && (
-            <p role="status" className="rounded-lg bg-zinc-950 px-3 py-2 text-xs text-white">
+            <p role="status" className="col-span-3 rounded-lg bg-zinc-950 px-3 py-2 text-xs text-white">
               {pointerLockError || windowModeError}
             </p>
           )}
+        </div>
+      )}
+      {connected && !editingController && socialOpen && social.me !== null && (
+        <div data-stream-controls className="stream-social">
+          <SocialPanel social={social} onClose={() => setSocialOpen(false)} />
         </div>
       )}
     </div>

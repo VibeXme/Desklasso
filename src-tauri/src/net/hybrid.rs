@@ -26,13 +26,14 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, onesh
 
 use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, MAX_PLAYERS, PlayerPresence};
 use crate::{
-    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, QueueEstimate, SentHistory, StreamRate, codec_floor},
+    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, codec_floor},
     net::regional,
     network::{
         ConnectionPath, ConnectionPhase, NetworkConfig, NetworkError, NetworkEvent,
         NetworkTelemetry, OutboundVideoFrame, VideoBacklog, queue_received_video, set_phase,
     },
-    protocol::{AudioPacket, ChannelId, ControlMessage, InputPacket, ReassembledFrame, VideoCodec},
+    protocol::{AudioPacket, ChannelId, ControlMessage, InputEvent, InputPacket, ReassembledFrame, VideoCodec},
+    social::{self, Person, SocialMessage},
 };
 
 const ALPN: &[u8] = b"vmax/hybrid/1";
@@ -53,6 +54,9 @@ const INVITE_PATH: &str = "/auto";
 const PLI_INTERVAL: Duration = Duration::from_millis(200);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const BUFFER: usize = 32;
+/// Room for two whole file parts and the talk around them.
+const SOCIAL_BUFFER: usize = 128;
+const REMOVED: &str = "The host removed you from the stream.";
 // A lasting base-RTT rise (cell handover, route change) must not read as congestion forever.
 // The link's parity and resends hide this much loss, and a lower bitrate does not cure radio loss.
 const REPAIRED_LOSS_PCT: f64 = 8.0;
@@ -107,6 +111,8 @@ trait StreamTransport: Send {
         rate: u32,
     ) -> impl Future<Output = Result<bool>> + Send;
     fn send(&mut self, packet: Bytes) -> impl Future<Output = Result<()>> + Send;
+    /// Sends on the lane that keeps order and loses nothing, whatever the packet is.
+    fn send_in_order(&mut self, packet: Bytes) -> impl Future<Output = Result<()>> + Send;
     fn next(&mut self) -> impl Future<Output = Result<Incoming>> + Send;
     fn take_video_packets(&mut self) -> u64;
     fn take_video_bytes(&mut self) -> u64;
@@ -136,12 +142,24 @@ struct HostState {
     backlog: VideoBacklog,
     /// A viewer that joined with the bare room code waits here for the host's answer.
     pending_join: SyncMutex<Option<oneshot::Sender<bool>>>,
+    /// A guest was removed, so the link they still have no longer lets anyone in unasked.
+    ask_everyone: AtomicBool,
+    /// The host in the people list.
+    me: SyncMutex<Person>,
 }
 
 struct Player {
     id: EndpointId,
     active: bool,
     control: mpsc::Sender<ControlMessage>,
+    /// Chat, file and voice packets on their way to this guest.
+    social: mpsc::Sender<Bytes>,
+    /// Can chat; older versions can't.
+    can_chat: bool,
+    voice: bool,
+    muted: bool,
+    /// Tells this guest's session that the host removed it.
+    removed: Arc<tokio::sync::Notify>,
     rumble: watch::Sender<crate::haptics::Rumble>,
     path: Option<Path>,
     limit: Option<u32>,
@@ -175,6 +193,7 @@ impl Player {
     fn new(
         id: EndpointId,
         control: mpsc::Sender<ControlMessage>,
+        social: mpsc::Sender<Bytes>,
         rumble: watch::Sender<crate::haptics::Rumble>,
         codecs: Vec<VideoCodec>,
     ) -> Self {
@@ -182,6 +201,11 @@ impl Player {
             id,
             active: false,
             control,
+            social,
+            can_chat: false,
+            voice: false,
+            muted: false,
+            removed: Arc::default(),
             rumble,
             path: None,
             limit: None,
@@ -286,6 +310,8 @@ impl Drop for Slot {
                     slot: self.index,
                     joined: false,
                 }));
+            drop(slots);
+            self.state.send_roster(&self.events);
         }
     }
 }
@@ -310,7 +336,131 @@ impl HostControl {
             sent_bits: AtomicU64::new(0),
             backlog: VideoBacklog::new(),
             pending_join: SyncMutex::default(),
+            ask_everyone: AtomicBool::new(false),
+            me: SyncMutex::new(Person { id: social::HOST, social: true, ..Person::default() }),
         }))
+    }
+
+    /// Ends one guest's stream. The host closes the link itself, so it works on any version.
+    pub(crate) fn remove(&self, slot: usize) -> bool {
+        let slots = self.0.slots.lock().unwrap();
+        let Some(player) = slots.get(slot).and_then(Option::as_ref) else { return false };
+        self.0.ask_everyone.store(true, Ordering::Release);
+        player.removed.notify_one();
+        true
+    }
+
+    /// Sends the host's own chat, file or voice packet. False when nobody could take it.
+    pub(crate) fn send_social(&self, bytes: &Bytes) -> bool {
+        self.pass_on(&social::stamp(bytes, social::HOST), social::HOST)
+    }
+
+    fn pass_on(&self, bytes: &Bytes, from: u8) -> bool {
+        let (Some(&channel), Some(&to)) = (bytes.first(), bytes.get(2)) else { return false };
+        let voice = channel == ChannelId::Voice as u8;
+        let mut sent = false;
+        for (slot, player) in self.0.slots.lock().unwrap().iter().enumerate() {
+            let slot = slot as u8;
+            if let Some(player) = player
+                && player.active
+                && player.can_chat
+                && slot != from
+                && (to == social::EVERYONE || to == slot)
+                && (!voice || player.voice)
+            {
+                sent |= player.social.try_send(bytes.clone()).is_ok();
+            }
+        }
+        sent
+    }
+
+    /// Handles a guest's packet: what is for the host goes up, the rest goes on to the others.
+    fn receive_social(&self, slot: usize, bytes: &Bytes, events: &Events) {
+        let from = slot as u8;
+        let bytes = social::stamp(bytes, from);
+        if bytes.first() == Some(&(ChannelId::Voice as u8)) {
+            let heard = bytes.len() <= social::MAX_PACKET
+                && self.0.slots.lock().unwrap()[slot].as_ref().is_some_and(|player| player.voice);
+            if heard {
+                self.pass_on(&bytes, from);
+                let _ = events.send(NetworkEvent::Social(bytes));
+            }
+            return;
+        }
+        let Some((_, to, body)) = social::decode(&bytes) else { return };
+        if let social::Body::Message(message) = &body {
+            let mut slots = self.0.slots.lock().unwrap();
+            let Some(player) = slots[slot].as_mut() else { return };
+            match message {
+                SocialMessage::Hello => player.can_chat = true,
+                SocialMessage::Voice { joined, muted } => {
+                    player.can_chat = true;
+                    player.voice = *joined;
+                    player.muted = *muted;
+                }
+                // Only the host says who is here.
+                SocialMessage::Roster { .. } => return,
+                _ => {
+                    drop(slots);
+                    self.pass_on(&bytes, from);
+                    if matches!(to, social::HOST | social::EVERYONE) {
+                        let _ = events.send(NetworkEvent::Social(bytes));
+                    }
+                    return;
+                }
+            }
+            drop(slots);
+            self.send_roster(events);
+            return;
+        }
+        if to == social::HOST {
+            let _ = events.send(NetworkEvent::Social(bytes));
+        } else {
+            self.pass_on(&bytes, from);
+        }
+    }
+
+    /// Sets how the host shows up in the people list.
+    pub(crate) fn set_host_person(&self, update: impl FnOnce(&mut Person)) {
+        update(&mut self.0.me.lock().unwrap());
+        self.broadcast_roster();
+    }
+
+    fn people(&self) -> Vec<Person> {
+        let me = self.0.me.lock().unwrap().clone();
+        let slots = self.0.slots.lock().unwrap();
+        std::iter::once(me)
+            .chain(slots.iter().enumerate().filter_map(|(slot, player)| {
+                let player = player.as_ref().filter(|player| player.active)?;
+                Some(Person {
+                    id: slot as u8,
+                    name: player.name.clone(),
+                    social: player.can_chat,
+                    voice: player.voice,
+                    muted: player.muted,
+                })
+            }))
+            .collect()
+    }
+
+    fn broadcast_roster(&self) {
+        let people = self.people();
+        for (slot, player) in self.0.slots.lock().unwrap().iter().enumerate() {
+            if let Some(player) = player.as_ref().filter(|player| player.active && player.can_chat) {
+                let you = slot as u8;
+                let _ = player.social.try_send(social::message(you, &SocialMessage::Roster { you, people: people.clone() }));
+            }
+        }
+    }
+
+    /// Tells everyone, the host's own window included, who is here.
+    fn send_roster(&self, events: &Events) {
+        self.broadcast_roster();
+        let _ = events.send(NetworkEvent::Social(self.host_roster()));
+    }
+
+    pub(crate) fn host_roster(&self) -> Bytes {
+        social::message(social::HOST, &SocialMessage::Roster { you: social::HOST, people: self.people() })
     }
 
     /// Answers the waiting code-only viewer. Returns false when nobody is waiting.
@@ -433,8 +583,9 @@ impl Room {
         let (mut send, mut recv) =
             tokio::time::timeout(Duration::from_secs(5), connection.accept_bi()).await??;
         let hello: Hello = setup::read(&mut recv).await?;
-        // The full link carries the key and joins at once; a bare room code needs the host's yes.
-        if hello.token != self.token.as_ref() {
+        // The full link carries the key and joins at once; a bare room code needs the host's yes,
+        // and so does everyone once the host removed someone.
+        if hello.token != self.token.as_ref() || self.state.0.ask_everyone.load(Ordering::Acquire) {
             let (reply, answer) = oneshot::channel();
             {
                 let mut pending = self.state.0.pending_join.lock().unwrap();
@@ -451,6 +602,7 @@ impl Room {
             return Ok(());
         };
         let (control, control_rx) = mpsc::channel(BUFFER);
+        let (social, social_rx) = mpsc::channel(SOCIAL_BUFFER);
         let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble::default());
         let index = {
             let mut slots = self.state.0.slots.lock().unwrap();
@@ -483,7 +635,7 @@ impl Room {
                 !slots.iter().flatten().any(|player| player.id == id),
                 "Viewer already connected"
             );
-            slots[index] = Some(Player::new(id, control, rumble, codecs));
+            slots[index] = Some(Player::new(id, control, social, rumble, codecs));
             index
         };
         let slot = Slot {
@@ -517,8 +669,8 @@ impl Room {
         let exchange = setup::Exchange::select(send, recv, exchange).await?;
         // Boxed: the setup future is large, and a debug build ran out of stack on a worker.
         match Box::pin(setup::negotiate(connection.clone(), exchange, &self.config, true)).await?.0 {
-            setup::Transport::Raw(link) => self.stream(link, slot, control_rx, rumble_rx).await,
-            setup::Transport::Rtc(link) => self.stream(link, slot, control_rx, rumble_rx).await,
+            setup::Transport::Raw(link) => self.stream(link, slot, control_rx, social_rx, rumble_rx).await,
+            setup::Transport::Rtc(link) => self.stream(link, slot, control_rx, social_rx, rumble_rx).await,
         }
     }
 
@@ -527,6 +679,7 @@ impl Room {
         mut link: T,
         slot: Slot,
         mut control: mpsc::Receiver<ControlMessage>,
+        mut social: mpsc::Receiver<Bytes>,
         mut rumble: watch::Receiver<crate::haptics::Rumble>,
     ) -> Result<()> {
         let index = slot.index;
@@ -535,16 +688,19 @@ impl Room {
         let mut audio = self.audio.subscribe();
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        self.state.0.slots.lock().unwrap()[index]
-            .as_mut()
-            .unwrap()
-            .active = true;
+        let removed = {
+            let mut slots = self.state.0.slots.lock().unwrap();
+            let player = slots[index].as_mut().unwrap();
+            player.active = true;
+            player.removed.clone()
+        };
         let _ = self
             .events
             .send(NetworkEvent::PlayerPresence(PlayerPresence {
                 slot: index,
                 joined: true,
             }));
+        self.state.send_roster(&self.events);
         let mut last_pli = None;
         let mut last_frame: Option<u32> = None;
         let mut waiting_for_keyframe = true;
@@ -604,6 +760,16 @@ impl Room {
                     if let Ok(packet) = result { link.send(packet.encode()).await?; }
                 }
                 Some(message) = control.recv() => link.send(message.encode_datagram()?).await?,
+                Some(bytes) = social.recv() => link.send(bytes).await?,
+                _ = removed.notified() => {
+                    // Asked to leave, the viewer ends cleanly and does not try to come back. One
+                    // that stays is cut off.
+                    link.send(ControlMessage::Disconnect { reason: REMOVED.into() }.encode_datagram()?).await?;
+                    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+                        while link.next().await.is_ok() {}
+                    }).await;
+                    bail!("{REMOVED}");
+                }
                 Ok(()) = rumble.changed() => {
                     let update = *rumble.borrow_and_update();
                     link.send(update.encode()).await?;
@@ -679,6 +845,7 @@ impl Room {
                     });
                 }
             }
+            Some(ChannelId::Social | ChannelId::Voice) => self.state.receive_social(slot, &bytes, &self.events),
             Some(ChannelId::Control) => match ControlMessage::decode_datagram(&bytes)? {
                 ControlMessage::Ping { client_ts_us } => {
                     link.send(
@@ -710,6 +877,7 @@ impl Room {
                     display_switch,
                     name,
                 } => {
+                    let mut renamed = false;
                     let wants_screens = {
                         let mut slots = self.state.0.slots.lock().unwrap();
                         let player = slots[slot].as_mut().unwrap();
@@ -721,12 +889,16 @@ impl Room {
                         }
                         player.display = display;
                         if let Some(name) = name.as_deref().and_then(crate::protocol::guest_name) {
+                            renamed = player.name.as_ref() != Some(&name);
                             player.name = Some(name);
                         }
                         let first = display_switch && !player.display_switch;
                         player.display_switch |= display_switch;
                         first
                     };
+                    if renamed {
+                        self.state.send_roster(&self.events);
+                    }
                     if wants_screens {
                         let _ = self.events.send(NetworkEvent::DisplaysWanted { slot });
                     }
@@ -958,6 +1130,7 @@ pub(crate) async fn run_host(
     let mut previous_codecs = vec![];
     let mut previous_display = None;
     let mut abr = StreamRate::default();
+    let mut loss_probe = LossProbe::default();
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
@@ -968,7 +1141,7 @@ pub(crate) async fn run_host(
                 }
             }
             _ = tick.tick() => {
-                let (count, path, codecs, ceiling, congested, display, link, queue, fixed) = {
+                let (count, path, codecs, mut ceiling, congested, display, link, queue, fixed, loss) = {
                     let slots = room.state.0.slots.lock().unwrap();
                     let count = slots.iter().flatten().filter(|peer| peer.active).count();
                     let path = slots.iter().flatten().filter_map(|peer| peer.path)
@@ -1004,11 +1177,19 @@ pub(crate) async fn run_host(
                     let link = LinkReport::worst(slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.report));
                     let queue = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.queue).max();
                     let congested = congested || link.is_some_and(|link| link.congested(queue));
-                    (count, path, codecs, ceiling, congested, display, link, queue, fixed)
+                    // A relay path's own estimate already reacts to loss.
+                    let loss = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.path)
+                        .filter(|path| path.estimate.is_none()).map(|path| path.loss).fold(0.0, f64::max);
+                    (count, path, codecs, ceiling, congested, display, link, queue, fixed, loss)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
                 let sent_bits = room.state.0.sent_bits.swap(0, Ordering::Relaxed) / count.max(1) as u64;
                 let mut braked = false;
+                if count == 0 || fixed {
+                    loss_probe = LossProbe::default();
+                } else if let Some(cap) = loss_probe.cap(Instant::now(), loss, previous_rate, sent_bits) {
+                    ceiling = ceiling.min(cap);
+                }
                 let rate = if count == 0 || fixed { ceiling } else {
                     let now = Instant::now();
                     match abr.brake(now, previous_rate, ceiling, link, queue) {
@@ -1073,13 +1254,14 @@ pub(crate) async fn run_client(
     invite: String,
     input: mpsc::Receiver<InputPacket>,
     control: mpsc::Receiver<ControlMessage>,
+    social: mpsc::Receiver<Bytes>,
     events: Events,
     telemetry: Telemetry,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), NetworkError> {
     let result = tokio::select! {
         _ = shutdown.changed() => Ok(()),
-        result = connect_client(config, &invite, input, control, &events, &telemetry) => result,
+        result = connect_client(config, &invite, input, control, social, &events, &telemetry) => result,
     };
     if result.is_ok() {
         set_phase(ConnectionPhase::Disconnected, &telemetry, &events).await;
@@ -1092,6 +1274,7 @@ async fn connect_client(
     invite: &str,
     input: mpsc::Receiver<InputPacket>,
     mut control: mpsc::Receiver<ControlMessage>,
+    social: mpsc::Receiver<Bytes>,
     events: &Events,
     telemetry: &Telemetry,
 ) -> Result<()> {
@@ -1164,8 +1347,8 @@ async fn connect_client(
             }
             telemetry.lock().await.relay_reason = why;
             match transport {
-                setup::Transport::Raw(link) => client_stream(link, input, control, initial_controls, events, telemetry).await,
-                setup::Transport::Rtc(link) => client_stream(link, input, control, initial_controls, events, telemetry).await,
+                setup::Transport::Raw(link) => client_stream(link, input, control, social, initial_controls, events, telemetry).await,
+                setup::Transport::Rtc(link) => client_stream(link, input, control, social, initial_controls, events, telemetry).await,
             }
         } => result.map_err(|error| join_error(connection.close_reason(), error)),
     }
@@ -1212,6 +1395,7 @@ async fn client_stream<T: StreamTransport>(
     mut link: T,
     mut input: mpsc::Receiver<InputPacket>,
     mut controls: mpsc::Receiver<ControlMessage>,
+    mut social: mpsc::Receiver<Bytes>,
     initial_controls: Vec<ControlMessage>,
     events: &Events,
     telemetry: &Telemetry,
@@ -1226,6 +1410,7 @@ async fn client_stream<T: StreamTransport>(
             link.send(message.encode_datagram()?).await?;
         }
     }
+    link.send(social::message(social::HOST, &SocialMessage::Hello)).await?;
     let pending = crate::network::LatestVideo::default();
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1248,6 +1433,8 @@ async fn client_stream<T: StreamTransport>(
     let mut probes = Probes::default();
     let mut relative_motion = motion::History::default();
     let mut motion_replay: Option<(Instant, Bytes)> = None;
+    // The pointer's last position, until a click made sure it arrived.
+    let mut pointer: Option<Bytes> = None;
     loop {
         repeated &= waiting;
         // The first keyframe needs a round trip, an encode and pacing to get here.
@@ -1294,18 +1481,35 @@ async fn client_stream<T: StreamTransport>(
                         Some(ChannelId::Control) => match ControlMessage::decode_datagram(&bytes)? {
                             ControlMessage::Ping { client_ts_us } => link.send(ControlMessage::Pong { client_ts_us, peer_ts_us: 0 }.encode_datagram()?).await?,
                             ControlMessage::Pong { client_ts_us, .. } if client_ts_us != 0 => probes.answer(client_ts_us),
-                            ControlMessage::Disconnect { .. } => return Ok(()),
+                            ControlMessage::Disconnect { reason } => {
+                                telemetry.lock().await.last_error = (!reason.is_empty()).then(|| reason.chars().take(160).collect());
+                                return Ok(());
+                            }
                             ControlMessage::BitrateUpdate { target_bitrate_bps, .. } => telemetry.lock().await.target_bitrate_bps = target_bitrate_bps,
                             message => { let _ = events.send(NetworkEvent::ControlReceived(message)); }
                         },
+                        Some(ChannelId::Social | ChannelId::Voice) => {
+                            let _ = events.send(NetworkEvent::Social(bytes));
+                        }
                         _ => {}
                     }
                 }
             },
+            Some(bytes) = social.recv() => link.send(bytes).await?,
             Some(packet) = input.recv() => {
+                // Positions may be lost on the way, clicks are not: a click whose position was
+                // lost landed wherever the pointer was before.
+                let click = matches!(packet.event, InputEvent::MouseButton { .. } | InputEvent::MouseWheel { .. });
+                if click && let Some(position) = pointer.take() {
+                    link.send_in_order(position).await?;
+                }
+                let moved = matches!(packet.event, InputEvent::MouseMoveAbs { .. });
                 let replay = motion::relative(&packet)
                     || matches!(packet.event, crate::protocol::InputEvent::GamepadState { .. });
                 let bytes = relative_motion.encode(packet);
+                if moved {
+                    pointer = Some(bytes.clone());
+                }
                 if replay {
                     // At the end of a mouse movement or a stick release there may be no
                     // next sample soon. Send one trailing repair copy.

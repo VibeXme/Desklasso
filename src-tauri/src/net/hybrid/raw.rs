@@ -633,7 +633,7 @@ impl RawLink {
                     self.queue_resend(&nack);
                 }
             }
-            Some(tag) if matches!(ChannelId::try_from(tag), Ok(ChannelId::Audio | ChannelId::Haptics)) => {
+            Some(tag) if matches!(ChannelId::try_from(tag), Ok(ChannelId::Audio | ChannelId::Haptics | ChannelId::Voice)) => {
                 self.input.push_back(Incoming::Packet(Bytes::copy_from_slice(bytes)));
             }
             _ => {}
@@ -860,7 +860,7 @@ impl StreamTransport for RawLink {
         else {
             return Ok(());
         };
-        if matches!(tag, ChannelId::Input | ChannelId::Control) {
+        if matches!(tag, ChannelId::Input | ChannelId::Control | ChannelId::Social) {
             let peer = self.peer.context("ENet is not connected")?;
             let message = (tag == ChannelId::Control).then(|| ControlMessage::decode_datagram(&packet).ok()).flatten();
             // Probes and reports are sent every 200 ms and only the latest counts. Sent
@@ -892,6 +892,15 @@ impl StreamTransport for RawLink {
         } else {
             self.packet(&packet).await
         }
+    }
+
+    async fn send_in_order(&mut self, packet: Bytes) -> Result<()> {
+        let peer = self.peer.context("ENet is not connected")?;
+        self.enet
+            .peer_mut(peer)
+            .send(0, &Packet::reliable(packet.as_ref()))
+            .map_err(|e| anyhow::anyhow!("ENet send: {e:?}"))?;
+        self.flush_enet(false).await
     }
 
     async fn next(&mut self) -> Result<Incoming> {
@@ -1890,6 +1899,100 @@ mod tests {
         carried
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn guests_talk_click_and_are_removed_by_the_host() -> Result<()> {
+        use super::super::*;
+        use crate::social::{Body, EVERYONE, HOST, SocialMessage, decode, message};
+        let config = NetworkConfig::default();
+        let state = HostControl::new(&config);
+        let (host_events, mut host_seen) = mpsc::unbounded_channel();
+        let (_frames, frames_rx) = watch::channel(None);
+        let room = Arc::new(Room { token: "".into(), state: state.clone(), config, frames: frames_rx, audio: broadcast::channel(8).0, events: host_events.clone(), region: None });
+        let mut guests = vec![];
+        for index in 0..2 {
+            let (host, viewer) = (UdpSocket::bind("127.0.0.1:0").await?, UdpSocket::bind("127.0.0.1:0").await?);
+            let (host_addr, viewer_addr) = (host.local_addr()?, viewer.local_addr()?);
+            let (host, viewer) = tokio::try_join!(
+                RawLink::new(host, viewer_addr, [1; 32], [2; 32], true),
+                RawLink::new(viewer, host_addr, [2; 32], [1; 32], false),
+            )?;
+            let (control, control_rx) = mpsc::channel(8);
+            let (social, social_rx) = mpsc::channel(SOCIAL_BUFFER);
+            let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble::default());
+            state.0.slots.lock().unwrap()[index] =
+                Some(Player::new(iroh::SecretKey::generate().public(), control, social, rumble, vec![VideoCodec::Hevc]));
+            let slot = Slot { state: state.clone(), index, events: host_events.clone(), _permit: Arc::clone(&state.0.permits).acquire_owned().await? };
+            let room = Arc::clone(&room);
+            tokio::spawn(async move { room.stream(host, slot, control_rx, social_rx, rumble_rx).await });
+            let (input, input_rx) = mpsc::channel(8);
+            let (social, social_rx) = mpsc::channel(8);
+            let (events, seen) = mpsc::unbounded_channel();
+            let telemetry = Telemetry::default();
+            let shared = telemetry.clone();
+            let watching = tokio::spawn(async move {
+                let (_controls, controls) = mpsc::channel(1);
+                client_stream(viewer, input_rx, controls, social_rx, vec![], &events, &shared).await
+            });
+            guests.push((input, social, seen, telemetry, watching));
+        }
+        async fn next(seen: &mut mpsc::UnboundedReceiver<NetworkEvent>, what: &str, wanted: impl Fn(&NetworkEvent) -> bool) -> NetworkEvent {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let event = seen.recv().await.expect(what);
+                    if wanted(&event) {
+                        return event;
+                    }
+                }
+            }).await.unwrap_or_else(|_| panic!("no {what}"))
+        }
+        let people = |event: &NetworkEvent, count: usize| matches!(event, NetworkEvent::Social(bytes)
+            if matches!(decode(bytes), Some((HOST, _, Body::Message(SocialMessage::Roster { people, .. }))) if people.iter().filter(|person| person.social).count() == count));
+        for guest in &mut guests {
+            next(&mut guest.2, "list of three people", |event| people(event, 3)).await;
+        }
+
+        // Said to everyone, with a false name: the host and the other guest hear guest 0.
+        let chat = SocialMessage::Chat { text: "hello".into() };
+        guests[0].1.send(message(EVERYONE, &chat)).await?;
+        let said = |event: &NetworkEvent| matches!(event, NetworkEvent::Social(bytes)
+            if matches!(decode(bytes), Some((0, EVERYONE, Body::Message(SocialMessage::Chat { text }))) if text == "hello"));
+        next(&mut host_seen, "chat at the host", said).await;
+        next(&mut guests[1].2, "chat at the other guest", said).await;
+
+        // Only people in the voice chat get voices.
+        let voice = |event: &NetworkEvent| matches!(event, NetworkEvent::Social(bytes) if bytes.first() == Some(&(ChannelId::Voice as u8)));
+        let spoken = Bytes::from_static(&[ChannelId::Voice as u8, HOST, EVERYONE, 0, 1, 2, 3]);
+        ensure!(!state.send_social(&spoken), "nobody is in the voice chat yet");
+        guests[1].1.send(message(HOST, &SocialMessage::Voice { joined: true, muted: false })).await?;
+        next(&mut host_seen, "voice state", |event| matches!(event, NetworkEvent::Social(bytes)
+            if matches!(decode(bytes), Some((_, _, Body::Message(SocialMessage::Roster { people, .. }))) if people.iter().any(|person| person.id == 1 && person.voice)))).await;
+        ensure!(state.send_social(&spoken));
+        next(&mut guests[1].2, "voice at the guest", voice).await;
+
+        // A click always arrives after the position it belongs to.
+        let packet = |seq, event| InputPacket { seq, client_ts_us: 0, event };
+        guests[1].0.send(packet(1, InputEvent::MouseMoveAbs { x_norm: 0.25, y_norm: 0.5 })).await?;
+        guests[1].0.send(packet(2, InputEvent::MouseButton { button: 0, pressed: true })).await?;
+        let mut placed = 0;
+        loop {
+            match next(&mut host_seen, "click", |event| matches!(event, NetworkEvent::PlayerInput { .. })).await {
+                NetworkEvent::PlayerInput { slot: 1, packet: InputPacket { event: InputEvent::MouseMoveAbs { .. }, .. } } => placed += 1,
+                NetworkEvent::PlayerInput { slot: 1, packet: InputPacket { event: InputEvent::MouseButton { .. }, .. } } => break,
+                _ => {}
+            }
+        }
+        ensure!(placed >= 1, "the click came first");
+
+        // A removed guest ends cleanly and learns why; the other one stays.
+        ensure!(state.remove(1) && !state.remove(3));
+        let removed = guests.pop().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), removed.4).await???;
+        assert_eq!(removed.3.lock().await.last_error.as_deref(), Some(REMOVED));
+        next(&mut host_seen, "leave", |event| matches!(event, NetworkEvent::PlayerPresence(presence) if presence.slot == 1 && !presence.joined)).await;
+        ensure!(state.0.ask_everyone.load(Ordering::Acquire) && !guests[0].4.is_finished());
+        Ok(())
+    }
+
     /// Delay and loss in bursts of two on average.
     async fn lossy_session(rtt_ms: u64, mbps: u32, loss: f64, seconds: u64) -> Result<Seen> {
         let link = Link { one_way: rtt_ms as f64 * 500.0, loss, burst: 2.0, ..Link::default() };
@@ -1919,19 +2022,21 @@ mod tests {
         let config = NetworkConfig { max_bitrate_bps: rate, initial_bitrate_bps: rate, upload_budget_bps: None, strict_upload_bps: None, ..Default::default() };
         let state = HostControl::new(&config);
         let (control, control_rx) = mpsc::channel(8);
+        let (social, social_rx) = mpsc::channel(8);
         let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble { large: 0, small: 0, pad: 0 });
         state.0.slots.lock().unwrap()[0] =
-            Some(Player::new(iroh::SecretKey::generate().public(), control, rumble, vec![VideoCodec::Hevc]));
+            Some(Player::new(iroh::SecretKey::generate().public(), control, social, rumble, vec![VideoCodec::Hevc]));
         let (host_events, mut host_seen) = mpsc::unbounded_channel();
         let slot = Slot { state: state.clone(), index: 0, events: host_events.clone(), _permit: Arc::clone(&state.0.permits).acquire_owned().await? };
         let (frames, frames_rx) = watch::channel(None);
         let room = Room { token: "".into(), state, config, frames: frames_rx, audio: broadcast::channel(8).0, events: host_events, region: None };
-        let hosting = tokio::spawn(async move { room.stream(host, slot, control_rx, rumble_rx).await });
+        let hosting = tokio::spawn(async move { room.stream(host, slot, control_rx, social_rx, rumble_rx).await });
         let (viewer_events, mut viewer_seen) = mpsc::unbounded_channel();
         let watching = tokio::spawn(async move {
             let (_input, input) = mpsc::channel(1);
             let (_controls, controls) = mpsc::channel(1);
-            client_stream(viewer, input, controls, vec![], &viewer_events, &Telemetry::default()).await
+            let (_social, social) = mpsc::channel(1);
+            client_stream(viewer, input, controls, social, vec![], &viewer_events, &Telemetry::default()).await
         });
 
         let origin = Instant::now();

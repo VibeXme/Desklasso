@@ -1154,6 +1154,114 @@ impl StreamRate {
     }
 }
 
+/// Tells loss the stream causes from loss it only suffers.
+///
+/// A capped upload or a router with a small buffer drops what does not fit without adding any
+/// delay, so no queue ever shows and the rate stayed too high: calm screens were fine and
+/// every fast scene in a game lost packets. Radio loss looks the same from here, and a lower
+/// rate does not help that. So try: send less for a moment, and keep it only if loss goes away.
+#[derive(Debug, Default)]
+pub struct LossProbe {
+    loss: f64,
+    sent_bps: f64,
+    high_since: Option<Instant>,
+    /// When the trial started, and the loss before it.
+    trial: Option<(Instant, f64)>,
+    cap: Option<u32>,
+    raised: Option<Instant>,
+    /// The loss did not come from the rate; leave it alone until then.
+    quiet_until: Option<Instant>,
+}
+
+/// Loss worth acting on. Repair packets hide less than this.
+const HIGH_LOSS_PCT: f64 = 2.0;
+const HIGH_LOSS_FOR: Duration = Duration::from_secs(2);
+const LOSS_TRIAL: Duration = Duration::from_millis(2_500);
+const LOSS_TRIAL_PERCENT: u64 = 80;
+const RADIO_LOSS_QUIET: Duration = Duration::from_secs(60);
+const RAISE_EVERY: Duration = Duration::from_secs(10);
+
+impl LossProbe {
+    /// Called every 200 ms with the worst viewer's loss. Returns the highest rate to use now.
+    pub fn cap(&mut self, now: Instant, loss_pct: f64, rate: u32, sent_bits: u64) -> Option<u32> {
+        self.loss += (loss_pct - self.loss) * 0.2;
+        self.sent_bps += (sent_bits as f64 * 5.0 - self.sent_bps) * 0.2;
+        if let Some((since, before)) = self.trial {
+            if now.saturating_duration_since(since) < LOSS_TRIAL {
+                return self.cap;
+            }
+            self.trial = None;
+            self.raised = Some(now);
+            if self.loss > before / 2.0 {
+                self.cap = None;
+                self.quiet_until = Some(now + RADIO_LOSS_QUIET);
+            }
+        }
+        // On a calm screen the rate is not what fills the link, so a trial would prove nothing.
+        let used = self.sent_bps >= f64::from(rate) / 2.0;
+        let quiet = self.quiet_until.is_some_and(|until| now < until);
+        if self.loss < HIGH_LOSS_PCT || !used || quiet || rate <= SOFT_FLOOR {
+            self.high_since = None;
+        } else if now.saturating_duration_since(*self.high_since.get_or_insert(now)) >= HIGH_LOSS_FOR {
+            self.high_since = None;
+            self.trial = Some((now, self.loss));
+            self.cap = Some(((u64::from(rate) * LOSS_TRIAL_PERCENT / 100) as u32).max(SOFT_FLOOR));
+        } else {
+            return self.cap;
+        }
+        // The link may have room again: feel for it in small steps.
+        if self.trial.is_none()
+            && let Some(cap) = self.cap
+            && self.loss < HIGH_LOSS_PCT / 2.0
+            && self.raised.is_none_or(|at| now.saturating_duration_since(at) >= RAISE_EVERY)
+        {
+            self.raised = Some(now);
+            self.cap = cap.checked_add(cap / 20).filter(|&cap| cap < MAX_VIDEO_BITRATE_BPS);
+        }
+        self.cap
+    }
+}
+
+#[cfg(test)]
+mod loss_probe_tests {
+    use super::*;
+
+    /// Runs a stream that wants 20 Mbps for a minute; returns the rate and loss of every tick.
+    fn run(loss_at: impl Fn(u32) -> f64, used: bool) -> Vec<(u32, f64)> {
+        let (start, mut probe, mut rate) = (Instant::now(), LossProbe::default(), 20_000_000_u32);
+        (0..300).map(|tick| {
+            let loss = loss_at(rate);
+            let sent = if used { u64::from(rate) / 5 } else { 100_000 };
+            let cap = probe.cap(start + Duration::from_millis(tick * 200), loss, rate, sent);
+            let at = (rate, loss);
+            rate = cap.unwrap_or(20_000_000).min(20_000_000);
+            at
+        }).collect()
+    }
+
+    #[test]
+    fn a_link_that_drops_the_excess_gets_a_rate_it_carries() {
+        // Carries 15 Mbps and throws the rest away at once, with no queue.
+        let ticks = run(|rate| (1.0 - 15_000_000.0 / f64::from(rate)).max(0.0) * 100.0, true);
+        let settled = &ticks[50..];
+        let loss = settled.iter().map(|(_, loss)| loss).sum::<f64>() / settled.len() as f64;
+        assert!(loss < 1.0, "still losing {loss:.1}%");
+        assert!(settled.iter().all(|(rate, _)| *rate >= 12_000_000), "rate fell too far");
+    }
+
+    #[test]
+    fn radio_loss_keeps_the_rate() {
+        let ticks = run(|_| 5.0, true);
+        let lowered = ticks.iter().filter(|(rate, _)| *rate < 20_000_000).count();
+        assert!(lowered <= 15, "{lowered} of 300 ticks ran below the rate");
+    }
+
+    #[test]
+    fn a_calm_screen_is_left_alone() {
+        assert!(run(|_| 5.0, false).iter().all(|(rate, _)| *rate == 20_000_000));
+    }
+}
+
 /// The video waiting in the link right now, worked out from the viewer's reports.
 ///
 /// Whatever was sent and has not arrived is in a buffer on the way (or lost). The viewer's

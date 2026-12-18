@@ -62,7 +62,7 @@ export function UpdatePanel({ version, state }: { version: string | null; state:
       </div>
       <label className="vmax-row">
         <span><strong>Update automatically</strong>
-          <small>Checks at start and every 6 hours, never during a session.{isWindows ? "" : isAndroid ? " You confirm each update." : " The .deb and .rpm versions ask before they install."}</small></span>
+          <small>Never during a session.{isWindows ? "" : isAndroid ? " You confirm each update." : " The .deb and .rpm versions ask before they install."}</small></span>
         <input type="checkbox" checked={automatic} onChange={(event) => state.onAutomatic(event.target.checked)} />
       </label>
     </section>

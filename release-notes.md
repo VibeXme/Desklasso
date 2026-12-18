@@ -1,3 +1,23 @@
+## VmaX 7.7.0
+
+**Talk and share in the stream** (everyone needs 7.7.0)
+- Chat, files up to 1 GB and voice chat with everyone in the stream. Use headphones for voice.
+
+**Control**
+- Guests share the keyboard and mouse one at a time. Turn it off with "One at a time".
+- Second and later guests can use the keyboard and mouse.
+- Removing a guest works, and they need your OK to come back.
+- Alt+Tab and the Windows key go to the host by themselves. Esc twice gives them back.
+- Clicks land where the pointer is, and Num Lock and Pause work.
+- Yes/No admin prompts: turn this on once on the Host page. If you already had the service, press Update service in Settings.
+
+**Connection**
+- When the stream itself causes packet loss, VmaX finds a rate the connection can carry.
+
+**Look**
+- Four new looks and backdrops, text size, fonts, compact spacing, saved looks and look codes to share.
+- Shorter texts, VmaX settings first, and clearer errors for profile pictures.
+
 ## VmaX 7.6.0
 
 **Admin Console**

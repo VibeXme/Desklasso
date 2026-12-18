@@ -24,6 +24,10 @@ pub enum ChannelId {
     Haptics = 0x06,
     /// Client request to resend lost video shards (see [`VideoNack`]).
     Nack = 0x07,
+    /// Chat, files and who is in the room (see [`crate::social`]). Older versions ignore it.
+    Social = 0x08,
+    /// One voice packet, for the people in the voice chat.
+    Voice = 0x09,
 }
 
 impl TryFrom<u8> for ChannelId {
@@ -38,6 +42,8 @@ impl TryFrom<u8> for ChannelId {
             0x05 => Ok(Self::Feedback),
             0x06 => Ok(Self::Haptics),
             0x07 => Ok(Self::Nack),
+            0x08 => Ok(Self::Social),
+            0x09 => Ok(Self::Voice),
             other => Err(ProtocolError::UnknownChannel(other)),
         }
     }

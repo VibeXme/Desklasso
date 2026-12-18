@@ -8,11 +8,14 @@ import {
   backdropStyle,
   contrastRatio,
   countDeclarations,
+  lookCode,
+  lookFromCode,
   overrideTokens,
   paletteFromPixels,
   parseAppearance,
   readableAccent,
   safeCustomCss,
+  withMyLook,
 } from "../src/lib/appearance.ts";
 
 test("contrast runs from 1 for the same colour to 21 for black on white", () => {
@@ -29,6 +32,19 @@ test("a saved look with odd values falls back to safe ones", () => {
   assert.equal(look.accent, DEFAULT_APPEARANCE.accent);
   assert.equal(look.preset, null);
   assert.equal(look.customCssOn, false);
+});
+
+test("a shared look arrives whole, without CSS, and a bad code is refused", () => {
+  const mine = { ...DEFAULT_APPEARANCE, base: "plum" as const, scale: 115, font: "mono" as const, backdrop: "wallpaper" as const, customCss: "a{}", customCssOn: true };
+  const code = lookCode(mine);
+  const theirs = lookFromCode(` ${code}\n`, { ...DEFAULT_APPEARANCE, customCss: "b{}" });
+  assert.deepEqual([theirs?.base, theirs?.scale, theirs?.font, theirs?.backdrop, theirs?.customCss], ["plum", 115, "mono", "aurora", "b{}"]);
+  for (const bad of ["", "hello", "VMAX-%%%", "VMAX-MQ==", code.slice(5)]) assert.equal(lookFromCode(bad, DEFAULT_APPEARANCE), null);
+});
+
+test("saving a look under the same name replaces it", () => {
+  const looks = withMyLook(withMyLook([], "Desk", DEFAULT_APPEARANCE), "Desk", { ...DEFAULT_APPEARANCE, scale: 90 });
+  assert.deepEqual(looks.map((item) => [item.name, item.look.scale]), [["Desk", 90]]);
 });
 
 test("custom CSS can't load anything from the network", () => {

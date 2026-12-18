@@ -163,7 +163,8 @@ impl CaptureWorker {
                             thread::sleep(period.saturating_sub(capture_time));
                         } else if crate::service_client::is_secure_desktop_active() {
                             // Cap secure-desktop pipe capture to ~30 FPS so UAC/lock screens stay responsive without hammering IPC.
-                            thread::sleep(Duration::from_millis(33).saturating_sub(capture_time));
+                            // Clicks share that pipe, so a slow grab still leaves them a turn.
+                            thread::sleep(Duration::from_millis(33).saturating_sub(capture_time).max(Duration::from_millis(4)));
                         } else if !matches!(result, Ok(true)) || source.static_screen {
                             thread::sleep(Duration::from_millis(1));
                         }

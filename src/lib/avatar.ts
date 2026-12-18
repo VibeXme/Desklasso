@@ -51,16 +51,31 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+const UNREADABLE = "VmaX can't open that picture. iPhone HEIC photos need saving as JPEG first.";
+
+/** Straight from the file first: a big phone photo can fail as one long data URL. */
+async function openPicture(file: File): Promise<ImageBitmap | HTMLImageElement> {
+  try {
+    return await createImageBitmap(file);
+  } catch {
+    try {
+      const image = new Image();
+      image.src = await readFileAsDataUrl(file);
+      await image.decode();
+      return image;
+    } catch {
+      throw new Error(UNREADABLE);
+    }
+  }
+}
+
 /** Center-crops and resizes an image file into a square JPEG data URL <= 36 KB. */
 export async function resizeAvatarFile(file: File): Promise<string> {
-  const src = await readFileAsDataUrl(file);
-  const image = new Image();
-  image.src = src;
-  await image.decode();
-  const side = Math.min(image.naturalWidth, image.naturalHeight);
-  if (!side || !Number.isFinite(side)) throw new Error("Choose a valid PNG, JPEG, or WebP image.");
-  const sx = Math.max(0, Math.floor((image.naturalWidth - side) / 2));
-  const sy = Math.max(0, Math.floor((image.naturalHeight - side) / 2));
+  const image = await openPicture(file);
+  const side = Math.min(image.width, image.height);
+  if (!side) throw new Error(UNREADABLE);
+  const sx = Math.max(0, Math.floor((image.width - side) / 2));
+  const sy = Math.max(0, Math.floor((image.height - side) / 2));
 
   for (const dim of [128, 96]) {
     const canvas = document.createElement("canvas");
@@ -68,6 +83,9 @@ export async function resizeAvatarFile(file: File): Promise<string> {
     canvas.height = dim;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Image processing is unavailable on this device.");
+    // JPEG has no transparency: without this, see-through parts turn black.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, dim, dim);
     ctx.drawImage(image, sx, sy, side, side, 0, 0, dim, dim);
     for (const quality of [0.84, 0.72, 0.58, 0.45]) {
       const candidate = canvas.toDataURL("image/jpeg", quality);

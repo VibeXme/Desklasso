@@ -68,6 +68,7 @@ const CODE_TO_AT_SCANCODE: Record<string, number> = {
   F8: 0x42,
   F9: 0x43,
   F10: 0x44,
+  Pause: 0x45,
   ScrollLock: 0x46,
   Numpad7: 0x47,
   Numpad8: 0x48,
@@ -85,6 +86,9 @@ const CODE_TO_AT_SCANCODE: Record<string, number> = {
   IntlBackslash: 0x56,
   F11: 0x57,
   F12: 0x58,
+  IntlRo: 0x73,
+  IntlYen: 0x7d,
+  NumpadComma: 0x7e,
 
   // Extended keys (0xE0xx -> SendInput KEYEVENTF_EXTENDEDKEY)
   NumpadEnter: 0xe01c,

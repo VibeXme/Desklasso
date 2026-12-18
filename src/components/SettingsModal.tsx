@@ -45,15 +45,7 @@ interface RelaySecretsStatus {
   usage: { month: string; bytes: number; warn: boolean; over_pause_limit: boolean };
 }
 
-interface UacServiceStatus {
-  supported: boolean;
-  installed: boolean;
-  running: boolean;
-  helperPresent: boolean;
-  processElevated: boolean;
-  pipeReachable: boolean;
-  secureDesktopActive: boolean;
-}
+import { AdminPrompts } from "./AdminPrompts";
 
 interface SettingsModalProps {
   initialTab: SettingsTab;
@@ -94,6 +86,11 @@ const CATEGORY_GROUPS: readonly {
   title: string;
   items: readonly { id: SettingsTab; label: string; about: string; icon: typeof Monitor }[];
 }[] = [
+  { title: "VmaX", items: [
+    { id: "general", label: "General", about: "Updates and how VmaX starts.", icon: Settings },
+    { id: "customization", label: "Appearance", about: "Pick a look for VmaX.", icon: Palette },
+    { id: "account", label: "Account", about: "Sign in to find your own devices.", icon: CircleUser },
+  ] },
   { title: "Streaming", items: [
     { id: "video", label: "Video", about: "What this device sends when it hosts.", icon: Monitor },
     { id: "client", label: "Viewer", about: "How this device shows a stream it watches.", icon: Eye },
@@ -104,11 +101,6 @@ const CATEGORY_GROUPS: readonly {
     { id: "network", label: "Network", about: "How devices reach each other and recover lost data.", icon: Network },
     { id: "relay", label: "Relays", about: "Your own backup servers for when a direct connection is blocked.", icon: Server },
     { id: "connections", label: "Friends", about: "People and networks you saved.", icon: Users },
-  ] },
-  { title: "VmaX", items: [
-    { id: "general", label: "General", about: "Updates and how VmaX starts.", icon: Settings },
-    { id: "customization", label: "Appearance", about: "Pick a look for VmaX.", icon: Palette },
-    { id: "account", label: "Account", about: "Sign in to find your own devices.", icon: CircleUser },
   ] },
 ];
 
@@ -252,15 +244,15 @@ function NvencControls({ settings, onChange }: { settings: NvencSettings; onChan
   return (
     <details>
       <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-[var(--vmax-text)]">NVIDIA NVENC tuning</summary>
-      <p className="px-4 pb-2 text-xs text-[var(--vmax-muted)]">Applies when the next hosted stream starts. Supported settings vary by GPU and driver.</p>
+      <p className="px-4 pb-2 text-xs text-[var(--vmax-muted)]">Applies to the next stream.</p>
       <div className="vmax-setting-rows">
-        <SettingRow title="NVENC preset" hint="P4 is the default. P5 sharpens the picture further at the same bitrate; P3 and P2 lower encoder load.">
+        <SettingRow title="NVENC preset" hint="Higher is sharper, lower is lighter on the GPU.">
           <SelectControl id="vmax-nvenc-preset" ariaLabel="NVENC preset" value={String(settings.preset)}
             options={[{ value: "4", label: "P4" }, { value: "5", label: "P5" }, { value: "3", label: "P3" }, { value: "2", label: "P2" }]}
             onChangeValue={(value) => onChange({ ...settings, preset: Number(value) })} />
         </SettingRow>
         <SettingRow title="Encoder rate control" hint="CBR without filler data."><span className="text-xs text-[var(--vmax-muted)]">CBR</span></SettingRow>
-        <SettingRow title="Quarter-resolution multipass" hint="Runs a quick low-resolution pass first so bits go where they are needed. Costs some encoder time.">
+        <SettingRow title="Quarter-resolution multipass" hint="Spends bits where they matter. Costs a little time.">
           <ToggleSwitch ariaLabel="Quarter-resolution multipass" checked={settings.quarterPass}
             onToggle={() => onChange({ ...settings, quarterPass: !settings.quarterPass })} />
         </SettingRow>
@@ -318,9 +310,6 @@ export function SettingsModal({
   const pcHost = isWindows || (/Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent));
   const [runAsAdmin, setRunAsAdmin] = useState(true);
   const [runAsAdminError, setRunAsAdminError] = useState("");
-  const [uacStatus, setUacStatus] = useState<UacServiceStatus | null>(null);
-  const [uacBusy, setUacBusy] = useState(false);
-  const [uacError, setUacError] = useState("");
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const category = CATEGORY_GROUPS.flatMap((group) => group.items).find(({ id }) => id === activeTab)!;
   const [editingLayout, setEditingLayout] = useState(false);
@@ -330,20 +319,8 @@ export function SettingsModal({
     if (open && desktop) void invoke<boolean>("autostart_enabled").then(setAutostart).catch(() => {});
     if (open && isWindows && hasTauriRuntime()) {
       void invoke<boolean>("run_as_admin_enabled").then(setRunAsAdmin).catch(() => {});
-      void invoke<UacServiceStatus>("uac_service_status").then(setUacStatus).catch(() => setUacStatus(null));
     }
   }, [open, desktop, isWindows]);
-  async function runUacAction(action: "install" | "start" | "stop" | "uninstall") {
-    setUacBusy(true);
-    setUacError("");
-    try {
-      setUacStatus(await invoke<UacServiceStatus>("control_uac_service", { action }));
-    } catch (error) {
-      setUacError(String(error));
-    } finally {
-      setUacBusy(false);
-    }
-  }
   // On a phone the tabs are one scrolling row: keep the chosen one in view.
   useEffect(() => {
     if (!open) return;
@@ -503,7 +480,7 @@ export function SettingsModal({
       aria-modal="true"
       aria-labelledby="vmax-settings-title"
     >
-      <div className="vmax-settings-panel w-full max-w-4xl rounded-2xl border border-[var(--vmax-glass-edge)] shadow-2xl shadow-black/45 overflow-hidden flex flex-col h-[min(720px,92dvh)]">
+      <div className="vmax-settings-panel w-full max-w-4xl rounded-2xl border border-[var(--vmax-glass-edge)] shadow-2xl shadow-black/45 overflow-hidden flex flex-col h-[min(720px,calc(92dvh/var(--vmax-scale,1)))]">
         {/* Modal Header */}
         <div className="vmax-settings-header shrink-0 flex items-center justify-between border-b border-[var(--vmax-glass-edge)] px-4 sm:px-6 py-4 sm:py-5">
           <div className="flex items-center gap-3 min-w-0">
@@ -741,7 +718,7 @@ export function SettingsModal({
                       />
                     )}
                   </SettingRow>
-                  <SettingRow title="Chroma sampling" hint="4:4:4 preserves colored text and one-pixel edges. The next session uses 4:2:0 if either device lacks HEVC 4:4:4 support.">
+                  <SettingRow title="Chroma sampling" hint="4:4:4 keeps small colored text sharp.">
                     <SelectControl id="vmax-chroma" ariaLabel="Chroma sampling" value={config.video.chroma}
                       options={[
                         { value: "420", label: "4:2:0 · wider compatibility" },
@@ -751,7 +728,7 @@ export function SettingsModal({
                   </SettingRow>
                   <SettingRow
                     title="Host sharpening"
-                    hint="Hardware sharpening on the scaling pass. 0 is off; 40-60 restores detail lost to downscaling."
+                    hint="0 is off. 40 to 60 suits a scaled picture."
                   >
                     <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
                       <input
@@ -771,7 +748,7 @@ export function SettingsModal({
                 <SettingGroup title="Bitrate">
                   <SettingRow
                     title="Automatic configuration"
-                    hint="Auto picks the codec and follows the available bandwidth, without going over your frame rate and resolution."
+                    hint="Auto picks the codec and follows your connection."
                   >
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className="vmax-secondary" onClick={onAutomaticConfig}>Auto configure</button>
@@ -828,7 +805,7 @@ export function SettingsModal({
                   </div>
                   <SettingRow
                     title="Bitrate mode"
-                    hint="Fixed never lowers the picture for the connection: if it really can’t carry the bitrate, the stream pauses for a moment to catch up instead of getting blurry. Adaptive lowers the bitrate during a real slowdown and goes straight back after it."
+                    hint="Adaptive lowers quality during a slowdown. Fixed keeps it and may pause."
                   >
                     <SelectControl
                       id="vmax-bitrate-mode"
@@ -859,13 +836,13 @@ export function SettingsModal({
                       onChange={e => onUpdateVideo({ hostUploadMbps: Math.max(1, Math.min(1000, Math.round(Number(e.target.value)))) })}
                       className={FIELD_CLASS + " w-24 text-right"} />
                   </SettingRow>
-                  <SettingRow title="Keep a minimum quality per viewer" hint="Reserves 10 Mbps (HEVC) or 12 Mbps (H.264) for each viewer, so fewer people can join on a slow upload.">
+                  <SettingRow title="Keep a minimum quality per viewer" hint="Fewer people can join on a slow upload.">
                     <ToggleSwitch ariaLabel="Enforce minimum quality" checked={config.video.strictQuality}
                       onToggle={() => onUpdateVideo({ strictQuality: !config.video.strictQuality })} />
                   </SettingRow>
                 </SettingGroup>
                 <SettingGroup title="Encoder">
-                  <SettingRow title="Preferred codec" hint="The next hosted stream tries this codec first when both devices support it.">
+                  <SettingRow title="Preferred codec" hint="Tried first when both devices support it.">
                     <SelectControl id="vmax-stream-codec" ariaLabel="Preferred codec" value={config.video.codec}
                       options={[
                         { value: "auto", label: "Auto" },
@@ -878,7 +855,7 @@ export function SettingsModal({
                   </SettingRow>
                   <SettingRow
                     title="Encode with"
-                    hint="The graphics card that compresses the stream. Automatic picks the fastest one. The CPU is slower."
+                    hint="Automatic picks the fastest one."
                   >
                     <SelectControl id="vmax-encoder-gpu" ariaLabel="Encode with"
                       value={video.encoder === "software" ? CPU_ENCODER : video.encoderGpu}
@@ -939,7 +916,7 @@ export function SettingsModal({
                   </SettingRow>
                   <SettingRow
                     title="Host cursor"
-                    hint="The host draws the pointer into the video. Turn it off to use this device's pointer, which moves instantly but only follows your own input."
+                    hint="Off uses this device's pointer, which moves instantly."
                   >
                     <ToggleSwitch
                       checked={config.network.hardwareCursor}
@@ -955,7 +932,7 @@ export function SettingsModal({
                 <SettingGroup title="On screen">
                   <SettingRow
                     title="Stats overlay"
-                    hint="Show FPS, ping, delay and packet loss while streaming. Click it, or press Ctrl+Shift+M, for every detail."
+                    hint="Ctrl+Shift+M shows every detail."
                   >
                     <ToggleSwitch
                       checked={config.customization.statsOverlay}
@@ -1017,7 +994,7 @@ export function SettingsModal({
                 {pcHost && (
                   <SettingGroup title="What this PC shares">
                     {pcHost && (
-                      <SettingRow title="Exclude Discord audio" hint="Open Discord desktop before hosting. VmaX shares other apps across playback devices.">
+                      <SettingRow title="Exclude Discord audio" hint="Open Discord before you host.">
                         <ToggleSwitch checked={config.audio.excludeDiscord} ariaLabel="Exclude Discord audio"
                           onToggle={() => onUpdateAudio({ excludeDiscord: !config.audio.excludeDiscord, gameOnly: false })} />
                       </SettingRow>
@@ -1038,7 +1015,7 @@ export function SettingsModal({
                       </SettingRow>
                     )}
                     {pcHost && !config.audio.gameOnly && !config.audio.excludeDiscord && (
-                      <SettingRow title="Host audio output" hint="Shares everything played through this device. Applies the next time you host.">
+                      <SettingRow title="Host audio output" hint="Applies the next time you host.">
                         <SelectControl
                           id="vmax-host-audio-output"
                           ariaLabel="Host audio output"
@@ -1173,7 +1150,7 @@ export function SettingsModal({
                       </div>
                     </div>
                   </div>
-                  <SettingRow title="Packet recovery window" hint="Allow extra time for late packets and short send bursts on the next connection. Complete frames play immediately.">
+                  <SettingRow title="Packet recovery window" hint="Extra time for late packets, from the next connection.">
                     <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
                       <input type="range" aria-label="Packet recovery window" min={8} max={80} step={1}
                         value={config.network.packetWindowMs} className="w-24 accent-[var(--vmax-accent)]"
@@ -1384,7 +1361,7 @@ export function SettingsModal({
                     <SettingGroup title="Startup">
                       <SettingRow
                         title="Start minimized to tray on boot"
-                        hint={autostartError ? autostartError : "Keep VmaX available from the desktop tray."}
+                        hint={autostartError ? autostartError : "VmaX waits in the tray."}
                       >
                         <ToggleSwitch
                           checked={autostart}
@@ -1401,7 +1378,7 @@ export function SettingsModal({
                       {isWindows && (
                         <SettingRow
                           title="Run as administrator"
-                          hint={runAsAdminError ? runAsAdminError : "Lets people you host control Task Manager and other administrator apps. Windows asks each time VmaX starts. Applies next time you open VmaX."}
+                          hint={runAsAdminError ? runAsAdminError : "Guests can use Task Manager and other admin apps. Applies next start."}
                         >
                           <ToggleSwitch
                             checked={runAsAdmin}
@@ -1418,68 +1395,7 @@ export function SettingsModal({
                       )}
                     </SettingGroup>
                     {isWindows && (
-                      <section className={CARD_CLASS + " space-y-3"} aria-label="UAC & lock-screen control">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-semibold text-[var(--vmax-text)]">UAC &amp; lock-screen control (service)</p>
-                            <p className="text-xs text-[var(--vmax-muted)] mt-0.5">
-                              Optional Windows background service that keeps video and clicks working on User Account Control prompts and the lock screen.
-                            </p>
-                          </div>
-                          <span className={`vmax-chip ${uacStatus?.running ? "vmax-chip-accent" : ""}`}>
-                            {uacStatus?.running
-                              ? "Running"
-                              : uacStatus?.installed
-                                ? "Stopped"
-                                : "Not installed"}
-                          </span>
-                        </div>
-                        <div className="vmax-warning-box">
-                          <strong>Security warning:</strong> This service runs with full system rights. Anyone you let control your PC — including a friend with <em>Skip approval</em> enabled — could click <strong>Yes</strong> on Windows admin prompts.
-                        </div>
-                        {uacStatus?.installed && uacStatus.running && !uacStatus.processElevated && (
-                          <p className="text-xs text-[var(--vmax-warm)]" role="status">
-                            Run as administrator is off, so VmaX cannot connect to VmaXService for UAC or lock-screen prompts. Turn Run as administrator back on and restart VmaX.
-                          </p>
-                        )}
-                        {!uacStatus?.installed && uacStatus && !uacStatus.helperPresent && (
-                          <p className="text-xs text-[var(--vmax-muted)]">
-                            Install via <code>VmaX-Setup.exe</code> (or place <code>VmaXService.exe</code> next to <code>VmaX.exe</code>) to enable this switch.
-                          </p>
-                        )}
-                        {uacError && <p className="vmax-error text-xs" role="alert">{uacError}</p>}
-                        <div className="flex flex-wrap gap-2">
-                          {!uacStatus?.installed ? (
-                            <button
-                              type="button"
-                              className="vmax-secondary"
-                              disabled={uacBusy || !uacStatus?.helperPresent}
-                              onClick={() => void runUacAction("install")}
-                            >
-                              {uacBusy ? "Installing…" : "Install service (Admin)"}
-                            </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="vmax-secondary"
-                                disabled={uacBusy}
-                                onClick={() => void runUacAction(uacStatus.running ? "stop" : "start")}
-                              >
-                                {uacBusy ? "Working…" : uacStatus.running ? "Stop service" : "Start service"}
-                              </button>
-                              <button
-                                type="button"
-                                className="vmax-secondary vmax-danger-button"
-                                disabled={uacBusy}
-                                onClick={() => void runUacAction("uninstall")}
-                              >
-                                Uninstall service
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </section>
+                      <AdminPrompts className={CARD_CLASS} />
                     )}
                   </>
                 )}
