@@ -1,4 +1,4 @@
-## Unreleased
+## VmaX 7.4.0
 
 - **More looks, backdrops, and wallpaper controls.** Added Sakura Glass, Forest Mist and Cyber Noir looks; Nebula, Ocean, Ember and Cyber backdrops; a live theme preview card in Appearance Studio; wallpaper Fill/Fit framing, dim scrim and softness blur sliders; and light-theme polish across Paper, Manga Ink and Frost Light.
 - **Tidy Settings.** Removed duplicate TURN fields (keep ExpressTURN testing inside Relay), grouped Network & Audio clearly, unified switches and light-theme styling across every tab.
