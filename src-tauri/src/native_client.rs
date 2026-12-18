@@ -37,7 +37,7 @@ use windows_core::{Interface, w};
 mod cas;
 
 use crate::native_d3d11::SurfaceLayout;
-use crate::presenter::{Cadence, Playout};
+use crate::presenter::{Cadence, Playout, frame_interval};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playback {
@@ -451,14 +451,6 @@ struct Format {
     width: u32,
     height: u32,
     full_range: bool,
-}
-
-/// Shortest recent gap between host timestamps; a lost frame only makes one gap longer.
-fn frame_interval(current_us: i64, previous: Option<u64>, sent_us: u64) -> i64 {
-    match previous.map(|previous| sent_us.wrapping_sub(previous) as i64) {
-        Some(gap @ 1..=200_000) => gap.min(current_us + current_us / 64),
-        _ => current_us,
-    }
 }
 
 fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {

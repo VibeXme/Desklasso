@@ -12,7 +12,7 @@
 //! showing 60 FPS the spare refreshes catch up with no drop at all. Only a delay past
 //! [`Cadence::MAX_LAG_US`] is cut at once. `tools/VmaxLowLatencyDecoder.kt` follows the
 //! same rule; `screen_sim` replays the old and new rules over simulated links.
-// Windows (native_client.rs) and the simulations use all of this; other targets build it for the tests.
+// Windows and Linux (native_client*.rs) and the simulations use this; other targets build it for the tests.
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
 use std::time::{Duration, Instant};
@@ -38,7 +38,9 @@ impl Playout {
     /// Links this steady play with no added delay, for the lowest latency.
     const CLEAN_US: u32 = 2_000;
     /// Most delay added on a bad link; beyond this the latency costs more than a hitch.
-    pub(crate) const MAX_DELAY_US: u32 = 50_000;
+    /// A lost packet's resend lands 65 to 90 ms late on crowded 2.4 GHz Wi-Fi: 80 ms instead
+    /// of 50 left 50 hitches a minute there instead of 124 (`freezes_on_wifi`).
+    pub(crate) const MAX_DELAY_US: u32 = 80_000;
     /// Frames remembered for the percentile: ~8 s at 60 FPS.
     const WINDOW: usize = 512;
     /// Stalls are counted per second of host time, so 120 FPS sees the same ones as 60.
@@ -219,6 +221,56 @@ impl Cadence {
     }
 }
 
+/// Shortest recent gap between host timestamps; a lost frame only makes one gap longer.
+pub(crate) fn frame_interval(current_us: i64, previous: Option<u64>, sent_us: u64) -> i64 {
+    match previous.map(|previous| sent_us.wrapping_sub(previous) as i64) {
+        Some(gap @ 1..=200_000) => gap.min(current_us + current_us / 64),
+        _ => current_us,
+    }
+}
+
+/// [`Playout`] and [`Cadence`] for a viewer whose sink draws whatever it was handed last
+/// (GTK on Linux): nothing there waits for a refresh, so late frames are spaced out here.
+pub(crate) struct Pace {
+    pub(crate) playout: Playout,
+    cadence: Cadence,
+    interval_us: i64,
+    previous_sent: Option<u64>,
+    /// When the last frame meant to be seen was released, in µs since `playout.origin`.
+    released_us: i64,
+}
+
+impl Pace {
+    pub(crate) fn new() -> Self {
+        Self { playout: Playout::new(), cadence: Cadence::default(), interval_us: 16_667, previous_sent: None, released_us: 0 }
+    }
+
+    /// How long to hold a frame that arrived at `arrival` before decoding it.
+    /// `next_sent` is the host time of the frame waiting behind it.
+    pub(crate) fn hold(&mut self, now: Instant, arrival: Instant, sent_us: u64, next_sent: Option<u64>) -> Duration {
+        self.playout.observe(arrival, sent_us);
+        let delay = self.playout.next_delay();
+        self.interval_us = frame_interval(self.interval_us, self.previous_sent.replace(sent_us), sent_us);
+        let now = self.playout.now_us(now);
+        let due = self.playout.due_us(sent_us, delay).unwrap_or(now);
+        let ready = due.max(now);
+        // Three quarters of a frame apart: late frames stay separate pictures and still catch up.
+        let slot = ready.max(self.released_us + self.interval_us * 3 / 4);
+        let newer_due = next_sent
+            .and_then(|next| self.playout.due_us(next, delay))
+            .is_some_and(|next| next <= slot);
+        // A dropped frame is decoded for its references and replaced before it is drawn.
+        let release = if self.cadence.drop_late(slot - due, self.interval_us, newer_due) {
+            ready
+        } else {
+            self.released_us = slot;
+            slot
+        };
+        let longest = i64::from(Playout::MAX_DELAY_US) + self.interval_us;
+        Duration::from_micros((release - now).clamp(0, longest) as u64)
+    }
+}
+
 #[cfg(test)]
 mod playout_tests {
     use super::*;
@@ -366,7 +418,7 @@ pub(crate) mod screen_sim {
     }
 
     /// One direction of a path, all times in µs.
-    #[derive(Clone)]
+    #[derive(Clone, Default)]
     pub(crate) struct Link {
         pub(crate) name: &'static str,
         pub(crate) one_way: f64,
@@ -443,7 +495,7 @@ pub(crate) mod screen_sim {
         ]
     }
 
-    struct Channel {
+    pub(crate) struct Channel {
         stall: (f64, f64),
         outage: (f64, f64),
         bad: bool,
@@ -452,13 +504,13 @@ pub(crate) mod screen_sim {
     }
 
     impl Channel {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self { stall: (0.0, 0.0), outage: (0.0, 0.0), bad: false, swing_at: 0.0, swing: (0.0, 0.0) }
         }
 
         /// Arrival of a packet that leaves at `at`, or `None` when it is lost.
         /// Packets must be offered in departure order.
-        fn carry(&mut self, link: &Link, at: f64, rng: &mut Rng) -> Option<f64> {
+        pub(crate) fn carry(&mut self, link: &Link, at: f64, rng: &mut Rng) -> Option<f64> {
             if link.outage_every > 0.0 {
                 while at >= self.outage.1 {
                     let start = self.outage.1 + rng.exp(link.outage_every);
@@ -643,6 +695,10 @@ pub(crate) mod screen_sim {
         AndroidRelease,
         /// [`Cadence`]: late frames on consecutive refreshes, one drop in four to catch up.
         Cadence,
+        /// 7.4.0 on Linux: every frame at once; the sink draws the newest at each refresh.
+        LinuxNow,
+        /// [`Pace`] in front of the same sink.
+        LinuxPace,
     }
 
     #[derive(Debug, Default)]
@@ -673,6 +729,8 @@ pub(crate) mod screen_sim {
         let vsync_after = |t: i64| (t + refresh - 1).div_euclid(refresh) * refresh;
         let mut playout = Playout { origin, ..Playout::new() };
         let mut cadence = Cadence::default();
+        let mut pace = Pace { playout: Playout { origin, ..Playout::new() }, ..Pace::new() };
+        let mut free_at = 0i64;
         // (on screen, host time, decoded)
         let mut shown: Vec<(i64, u64, i64)> = Vec::new();
         // Android: buffers handed to SurfaceFlinger, (wanted time, handed at, host time, decoded).
@@ -701,7 +759,9 @@ pub(crate) mod screen_sim {
         for (index, frame) in frames.iter().enumerate() {
             let now = frame.at;
             playout.observe(at(now), frame.sent);
-            let delay = playout.next_delay().min((3 * interval) as u32);
+            let delay = playout.next_delay();
+            // Android schedules at most three frames ahead.
+            let delay = if rule == Rule::AndroidRelease { delay.min((3 * interval) as u32) } else { delay };
             let due = playout.due_us(frame.sent, delay).unwrap_or(now);
             match rule {
                 Rule::AndroidRelease => {
@@ -713,6 +773,19 @@ pub(crate) mod screen_sim {
                         // Released by the render handler right away with the current time.
                         queued.push((now + 300, now + 300, frame.sent, frame.at));
                     }
+                }
+                Rule::LinuxNow => {
+                    flush(now, &mut queued, &mut shown, &mut flushed_to);
+                    queued.push((now, now, frame.sent, frame.at));
+                }
+                Rule::LinuxPace => {
+                    flush(now, &mut queued, &mut shown, &mut flushed_to);
+                    // One thread holds and decodes, so a frame waits for the one before it.
+                    let start = now.max(free_at);
+                    let next = frames.get(index + 1).filter(|next| next.at <= start).map(|next| next.sent);
+                    let release = start + pace.hold(at(start), at(now), frame.sent, next).as_micros() as i64;
+                    free_at = release;
+                    queued.push((release, release, frame.sent, frame.at));
                 }
                 Rule::SkipToNewest | Rule::Cadence => {
                     let vsync = vsync_after(due.max(now + LATCH)).max(last_vsync + refresh);
@@ -774,6 +847,22 @@ pub(crate) mod screen_sim {
         )
     }
 
+    #[test]
+    fn the_linux_viewer_smooths_wifi_and_adds_nothing_on_a_clean_link() {
+        for link in links() {
+            let (arrivals, _) = network(&link, 60, 60, 20.0, 3, 0x9E37_79B9_7F4A_7C15);
+            let decoded = decode(&arrivals, 5_000.0, 500.0, 2_000.0, 7);
+            let now = screen(&decoded, 16_666, 8_333, Rule::LinuxNow);
+            let paced = screen(&decoded, 16_666, 8_333, Rule::LinuxPace);
+            if link.name.starts_with("clean") {
+                assert!(paced.stutters <= now.stutters, "{paced:?} against {now:?}");
+                assert!(paced.wait - now.wait < 5_000.0, "{paced:?} against {now:?}");
+            } else if link.name.contains("Wi-Fi") || link.name.contains("2.4") {
+                assert!(paced.stutters * 3 < now.stutters, "{}: {paced:?} against {now:?}", link.name);
+            }
+        }
+    }
+
     /// Prints each rule on each link: `cargo test --lib screen_sim -- --ignored --nocapture`.
     /// `SIM_HZ` sets the display (default 120 and 60), `SIM_FPS` the stream (60).
     #[test]
@@ -792,7 +881,7 @@ pub(crate) mod screen_sim {
                 link.name, net.delivered, net.sent, net.resent_frames, net.recoveries, net.recovering_us / 1000.0
             );
             for &hz in &displays {
-                for rule in [Rule::AndroidRelease, Rule::SkipToNewest, Rule::Cadence] {
+                for rule in [Rule::AndroidRelease, Rule::SkipToNewest, Rule::Cadence, Rule::LinuxNow, Rule::LinuxPace] {
                     let shown = screen(&decoded, interval, 1_000_000 / hz, rule);
                     println!("  {:>3} Hz {}", hz, line(link.name, rule, seconds, &shown));
                 }

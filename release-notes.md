@@ -1,3 +1,19 @@
+## VmaX 7.5.0
+
+**Smoother on weak Wi-Fi**
+- Windows and Linux viewers can now buffer up to 80 ms when Wi-Fi is bad, so far fewer late frames show as stutter. A clean connection gets no extra delay.
+- Lost video packets are asked for sooner, on every device.
+
+**Linux**
+- The Linux viewer now smooths out uneven Wi-Fi like the Windows one. Before, every frame was shown the moment it arrived.
+- After a lost frame it waits for a fresh picture instead of showing a broken one.
+- The stats bar shows the real CPU use of a Linux host.
+
+**Settings, looks and controller**
+- Settings are grouped into Streaming, Connection and VmaX, with fewer tabs.
+- Themes and backdrops were redrawn, with easier to read text and a new Umber theme. Custom colours now apply.
+- The on-screen controller editor has undo, arrow-key nudging, a size slider and a warning before you lose changes. You can also open it from Settings.
+
 ## VmaX 7.4.0
 
 - **More looks, backdrops, and wallpaper controls.** Added Sakura Glass, Forest Mist and Cyber Noir looks; Nebula, Ocean, Ember and Cyber backdrops; a live theme preview card in Appearance Studio; wallpaper Fill/Fit framing, dim scrim and softness blur sliders; and light-theme polish across Paper, Manga Ink and Frost Light.

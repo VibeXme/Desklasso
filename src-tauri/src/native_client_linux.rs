@@ -5,6 +5,7 @@
 
 use crate::{
     native_d3d11::SurfaceLayout,
+    presenter::Pace,
     protocol::{ReassembledFrame, VideoCodec},
 };
 use gstreamer as gst;
@@ -12,7 +13,11 @@ use gstreamer::glib;
 use gstreamer::prelude::*;
 use gstreamer_app::AppSrc;
 use gtk::prelude::*;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use webkit2gtk::WebViewExt;
 
 const OVERLAY_NAME: &str = "vmax-video";
@@ -35,6 +40,21 @@ struct Shared {
     playback: Playback,
     /// After a lost backlog nothing decodes until the next keyframe.
     awaiting_keyframe: bool,
+    /// When a keyframe was last asked for.
+    asked_keyframe: Option<Instant>,
+    previous_id: Option<u32>,
+    /// Arrival and host time of each buffer in `appsrc`, in the same order.
+    waiting: VecDeque<(Instant, u64)>,
+}
+
+impl Shared {
+    /// Asks at once, and again every 2 s in case the request or the keyframe was lost.
+    fn request_keyframe(&mut self) {
+        if self.asked_keyframe.is_none_or(|asked| asked.elapsed() >= Duration::from_secs(2)) {
+            self.asked_keyframe = Some(Instant::now());
+            self.playback.needs_keyframe = true;
+        }
+    }
 }
 
 pub struct Viewer {
@@ -94,6 +114,21 @@ impl Viewer {
                 None
             });
         }
+        // Wi-Fi delivers in bursts. Holding each frame to the host's rhythm here, on appsrc's
+        // own thread, keeps them apart on screen, as the Windows viewer does.
+        let queue = shared.clone();
+        let pace = Mutex::new(Pace::new());
+        source.static_pad("src").unwrap().add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            let (frame, next) = {
+                let mut shared = queue.lock().unwrap();
+                (shared.waiting.pop_front(), shared.waiting.front().map(|&(_, sent_us)| sent_us))
+            };
+            if let Some((arrival, sent_us)) = frame {
+                let hold = pace.lock().unwrap().hold(Instant::now(), arrival, sent_us, next);
+                std::thread::sleep(hold);
+            }
+            gst::PadProbeReturn::Ok
+        });
         let counter = shared.clone();
         sink.static_pad("sink").unwrap().add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM,
@@ -168,17 +203,21 @@ impl Viewer {
         if shared.playback.failed {
             return false;
         }
+        // A missing frame takes the references with it: decoding on would show a broken picture.
+        let gap = shared.previous_id.replace(frame.frame_id).is_some_and(|id| id.wrapping_add(1) != frame.frame_id);
         if frame.is_keyframe {
             shared.awaiting_keyframe = false;
-        } else if shared.awaiting_keyframe {
-            shared.playback.dropped += 1;
-            return true;
-        } else if self.source.property::<u64>("current-level-buffers") >= MAX_BACKLOG {
+            shared.asked_keyframe = None;
+        } else if shared.awaiting_keyframe
+            || gap
+            || self.source.property::<u64>("current-level-buffers") >= MAX_BACKLOG
+        {
             shared.playback.dropped += 1;
             shared.awaiting_keyframe = true;
-            shared.playback.needs_keyframe = true;
+            shared.request_keyframe();
             return true;
         }
+        shared.waiting.push_back((Instant::now(), frame.timestamp_us));
         drop(shared);
         self.source.push_buffer(gst::Buffer::from_slice(frame.payload.clone())).is_ok()
     }
@@ -266,7 +305,6 @@ mod tests {
     use super::*;
     use crate::native_d3d11::SurfaceRect;
     use gstreamer_app::AppSink;
-    use std::time::{Duration, Instant};
 
     /// Decodes an encoded stream through the viewer's own pipeline and widget.
     /// Needs an X server (Xvfb), GStreamer's GTK plugin and x264enc (`--ignored`).
@@ -306,7 +344,7 @@ mod tests {
             let frame = ReassembledFrame {
                 frame_id: sent,
                 codec: VideoCodec::H264 as u8,
-                timestamp_us: sent as u64 * 33_333,
+                timestamp_us: sent as u64 * 16_667,
                 is_keyframe: !buffer.flags().contains(gst::BufferFlags::DELTA_UNIT),
                 fec_recovered_shards: 0,
                 payload: buffer.map_readable().unwrap().to_vec().into(),
@@ -344,6 +382,21 @@ mod tests {
         assert!(!playback.failed);
         assert_eq!(playback.size, Some((320, 240)));
         assert_eq!(playback.presented, 90, "every frame is decoded and drawn");
+
+        // A frame after a gap is not decoded, and a keyframe is asked for once.
+        let after_gap = ReassembledFrame {
+            frame_id: sent + 5,
+            codec: VideoCodec::H264 as u8,
+            timestamp_us: 2_000_000,
+            is_keyframe: false,
+            fec_recovered_shards: 0,
+            payload: vec![0; 8].into(),
+            meta: Default::default(),
+        };
+        assert!(viewer.offer(&after_gap));
+        assert!(viewer.take_keyframe_request());
+        assert!(viewer.offer(&ReassembledFrame { frame_id: sent + 6, ..after_gap }));
+        assert!(!viewer.take_keyframe_request());
 
         viewer
             .layout(SurfaceLayout {

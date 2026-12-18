@@ -68,6 +68,9 @@ const KEYFRAME: u8 = 1;
 const DELTA_WITH_RESENDS: u8 = 2;
 /// A packet overtaken by a later one for this long is lost, not reordered.
 const REORDER: Duration = Duration::from_millis(4);
+/// Wi-Fi loses the request or its answer as easily as the packet itself, and the next try is
+/// a round trip away, so a small request is repeated this soon.
+const ECHO: Duration = Duration::from_millis(8);
 /// Nothing overtakes the last packets of a frame on a still screen, so silence counts too.
 const SILENCE: Duration = Duration::from_millis(25);
 /// Beyond this a resend is no faster than a new keyframe.
@@ -681,6 +684,7 @@ impl RawLink {
                 self.input.push_back(Incoming::Keyframe);
             }
         }
+        let repairs = self.repairs();
         let buffer = self
             .assembly
             .entry(frame)
@@ -694,6 +698,9 @@ impl RawLink {
         }
         buffer.put(group, count, shard, &bytes[HEADER..])?;
         let finished = buffer.finished();
+        if repairs {
+            buffer.note_gap(group, shard, Instant::now());
+        }
         self.advance(frame, group / INTERLEAVE, keyframe);
         if finished && (keyframe || !self.repairs()) {
             self.broken |= self.drop_before(frame) && !keyframe;
@@ -1121,12 +1128,15 @@ struct Assembly {
 struct Loss {
     since: Instant,
     asked: Option<Instant>,
+    /// The request was already repeated, see [`ECHO`].
+    echoed: bool,
     packets: usize,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presenter::screen_sim::{Channel, Link, Rng};
     use crate::protocol::VideoCodec;
 
     async fn loopback_pair() -> Result<(RawLink, RawLink)> {
@@ -1777,6 +1787,50 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_heavy_loss_is_asked_for_within_its_own_frame_and_once_more_soon_after() -> Result<()> {
+        let (start, retry) = (Instant::now(), Duration::from_millis(60));
+        let after = |ms| start + Duration::from_millis(ms);
+        let part = vec![0; BODY];
+        let mut frame = Assembly::new(9, false);
+        frame.balanced = true;
+        // Four missing may still be repaired by the packets to come; five can't be.
+        for (shard, lost) in [(0, false), (5, false), (7, true)] {
+            frame.put(0, 9, shard, &part)?;
+            frame.note_gap(0, shard, start);
+            assert_eq!(frame.losses[0].is_some(), lost, "after packet {shard}");
+        }
+        assert!(frame.request(after(3), retry).is_none(), "may only be reordered");
+        let asked = frame.request(after(4), retry).unwrap();
+        assert!(asked.starts_with(&[1, 2, 3, 4, 6]), "{asked:?}");
+        assert!(frame.request(after(11), retry).is_none());
+        assert_eq!(frame.request(after(12), retry), Some(asked), "the request or its answer may be lost too");
+        assert!(frame.request(after(71), retry).is_none(), "then a round trip apart, as before");
+        assert!(frame.request(after(72), retry).is_some());
+        Ok(())
+    }
+
+    /// The same loops over `screen_sim`'s Wi-Fi: stalls and jitter as well as loss. Run one
+    /// link at a time with WIFI="crowded 2.4 GHz"; MBPS sets the bitrate.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn freezes_on_wifi() -> Result<()> {
+        #[cfg(target_os = "windows")]
+        let _timer = crate::capture::WindowsTimerPeriod::new();
+        let mbps = std::env::var("MBPS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+        for link in crate::presenter::screen_sim::links() {
+            if std::env::var("WIFI").is_ok_and(|name| name != link.name) {
+                continue;
+            }
+            let run = |seed| Box::pin(session_over(&link, mbps, 30, seed));
+            let (a, b, c) = tokio::try_join!(run(1), run(2), run(3))?;
+            for seen in [a, b, c] {
+                println!("{:<20} {mbps} Mbps: {seen}", link.name);
+            }
+        }
+        Ok(())
+    }
+
     struct Seen {
         seconds: u64,
         shown: usize,
@@ -1809,20 +1863,19 @@ mod tests {
         }
     }
 
-    /// Delays every datagram by `delay` in order and loses some in bursts of two on average.
-    fn lossy_hop(from: Arc<UdpSocket>, to: Arc<UdpSocket>, addr: SocketAddr, delay: Duration, loss: f64, seed: u64) -> Arc<AtomicU64> {
-        use rand::{Rng, SeedableRng};
+    /// Carries every datagram over `link`, in order as Wi-Fi does.
+    fn lossy_hop(from: Arc<UdpSocket>, to: Arc<UdpSocket>, addr: SocketAddr, link: Link, seed: u64) -> Arc<AtomicU64> {
         let carried = Arc::new(AtomicU64::new(0));
         let (queue, mut due) = tokio::sync::mpsc::unbounded_channel::<(Instant, Vec<u8>)>();
         let count = Arc::clone(&carried);
         tokio::spawn(async move {
-            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-            let (mut bytes, mut bad) = ([0; 1500], false);
+            let (mut rng, mut channel, origin) = (Rng((seed + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)), Channel::new(), Instant::now());
+            let (mut bytes, mut last) = ([0; 1500], origin);
             while let Ok(len) = from.recv(&mut bytes).await {
                 count.fetch_add(1, Ordering::Relaxed);
-                bad = rng.random_bool(if bad { 0.5 } else { 0.5 * loss / (1.0 - loss) });
-                if !bad {
-                    let _ = queue.send((Instant::now() + delay, bytes[..len].to_vec()));
+                if let Some(at) = channel.carry(&link, origin.elapsed().as_micros() as f64, &mut rng) {
+                    last = last.max(origin + Duration::from_micros(at as u64));
+                    let _ = queue.send((last, bytes[..len].to_vec()));
                 }
             }
         });
@@ -1837,7 +1890,13 @@ mod tests {
         carried
     }
 
+    /// Delay and loss in bursts of two on average.
     async fn lossy_session(rtt_ms: u64, mbps: u32, loss: f64, seconds: u64) -> Result<Seen> {
+        let link = Link { one_way: rtt_ms as f64 * 500.0, loss, burst: 2.0, ..Link::default() };
+        session_over(&link, mbps, seconds, rtt_ms + u64::from(mbps)).await
+    }
+
+    async fn session_over(link: &Link, mbps: u32, seconds: u64, seed: u64) -> Result<Seen> {
         use super::super::*;
         let host = UdpSocket::bind("127.0.0.1:0").await?;
         let viewer = UdpSocket::bind("127.0.0.1:0").await?;
@@ -1845,9 +1904,8 @@ mod tests {
         let to_viewer = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
         let (host_addr, viewer_addr) = (host.local_addr()?, viewer.local_addr()?);
         let (host_side, viewer_side) = (to_host.local_addr()?, to_viewer.local_addr()?);
-        let delay = Duration::from_micros(rtt_ms * 500);
-        let wire = lossy_hop(Arc::clone(&to_host), Arc::clone(&to_viewer), viewer_addr, delay, loss, rtt_ms + u64::from(mbps));
-        lossy_hop(to_viewer, to_host, host_addr, delay, loss, 99 + rtt_ms + u64::from(mbps));
+        let wire = lossy_hop(Arc::clone(&to_host), Arc::clone(&to_viewer), viewer_addr, link.clone(), seed);
+        lossy_hop(to_viewer, to_host, host_addr, link.clone(), 99 + seed);
         let (mut host, mut viewer) = tokio::try_join!(
             RawLink::new(host, host_side, [1; 32], [2; 32], true),
             RawLink::new(viewer, viewer_side, [2; 32], [1; 32], false),
@@ -1966,7 +2024,7 @@ impl Assembly {
     fn identify(&mut self, data: usize, keyframe: bool) {
         // The whole frame is on its way, paced: ask again only a retry after it started
         // arriving. The give-up clock keeps running from the first loss.
-        let loss = self.losses[0].map(|loss| Loss { asked: Some(Instant::now()), ..loss });
+        let loss = self.losses[0].map(|loss| Loss { asked: Some(Instant::now()), echoed: true, ..loss });
         *self = Self { started: self.started, balanced: self.balanced, ..Self::new(data, keyframe) };
         self.losses.fill(loss);
     }
@@ -1989,8 +2047,17 @@ impl Assembly {
     fn overtake(&mut self, group: usize, now: Instant) {
         for index in 0..group.min(self.groups.len()) {
             if self.losses[index].is_none() && !self.complete(index) {
-                self.losses[index] = Some(Loss { since: now, asked: None, packets: 0 });
+                self.losses[index] = Some(Loss { since: now, asked: None, echoed: false, packets: 0 });
             }
+        }
+    }
+
+    /// Marks `group` as lost once more packets before `shard` are missing than it has repair
+    /// packets for. A small frame is one block, so nothing else shows this before the next frame.
+    fn note_gap(&mut self, group: usize, shard: usize, now: Instant) {
+        let before = self.groups[group].iter().take(shard).filter(|part| part.is_none()).count();
+        if before > MAX_PARITY && self.losses[group].is_none() && !self.complete(group) {
+            self.losses[group] = Some(Loss { since: now, asked: None, echoed: false, packets: 0 });
         }
     }
 
@@ -2011,7 +2078,10 @@ impl Assembly {
             let Some(loss) = self.losses[group] else { continue };
             if self.complete(group)
                 || now.duration_since(loss.since) < REORDER
-                || loss.asked.is_some_and(|asked| now.duration_since(asked) < retry)
+                || loss.asked.is_some_and(|asked| {
+                    let echo = !loss.echoed && self.data != 0;
+                    now.duration_since(asked) < if echo { ECHO.min(retry) } else { retry }
+                })
             {
                 continue;
             }
@@ -2024,7 +2094,7 @@ impl Assembly {
                 packets = count - parts.iter().flatten().count();
                 chunks.extend((0..count).filter(|&shard| !has(shard)).take(packets).map(|shard| (group * GROUP + shard) as u16));
             }
-            self.losses[group] = Some(Loss { asked: Some(now), packets: loss.packets.max(packets), ..loss });
+            self.losses[group] = Some(Loss { asked: Some(now), echoed: loss.asked.is_some(), packets: loss.packets.max(packets), ..loss });
         }
         due.then_some(chunks)
     }

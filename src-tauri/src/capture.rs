@@ -232,12 +232,39 @@ pub fn sample_cpu_load_pct(prev: &mut Option<CpuTimeSample>) -> f32 {
         *prev = Some(cur);
         load
     }
-    // shortcut: the stats bar shows 0% CPU on Linux hosts, read /proc/stat when it matters.
+    // Android hides /proc/stat from apps, so it reads 0% there.
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = prev;
-        0.0
+        let Some(cur) = std::fs::read_to_string("/proc/stat").ok().and_then(|stat| parse_proc_stat(&stat)) else {
+            return 0.0;
+        };
+        prev.replace(cur).map_or(0.0, |old| {
+            let idle = cur.idle.saturating_sub(old.idle);
+            let busy = (cur.kernel + cur.user).saturating_sub(old.kernel + old.user);
+            (busy as f64 / (busy + idle).max(1) as f64 * 100.0) as f32
+        })
     }
+}
+
+/// The first line of `/proc/stat`: user, nice, system, idle, iowait, irq, softirq and steal
+/// ticks. Unlike Windows, `kernel` does not include `idle`.
+#[cfg(any(not(target_os = "windows"), test))]
+fn parse_proc_stat(stat: &str) -> Option<CpuTimeSample> {
+    let ticks: Vec<u64> = stat.lines().next()?.strip_prefix("cpu ")?.split_whitespace().map_while(|n| n.parse().ok()).collect();
+    let &[user, nice, system, idle, ref rest @ ..] = ticks.as_slice() else { return None };
+    Some(CpuTimeSample {
+        idle: idle + rest.first().unwrap_or(&0),
+        kernel: system + rest.iter().skip(1).take(3).sum::<u64>(),
+        user: user + nice,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn proc_stat_splits_busy_from_idle() {
+    let sample = parse_proc_stat("cpu  100 5 50 800 20 3 2 1 9 0\ncpu0 1 1 1 1\n").unwrap();
+    assert_eq!((sample.idle, sample.kernel, sample.user), (820, 56, 105));
+    assert!(parse_proc_stat("").is_none() && parse_proc_stat("cpu  1 2").is_none());
 }
 
 #[cfg(target_os = "windows")]

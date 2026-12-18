@@ -168,7 +168,7 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 
 **Text typed on a phone comes out wrong.** Phone typing needs a US keyboard layout on the PC for now.
 
-**Not done yet on a Linux host:** controllers don't rumble, and hosting far away needs a direct connection or a relay from Settings.
+**The AppImage does not open at all.** Some distributions leave out FUSE. Run it with `--appimage-extract-and-run`.
 
 </details>
 
@@ -221,7 +221,7 @@ Yes. VmaX tries a direct connection first and falls back to a relay. For long di
 <details>
 <summary><b>Can I host from Linux?</b></summary>
 
-Yes, with any of the Linux downloads, including the AppImage. Hosting on Linux is newer than on Windows: controllers don't rumble yet, and on Wayland your desktop asks which screen to share. See [VmaX on Linux](https://vibexme.github.io/VmaX/linux.html).
+Yes, with any of the Linux downloads, including the AppImage. Hosting on Linux is newer than on Windows, and on Wayland your desktop asks which screen to share. See [VmaX on Linux](https://vibexme.github.io/VmaX/linux.html).
 
 </details>
 
