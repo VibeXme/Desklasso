@@ -562,6 +562,37 @@ html[data-backdrop="amber"] {
     radial-gradient(50% 50% at 88% 22%, color-mix(in srgb, #e3643b 26%, transparent), transparent 70%),
     radial-gradient(60% 50% at 55% 100%, color-mix(in srgb, #b9476b 24%, transparent), transparent 70%);
 }
+html[data-backdrop="sunset"] {
+  --vmax-backdrop-image:
+    radial-gradient(60% 55% at 18% 20%, color-mix(in srgb, #ff6fae 40%, transparent), transparent 70%),
+    radial-gradient(55% 55% at 82% 28%, color-mix(in srgb, #ff9a5a 36%, transparent), transparent 70%),
+    radial-gradient(70% 60% at 50% 100%, color-mix(in srgb, #7b4bff 42%, transparent), transparent 72%);
+}
+html[data-backdrop="sakura"] {
+  --vmax-backdrop-image:
+    radial-gradient(55% 50% at 15% 12%, color-mix(in srgb, #ffb7d5 38%, transparent), transparent 70%),
+    radial-gradient(50% 50% at 86% 24%, color-mix(in srgb, #ff8fb8 32%, transparent), transparent 70%),
+    radial-gradient(60% 55% at 55% 100%, color-mix(in srgb, #b98cff 26%, transparent), transparent 72%);
+}
+html[data-backdrop="forest"] {
+  --vmax-backdrop-image:
+    radial-gradient(55% 50% at 12% 10%, color-mix(in srgb, #2f9e6f 34%, transparent), transparent 70%),
+    radial-gradient(50% 50% at 88% 22%, color-mix(in srgb, #1d7a8c 30%, transparent), transparent 70%),
+    radial-gradient(60% 55% at 52% 100%, color-mix(in srgb, #9fbf4a 22%, transparent), transparent 72%);
+}
+html[data-backdrop="paper"] {
+  --vmax-backdrop-image:
+    radial-gradient(60% 50% at 12% 8%, color-mix(in srgb, #c9a26b 26%, transparent), transparent 70%),
+    radial-gradient(55% 55% at 90% 20%, color-mix(in srgb, #a9764a 18%, transparent), transparent 70%),
+    repeating-linear-gradient(115deg, color-mix(in srgb, #6b543a 5%, transparent) 0 1px, transparent 1px 7px),
+    linear-gradient(180deg, #f6eee0, #e8d9c0);
+}
+html[data-backdrop="halftone"] {
+  --vmax-backdrop-image:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, #111111 20%, transparent) 1.2px, transparent 1.6px) 0 0 / 10px 10px,
+    radial-gradient(60% 55% at 14% 10%, color-mix(in srgb, #111111 12%, transparent), transparent 70%),
+    linear-gradient(160deg, #fbfbf9, #e7e7e2);
+}
 html[data-backdrop="wallpaper"] { --vmax-backdrop-image: var(--vmax-wallpaper); }
 html[data-surface="light"][data-backdrop] { --vmax-glass-edge: color-mix(in srgb, var(--vmax-line), transparent 10%); }
 
@@ -717,6 +748,9 @@ html[data-backdrop="plain"] .vmax-studio-preview-bg { background: linear-gradien
 [data-look="amber-dusk"] { --look-accent: #f2a541; --look-base: #120d0b; }
 [data-look="zero-blur"] { --look-accent: #2ad3e0; --look-base: #111113; }
 [data-look="daylight-frost"] { --look-accent: #0e7c86; --look-base: #dfe7ec; }
+[data-look="paper"] { --look-accent: #9a4a2e; --look-base: #f1e9d8; }
+[data-look="retro-anime"] { --look-accent: #ff5fa2; --look-base: #140f2b; }
+[data-look="manga-ink"] { --look-accent: #141414; --look-base: #f4f4f2; }
 .vmax-look-check { position: absolute; top: 16px; right: 16px; color: var(--vmax-accent); }
 .vmax-base-choice { min-height: 34px; }
 .vmax-swatch {
@@ -741,6 +775,11 @@ html[data-backdrop="plain"] .vmax-studio-preview-bg { background: linear-gradien
 [data-backdrop-choice="aurora"] { background: radial-gradient(70% 70% at 15% 15%, #2ad3e088, transparent 70%), radial-gradient(70% 70% at 90% 30%, #5a4bff88, transparent 70%), #0b0f12; }
 [data-backdrop-choice="cobalt"] { background: radial-gradient(70% 70% at 15% 15%, #3f7bff99, transparent 70%), radial-gradient(70% 70% at 90% 60%, #6a5cff77, transparent 70%), #0a0f1c; }
 [data-backdrop-choice="amber"] { background: radial-gradient(70% 70% at 15% 15%, #f2a54199, transparent 70%), radial-gradient(70% 70% at 90% 60%, #e3643b77, transparent 70%), #120d0b; }
+[data-backdrop-choice="sunset"] { background: radial-gradient(70% 70% at 15% 15%, #ff6fae99, transparent 70%), radial-gradient(70% 70% at 90% 30%, #ff9a5a88, transparent 70%), radial-gradient(80% 80% at 50% 100%, #7b4bff88, transparent 70%), #1a0f2b; }
+[data-backdrop-choice="sakura"] { background: radial-gradient(70% 70% at 15% 15%, #ffb7d599, transparent 70%), radial-gradient(70% 70% at 90% 40%, #ff8fb888, transparent 70%), #2a1722; }
+[data-backdrop-choice="forest"] { background: radial-gradient(70% 70% at 15% 15%, #2f9e6f99, transparent 70%), radial-gradient(70% 70% at 90% 40%, #1d7a8c88, transparent 70%), #0a1714; }
+[data-backdrop-choice="paper"] { background: radial-gradient(70% 70% at 15% 15%, #c9a26b66, transparent 70%), repeating-linear-gradient(115deg, #6b543a10 0 1px, transparent 1px 7px), linear-gradient(180deg, #f6eee0, #e8d9c0); color: #2c2418; text-shadow: none; }
+[data-backdrop-choice="halftone"] { background: radial-gradient(circle at 1px 1px, #11111133 1.2px, transparent 1.6px) 0 0 / 8px 8px, linear-gradient(160deg, #fbfbf9, #e7e7e2); color: #0e0e0e; text-shadow: none; }
 [data-backdrop-choice="plain"] { background: var(--vmax-base); color: var(--vmax-text); text-shadow: none; }
 .vmax-code {
   width: 100%; min-height: 260px; padding: 12px; resize: vertical;

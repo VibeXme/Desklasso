@@ -4,9 +4,9 @@
  * blur and backdrop off (see App.css), so the look never costs a frame.
  */
 
-export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost";
+export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost" | "paper" | "retro" | "ink";
 export type AccentMode = "auto" | "swatch" | "custom";
-export type BackdropKind = "aurora" | "cobalt" | "amber" | "plain" | "wallpaper";
+export type BackdropKind = "aurora" | "cobalt" | "amber" | "sunset" | "sakura" | "forest" | "paper" | "halftone" | "plain" | "wallpaper";
 export type EffectsLevel = "auto" | "full" | "reduced";
 
 export interface Appearance {
@@ -35,6 +35,9 @@ export const BASE_THEMES: { id: BaseTheme; name: string; light: boolean; colors:
   { id: "midnight", name: "Midnight Blue", light: false, colors: { base: "#0a0f1c", surface: "#0f1626", card: "#152033", line: "#24314a", text: "#e6ebf5", muted: "#8c98b0", soft: "#adb7cb", softer: "#ccd4e3" } },
   { id: "graphite", name: "Graphite", light: false, colors: { base: "#111113", surface: "#17171a", card: "#1e1e22", line: "#2c2c31", text: "#ececef", muted: "#96969e", soft: "#b4b4bb", softer: "#d2d2d7" } },
   { id: "frost", name: "Frost Light", light: true, colors: { base: "#eef2f5", surface: "#f7f9fb", card: "#ffffff", line: "#d5dde3", text: "#14191d", muted: "#5d6870", soft: "#47525a", softer: "#2b3439" } },
+  { id: "paper", name: "Paper", light: true, colors: { base: "#f1e9d8", surface: "#f8f2e6", card: "#fffaf0", line: "#d8cbb4", text: "#2c2418", muted: "#7a6c58", soft: "#5c4f3e", softer: "#3d3326" } },
+  { id: "retro", name: "Retro Anime", light: false, colors: { base: "#140f2b", surface: "#1c1540", card: "#241b4d", line: "#3b2d6e", text: "#f6ecff", muted: "#a99bc9", soft: "#c7b9e6", softer: "#e1d6f7" } },
+  { id: "ink", name: "Manga Ink", light: true, colors: { base: "#f4f4f2", surface: "#fbfbfa", card: "#ffffff", line: "#c9c9c4", text: "#0e0e0e", muted: "#5c5c5a", soft: "#3f3f3d", softer: "#1f1f1e" } },
 ];
 
 export const ACCENT_SWATCHES = ["#2ad3e0", "#4c8dff", "#8b7bff", "#ff6fae", "#f2a541", "#5fd38d", "#e6e7ea"];
@@ -61,6 +64,9 @@ export const PRESETS: { id: string; name: string; note: string; values: Partial<
   { id: "amber-dusk", name: "Amber Dusk", note: "Warm and low light", values: { base: "obsidian", accentMode: "swatch", accent: "#f2a541", blur: 18, opacity: 76, saturation: 130, backdrop: "amber" } },
   { id: "zero-blur", name: "Zero-Blur Crisp", note: "No blur, lightest on the GPU", values: { base: "graphite", accentMode: "swatch", accent: "#2ad3e0", blur: 0, opacity: 100, saturation: 100, backdrop: "plain" } },
   { id: "daylight-frost", name: "Daylight Frost", note: "Light surfaces for bright rooms", values: { base: "frost", accentMode: "swatch", accent: "#0e7c86", blur: 18, opacity: 78, saturation: 120, backdrop: "aurora" } },
+  { id: "paper", name: "Paper", note: "Warm cream, ink text, no blur", values: { base: "paper", accentMode: "swatch", accent: "#9a4a2e", blur: 0, opacity: 100, saturation: 100, radius: 10, backdrop: "paper" } },
+  { id: "retro-anime", name: "Retro Anime", note: "90s sunset, neon pink", values: { base: "retro", accentMode: "swatch", accent: "#ff5fa2", blur: 14, opacity: 82, saturation: 152, radius: 16, backdrop: "sunset" } },
+  { id: "manga-ink", name: "Manga Ink", note: "Black and white, sharp corners", values: { base: "ink", accentMode: "swatch", accent: "#141414", blur: 0, opacity: 100, saturation: 100, radius: 4, backdrop: "halftone" } },
 ];
 
 const STORAGE_KEY = "vmax.appearance";
@@ -78,7 +84,7 @@ export function parseAppearance(raw: unknown): Appearance {
   const d = DEFAULT_APPEARANCE;
   return {
     preset: typeof value.preset === "string" && PRESETS.some((preset) => preset.id === value.preset) ? value.preset : null,
-    base: oneOf(value.base, ["obsidian", "midnight", "graphite", "frost"] as const, d.base),
+    base: oneOf(value.base, ["obsidian", "midnight", "graphite", "frost", "paper", "retro", "ink"] as const, d.base),
     accentMode: oneOf(value.accentMode, ["auto", "swatch", "custom"] as const, d.accentMode),
     accent: typeof value.accent === "string" && HEX.test(value.accent) ? value.accent.toLowerCase() : d.accent,
     sampleFrom: oneOf(value.sampleFrom, ["backdrop", "stream"] as const, d.sampleFrom),
@@ -86,7 +92,7 @@ export function parseAppearance(raw: unknown): Appearance {
     opacity: clamp(value.opacity, 40, 100, d.opacity),
     saturation: clamp(value.saturation, 100, 200, d.saturation),
     radius: clamp(value.radius, 4, 20, d.radius),
-    backdrop: oneOf(value.backdrop, ["aurora", "cobalt", "amber", "plain", "wallpaper"] as const, d.backdrop),
+    backdrop: oneOf(value.backdrop, ["aurora", "cobalt", "amber", "sunset", "sakura", "forest", "paper", "halftone", "plain", "wallpaper"] as const, d.backdrop),
     effects: oneOf(value.effects, ["auto", "full", "reduced"] as const, d.effects),
     customCss: typeof value.customCss === "string" ? value.customCss.slice(0, 20_000) : "",
     customCssOn: value.customCssOn === true,
@@ -225,6 +231,11 @@ export const BACKDROP_COLORS: Record<Exclude<BackdropKind, "wallpaper">, string[
   aurora: ["#2ad3e0", "#5a4bff", "#17a58c"],
   cobalt: ["#3f7bff", "#6a5cff", "#1fb6ff"],
   amber: ["#f2a541", "#e3643b", "#b9476b"],
+  sunset: ["#ff6fae", "#ff9a5a", "#7b4bff"],
+  sakura: ["#ffb7d5", "#ff8fb8", "#b98cff"],
+  forest: ["#2f9e6f", "#5fd38d", "#1d7a8c"],
+  paper: ["#e6d5b8", "#b08968", "#c97c5d"],
+  halftone: ["#3a3a3a", "#111111"],
   plain: [],
 };
 

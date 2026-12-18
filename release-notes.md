@@ -1,3 +1,10 @@
+## Unreleased
+
+- **New looks: Paper, Retro Anime and Manga Ink.** Pick them in Appearance. Paper is warm cream with ink text and no blur, Retro Anime is a 90s sunset with neon pink, and Manga Ink is black and white with halftone dots and sharp corners.
+- **Five more built-in backdrops.** Sunset, Sakura, Forest, Paper and Halftone join Aurora, Cobalt and Amber.
+- **Windows installer.** Releases now include `VmaX-Setup.exe` next to the portable `VmaX.exe`. It installs for the current user without an administrator prompt, installs the WebView2 Runtime only if it is missing, and adds Start Menu and optional desktop shortcuts plus an uninstaller.
+- **Windows code signing.** Release builds sign `VmaX.exe` and `VmaX-Setup.exe` when a code-signing certificate is configured, so Windows can show the publisher instead of "Unknown publisher". See [SIGNING.md](SIGNING.md).
+
 ## VmaX 7.3.3
 
 - No more false "Unstable network" or "late frames" warnings every 10 seconds while streaming. A friends check redrew the whole app every 10 seconds, stream included, even when nothing had changed. It now leaves the app alone unless a friend asks to connect or the friends list changes.
