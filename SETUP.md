@@ -88,3 +88,12 @@ Free up to 1,000 GB a month, but Cloudflare asks for a payment card before turni
 2. The host presses **Host** and sends the invite. The friend pastes it and presses **Join Stream**.
 3. Open the overlay. **Direct IPv6** or **Direct IPv4** is best. **Relay** means the backup is working.
 4. If the host is on 2.4 GHz Wi-Fi: use Ethernet or 5 GHz. A relay can't fix bad Wi-Fi.
+
+## Admin Console
+
+1. Publish `firebase/firestore.rules` in Firebase Console → Firestore → Rules (or `firebase deploy --only firestore:rules`).
+2. Sign in to VmaX once, then copy your **User UID** from Firebase Console → Authentication → Users.
+3. In Firestore, add a document to the collection `admins` with that UID as its ID and the field `role` = `owner`.
+4. Restart VmaX. **Admin** appears in the menu.
+
+The owner can make other accounts admins from the console. Admins can block and rename accounts, remove pictures, give VIP and post announcements. A blocked account loses friends, friend requests and shared computers. It can still stream with an invite link, because those connections go straight between two PCs.

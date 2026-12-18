@@ -1,3 +1,14 @@
+## VmaX 7.6.0
+
+**Admin Console**
+- Admins can block and unblock accounts from friends, with a reason the person sees, and rename accounts.
+- Totals show accounts, VIPs, blocked accounts and admins.
+- The owner can add and remove other admins.
+- These need the new `firebase/firestore.rules`. Setup steps are in `SETUP.md`.
+
+**Fixes**
+- The search icon no longer covers the text in search boxes.
+
 ## VmaX 7.5.0
 
 **Smoother on weak Wi-Fi**

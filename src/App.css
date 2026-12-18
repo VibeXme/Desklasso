@@ -213,7 +213,7 @@ html.vmax-native-video .vmax-stream {
 .vmax-tile { min-height: 56px; }
 .vmax-tile-primary:not(:disabled) { background: var(--vmax-accent); color: var(--vmax-accent-text); border-color: transparent; }
 .vmax-tile-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--vmax-accent), var(--vmax-text) 14%); }
-.vmax-tile > span, .vmax-device > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vmax-tile > span, .vmax-device > span:not(.vmax-avatar) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .vmax-tile > svg, .vmax-device > svg { flex: none; }
 .vmax-tile small, .vmax-device small { display: block; margin-top: 2px; font-size: 12px; font-weight: 450; opacity: .75; }
 .vmax-danger { color: var(--vmax-danger); }
@@ -327,7 +327,7 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 .vmax-friend-tools { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .vmax-search { position: relative; display: block; }
 .vmax-search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--vmax-muted); pointer-events: none; }
-.vmax-form .vmax-search input { padding-left: 33px; }
+.vmax-search input { padding-left: 33px !important; } /* The form rules are more specific. */
 .vmax-friend-invite-row { grid-template-columns: minmax(0, 1fr) auto auto auto; }
 .vmax-guests { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .vmax-guests li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--vmax-line); border-radius: 10px; background: var(--vmax-surface); font-size: 13px; }

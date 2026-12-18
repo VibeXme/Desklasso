@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanName, fromFields, newFriendCode, normalizeFriendCode, pairId, parseAnnouncement, parseBadge, sameGuestName, toFields } from "../src/lib/friends.ts";
+import { cleanName, fromFields, newFriendCode, normalizeFriendCode, pairId, parseAnnouncement, parseBadge, parseBlocked, parseRole, sameGuestName, toFields } from "../src/lib/friends.ts";
 
 test("friend IDs accept a name#ID, any case and spacing, and refuse look-alike characters", () => {
   assert.equal(normalizeFriendCode("Riya#k7q2mx"), "K7Q2MX");
@@ -49,4 +49,13 @@ test("badges and global announcements parse safely", () => {
     kind: "warn",
     updated: 1234,
   });
+});
+
+test("only an explicit owner role is the owner, and a block without a reason still blocks", () => {
+  assert.equal(parseRole(null), null);
+  assert.equal(parseRole({ role: "owner" }), "owner");
+  assert.equal(parseRole({}), "admin");
+  assert.equal(parseBlocked(null), null);
+  assert.equal(parseBlocked({ reason: " spam " }), "spam");
+  assert.equal(parseBlocked({}), "");
 });

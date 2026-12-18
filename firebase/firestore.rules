@@ -24,6 +24,15 @@ service cloud.firestore {
     function isAdmin() {
       return signedIn() && exists(/databases/$(database)/documents/admins/$(me()));
     }
+    // Set by hand in the Firebase Console (role: "owner"). Only the owner adds and removes admins.
+    function isOwner() {
+      return isAdmin() && get(/databases/$(database)/documents/admins/$(me())).data.get('role', '') == 'owner';
+    }
+    // Signed in and not blocked by an admin. Each check costs a read, so it guards what a
+    // blocked account could use to reach other people, not its own data.
+    function active() {
+      return signedIn() && !exists(/databases/$(database)/documents/blocked/$(me()));
+    }
     function validAvatar(data) {
       return !('avatar' in data)
         || data.avatar == null
@@ -41,17 +50,33 @@ service cloud.firestore {
     match /profiles/{uid} {
       allow get: if signedIn();
       allow list: if isAdmin();
-      allow create, update: if signedIn() && (me() == uid || isAdmin())
+      allow create, update: if ((me() == uid && active()) || isAdmin())
         && smallString(request.resource.data.name, 32)
         && smallString(request.resource.data.code, 6)
         && validAvatar(request.resource.data);
     }
 
-    // Verified admins provisioned in Firebase Console or via Admin SDK.
+    // The owner is added in the Firebase Console; the owner adds and removes the other admins.
     match /admins/{uid} {
       allow get: if signedIn() && (me() == uid || isAdmin());
       allow list: if isAdmin();
-      allow write: if false;
+      allow create: if isOwner()
+        && uid != me()
+        && request.resource.data.role == 'admin'
+        && request.resource.data.keys().hasOnly(['role', 'added']);
+      allow delete: if isOwner() && uid != me() && resource.data.get('role', '') != 'owner';
+    }
+
+    // Accounts an admin blocked from the friends features. Admins can't be blocked.
+    match /blocked/{uid} {
+      allow get: if signedIn() && (me() == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && !exists(/databases/$(database)/documents/admins/$(uid))
+        && smallString(request.resource.data.reason, 140)
+        && request.resource.data.by == me()
+        && request.resource.data.keys().hasOnly(['reason', 'by', 'updated']);
+      allow delete: if isAdmin();
     }
 
     // VIP crown and badges, readable by signed-in users and editable only by admins.
@@ -77,7 +102,7 @@ service cloud.firestore {
     // Friend ID → uid. Claimed once, never moved to someone else.
     match /friendCodes/{code} {
       allow get: if signedIn();
-      allow create: if signedIn() && request.resource.data.uid == me() && code.size() == 6;
+      allow create: if active() && request.resource.data.uid == me() && code.size() == 6;
       allow delete: if signedIn() && resource.data.uid == me();
     }
 
@@ -85,14 +110,14 @@ service cloud.firestore {
     match /friendships/{pair} {
       allow get: if signedIn() && me() in pair.split('_');
       allow list: if signedIn() && me() in resource.data.members;
-      allow create: if signedIn()
+      allow create: if active()
         && request.resource.data.from == me()
         && request.resource.data.to != me()
         && request.resource.data.status == 'pending'
         && pair == pairOf(me(), request.resource.data.to)
         && request.resource.data.members == pair.split('_');
       // Only the person asked can accept.
-      allow update: if signedIn()
+      allow update: if active()
         && resource.data.to == me()
         && resource.data.status == 'pending'
         && request.resource.data.status == 'accepted'
@@ -111,8 +136,8 @@ service cloud.firestore {
     // reads it while they are still friends, so an unfriended person loses any invite at once.
     match /shares/{id} {
       allow get: if signedIn()
-        && (me() == id.split('_')[0] || (me() == id.split('_')[1] && friends(id.split('_')[0], me())));
-      allow create, update: if signedIn()
+        && (me() == id.split('_')[0] || (me() == id.split('_')[1] && friends(id.split('_')[0], me()) && active()));
+      allow create, update: if active()
         && me() == id.split('_')[0]
         && request.resource.data.host == me()
         && request.resource.data.friend == id.split('_')[1]
@@ -124,7 +149,7 @@ service cloud.firestore {
     match /knocks/{id} {
       allow get: if signedIn() && me() in id.split('_');
       allow list: if signedIn() && resource.data.host == me();
-      allow create, update: if signedIn()
+      allow create, update: if active()
         && me() == id.split('_')[1]
         && request.resource.data.friend == me()
         && request.resource.data.host == id.split('_')[0]

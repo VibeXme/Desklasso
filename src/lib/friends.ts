@@ -7,6 +7,8 @@
  *   presence/{uid}          online / hosting, readable by friends only
  *   shares/{host_friend}    what a host shows one friend: computers, permissions, a one-time grant
  *   knocks/{host_friend}    a friend asking to connect, or asking the host to start hosting
+ *   admins/{uid}            who may use the Admin Console; the role is "owner" or "admin"
+ *   blocked/{uid}           accounts an admin shut out of the friends features
  *
  * Like Parsec, a friend's Connect waits for the host's Allow unless the host ticked
  * "Can connect without approval" for that friend; only then does the share hold a live invite.
@@ -15,7 +17,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { safeAvatarUrl } from "./avatar.ts";
 
 export interface FriendsCall {
-  method: "GET" | "PATCH" | "DELETE" | "QUERY";
+  method: "GET" | "PATCH" | "DELETE" | "QUERY" | "COUNT";
   path?: string;
   updateMask?: string[];
   exists?: boolean;
@@ -158,12 +160,24 @@ export interface GlobalAnnouncement {
   updated: number;
 }
 
+export type AdminRole = "owner" | "admin";
+
 export interface AdminUserLookup {
   uid: string;
   name: string;
   code: string;
   avatar: string | null;
   badge: UserBadge | null;
+  role: AdminRole | null;
+  /** Why the account is blocked ("" for no reason given), or null when it isn't. */
+  blocked: string | null;
+}
+
+export interface AdminStats {
+  accounts: number;
+  vips: number;
+  blocked: number;
+  admins: number;
 }
 
 export interface Profile {
@@ -560,10 +574,24 @@ export function sameGuestName(guest: string | null | undefined, friend: string):
 
 // ------------------------------------------------------ badges & admin ---
 
-export async function checkIsAdmin(uid: string): Promise<boolean> {
-  if (!uid) return false;
-  const doc = await getDoc(`admins/${uid}`).catch(() => null);
-  return doc !== null;
+export function parseRole(data: { [key: string]: Plain } | null | undefined): AdminRole | null {
+  if (!data) return null;
+  return data.role === "owner" ? "owner" : "admin";
+}
+
+export function parseBlocked(data: { [key: string]: Plain } | null | undefined): string | null {
+  if (!data) return null;
+  return typeof data.reason === "string" ? data.reason.trim().slice(0, 140) : "";
+}
+
+export async function fetchAdminRole(uid: string): Promise<AdminRole | null> {
+  if (!uid) return null;
+  return parseRole(await getDoc(`admins/${uid}`).catch(() => null));
+}
+
+export async function fetchBlocked(uid: string): Promise<string | null> {
+  if (!uid) return null;
+  return parseBlocked(await getDoc(`blocked/${uid}`).catch(() => null));
 }
 
 export async function fetchBadge(uid: string): Promise<UserBadge | null> {
@@ -605,9 +633,11 @@ export async function adminLookupUser(queryInput: string): Promise<AdminUserLook
   } else {
     throw new FriendsError("Enter a 6-character friend ID (e.g. K7Q2MX) or a valid user UID.", 400);
   }
-  const [profile, badgeDoc] = await Promise.all([
+  const [profile, badgeDoc, role, blocked] = await Promise.all([
     getDoc(`profiles/${uid}`),
     getDoc(`badges/${uid}`).catch(() => null),
+    fetchAdminRole(uid),
+    fetchBlocked(uid),
   ]);
   if (!profile) throw new FriendsError("Profile not found.", 404);
   return {
@@ -616,14 +646,20 @@ export async function adminLookupUser(queryInput: string): Promise<AdminUserLook
     code: typeof profile.code === "string" ? profile.code : "",
     avatar: safeAvatarUrl(profile.avatar),
     badge: parseBadge(badgeDoc),
+    role,
+    blocked,
   };
 }
 
 export async function adminListUsers(limit = 50): Promise<AdminUserLookup[]> {
-  const [profiles, badges] = await Promise.all([
+  const [profiles, badges, admins, blocks] = await Promise.all([
     listCollection("profiles", limit),
     listCollection("badges", 200).catch(() => []),
+    listCollection("admins", 200).catch(() => []),
+    listCollection("blocked", 200).catch(() => []),
   ]);
+  const roles = new Map(admins.map((row) => [row.id, parseRole(row.data)]));
+  const blocked = new Map(blocks.map((row) => [row.id, parseBlocked(row.data)]));
   const badgeMap = new Map<string, UserBadge | null>();
   for (const row of badges) {
     badgeMap.set(row.id, parseBadge(row.data));
@@ -635,6 +671,8 @@ export async function adminListUsers(limit = 50): Promise<AdminUserLookup[]> {
       code: typeof row.data.code === "string" ? row.data.code : "",
       avatar: safeAvatarUrl(row.data.avatar),
       badge: badgeMap.get(row.id) ?? null,
+      role: roles.get(row.id) ?? null,
+      blocked: blocked.get(row.id) ?? null,
     }))
     .sort((a, b) => Number(!!b.badge?.vip) - Number(!!a.badge?.vip) || a.name.localeCompare(b.name));
 }
@@ -652,6 +690,51 @@ export async function adminSetUserBadge(
   const tier = (badge.tier ?? "vip").trim().slice(0, 24) || "vip";
   await setDoc(`badges/${uid}`, { vip: true, label, tier, updated: now() });
   return { vip: true, label, tier };
+}
+
+async function countDocs(collection: string): Promise<number> {
+  const reply = ok(await call({
+    method: "COUNT",
+    body: { structuredAggregationQuery: {
+      structuredQuery: { from: [{ collectionId: collection }] },
+      aggregations: [{ alias: "total", count: {} }],
+    } },
+  }), `Couldn't count ${collection}`);
+  const rows = reply.body as { result?: { aggregateFields?: Record<string, unknown> } }[];
+  return Number(fromValue(rows?.[0]?.result?.aggregateFields?.total) ?? 0);
+}
+
+export async function adminStats(): Promise<AdminStats> {
+  const [accounts, vips, blocked, admins] = await Promise.all(["profiles", "badges", "blocked", "admins"].map(countDocs));
+  return { accounts, vips, blocked, admins };
+}
+
+export async function adminRenameUser(uid: string, name: string): Promise<string> {
+  const clean = cleanName(name);
+  if (!clean) throw new FriendsError("Enter a name.", 400);
+  await setDoc(`profiles/${uid}`, { name: clean, updated: now() }, { exists: true });
+  return clean;
+}
+
+/** `reason` null unblocks. `by` is the signed-in admin. */
+export async function adminSetBlocked(uid: string, reason: string | null, by: string): Promise<string | null> {
+  if (reason === null) {
+    await deleteDoc(`blocked/${uid}`);
+    return null;
+  }
+  const text = reason.trim().slice(0, 140);
+  await setDoc(`blocked/${uid}`, { reason: text, by, updated: now() });
+  return text;
+}
+
+/** Owner only; the Firestore rules refuse anyone else. */
+export async function adminSetAdmin(uid: string, admin: boolean): Promise<AdminRole | null> {
+  if (!admin) {
+    await deleteDoc(`admins/${uid}`);
+    return null;
+  }
+  await setDoc(`admins/${uid}`, { role: "admin", added: now() }, { exists: false });
+  return "admin";
 }
 
 export async function adminClearUserAvatar(uid: string): Promise<void> {

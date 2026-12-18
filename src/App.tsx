@@ -1601,7 +1601,9 @@ export function App() {
                     onAvatar={handleAvatarChange}
                     friends={friendsState.friends}
                     onFriends={friendsState.setFriends}
-                    error={friendsState.error}
+                    error={friendsState.blocked !== null
+                      ? `An admin blocked this account from friends.${friendsState.blocked ? ` Reason: ${friendsState.blocked}.` : ""} Streaming with an invite link still works.`
+                      : friendsState.error}
                     loading={friendsState.loading}
                     onRefresh={friendsState.refresh}
                     canConnect={!busy && !isSessionActive && view === "lobby"}
@@ -1807,6 +1809,7 @@ export function App() {
               {page === "admin" && signedIn && friendsState.isAdmin && friendsState.profile && (
                 <AdminConsole
                   myUid={friendsState.profile.uid}
+                  owner={friendsState.adminRole === "owner"}
                   announcement={friendsState.announcement}
                   onAnnouncement={(next) => {
                     friendsState.setAnnouncement(next);

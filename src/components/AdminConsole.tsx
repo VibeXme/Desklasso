@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
-import { Crown, Megaphone, RefreshCw, Search, Shield, Trash2, UserX } from "lucide-react";
+import { Ban, Crown, Megaphone, Pencil, RefreshCw, Search, Shield, Trash2, UserX } from "lucide-react";
 import {
   adminClearUserAvatar,
   adminListUsers,
   adminLookupUser,
+  adminRenameUser,
+  adminSetAdmin,
   adminSetAnnouncement,
+  adminSetBlocked,
   adminSetUserBadge,
+  adminStats,
+  type AdminStats,
   type AdminUserLookup,
   type GlobalAnnouncement,
   type UserBadge,
@@ -15,14 +20,26 @@ import { VipCrown } from "./VipCrown";
 
 interface AdminConsoleProps {
   myUid: string;
+  /** The owner also adds and removes admins. */
+  owner: boolean;
   announcement: GlobalAnnouncement | null;
   onAnnouncement: (next: GlobalAnnouncement | null) => void;
   onSelfBadge?: (badge: UserBadge | null) => void;
   onRefreshFriends?: () => Promise<void>;
 }
 
+function AccountChips({ user }: { user: AdminUserLookup }) {
+  return (
+    <>
+      {user.role && <span className="vmax-chip vmax-chip-accent">{user.role === "owner" ? "Owner" : "Admin"}</span>}
+      {user.blocked !== null && <span className="vmax-chip">Blocked</span>}
+    </>
+  );
+}
+
 export function AdminConsole({
   myUid,
+  owner,
   announcement,
   onAnnouncement,
   onSelfBadge,
@@ -32,6 +49,9 @@ export function AdminConsole({
   const [selected, setSelected] = useState<AdminUserLookup | null>(null);
   const [users, setUsers] = useState<AdminUserLookup[]>([]);
   const [badgeLabel, setBadgeLabel] = useState("VIP");
+  const [newName, setNewName] = useState("");
+  const [blockReason, setBlockReason] = useState("");
+  const [stats, setStats] = useState<AdminStats | null>(null);
   const [annTitle, setAnnTitle] = useState(announcement?.title ?? "");
   const [annBody, setAnnBody] = useState(announcement?.body ?? "");
   const [annKind, setAnnKind] = useState<"info" | "warn">(announcement?.kind ?? "info");
@@ -49,8 +69,18 @@ export function AdminConsole({
     setBadgeLabel(selected?.badge?.label ?? "VIP");
   }, [selected?.uid, selected?.badge?.label]);
 
+  useEffect(() => {
+    setNewName(selected?.name ?? "");
+    setBlockReason(selected?.blocked ?? "");
+  }, [selected?.uid, selected?.name, selected?.blocked]);
+
+  // Four small reads, when the page opens and after a change. Without the new rules: no numbers.
+  const loadStats = () => adminStats().then(setStats).catch(() => setStats(null));
+  useEffect(() => { void loadStats(); }, []);
+
   function applyUpdatedUser(next: AdminUserLookup) {
     setSelected(next);
+    void loadStats();
     setUsers((prev) => {
       const idx = prev.findIndex((item) => item.uid === next.uid);
       if (idx === -1) return prev;
@@ -79,12 +109,23 @@ export function AdminConsole({
         <div>
           <p className="vmax-kicker"><Shield size={13} aria-hidden="true" /> Admin Console</p>
           <h1>Admin Console</h1>
-          <p>Verified via Firestore <code>admins/&#123;uid&#125;</code>. Manage VIP crowns, profile avatars, and app-wide notices.</p>
+          <p>{owner ? "You are the owner." : "You are an admin."} Manage accounts, VIP crowns and app-wide notices.</p>
         </div>
       </header>
 
       {error && <p className="vmax-error" role="alert">{error}</p>}
       {notice && <p className="vmax-status" role="status">{notice}</p>}
+
+      {stats && (
+        <section className="vmax-glass-card" aria-label="Totals">
+          <div className="vmax-chip-row">
+            <span className="vmax-chip">{stats.accounts} account{stats.accounts === 1 ? "" : "s"}</span>
+            <span className="vmax-chip">{stats.vips} VIP</span>
+            <span className="vmax-chip">{stats.blocked} blocked</span>
+            <span className="vmax-chip">{stats.admins} admin{stats.admins === 1 ? "" : "s"}</span>
+          </div>
+        </section>
+      )}
 
       <section className="vmax-glass-card vmax-form" aria-label="User lookup and VIP management">
         <div className="vmax-row-tight">
@@ -138,6 +179,7 @@ export function AdminConsole({
                   <strong className="flex flex-wrap items-center gap-2 text-sm">
                     {selected.name}
                     <VipCrown badge={selected.badge} />
+                    <AccountChips user={selected} />
                   </strong>
                   <small className="vmax-muted vmax-mono block">
                     {selected.code ? `#${selected.code} · ` : ""}{selected.uid}
@@ -145,6 +187,54 @@ export function AdminConsole({
                 </span>
               </span>
             </div>
+
+            <form
+              className="vmax-field-row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  const name = await adminRenameUser(selected.uid, newName);
+                  applyUpdatedUser({ ...selected, name });
+                  if (onRefreshFriends) await onRefreshFriends();
+                  setNotice(`Renamed ${selected.name} to ${name}.`);
+                });
+              }}
+            >
+              <input
+                aria-label="Account name"
+                maxLength={32}
+                value={newName}
+                onChange={(event) => setNewName(event.target.value)}
+              />
+              <button type="submit" className="vmax-secondary" disabled={busy || !newName.trim() || newName.trim() === selected.name}>
+                <Pencil size={15} /> Rename
+              </button>
+            </form>
+
+            {!selected.role && selected.uid !== myUid && (
+              <div className="vmax-field-row">
+                <input
+                  aria-label="Reason for blocking"
+                  placeholder="Reason, shown to them (optional)"
+                  maxLength={140}
+                  value={blockReason}
+                  disabled={selected.blocked !== null}
+                  onChange={(event) => setBlockReason(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className={selected.blocked === null ? "vmax-secondary vmax-danger-button" : "vmax-secondary"}
+                  disabled={busy}
+                  onClick={() => void run(async () => {
+                    const blocked = await adminSetBlocked(selected.uid, selected.blocked === null ? blockReason : null, myUid);
+                    applyUpdatedUser({ ...selected, blocked });
+                    setNotice(blocked === null ? `Unblocked ${selected.name}.` : `Blocked ${selected.name} from friends.`);
+                  })}
+                >
+                  <Ban size={15} /> {selected.blocked === null ? "Block" : "Unblock"}
+                </button>
+              </div>
+            )}
 
             <div className="vmax-field-row">
               <input
@@ -200,6 +290,22 @@ export function AdminConsole({
               >
                 <UserX size={15} /> Remove profile picture
               </button>
+              {owner && selected.uid !== myUid && selected.role !== "owner" && (
+                <button
+                  type="button"
+                  className={selected.role ? "vmax-secondary vmax-danger-button" : "vmax-secondary"}
+                  disabled={busy || selected.blocked !== null}
+                  onClick={() => void run(async () => {
+                    const role = await adminSetAdmin(selected.uid, !selected.role);
+                    applyUpdatedUser({ ...selected, role });
+                    setNotice(role
+                      ? `${selected.name} is now an admin. They see the console after restarting VmaX.`
+                      : `${selected.name} is no longer an admin.`);
+                  })}
+                >
+                  <Shield size={15} /> {selected.role ? "Remove admin" : "Make admin"}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -218,6 +324,7 @@ export function AdminConsole({
                   <strong className="inline-flex items-center gap-2">
                     {item.name}
                     <VipCrown badge={item.badge} />
+                    <AccountChips user={item} />
                   </strong>
                   <small className="vmax-mono">
                     {item.code ? `#${item.code} · ` : ""}{item.uid}

@@ -512,11 +512,13 @@ pub const FRIEND_COLLECTIONS: &[&str] = &[
     "shares",
     "knocks",
     "admins",
+    "blocked",
     "badges",
     "announcements",
 ];
 
-/// A friends request from the UI: `path` is `collection/docId`, or empty for a `runQuery`.
+/// A friends request from the UI: `path` is `collection/docId`, or empty for a `runQuery`
+/// (`QUERY`) or a `runAggregationQuery` (`COUNT`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendsCall {
@@ -552,18 +554,23 @@ pub fn friends_url(config: &FirebaseConfig, call: &FriendsCall) -> Result<(reqwe
         "GET" => reqwest::Method::GET,
         "PATCH" => reqwest::Method::PATCH,
         "DELETE" => reqwest::Method::DELETE,
-        "QUERY" => reqwest::Method::POST,
+        "QUERY" | "COUNT" => reqwest::Method::POST,
         _ => return Err("Unsupported friends request.".into()),
     };
-    if call.method == "QUERY" {
+    if matches!(call.method.as_str(), "QUERY" | "COUNT") {
+        let (source, action) = if call.method == "COUNT" {
+            ("/structuredAggregationQuery/structuredQuery/from/0/collectionId", "runAggregationQuery")
+        } else {
+            ("/structuredQuery/from/0/collectionId", "runQuery")
+        };
         if !call.path.is_empty() {
             return Err("Unsupported friends request.".into());
         }
-        let from = call.body.as_ref().and_then(|body| body.pointer("/structuredQuery/from/0/collectionId")).and_then(Value::as_str);
+        let from = call.body.as_ref().and_then(|body| body.pointer(source)).and_then(Value::as_str);
         if !from.is_some_and(|name| FRIEND_COLLECTIONS.contains(&name)) {
             return Err("Unsupported friends request.".into());
         }
-        return Ok((method, format!("{base}:runQuery")));
+        return Ok((method, format!("{base}:{action}")));
     }
     let mut parts = call.path.split('/');
     let (Some(collection), Some(doc), None) = (parts.next(), parts.next(), parts.next()) else {
@@ -924,6 +931,9 @@ mod tests {
         assert!(friends_url(&config, &query).is_err());
         let query = FriendsCall { body: Some(json!({"structuredQuery": {"from": [{"collectionId": "friendships"}]}})), ..call("QUERY", "") };
         assert!(friends_url(&config, &query).unwrap().1.ends_with("documents:runQuery"));
+        let count = |from: &str| FriendsCall { body: Some(json!({"structuredAggregationQuery": {"structuredQuery": {"from": [{"collectionId": from}]}}})), ..call("COUNT", "") };
+        assert!(friends_url(&config, &count("profiles")).unwrap().1.ends_with("documents:runAggregationQuery"));
+        assert!(friends_url(&config, &count("users")).is_err());
         let patch = FriendsCall { update_mask: vec!["perms.keyboard".into(), "`d_1`".into()], exists: Some(false), ..call("PATCH", "shares/a_b") };
         let (_, url) = friends_url(&config, &patch).unwrap();
         assert!(url.contains("updateMask.fieldPaths=perms.keyboard") && url.contains("currentDocument.exists=false"));

@@ -3,15 +3,17 @@ import { invoke } from "@tauri-apps/api/core";
 import type { GuestTelemetry } from "../types";
 import {
   FriendsError,
-  checkIsAdmin,
   ensureProfile,
+  fetchAdminRole,
   fetchAnnouncement,
   fetchBadge,
+  fetchBlocked,
   loadFriends,
   loadKnocks,
   publishComputer,
   publishPresence,
   sameGuestName,
+  type AdminRole,
   type Friend,
   type GlobalAnnouncement,
   type Knock,
@@ -49,7 +51,8 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
   const [profile, setProfile] = useState<Profile | null>(null);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [knocks, setKnocks] = useState<Knock[]>([]);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const [blocked, setBlocked] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState<GlobalAnnouncement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -60,7 +63,8 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     setProfile(null);
     setFriends([]);
     setKnocks([]);
-    setIsAdmin(false);
+    setAdminRole(null);
+    setBlocked(null);
     setAnnouncement(null);
     setError(null);
     if (!signedIn) return;
@@ -79,12 +83,14 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
   const profileUid = profile?.uid ?? null;
   useEffect(() => {
     if (!profileUid) {
-      setIsAdmin(false);
+      setAdminRole(null);
+      setBlocked(null);
       setAnnouncement(null);
       return;
     }
     let cancelled = false;
-    void checkIsAdmin(profileUid).then((yes) => { if (!cancelled) setIsAdmin(yes); }).catch(() => {});
+    void fetchAdminRole(profileUid).then((role) => { if (!cancelled) setAdminRole(role); });
+    void fetchBlocked(profileUid).then((reason) => { if (!cancelled) setBlocked(reason); });
     void fetchAnnouncement().then((next) => { if (!cancelled) setAnnouncement((prev) => same(prev, next) ? prev : next); }).catch(() => {});
     return () => { cancelled = true; };
   }, [profileUid]);
@@ -186,7 +192,9 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     setFriends,
     knocks,
     setKnocks,
-    isAdmin,
+    adminRole,
+    isAdmin: adminRole !== null,
+    blocked,
     announcement,
     setAnnouncement,
     error,
