@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BASE_THEMES,
   DEFAULT_APPEARANCE,
+  PRESETS,
   contrastRatio,
   countDeclarations,
   paletteFromPixels,
@@ -39,6 +41,23 @@ test("custom CSS can't load anything from the network", () => {
 test("the declaration counter skips comments and selectors", () => {
   assert.equal(countDeclarations("/* a: b; */ .x:hover { color: red; --vmax-radius: 8px } a { }"), 2);
   assert.equal(countDeclarations(""), 0);
+});
+
+test("Paper, Retro Anime and Manga Ink keep their base, accent and backdrop", () => {
+  for (const name of ["paper", "retro-anime", "manga-ink"]) {
+    const preset = PRESETS.find((item) => item.id === name);
+    assert.ok(preset, `missing preset ${name}`);
+    const look = parseAppearance({ ...preset.values, preset: name });
+    assert.equal(look.preset, name);
+    assert.equal(look.base, preset.values.base);
+    assert.equal(look.backdrop, preset.values.backdrop);
+    const theme = BASE_THEMES.find((item) => item.id === look.base);
+    assert.ok(theme, `missing base theme ${look.base}`);
+    assert.ok(contrastRatio(look.accent, theme.colors.base) >= 4.5, `${name} accent is hard to read`);
+  }
+  for (const backdrop of ["sunset", "sakura", "forest", "paper", "halftone"]) {
+    assert.equal(parseAppearance({ backdrop }).backdrop, backdrop);
+  }
 });
 
 test("accents taken from a picture stay readable on the surface", () => {

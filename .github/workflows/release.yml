@@ -102,10 +102,49 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Windows executable was not produced at $exe" }
           Copy-Item -LiteralPath $exe -Destination 'VmaX.exe' -Force
 
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          if ($LASTEXITCODE) { throw 'NSIS install failed.' }
+          $makensis = @('C:\Program Files (x86)\NSIS\makensis.exe', 'C:\Program Files\NSIS\makensis.exe') |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) { throw 'makensis.exe was not found.' }
+
+          $nsisDir = 'src-tauri\windows\nsis'
+          $bootstrapper = Join-Path $nsisDir 'MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper -MaximumRedirection 10
+          $sig = Get-AuthenticodeSignature $bootstrapper
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+            throw 'WebView2 bootstrapper is not validly signed by Microsoft Corporation.'
+          }
+          $staging = Join-Path $nsisDir 'app'
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item -LiteralPath 'VmaX.exe' -Destination (Join-Path $staging 'VmaX.exe') -Force
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          & $makensis "/DPRODUCT_VERSION=$version" (Join-Path $nsisDir 'vmax.nsi')
+          if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
+          Copy-Item -LiteralPath (Join-Path $nsisDir 'VmaX-Setup.exe') -Destination 'VmaX-Setup.exe' -Force
+
+      - name: Sign Windows executable and installer
+        shell: pwsh
+        env:
+          VMAX_SIGN_CERT_PFX_BASE64: ${{ secrets.VMAX_SIGN_CERT_PFX_BASE64 }}
+          VMAX_SIGN_CERT_PASSWORD: ${{ secrets.VMAX_SIGN_CERT_PASSWORD }}
+          VMAX_SIGN_CERT_THUMBPRINT: ${{ secrets.VMAX_SIGN_CERT_THUMBPRINT }}
+          VMAX_SIGN_TIMESTAMP_URL: ${{ secrets.VMAX_SIGN_TIMESTAMP_URL }}
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX.exe'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX-Setup.exe'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - uses: actions/upload-artifact@v4
         with:
           name: vmax-windows
-          path: VmaX.exe
+          path: |
+            VmaX.exe
+            VmaX-Setup.exe
           if-no-files-found: error
 
   android-apk:
@@ -257,8 +296,9 @@ jobs:
       - name: Verify release files
         shell: pwsh
         run: |
-          Get-Item VmaX.exe, VmaX-Android-arm64.apk, VmaX-Relay-Linux-x86_64.tar.gz, VmaX-Linux-x86_64.AppImage, VmaX-Linux-amd64.deb, VmaX-Linux-x86_64.rpm | Format-Table Name,Length,LastWriteTime
+          Get-Item VmaX.exe, VmaX-Setup.exe, VmaX-Android-arm64.apk, VmaX-Relay-Linux-x86_64.tar.gz, VmaX-Linux-x86_64.AppImage, VmaX-Linux-amd64.deb, VmaX-Linux-x86_64.rpm | Format-Table Name,Length,LastWriteTime
           if ((Get-Item VmaX.exe).Length -lt 1000000) { throw 'VmaX.exe is unexpectedly small.' }
+          if ((Get-Item VmaX-Setup.exe).Length -lt 1000000) { throw 'VmaX-Setup.exe is unexpectedly small.' }
           if ((Get-Item VmaX-Android-arm64.apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
 
       - name: Publish the release after all builds succeed
@@ -277,5 +317,5 @@ jobs:
           $notes = (Get-Content release-notes.md -Raw) -split '(?m)^(?=## )' | Where-Object { $_ -match "^## VmaX $([regex]::Escape($version))\s" } | Select-Object -First 1
           if (-not $notes) { throw "release-notes.md has no '## VmaX $version' section." }
           Set-Content -Path current-notes.md -Value $notes.Trim() -NoNewline
-          gh release create $tag VmaX.exe VmaX-Android-arm64.apk VmaX-Relay-Linux-x86_64.tar.gz VmaX-Linux-x86_64.AppImage VmaX-Linux-amd64.deb VmaX-Linux-x86_64.rpm PKGBUILD vmax.install --target $env:GITHUB_SHA --title "VmaX $version" --notes-file current-notes.md --latest --repo VibeXme/VmaX
+          gh release create $tag VmaX.exe VmaX-Setup.exe VmaX-Android-arm64.apk VmaX-Relay-Linux-x86_64.tar.gz VmaX-Linux-x86_64.AppImage VmaX-Linux-amd64.deb VmaX-Linux-x86_64.rpm PKGBUILD vmax.install --target $env:GITHUB_SHA --title "VmaX $version" --notes-file current-notes.md --latest --repo VibeXme/VmaX
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

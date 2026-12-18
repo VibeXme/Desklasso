@@ -289,7 +289,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_vmax_release.ps1
 Outputs at the repository root:
 
 - `VmaX.exe` — portable executable
-- `VmaX-Setup.exe` — NSIS installer
+- `VmaX-Setup.exe` — NSIS installer (per-user, no UAC; installs WebView2 if missing)
+
+To remove Windows' "Unknown publisher" warning, configure a code-signing certificate as described in [SIGNING.md](SIGNING.md). Without one, both files are left unsigned with a warning.
 
 ### Android
 

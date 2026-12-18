@@ -34,6 +34,11 @@ const BACKDROPS: { id: Exclude<BackdropKind, "wallpaper">; name: string }[] = [
   { id: "aurora", name: "Aurora" },
   { id: "cobalt", name: "Cobalt" },
   { id: "amber", name: "Amber" },
+  { id: "sunset", name: "Sunset" },
+  { id: "sakura", name: "Sakura" },
+  { id: "forest", name: "Forest" },
+  { id: "paper", name: "Paper" },
+  { id: "halftone", name: "Halftone" },
   { id: "plain", name: "Plain" },
 ];
 

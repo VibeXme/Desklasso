@@ -18,7 +18,8 @@ $errors = [System.Collections.Generic.List[string]]::new()
 $script:WindowsBuildSucceeded = $false
 
 # Prerequisite download URLs (version-pinned for reproducibility)
-$VC_REDIST_X64_URL = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
+# VmaX.exe links the C runtime statically, so the installer only needs WebView2.
+$WEBVIEW2_BOOTSTRAPPER_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 # NSIS is installed via winget (NSIS.NSIS) - no download needed
 # cloudflared is embedded by src-tauri/src/internet.rs; the build fails without it. Pinned by hash.
 $CLOUDFLARED_URL = 'https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-windows-amd64.exe'
@@ -60,14 +61,20 @@ function Download-Prerequisites {
     $prereqDir = Join-Path $PSScriptRoot 'src-tauri\windows\nsis'
     New-Item -ItemType Directory -Force -Path $prereqDir | Out-Null
 
-    # VC++ Redistributable 2015-2022 x64 (for installer)
-    $vcRedistPath = Join-Path $prereqDir 'vc_redist.x64.exe'
-    if (-not (Test-Path $vcRedistPath)) {
-        Write-Host "Downloading VC++ Redistributable..."
-        try {
-            Invoke-WebRequest -Uri $VC_REDIST_X64_URL -OutFile $vcRedistPath -UseBasicParsing
-            if ($LASTEXITCODE) { throw "VC++ Redist download failed with exit code $LASTEXITCODE." }
-        } catch { throw "Failed to download VC++ Redistributable: $_" }
+    # WebView2 Evergreen Bootstrapper (embedded in the installer; installs per-user, no UAC)
+    if (-not $SkipInstaller) {
+        $webview2Path = Join-Path $prereqDir 'MicrosoftEdgeWebview2Setup.exe'
+        if (-not (Test-Path $webview2Path)) {
+            Write-Host 'Downloading WebView2 bootstrapper...'
+            try {
+                Invoke-WebRequest -Uri $WEBVIEW2_BOOTSTRAPPER_URL -OutFile $webview2Path -UseBasicParsing
+                if ($LASTEXITCODE) { throw "WebView2 bootstrapper download failed with exit code $LASTEXITCODE." }
+            } catch { throw "Failed to download the WebView2 bootstrapper: $_" }
+        }
+        $webview2Sig = Get-AuthenticodeSignature $webview2Path
+        if ($webview2Sig.Status -ne 'Valid' -or $webview2Sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+            throw 'MicrosoftEdgeWebview2Setup.exe is not validly signed by Microsoft Corporation.'
+        }
     }
 
     # cloudflared (embedded by internet.rs; *.exe is gitignored, so fetch and verify it here)
@@ -86,14 +93,16 @@ function Download-Prerequisites {
     }
 
     # NSIS (installed via winget - NSIS.NSIS)
-    $makensisPath = "C:\Program Files (x86)\NSIS\Bin\makensis.exe"
-    if (-not (Test-Path $makensisPath)) {
-        $makensisPath = "C:\Program Files\NSIS\Bin\makensis.exe"
+    if (-not $SkipInstaller) {
+        $makensisPath = "C:\Program Files (x86)\NSIS\Bin\makensis.exe"
+        if (-not (Test-Path $makensisPath)) {
+            $makensisPath = "C:\Program Files\NSIS\Bin\makensis.exe"
+        }
+        if (-not (Test-Path $makensisPath)) {
+            throw "NSIS not found. Install with: winget install --id NSIS.NSIS --source winget"
+        }
+        $script:MAKE_NSIS = $makensisPath
     }
-    if (-not (Test-Path $makensisPath)) {
-        throw "NSIS not found. Install with: winget install --id NSIS.NSIS --source winget"
-    }
-    $script:MAKE_NSIS = $makensisPath
 }
 
 function Initialize-WindowsBuild {
@@ -160,6 +169,7 @@ function Build-Windows {
         }
     }
     Write-Host "Windows executable at $PSScriptRoot\VmaX.exe"
+    & (Join-Path $PSScriptRoot 'tools\sign-windows.ps1') -Path $destination
     $script:WindowsBuildSucceeded = $true
 }
 
@@ -178,15 +188,17 @@ function Build-WindowsInstaller {
     # Copy the executable and any companion files (none expected, but be safe)
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stagingDir 'VmaX.exe') -Force
 
-    # Also copy WebView2/VC++ bootstrappers to staging (NSIS embeds them)
+    # The WebView2 bootstrapper is embedded straight from this folder by vmax.nsi.
     $prereqDir = Join-Path $PSScriptRoot 'src-tauri\windows\nsis'
-    Copy-Item -LiteralPath (Join-Path $prereqDir 'MicrosoftEdgeWebview2Setup.exe') -Destination $stagingDir -Force
-    Copy-Item -LiteralPath (Join-Path $prereqDir 'vc_redist.x64.exe') -Destination $stagingDir -Force
+    if (-not (Test-Path (Join-Path $prereqDir 'MicrosoftEdgeWebview2Setup.exe'))) {
+        throw 'MicrosoftEdgeWebview2Setup.exe is missing. Run Download-Prerequisites first.'
+    }
 
-    # Run NSIS
+    # Run NSIS with the release version from package.json.
+    $version = (Get-Content (Join-Path $PSScriptRoot 'package.json') -Raw | ConvertFrom-Json).version
     $nsiScript = Join-Path $PSScriptRoot 'src-tauri\windows\nsis\vmax.nsi'
-    Write-Host "Building NSIS installer..."
-    & $script:MAKE_NSIS $nsiScript
+    Write-Host "Building NSIS installer $version..."
+    & $script:MAKE_NSIS "/DPRODUCT_VERSION=$version" $nsiScript
     if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
 
     # Move installer to repo root
@@ -194,6 +206,7 @@ function Build-WindowsInstaller {
     if (-not (Test-Path $installer)) { throw "NSIS installer not produced at $installer." }
     $destination = Join-Path $PSScriptRoot 'VmaX-Setup.exe'
     Copy-Item -LiteralPath $installer -Destination $destination -Force
+    & (Join-Path $PSScriptRoot 'tools\sign-windows.ps1') -Path $destination
     Write-Host "Windows installer at $destination"
 
     # Cleanup staging
