@@ -4,7 +4,7 @@
  * blur and backdrop off (see App.css), so the look never costs a frame.
  */
 
-export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost" | "paper" | "retro" | "ink" | "evergreen" | "plum";
+export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost" | "paper" | "retro" | "ink" | "evergreen" | "plum" | "umber";
 export type AccentMode = "auto" | "swatch" | "custom";
 export type BackdropKind =
   | "aurora"
@@ -51,15 +51,16 @@ export interface Appearance {
 }
 
 export const BASE_THEMES: { id: BaseTheme; name: string; light: boolean; colors: Record<string, string> }[] = [
-  { id: "obsidian", name: "Obsidian", light: false, colors: { base: "#0b0f12", surface: "#11171b", card: "#172025", line: "#26323a", text: "#e8ecee", muted: "#8d999f", soft: "#aeb7bc", softer: "#cdd3d6" } },
-  { id: "midnight", name: "Midnight Blue", light: false, colors: { base: "#0a0f1c", surface: "#0f1626", card: "#152033", line: "#24314a", text: "#e6ebf5", muted: "#8c98b0", soft: "#adb7cb", softer: "#ccd4e3" } },
-  { id: "graphite", name: "Graphite", light: false, colors: { base: "#111113", surface: "#17171a", card: "#1e1e22", line: "#2c2c31", text: "#ececef", muted: "#96969e", soft: "#b4b4bb", softer: "#d2d2d7" } },
-  { id: "evergreen", name: "Evergreen", light: false, colors: { base: "#0a1612", surface: "#0f201a", card: "#152b23", line: "#234236", text: "#e7f3ed", muted: "#87a899", soft: "#a9c5b8", softer: "#cae0d6" } },
-  { id: "plum", name: "Sakura Plum", light: false, colors: { base: "#171019", surface: "#201624", card: "#291c2e", line: "#402b47", text: "#f7ecf4", muted: "#b196b8", soft: "#cbb5d1", softer: "#e4d4e8" } },
-  { id: "frost", name: "Frost Light", light: true, colors: { base: "#eef2f5", surface: "#f7f9fb", card: "#ffffff", line: "#d5dde3", text: "#14191d", muted: "#556068", soft: "#47525a", softer: "#2b3439" } },
-  { id: "paper", name: "Paper", light: true, colors: { base: "#f1e9d8", surface: "#f8f2e6", card: "#fffaf0", line: "#d8cbb4", text: "#2c2418", muted: "#6c5f4c", soft: "#5c4f3e", softer: "#3d3326" } },
-  { id: "retro", name: "Retro Anime", light: false, colors: { base: "#140f2b", surface: "#1c1540", card: "#241b4d", line: "#3b2d6e", text: "#f6ecff", muted: "#a99bc9", soft: "#c7b9e6", softer: "#e1d6f7" } },
-  { id: "ink", name: "Manga Ink", light: true, colors: { base: "#f4f4f2", surface: "#fbfbfa", card: "#ffffff", line: "#c9c9c4", text: "#0e0e0e", muted: "#565654", soft: "#3f3f3d", softer: "#1f1f1e" } },
+  { id: "obsidian", name: "Obsidian", light: false, colors: { base: "#0a0e11", surface: "#10171b", card: "#19242a", line: "#2a3a43", text: "#eaf0f2", muted: "#b1bcc2", soft: "#c0cacf", softer: "#d0d8dc" } },
+  { id: "midnight", name: "Midnight", light: false, colors: { base: "#080d1a", surface: "#0e1629", card: "#17233b", line: "#2a3a58", text: "#e8eefa", muted: "#b0bcd4", soft: "#c0cadf", softer: "#d0d9ea" } },
+  { id: "graphite", name: "Graphite", light: false, colors: { base: "#0f0f11", surface: "#17171a", card: "#222226", line: "#36363c", text: "#f0f0f2", muted: "#b9b9c0", soft: "#c8c8ce", softer: "#d6d6db" } },
+  { id: "umber", name: "Umber", light: false, colors: { base: "#130e0a", surface: "#1c1510", card: "#2a2019", line: "#463529", text: "#f7eee5", muted: "#cbbbaa", soft: "#d8caba", softer: "#e4d8ca" } },
+  { id: "evergreen", name: "Evergreen", light: false, colors: { base: "#07120e", surface: "#0d1d17", card: "#152f25", line: "#284b3c", text: "#e9f5ef", muted: "#adc9bc", soft: "#bdd6ca", softer: "#cde3d9" } },
+  { id: "plum", name: "Plum", light: false, colors: { base: "#140c17", surface: "#1d1323", card: "#2c1d34", line: "#4a3155", text: "#f9eef6", muted: "#cfb9d5", soft: "#dbc8e0", softer: "#e7d8eb" } },
+  { id: "retro", name: "Violet Night", light: false, colors: { base: "#110a2a", surface: "#1a113e", card: "#281b58", line: "#463486", text: "#f7efff", muted: "#cbbeea", soft: "#d8ccf2", softer: "#e4daf9" } },
+  { id: "frost", name: "Frost", light: true, colors: { base: "#e8eef3", surface: "#f5f8fa", card: "#ffffff", line: "#cdd8e0", text: "#12181c", muted: "#3d4951", soft: "#364248", softer: "#293238" } },
+  { id: "paper", name: "Paper", light: true, colors: { base: "#efe6d4", surface: "#f8f1e4", card: "#fffaf0", line: "#d5c6ab", text: "#2a2116", muted: "#594c3a", soft: "#4a3e2f", softer: "#3b3124" } },
+  { id: "ink", name: "Ink", light: true, colors: { base: "#f3f3f0", surface: "#fafaf8", card: "#ffffff", line: "#bdbdb7", text: "#0e0e0e", muted: "#3e3e3c", soft: "#2e2e2d", softer: "#1f1f1e" } },
 ];
 
 export const ACCENT_SWATCHES = ["#2ad3e0", "#4c8dff", "#8b7bff", "#ff6fae", "#f2a541", "#5fd38d", "#e6e7ea"];
@@ -86,7 +87,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 export const PRESETS: { id: string; name: string; note: string; values: Partial<Appearance> }[] = [
   { id: "frosted-obsidian", name: "Frosted Obsidian", note: "Teal on deep glass", values: { base: "obsidian", accentMode: "swatch", accent: "#2ad3e0", blur: 20, opacity: 74, saturation: 140, radius: 12, backdrop: "aurora" } },
   { id: "cobalt-glass", name: "Cobalt Glass", note: "Cool blue, more blur", values: { base: "midnight", accentMode: "swatch", accent: "#4c8dff", blur: 26, opacity: 68, saturation: 150, radius: 14, backdrop: "cobalt" } },
-  { id: "amber-dusk", name: "Amber Dusk", note: "Warm and low light", values: { base: "obsidian", accentMode: "swatch", accent: "#f2a541", blur: 18, opacity: 76, saturation: 130, radius: 12, backdrop: "amber" } },
+  { id: "amber-dusk", name: "Amber Dusk", note: "Warm and low light", values: { base: "umber", accentMode: "swatch", accent: "#f2a541", blur: 18, opacity: 76, saturation: 130, radius: 12, backdrop: "amber" } },
   { id: "zero-blur", name: "Zero-Blur Crisp", note: "No blur, lightest on the GPU", values: { base: "graphite", accentMode: "swatch", accent: "#2ad3e0", blur: 0, opacity: 100, saturation: 100, radius: 10, backdrop: "plain" } },
   { id: "daylight-frost", name: "Daylight Frost", note: "Light surfaces for bright rooms", values: { base: "frost", accentMode: "swatch", accent: "#0b6f78", blur: 18, opacity: 78, saturation: 120, radius: 12, backdrop: "aurora" } },
   { id: "paper", name: "Paper", note: "Warm cream, ink text, no blur", values: { base: "paper", accentMode: "swatch", accent: "#9a4a2e", blur: 0, opacity: 100, saturation: 100, radius: 10, backdrop: "paper" } },
@@ -112,7 +113,7 @@ export function parseAppearance(raw: unknown): Appearance {
   const d = DEFAULT_APPEARANCE;
   return {
     preset: typeof value.preset === "string" && PRESETS.some((preset) => preset.id === value.preset) ? value.preset : null,
-    base: oneOf(value.base, ["obsidian", "midnight", "graphite", "evergreen", "plum", "frost", "paper", "retro", "ink"] as const, d.base),
+    base: oneOf(value.base, BASE_THEMES.map((theme) => theme.id), d.base),
     accentMode: oneOf(value.accentMode, ["auto", "swatch", "custom"] as const, d.accentMode),
     accent: typeof value.accent === "string" && HEX.test(value.accent) ? value.accent.toLowerCase() : d.accent,
     sampleFrom: oneOf(value.sampleFrom, ["backdrop", "stream"] as const, d.sampleFrom),
@@ -120,11 +121,7 @@ export function parseAppearance(raw: unknown): Appearance {
     opacity: clamp(value.opacity, 40, 100, d.opacity),
     saturation: clamp(value.saturation, 100, 200, d.saturation),
     radius: clamp(value.radius, 4, 20, d.radius),
-    backdrop: oneOf(
-      value.backdrop,
-      ["aurora", "cobalt", "amber", "sunset", "sakura", "forest", "nebula", "ocean", "ember", "cyber", "paper", "halftone", "plain", "wallpaper"] as const,
-      d.backdrop,
-    ),
+    backdrop: oneOf(value.backdrop, [...BACKDROPS.map((backdrop) => backdrop.id), "wallpaper"], d.backdrop),
     wallpaperDim: clamp(value.wallpaperDim, 0, 75, d.wallpaperDim),
     wallpaperBlur: clamp(value.wallpaperBlur, 0, 24, d.wallpaperBlur),
     wallpaperFit: oneOf(value.wallpaperFit, ["cover", "contain"] as const, d.wallpaperFit),
@@ -261,22 +258,88 @@ export function samplePixels(source: CanvasImageSource, width: number, height: n
   }
 }
 
-/** Colours the built-in backdrops are drawn from, for Auto-Grab without a wallpaper. */
-export const BACKDROP_COLORS: Record<Exclude<BackdropKind, "wallpaper">, string[]> = {
-  aurora: ["#2ad3e0", "#5a4bff", "#17a58c"],
-  cobalt: ["#3f7bff", "#6a5cff", "#1fb6ff"],
-  amber: ["#f2a541", "#e3643b", "#b9476b"],
-  sunset: ["#ff6fae", "#ff9a5a", "#7b4bff"],
-  sakura: ["#ffb7d5", "#ff8fb8", "#b98cff"],
-  forest: ["#2f9e6f", "#5fd38d", "#1d7a8c"],
-  nebula: ["#a855f7", "#38bdf8", "#f472b6"],
-  ocean: ["#0284c7", "#2dd4bf", "#1d4ed8"],
-  ember: ["#ef4444", "#f97316", "#eab308"],
-  cyber: ["#35d0ff", "#a855f7", "#22d3ee"],
-  paper: ["#e6d5b8", "#b08968", "#c97c5d"],
-  halftone: ["#3a3a3a", "#111111"],
-  plain: [],
-};
+/** A soft light: centre x/y and size in %, strength in %. */
+const glow = (x: number, y: number, width: number, height: number, color: string, strength: number) =>
+  `radial-gradient(${width}% ${height}% at ${x}% ${y}%, color-mix(in srgb, ${color} ${strength}%, transparent), color-mix(in srgb, ${color} ${Math.round(strength * 0.35)}%, transparent) 45%, transparent 75%)`;
+/** A solid rounded shape, such as a hill or a wave. */
+const shape = (x: number, y: number, width: number, height: number, color: string, strength: number) =>
+  `radial-gradient(${width}% ${height}% at ${x}% ${y}%, color-mix(in srgb, ${color} ${strength}%, transparent) 99%, transparent 100%)`;
+const dots = (color: string, strength: number, radius: number) =>
+  `radial-gradient(circle at 50% 50%, color-mix(in srgb, ${color} ${strength}%, transparent) ${radius}px, transparent ${radius + 0.6}px)`;
+const line = (direction: string, color: string, strength: number) =>
+  `linear-gradient(${direction}, color-mix(in srgb, ${color} ${strength}%, transparent) 1px, transparent 1px)`;
+
+export interface Backdrop {
+  id: Exclude<BackdropKind, "wallpaper">;
+  name: string;
+  /** For Match backdrop without a wallpaper. */
+  colors: string[];
+  /** Layers from front to back. They stay see-through, so each one works on dark and light themes. */
+  layers: string[];
+  /** Tile size per layer; layers without one fill the window. */
+  sizes?: string[];
+}
+
+export const BACKDROPS: Backdrop[] = [
+  { id: "aurora", name: "Aurora", colors: ["#2ad3e0", "#5a4bff", "#17a58c"], layers: [
+    "linear-gradient(112deg, transparent 22%, color-mix(in srgb, #2ad3e0 13%, transparent) 36%, transparent 52%)",
+    "linear-gradient(104deg, transparent 48%, color-mix(in srgb, #6a5bff 15%, transparent) 64%, transparent 82%)",
+    glow(20, 0, 70, 55, "#17c8a4", 19), glow(92, 8, 55, 60, "#5a4bff", 20),
+  ] },
+  { id: "cobalt", name: "Cobalt", colors: ["#3f7bff", "#6a5cff", "#1fb6ff"], layers: [
+    glow(50, -8, 85, 70, "#3f7bff", 46), glow(100, 60, 45, 60, "#6a5cff", 26), glow(0, 100, 60, 50, "#1fb6ff", 20),
+  ] },
+  { id: "amber", name: "Amber", colors: ["#f2a541", "#e3643b", "#b9476b"], layers: [
+    glow(86, 104, 70, 80, "#f2a541", 34), glow(60, 110, 80, 50, "#e3643b", 27), glow(8, 0, 55, 55, "#b9476b", 17),
+  ] },
+  { id: "sunset", name: "Sunset", colors: ["#ff6fae", "#ff9a5a", "#7b4bff"], layers: [
+    shape(50, 118, 90, 34, "#1a0b3d", 22),
+    "radial-gradient(circle farthest-side at 74% 74%, color-mix(in srgb, #ffb469 23%, transparent) 21%, transparent 21.4%)",
+    glow(74, 74, 60, 60, "#ff9a5a", 13),
+    "linear-gradient(180deg, color-mix(in srgb, #5a35d6 10%, transparent), color-mix(in srgb, #ff5fa2 13%, transparent) 78%, color-mix(in srgb, #ff9a5a 13%, transparent))",
+  ] },
+  { id: "sakura", name: "Sakura", colors: ["#ffb7d5", "#ff8fb8", "#b98cff"], layers: [
+    shape(84, 18, 9, 14, "#ffb7d5", 12), shape(92, 34, 5, 8, "#ffb7d5", 15), shape(72, 8, 4, 6, "#ff8fb8", 16), shape(96, 66, 7, 11, "#ff8fb8", 9),
+    glow(88, 12, 70, 70, "#ff8fb8", 27), glow(6, 96, 65, 60, "#b98cff", 21),
+  ] },
+  { id: "forest", name: "Forest", colors: ["#2f9e6f", "#5fd38d", "#1d7a8c"], layers: [
+    shape(14, 112, 60, 32, "#0f5c40", 58), shape(82, 116, 70, 42, "#17805a", 40), shape(48, 120, 90, 54, "#2f9e6f", 24),
+    glow(72, 4, 70, 60, "#5fd3a0", 26),
+  ] },
+  { id: "nebula", name: "Nebula", colors: ["#a855f7", "#38bdf8", "#f472b6"], sizes: ["130px 130px", "190px 170px"], layers: [
+    dots("#c9b6ff", 55, 0.8), dots("#9fdcff", 45, 0.6),
+    glow(30, 30, 55, 60, "#a855f7", 36), glow(68, 52, 50, 55, "#f472b6", 26), glow(92, 88, 55, 60, "#38bdf8", 28),
+  ] },
+  { id: "ocean", name: "Ocean", colors: ["#0284c7", "#2dd4bf", "#1d4ed8"], layers: [
+    shape(20, 116, 80, 34, "#0ea5b7", 34), shape(86, 120, 80, 48, "#0284c7", 32), shape(40, 128, 120, 72, "#1d4ed8", 26),
+    glow(80, 0, 70, 55, "#2dd4bf", 24),
+  ] },
+  { id: "ember", name: "Ember", colors: ["#ef4444", "#f97316", "#eab308"], sizes: ["150px 120px", "110px 170px"], layers: [
+    dots("#ffb35c", 45, 1), dots("#ff7a45", 40, 0.8),
+    glow(50, 112, 95, 62, "#f97316", 46), glow(18, 108, 50, 55, "#ef4444", 36), glow(90, 100, 40, 40, "#eab308", 18),
+  ] },
+  { id: "cyber", name: "Grid", colors: ["#35d0ff", "#a855f7", "#22d3ee"], sizes: ["40px 40px", "40px 40px"], layers: [
+    line("to right", "#35d0ff", 11), line("to bottom", "#35d0ff", 11),
+    glow(0, 0, 60, 70, "#35d0ff", 28), glow(100, 100, 60, 70, "#a855f7", 30),
+  ] },
+  { id: "paper", name: "Paper", colors: ["#b08968", "#c97c5d"], sizes: ["100% 28px"], layers: [
+    line("to bottom", "var(--vmax-text)", 7), glow(0, 0, 70, 70, "#c9a26b", 26), glow(100, 100, 70, 60, "#b5673f", 14),
+  ] },
+  { id: "halftone", name: "Halftone", colors: [], sizes: ["12px 12px"], layers: [
+    dots("var(--vmax-text)", 17, 1.6), glow(100, 100, 80, 80, "var(--vmax-text)", 18),
+  ] },
+  { id: "plain", name: "Plain", colors: [], layers: [] },
+];
+
+/** CSS background-image and background-size for a built-in backdrop. */
+export function backdropStyle(id: BackdropKind): { image: string; size: string } {
+  const backdrop = BACKDROPS.find((item) => item.id === id);
+  if (!backdrop?.layers.length) return { image: "none", size: "auto" };
+  return {
+    image: backdrop.layers.join(", "),
+    size: backdrop.layers.map((_, index) => backdrop.sizes?.[index] ?? "100% 100%").join(", "),
+  };
+}
 
 // ------------------------------------------------------------------ effects ---
 
@@ -325,6 +388,15 @@ export function applyAppearance(appearance: Appearance, wallpaper: string | null
   };
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
   root.style.setProperty("--vmax-wallpaper", appearance.backdrop === "wallpaper" && wallpaper ? `url("${wallpaper}")` : "none");
+  const backdrop = backdropStyle(appearance.backdrop);
+  if (appearance.backdrop === "wallpaper") {
+    // App.css draws the picture, its dimming and its framing.
+    root.style.removeProperty("--vmax-backdrop-image");
+    root.style.removeProperty("--vmax-backdrop-size");
+  } else {
+    root.style.setProperty("--vmax-backdrop-image", backdrop.image);
+    root.style.setProperty("--vmax-backdrop-size", backdrop.size);
+  }
   root.dataset.backdrop = appearance.backdrop === "wallpaper" && !wallpaper ? "plain" : appearance.backdrop;
   root.dataset.base = theme.id;
   root.dataset.look = appearance.preset ?? "";
@@ -344,7 +416,8 @@ export function applyAppearance(appearance: Appearance, wallpaper: string | null
     document.head.appendChild(style);
   }
   // Custom CSS stays styling only: nothing can load from outside the app.
-  if (style.textContent !== safeCustomCss(css)) style.textContent = safeCustomCss(css);
+  const safe = overrideTokens(safeCustomCss(css));
+  if (style.textContent !== safe) style.textContent = safe;
 }
 
 /** Drops @import and url(...) so a pasted theme can't fetch anything from the internet. */
@@ -355,6 +428,11 @@ export function safeCustomCss(css: string): string {
     .replace(/@import[^;]*;?/gi, "/* @import removed */")
     .replace(/(?:-webkit-)?image-set\s*\([^)]*\)/gi, "none")
     .replace(/url\s*\([^)]*\)?/gi, "none");
+}
+
+/** The look sits on <html> as inline styles, which only win against `!important`. */
+export function overrideTokens(css: string): string {
+  return css.replace(/(--(?:vmax|color)-[\w-]+\s*:[^;{}!]+?)(\s*[;}])/g, "$1 !important$2");
 }
 
 /** Declarations in custom CSS, for the "N active declarations" counter. */

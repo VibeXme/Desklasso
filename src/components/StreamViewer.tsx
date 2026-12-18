@@ -60,8 +60,8 @@ import { ControllerEditor } from "./ControllerEditor";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { useTouchFirst } from "./useTouchFirst";
 import {
-  CONTROLLER_LAYOUT_KEY,
   loadControllerLayout,
+  saveControllerLayout as storeControllerLayout,
   type ControllerLayout,
 } from "../config/touchController";
 import { hevcSequence, type VideoSize } from "../config/hevc";
@@ -480,6 +480,8 @@ export function StreamViewer({
   const [gaming, setGaming] = useState(false);
   const [editingController, setEditingController] = useState(false);
   const [controllerLayout, setControllerLayout] = useState(loadControllerLayout);
+  // The layout can also be changed in Settings.
+  useEffect(() => { if (!settingsOpen) setControllerLayout(loadControllerLayout()); }, [settingsOpen]);
   const touchControllerAvailable = touchAvailable && hasTauriRuntime();
   // On a touch-screen PC a tap should land where the finger is, like a pen or mouse.
   const [mouseMode, setMouseMode] = useState<"trackpad" | "direct">(() => (touchFirst ? "trackpad" : "direct"));
@@ -750,14 +752,10 @@ export function StreamViewer({
   }, [connected, inputBlocked, touchFirst]);
 
   function saveControllerLayout(layout: ControllerLayout) {
-    try {
-      localStorage.setItem(CONTROLLER_LAYOUT_KEY, JSON.stringify(layout));
-      setControllerLayout(layout);
-      setEditingController(false);
-      return true;
-    } catch {
-      return false;
-    }
+    if (!storeControllerLayout(layout)) return false;
+    setControllerLayout(layout);
+    setEditingController(false);
+    return true;
   }
 
   const toggleKeyboardCapture = async () => {

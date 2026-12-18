@@ -44,27 +44,6 @@
   --color-zinc-400: #aeb7bc;
   --color-zinc-300: #cdd3d6;
 }
-:root[data-theme="blue"] {
-  --vmax-accent: #5b9dff;
-  --vmax-accent-text: #061430;
-  --vmax-base: #0c1018;
-  --vmax-surface: #11161f;
-  --vmax-card: #171d28;
-  --vmax-line: #252d3b;
-  --vmax-muted: #8c96a8;
-  --vmax-warm: #7fb0ff;
-}
-:root[data-theme="mono"] {
-  --vmax-accent: #e6e7ea;
-  --vmax-accent-text: #121316;
-  --vmax-base: #0f0f11;
-  --vmax-surface: #151518;
-  --vmax-card: #1c1c20;
-  --vmax-line: #29292e;
-  --vmax-muted: #94949c;
-  --vmax-warm: #b4b4bb;
-}
-
 @layer base {
   html, body, #root {
     height: 100%;
@@ -325,6 +304,7 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 /* Saved and nearby computers */
 .vmax-list { display: grid; gap: 0; border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius-lg); background: var(--vmax-surface); overflow: hidden; }
 .vmax-list > * + * { border-top: 1px solid var(--vmax-line); }
+.vmax-setting-rows > * { border-top: 1px solid var(--vmax-line); }
 .vmax-list .vmax-device { border: 0; border-radius: 0; background: transparent; min-height: 52px; }
 .vmax-list .vmax-device:hover:not(:disabled) { background: var(--vmax-card); }
 .vmax-computer {
@@ -425,20 +405,13 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 
 /* ---------- Settings modal ---------- */
 
-.vmax-nav button[aria-pressed="true"], .vmax-active-tab, .vmax-theme-picker button[aria-pressed="true"] {
+.vmax-nav button[aria-pressed="true"], .vmax-active-tab {
   color: var(--vmax-text);
 }
-.vmax-active-tab, .vmax-theme-picker button[aria-pressed="true"] {
+.vmax-active-tab {
   border-color: var(--vmax-accent) !important;
   background: var(--vmax-card) !important;
 }
-.vmax-theme-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
-.vmax-theme-picker button { justify-content: flex-start; }
-.vmax-theme-swatch { width: 14px; height: 14px; flex: none; border-radius: 50%; background: var(--vmax-theme-preview); box-shadow: inset 0 0 0 1px #0004; }
-[data-theme-choice="neon"] { --vmax-theme-preview: #2ad3e0; }
-[data-theme-choice="blue"] { --vmax-theme-preview: #5b9dff; }
-[data-theme-choice="mono"] { --vmax-theme-preview: #e6e7ea; }
-
 /* Presets span every tab, so the live one uses the same accent as the active tab. */
 .vmax-preset-panel { border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius-lg); background: var(--vmax-surface); padding: 12px; }
 .vmax-preset-row { gap: 6px; }
@@ -449,7 +422,8 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 .vmax-preset-chip > .vmax-preset-remove { padding-inline: 6px 10px; color: var(--vmax-muted); border-left: 1px solid var(--vmax-control-border); }
 .vmax-preset-chip > .vmax-preset-remove:hover { color: var(--vmax-danger); }
 
-[data-stream-controls] button { border-color: var(--vmax-control-border); }
+/* :where keeps the touch gamepad's own outlines, so the editor matches the game. */
+[data-stream-controls] button:where(:not(.touch-gamepad-control)) { border-color: var(--vmax-control-border); }
 [data-stream-controls] button[aria-label="Disconnect"] { color: var(--vmax-danger); border-color: color-mix(in srgb, var(--vmax-danger), transparent 40%); }
 
 .vmax-avatar {
@@ -574,6 +548,8 @@ html[data-surface="light"] .vmax-vip-crown {
 fieldset.vmax-group { margin: 0; padding: 0; min-width: 0; }
 fieldset.vmax-group:disabled { opacity: .6; }
 .vmax-row input[type="range"] { width: 100%; }
+.vmax-settings-nav-title { margin: 10px 0 0; padding-inline: 12px; color: var(--vmax-muted); font-size: 11.5px; font-weight: 600; }
+.vmax-settings-nav-title:first-child { margin-top: 0; }
 /* Settings tabs: quiet list, the active one is a filled row like the main nav. */
 .vmax-settings-nav .vmax-active-tab { border-color: transparent !important; background: var(--vmax-card) !important; color: var(--vmax-text); }
 .vmax-row .vmax-chip-row select { width: auto; min-width: 112px; }
@@ -584,80 +560,7 @@ fieldset.vmax-group:disabled { opacity: .6; }
  * so a stream (watched here or encoded here for a guest) never pays for it.
  * ==================================================================== */
 
-html[data-backdrop="aurora"] {
-  --vmax-backdrop-image:
-    radial-gradient(55% 45% at 8% 6%, color-mix(in srgb, #2ad3e0 30%, transparent), transparent 70%),
-    radial-gradient(50% 50% at 92% 18%, color-mix(in srgb, #5a4bff 30%, transparent), transparent 70%),
-    radial-gradient(60% 50% at 60% 100%, color-mix(in srgb, #17a58c 24%, transparent), transparent 70%);
-}
-html[data-backdrop="cobalt"] {
-  --vmax-backdrop-image:
-    radial-gradient(60% 50% at 10% 10%, color-mix(in srgb, #3f7bff 34%, transparent), transparent 70%),
-    radial-gradient(50% 50% at 90% 30%, color-mix(in srgb, #6a5cff 28%, transparent), transparent 70%),
-    radial-gradient(60% 50% at 40% 100%, color-mix(in srgb, #1fb6ff 20%, transparent), transparent 70%);
-}
-html[data-backdrop="amber"] {
-  --vmax-backdrop-image:
-    radial-gradient(55% 45% at 12% 8%, color-mix(in srgb, #f2a541 30%, transparent), transparent 70%),
-    radial-gradient(50% 50% at 88% 22%, color-mix(in srgb, #e3643b 26%, transparent), transparent 70%),
-    radial-gradient(60% 50% at 55% 100%, color-mix(in srgb, #b9476b 24%, transparent), transparent 70%);
-}
-html[data-backdrop="sunset"] {
-  --vmax-backdrop-image:
-    radial-gradient(60% 55% at 18% 20%, color-mix(in srgb, #ff6fae 40%, transparent), transparent 70%),
-    radial-gradient(55% 55% at 82% 28%, color-mix(in srgb, #ff9a5a 36%, transparent), transparent 70%),
-    radial-gradient(70% 60% at 50% 100%, color-mix(in srgb, #7b4bff 42%, transparent), transparent 72%);
-}
-html[data-backdrop="sakura"] {
-  --vmax-backdrop-image:
-    radial-gradient(55% 50% at 15% 12%, color-mix(in srgb, #ffb7d5 38%, transparent), transparent 70%),
-    radial-gradient(50% 50% at 86% 24%, color-mix(in srgb, #ff8fb8 32%, transparent), transparent 70%),
-    radial-gradient(60% 55% at 55% 100%, color-mix(in srgb, #b98cff 26%, transparent), transparent 72%);
-}
-html[data-backdrop="forest"] {
-  --vmax-backdrop-image:
-    radial-gradient(55% 50% at 12% 10%, color-mix(in srgb, #2f9e6f 34%, transparent), transparent 70%),
-    radial-gradient(50% 50% at 88% 22%, color-mix(in srgb, #1d7a8c 30%, transparent), transparent 70%),
-    radial-gradient(60% 55% at 52% 100%, color-mix(in srgb, #9fbf4a 22%, transparent), transparent 72%);
-}
-html[data-backdrop="nebula"] {
-  --vmax-backdrop-image:
-    radial-gradient(58% 50% at 16% 12%, color-mix(in srgb, #a855f7 34%, transparent), transparent 70%),
-    radial-gradient(52% 48% at 84% 28%, color-mix(in srgb, #38bdf8 30%, transparent), transparent 70%),
-    radial-gradient(64% 58% at 45% 96%, color-mix(in srgb, #f472b6 26%, transparent), transparent 72%);
-}
-html[data-backdrop="ocean"] {
-  --vmax-backdrop-image:
-    radial-gradient(60% 50% at 15% 15%, color-mix(in srgb, #0284c7 36%, transparent), transparent 70%),
-    radial-gradient(55% 52% at 88% 35%, color-mix(in srgb, #2dd4bf 28%, transparent), transparent 70%),
-    radial-gradient(62% 55% at 45% 100%, color-mix(in srgb, #1d4ed8 28%, transparent), transparent 72%);
-}
-html[data-backdrop="ember"] {
-  --vmax-backdrop-image:
-    radial-gradient(55% 48% at 14% 12%, color-mix(in srgb, #ef4444 30%, transparent), transparent 70%),
-    radial-gradient(52% 50% at 86% 26%, color-mix(in srgb, #f97316 28%, transparent), transparent 70%),
-    radial-gradient(60% 54% at 50% 98%, color-mix(in srgb, #eab308 18%, transparent), transparent 72%);
-}
-html[data-backdrop="cyber"] {
-  --vmax-backdrop-image:
-    linear-gradient(to right, color-mix(in srgb, #35d0ff 9%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, #35d0ff 9%, transparent) 1px, transparent 1px),
-    radial-gradient(60% 55% at 18% 15%, color-mix(in srgb, #35d0ff 28%, transparent), transparent 70%),
-    radial-gradient(55% 50% at 86% 78%, color-mix(in srgb, #a855f7 26%, transparent), transparent 70%);
-}
-html[data-backdrop="paper"] {
-  --vmax-backdrop-image:
-    radial-gradient(60% 50% at 12% 8%, color-mix(in srgb, #c9a26b 26%, transparent), transparent 70%),
-    radial-gradient(55% 55% at 90% 20%, color-mix(in srgb, #a9764a 18%, transparent), transparent 70%),
-    repeating-linear-gradient(115deg, color-mix(in srgb, #6b543a 5%, transparent) 0 1px, transparent 1px 7px),
-    linear-gradient(180deg, #f6eee0, #e8d9c0);
-}
-html[data-backdrop="halftone"] {
-  --vmax-backdrop-image:
-    radial-gradient(circle at 1px 1px, color-mix(in srgb, #111111 20%, transparent) 1.2px, transparent 1.6px) 0 0 / 10px 10px,
-    radial-gradient(60% 55% at 14% 10%, color-mix(in srgb, #111111 12%, transparent), transparent 70%),
-    linear-gradient(160deg, #fbfbf9, #e7e7e2);
-}
+/* Built-in backdrops live in lib/appearance.ts and arrive as --vmax-backdrop-image and -size. */
 html[data-backdrop="wallpaper"] {
   --vmax-backdrop-image:
     linear-gradient(rgb(0 0 0 / var(--vmax-wallpaper-dim)), rgb(0 0 0 / var(--vmax-wallpaper-dim))),
@@ -679,19 +582,11 @@ html[data-surface="light"][data-backdrop] { --vmax-glass-edge: color-mix(in srgb
   background-color: var(--vmax-base);
   background-image: var(--vmax-backdrop-image);
   background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
-}
-html[data-backdrop="cyber"] .vmax-shell::before {
-  background-size: 36px 36px, 36px 36px, cover, cover;
-  background-repeat: repeat, repeat, no-repeat, no-repeat;
-}
-html[data-backdrop="halftone"] .vmax-shell::before {
-  background-size: 10px 10px, cover, cover;
-  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: var(--vmax-backdrop-size, cover);
 }
 html[data-backdrop="wallpaper"] .vmax-shell::before {
   background-size: cover, var(--vmax-wallpaper-fit);
+  background-repeat: no-repeat;
   filter: blur(var(--vmax-wallpaper-blur));
 }
 html.vmax-no-blur .vmax-shell::before { filter: none; }
@@ -821,81 +716,41 @@ label.vmax-row-tight { cursor: pointer; }
 
 .vmax-studio, .vmax-preview-page { display: grid; gap: 16px; min-width: 0; }
 .vmax-studio > *, .vmax-preview-page > *, .vmax-panel > * { min-width: 0; }
-.vmax-studio-preview { position: relative; overflow: hidden; min-height: 148px; padding: 20px; align-content: center; }
-.vmax-studio-preview-bg {
-  position: absolute; inset: 0;
-  background-color: var(--vmax-base);
-  background-image: var(--vmax-backdrop-image);
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
-}
-html[data-backdrop="wallpaper"] .vmax-studio-preview-bg { background-size: cover, var(--vmax-wallpaper-fit); }
-html[data-backdrop="cyber"] .vmax-studio-preview-bg { background-size: 28px 28px, 28px 28px, cover, cover; background-repeat: repeat, repeat, no-repeat, no-repeat; }
-html[data-backdrop="halftone"] .vmax-studio-preview-bg { background-size: 8px 8px, cover, cover; background-repeat: repeat, no-repeat, no-repeat; }
-html[data-backdrop="plain"] .vmax-studio-preview-bg { background: linear-gradient(135deg, color-mix(in srgb, var(--vmax-accent), transparent 80%), transparent 60%), var(--vmax-base); }
-.vmax-studio-preview-card { position: relative; max-width: 440px; }
-.vmax-studio-preview-card small { display: block; color: var(--vmax-muted); font-size: 12px; }
-.vmax-looks { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; }
+.vmax-studio-customize { display: grid; gap: 10px; margin-top: 8px; }
+.vmax-studio-controls { display: grid; gap: 12px; padding-top: 4px; }
+.vmax-look-group { display: grid; gap: 10px; min-width: 0; }
+.vmax-look-group .vmax-section-title, .vmax-studio-customize .vmax-section-title { margin: 0; }
+.vmax-looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .vmax-look {
-  position: relative; display: grid; gap: 3px; justify-items: start; align-content: start; padding: 10px;
+  display: grid; gap: 2px; align-content: start; min-width: 0; padding: 8px 8px 10px;
   border: 1px solid var(--vmax-glass-edge); border-radius: var(--vmax-radius-lg);
-  background: var(--vmax-glass); color: var(--vmax-text); text-align: left; cursor: pointer;
+  background: var(--vmax-glass-strong); color: var(--vmax-text); text-align: left; cursor: pointer;
 }
-.vmax-look:hover { border-color: var(--vmax-control-border); }
+.vmax-look:hover { border-color: color-mix(in srgb, var(--vmax-control-border), var(--vmax-text) 25%); }
 .vmax-look[aria-pressed="true"] { border-color: var(--vmax-accent); box-shadow: 0 0 0 1px var(--vmax-accent); }
-.vmax-look strong { font-size: 13px; font-weight: 600; }
-.vmax-look small { color: var(--vmax-muted); font-size: 11px; line-height: 1.3; }
-.vmax-look-swatch {
-  display: block; width: 100%; height: 54px; margin-bottom: 4px; border-radius: var(--vmax-radius);
-  background:
-    radial-gradient(60% 80% at 20% 20%, color-mix(in srgb, var(--look-accent, var(--vmax-accent)), transparent 40%), transparent 70%),
-    linear-gradient(135deg, var(--look-base, #0b0f12), color-mix(in srgb, var(--look-base, #0b0f12), var(--look-accent, var(--vmax-accent)) 22%));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vmax-text) 14%, transparent);
+.vmax-look > strong { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; padding-inline: 3px; font-size: 13px; font-weight: 600; }
+.vmax-look > strong svg { flex: none; color: var(--vmax-accent); }
+.vmax-look > small { padding-inline: 3px; color: var(--vmax-muted); font-size: 11.5px; line-height: 1.35; }
+/* A tiny VmaX window. Its colours come from the look, not from the theme in use. */
+.vmax-thumb {
+  display: grid; grid-template-columns: 24% 1fr; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  border: 1px solid var(--vmax-line); border-radius: max(3px, calc(var(--vmax-radius-lg) - 5px)); background-position: center;
 }
-.vmax-look[data-look="frosted-obsidian"] { --look-accent: #2ad3e0; --look-base: #0b0f12; }
-.vmax-look[data-look="cobalt-glass"] { --look-accent: #4c8dff; --look-base: #0a0f1c; }
-.vmax-look[data-look="amber-dusk"] { --look-accent: #f2a541; --look-base: #120d0b; }
-.vmax-look[data-look="zero-blur"] { --look-accent: #2ad3e0; --look-base: #111113; }
-.vmax-look[data-look="daylight-frost"] { --look-accent: #0b6f78; --look-base: #dfe7ec; }
-.vmax-look[data-look="paper"] { --look-accent: #9a4a2e; --look-base: #f1e9d8; }
-.vmax-look[data-look="paper"] .vmax-look-swatch {
-  background:
-    radial-gradient(70% 70% at 20% 20%, color-mix(in srgb, #9a4a2e, transparent 62%), transparent 70%),
-    repeating-linear-gradient(115deg, #6b543a14 0 1px, transparent 1px 6px),
-    linear-gradient(180deg, #faf3e4, #eadcc3);
+.vmax-thumb-nav { display: grid; align-content: start; gap: 5px; padding: 8px 6px; background: color-mix(in srgb, var(--vmax-surface) 78%, transparent); border-right: 1px solid var(--vmax-line); }
+.vmax-thumb-nav i { height: 4px; border-radius: 2px; background: var(--vmax-muted); opacity: .55; }
+.vmax-thumb-nav i:first-child { background: var(--vmax-accent); opacity: 1; }
+.vmax-thumb-card { display: grid; align-content: center; align-self: center; gap: 5px; margin: 10px; padding: 9px; border: 1px solid var(--vmax-line); border-radius: var(--thumb-radius); background: color-mix(in srgb, var(--vmax-card) 84%, transparent); }
+.vmax-thumb-card b { width: 62%; height: 5px; border-radius: 2px; background: var(--vmax-text); }
+.vmax-thumb-card i { width: 86%; height: 3px; border-radius: 2px; background: var(--vmax-muted); }
+.vmax-thumb-card em { width: 44%; height: 10px; margin-top: 2px; border-radius: var(--thumb-radius); background: var(--vmax-accent); }
+.vmax-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+.vmax-theme {
+  display: grid; gap: 6px; padding: 7px; border: 1px solid var(--vmax-glass-edge); border-radius: var(--vmax-radius);
+  background: transparent; color: var(--vmax-text); font-size: 12.5px; font-weight: 550; text-align: left; cursor: pointer;
 }
-.vmax-look[data-look="retro-anime"] { --look-accent: #ff5fa2; --look-base: #140f2b; }
-.vmax-look[data-look="retro-anime"] .vmax-look-swatch {
-  background:
-    radial-gradient(50% 60% at 75% 32%, #ff9a5a88, transparent 70%),
-    linear-gradient(160deg, #1b1140 0%, #3b1c5a 55%, #ff5fa288 100%);
-}
-.vmax-look[data-look="manga-ink"] { --look-accent: #141414; --look-base: #f4f4f2; }
-.vmax-look[data-look="manga-ink"] .vmax-look-swatch {
-  background:
-    radial-gradient(circle at 1px 1px, #11111138 1.2px, transparent 1.6px) 0 0 / 6px 6px,
-    linear-gradient(150deg, #ffffff 0%, #ecece6 65%, #14141422 100%);
-  box-shadow: inset 0 0 0 1.5px #141414;
-}
-.vmax-look[data-look="sakura-glass"] { --look-accent: #ff86bf; --look-base: #171019; }
-.vmax-look[data-look="sakura-glass"] .vmax-look-swatch {
-  background:
-    radial-gradient(60% 75% at 25% 25%, #ffb7d588, transparent 70%),
-    radial-gradient(50% 60% at 85% 75%, #b98cff55, transparent 70%),
-    #1b1121;
-}
-.vmax-look[data-look="forest-mist"] { --look-accent: #45d694; --look-base: #0a1612; }
-.vmax-look[data-look="cyber-noir"] { --look-accent: #35d0ff; --look-base: #0a0f1c; }
-.vmax-look[data-look="cyber-noir"] .vmax-look-swatch {
-  background:
-    linear-gradient(to right, #35d0ff22 1px, transparent 1px) 0 0 / 10px 10px,
-    linear-gradient(to bottom, #35d0ff22 1px, transparent 1px) 0 0 / 10px 10px,
-    radial-gradient(65% 65% at 25% 25%, #35d0ff55, transparent 70%),
-    #0a0f1c;
-}
-.vmax-look-check { position: absolute; top: 16px; right: 16px; color: var(--vmax-accent); }
-.vmax-base-choice { min-height: 34px; }
+.vmax-theme > span { display: grid; grid-template-columns: 2fr 2fr 2fr 1fr; height: 26px; overflow: hidden; border: 1px solid; border-radius: max(3px, calc(var(--vmax-radius) - 3px)); }
+.vmax-theme:hover { border-color: var(--vmax-control-border); background: color-mix(in srgb, var(--vmax-card), transparent 40%); }
+.vmax-theme[aria-pressed="true"] { border-color: var(--vmax-accent); box-shadow: 0 0 0 1px var(--vmax-accent); }
 .vmax-swatch {
   width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
   border: 2px solid color-mix(in srgb, var(--vmax-base), transparent 20%);
@@ -907,27 +762,12 @@ html[data-backdrop="plain"] .vmax-studio-preview-bg { background: linear-gradien
   min-height: 38px; padding: 0 12px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius);
   background: var(--vmax-base); color: var(--vmax-text); font: inherit;
 }
-.vmax-backdrops { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
-.vmax-backdrop-choice {
-  position: relative; display: flex; align-items: flex-end; height: 76px; padding: 8px;
-  border: 1px solid var(--vmax-glass-edge); border-radius: var(--vmax-radius-lg);
-  background-size: cover; background-position: center; color: #fff; cursor: pointer; overflow: hidden;
-  text-shadow: 0 1px 2px rgb(0 0 0 / 60%); font-size: 12.5px; font-weight: 600;
-}
-.vmax-backdrop-choice[aria-pressed="true"] { border-color: var(--vmax-accent); box-shadow: 0 0 0 1px var(--vmax-accent); }
-[data-backdrop-choice="aurora"] { background: radial-gradient(70% 70% at 15% 15%, #2ad3e088, transparent 70%), radial-gradient(70% 70% at 90% 30%, #5a4bff88, transparent 70%), #0b0f12; }
-[data-backdrop-choice="cobalt"] { background: radial-gradient(70% 70% at 15% 15%, #3f7bff99, transparent 70%), radial-gradient(70% 70% at 90% 60%, #6a5cff77, transparent 70%), #0a0f1c; }
-[data-backdrop-choice="amber"] { background: radial-gradient(70% 70% at 15% 15%, #f2a54199, transparent 70%), radial-gradient(70% 70% at 90% 60%, #e3643b77, transparent 70%), #120d0b; }
-[data-backdrop-choice="sunset"] { background: radial-gradient(70% 70% at 15% 15%, #ff6fae99, transparent 70%), radial-gradient(70% 70% at 90% 30%, #ff9a5a88, transparent 70%), radial-gradient(80% 80% at 50% 100%, #7b4bff88, transparent 70%), #1a0f2b; }
-[data-backdrop-choice="sakura"] { background: radial-gradient(70% 70% at 15% 15%, #ffb7d599, transparent 70%), radial-gradient(70% 70% at 90% 40%, #ff8fb888, transparent 70%), #2a1722; }
-[data-backdrop-choice="forest"] { background: radial-gradient(70% 70% at 15% 15%, #2f9e6f99, transparent 70%), radial-gradient(70% 70% at 90% 40%, #1d7a8c88, transparent 70%), #0a1714; }
-[data-backdrop-choice="nebula"] { background: radial-gradient(70% 70% at 18% 18%, #a855f799, transparent 70%), radial-gradient(70% 70% at 88% 45%, #38bdf888, transparent 70%), #120d24; }
-[data-backdrop-choice="ocean"] { background: radial-gradient(70% 70% at 18% 20%, #0284c799, transparent 70%), radial-gradient(70% 70% at 86% 65%, #2dd4bf77, transparent 70%), #071626; }
-[data-backdrop-choice="ember"] { background: radial-gradient(70% 70% at 18% 20%, #ef444499, transparent 70%), radial-gradient(70% 70% at 86% 55%, #f9731688, transparent 70%), #1a0b09; }
-[data-backdrop-choice="cyber"] { background: linear-gradient(to right, #35d0ff22 1px, transparent 1px) 0 0 / 12px 12px, linear-gradient(to bottom, #35d0ff22 1px, transparent 1px) 0 0 / 12px 12px, radial-gradient(70% 70% at 20% 20%, #35d0ff66, transparent 70%), #0a0f1c; }
-[data-backdrop-choice="paper"] { background: radial-gradient(70% 70% at 15% 15%, #c9a26b66, transparent 70%), repeating-linear-gradient(115deg, #6b543a10 0 1px, transparent 1px 7px), linear-gradient(180deg, #f6eee0, #e8d9c0); color: #2c2418; text-shadow: none; }
-[data-backdrop-choice="halftone"] { background: radial-gradient(circle at 1px 1px, #11111133 1.2px, transparent 1.6px) 0 0 / 8px 8px, linear-gradient(160deg, #fbfbf9, #e7e7e2); color: #0e0e0e; text-shadow: none; }
-[data-backdrop-choice="plain"] { background: var(--vmax-base); color: var(--vmax-text); text-shadow: none; }
+.vmax-backdrops { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; }
+.vmax-backdrop-choice { display: grid; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: var(--vmax-text); font-size: 12.5px; font-weight: 550; text-align: left; cursor: pointer; }
+.vmax-backdrop-swatch { display: grid; place-items: center; aspect-ratio: 16 / 10; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background-color: var(--vmax-base); background-position: center; }
+.vmax-backdrop-choice:hover .vmax-backdrop-swatch { border-color: color-mix(in srgb, var(--vmax-control-border), var(--vmax-text) 25%); }
+.vmax-backdrop-choice[aria-pressed="true"] .vmax-backdrop-swatch { border-color: var(--vmax-accent); box-shadow: 0 0 0 1px var(--vmax-accent); }
+.vmax-backdrop-add { border-style: dashed; color: var(--vmax-muted); }
 .vmax-code {
   width: 100%; min-height: 260px; padding: 12px; resize: vertical;
   border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius);
@@ -1130,45 +970,17 @@ html.vmax-streaming :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-primary
 
 /* ---------- 7.3.1: simpler Appearance ---------- */
 .vmax-page-head h1 { margin: 0; }
-.vmax-studio .vmax-looks { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
-.vmax-studio .vmax-look-swatch { height: 46px; }
-.vmax-studio .vmax-look-check { top: 14px; right: 14px; }
-.vmax-backdrops { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
-.vmax-backdrop-choice { height: 64px; }
-.vmax-backdrop-add {
-  align-items: center; justify-content: center; background: transparent; color: var(--vmax-muted); text-shadow: none;
-  border-style: dashed; border-color: var(--vmax-control-border);
-}
-.vmax-backdrop-add:hover { color: var(--vmax-accent); border-color: var(--vmax-accent); }
 .vmax-text-button {
   display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 2px; border: 0; background: none;
   color: var(--vmax-muted); font: inherit; font-size: 13px; cursor: pointer;
 }
 .vmax-text-button:hover, .vmax-text-button[aria-pressed="true"] { color: var(--vmax-accent); }
-.vmax-theme-dot {
-  width: 34px; height: 34px; border-radius: 50%; border: 2px solid; cursor: pointer;
-}
-.vmax-theme-dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--vmax-accent); }
-.vmax-swatch-auto, .vmax-swatch-custom {
-  display: inline-grid; place-items: center; background: color-mix(in srgb, var(--vmax-card), transparent 20%); color: var(--vmax-text);
-}
 .vmax-swatch-custom {
-  position: relative; overflow: hidden;
+  position: relative; display: inline-grid; overflow: hidden;
   background: conic-gradient(from 0deg, #ff5f6d, #ffc371, #5fd38d, #2ad3e0, #4c8dff, #8b7bff, #ff6fae, #ff5f6d);
 }
+.vmax-swatch-custom[data-active="true"] { box-shadow: 0 0 0 2px var(--vmax-text); }
 .vmax-swatch-custom input[type="color"] { position: absolute; inset: -6px; width: 200%; height: 200%; opacity: 0; cursor: pointer; }
-.vmax-swatch-auto[aria-pressed="true"] { color: var(--vmax-accent); }
-.vmax-more > summary, details.vmax-css-editor > summary {
-  display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; color: var(--vmax-muted); font-size: 13px;
-}
-.vmax-more > summary::-webkit-details-marker, details.vmax-css-editor > summary::-webkit-details-marker { display: none; }
-.vmax-more > summary::after, details.vmax-css-editor > summary::after { content: "›"; margin-left: auto; transition: rotate .15s; font-size: 16px; }
-.vmax-more[open] > summary::after, details.vmax-css-editor[open] > summary::after { rotate: 90deg; }
-.vmax-more[open] { display: grid; gap: 12px; }
-details.vmax-css-editor[open] { display: grid; gap: 12px; }
-details.vmax-css-editor > summary .vmax-section-label { margin: 0; }
-details.vmax-css-editor .vmax-code { min-height: 200px; }
-
 /* 7.3.1: the preset that fits this PC best */
 .vmax-best-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 999px; background: var(--vmax-accent, #22d3ee); box-shadow: 0 0 6px var(--vmax-accent, #22d3ee); vertical-align: middle; }
 

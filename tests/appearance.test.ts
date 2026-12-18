@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BACKDROPS,
   BASE_THEMES,
   DEFAULT_APPEARANCE,
   PRESETS,
+  backdropStyle,
   contrastRatio,
   countDeclarations,
+  overrideTokens,
   paletteFromPixels,
   parseAppearance,
   readableAccent,
@@ -57,8 +60,9 @@ test("every base theme and look preset meets readable contrast", () => {
     assert.ok(theme, `missing base theme ${look.base}`);
     assert.ok(contrastRatio(look.accent, theme.colors.base) >= 4.5, `${preset.id} accent is hard to read`);
   }
-  for (const backdrop of ["sunset", "sakura", "forest", "nebula", "ocean", "ember", "cyber", "paper", "halftone"]) {
-    assert.equal(parseAppearance({ backdrop }).backdrop, backdrop);
+  for (const { id } of BACKDROPS) {
+    assert.equal(parseAppearance({ backdrop: id }).backdrop, id);
+    assert.doesNotMatch(backdropStyle(id).image, /url\(|undefined|NaN/);
   }
 });
 
@@ -78,4 +82,10 @@ test("accents taken from a picture stay readable on the surface", () => {
   const palette = paletteFromPixels(pixels, dark);
   assert.equal(palette.length, 2);
   for (const colour of palette) assert.ok(contrastRatio(colour, dark) >= 4.5);
+});
+
+test("custom CSS colours win over the look, and other rules stay as written", () => {
+  assert.equal(overrideTokens(":root { --vmax-accent: #f00; color: red }"), ":root { --vmax-accent: #f00 !important; color: red }");
+  assert.equal(overrideTokens(":root{--vmax-radius:8px}"), ":root{--vmax-radius:8px !important}");
+  assert.equal(overrideTokens("a{--vmax-line:#000 !important;}"), "a{--vmax-line:#000 !important;}");
 });

@@ -71,7 +71,7 @@ export function controlPosition(id: Control, layout: ControllerLayout, portrait:
   const center = group ? group[portrait ? 1 : 0][1] : dx;
   return [anchor === "bl" ? "br" : "bl", 2 * center - dx, dy];
 }
-export const CONTROLLER_LAYOUT_KEY = "vmax.touch-controller.v1";
+const CONTROLLER_LAYOUT_KEY = "vmax.touch-controller.v1";
 const bounded = (value: unknown, min: number, max: number) =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : undefined;
 
@@ -99,4 +99,32 @@ export function loadControllerLayout(): ControllerLayout {
   } catch {
     return defaultLayout();
   }
+}
+
+/** Returns false when this device has no room to keep it. */
+export function saveControllerLayout(layout: ControllerLayout): boolean {
+  try {
+    localStorage.setItem(CONTROLLER_LAYOUT_KEY, JSON.stringify(layout));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type LayoutHistory = { past: ControllerLayout[]; current: ControllerLayout; future: ControllerLayout[]; key?: string };
+
+/** Adds an undo step. Changes in a row with the same key, such as one slider drag, share a step. */
+export function commitLayout(history: LayoutHistory, current: ControllerLayout, key?: string): LayoutHistory {
+  if (key && key === history.key) return { ...history, current, future: [] };
+  return { past: [...history.past, history.current].slice(-40), current, future: [], key };
+}
+
+export function undoLayout({ past, current, future }: LayoutHistory): LayoutHistory {
+  const previous = past[past.length - 1];
+  return previous ? { past: past.slice(0, -1), current: previous, future: [current, ...future] } : { past, current, future };
+}
+
+export function redoLayout({ past, current, future }: LayoutHistory): LayoutHistory {
+  const [next, ...rest] = future;
+  return next ? { past: [...past, current], current: next, future: rest } : { past, current, future };
 }

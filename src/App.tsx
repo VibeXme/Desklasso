@@ -36,7 +36,7 @@ import { QrScanner } from "./components/QrScanner";
 import { StreamViewer } from "./components/StreamViewer";
 import { TitleBar } from "./components/TitleBar";
 import { FirstRun } from "./components/FirstRun";
-import { AppearanceStudio } from "./components/AppearanceStudio";
+import { AppearanceStudio, LookPicker } from "./components/AppearanceStudio";
 import { FriendsPage } from "./components/FriendsPage";
 import { AdminConsole } from "./components/AdminConsole";
 import { StreamPreview } from "./components/StreamPreview";
@@ -44,7 +44,6 @@ import { measureRefreshHz, recommendPreset, type EncoderGpu, type Recommendation
 import { loadLocalAvatar, saveLocalAvatar } from "./lib/avatar";
 import {
   BASE_THEMES,
-  PRESETS,
   applyAppearance,
   loadAppearance,
   loadWallpaper,
@@ -1955,25 +1954,9 @@ export function App() {
         buildVersion={buildVersion}
         appearancePanel={
           <div className="vmax-form">
-            <div className="vmax-looks" aria-label="Quick looks">
-              {PRESETS.map((preset) => (
-                <button type="button" key={preset.id} className="vmax-look" data-look={preset.id} aria-pressed={appearance.preset === preset.id}
-                  onClick={() => setAppearance({ ...appearance, ...preset.values, preset: preset.id })}>
-                  <span
-                    className="vmax-look-swatch"
-                    aria-hidden="true"
-                    style={{
-                      ["--look-accent" as string]: preset.values.accent,
-                      ["--look-base" as string]: BASE_THEMES.find((t) => t.id === preset.values.base)?.colors.base,
-                    }}
-                  />
-                  <strong>{preset.name}</strong>
-                  <small>{preset.note}</small>
-                </button>
-              ))}
-            </div>
+            <LookPicker appearance={appearance} onChange={setAppearance} />
             <button type="button" className="vmax-primary" disabled={view === "streaming"} onClick={() => { setSettingsOpen(false); setPage("appearance"); }}>
-              <Palette size={16} /> Open Appearance Studio
+              <Palette size={16} /> Customize in Appearance Studio
             </button>
           </div>
         }

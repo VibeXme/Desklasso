@@ -87,7 +87,7 @@
 }
 
 .touch-gamepad-control[data-selected="true"] {
-  outline: 2px solid #2393ff;
+  outline: 2px solid var(--vmax-accent);
   outline-offset: 4px;
   opacity: 1;
 }
@@ -103,111 +103,92 @@
   color: #f6f7fa;
 }
 
-.controller-editor .touch-gamepad {
-  top: calc(env(safe-area-inset-top) + 52px);
-  bottom: calc(env(safe-area-inset-bottom) + 100px);
-}
-
+/* The pad fills the same area as in a game, so a control sits where you put it.
+   The tools stay at the top, where the default layouts have no controls. */
+.controller-editor:focus { outline: none; }
 .controller-editor-header,
 .controller-editor-dock {
   position: absolute;
   z-index: 21;
-  inset-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  font-size: .8rem;
+  font-size: 13px;
+  transition: opacity 120ms;
 }
+/* See through and drag under the tools. */
+.controller-editor[data-dragging="true"] :is(.controller-editor-header, .controller-editor-dock) { opacity: .12; }
 
-.controller-editor-header { top: max(6px, env(safe-area-inset-top)); }
-.controller-editor-header h2,
-.controller-editor-actions,
-.controller-editor-row,
-.controller-editor-row label {
+.controller-editor-header {
+  top: max(6px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
   display: flex;
   align-items: center;
   gap: 6px;
+  pointer-events: none;
 }
-
-.controller-editor-header h2 {
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid #44474e;
-  border-radius: 24px;
-  background: #101114e8;
-  white-space: nowrap;
-  font-weight: 650;
-}
-
-.controller-editor-actions { margin-left: auto; }
+.controller-editor-header > button { pointer-events: auto; }
+.controller-editor-header h2 { margin: 0 auto 0 4px; font-size: 14px; font-weight: 650; white-space: nowrap; text-shadow: 0 1px 3px #000; }
 
 .controller-editor button:not(.touch-gamepad-control),
 .controller-editor select {
   display: inline-flex;
-  gap: 5px;
+  gap: 6px;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
-  padding: 4px 9px;
-  border: 1px solid #454850;
-  border-radius: 10px;
-  background: #17191e;
-  color: inherit;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 4px 10px;
+  border: 1px solid var(--vmax-control-border);
+  border-radius: var(--vmax-radius);
+  background: var(--vmax-card);
+  color: var(--vmax-text);
   white-space: nowrap;
   font: inherit;
   cursor: pointer;
 }
-
 .controller-editor button:disabled { opacity: .4; cursor: default; }
-.controller-editor button[aria-pressed="true"] {
-  background: #152c56;
-  border-color: #2b77d3;
-}
-
-.controller-editor button.controller-editor-save {
-  background: #0879df;
-  border-color: #168eff;
-  font-weight: 700;
-}
+.controller-editor button:not(.touch-gamepad-control):is([aria-expanded="true"], [aria-pressed="true"]) { border-color: var(--vmax-accent); }
+.controller-editor button.controller-editor-save:not(.touch-gamepad-control) { border-color: var(--vmax-accent); background: var(--vmax-accent); color: var(--vmax-accent-text); font-weight: 650; }
 
 .controller-editor-dock {
-  bottom: max(6px, env(safe-area-inset-bottom));
-  inset-inline: 50% auto;
+  top: calc(max(6px, env(safe-area-inset-top)) + 46px);
+  left: 50%;
   transform: translateX(-50%);
-  width: max-content;
-  max-width: calc(100% - 24px);
-  padding: 6px 10px;
-  flex-direction: column;
-  border: 1px solid #454850;
-  border-radius: 20px;
-  background: #0e0f13f2;
-  box-shadow: 0 8px 36px #0007;
+  display: grid;
+  width: min(400px, calc(100% - 20px));
+  border: 1px solid var(--vmax-line);
+  border-radius: var(--vmax-radius-lg);
+  background: var(--vmax-surface);
+  color: var(--vmax-text);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 45%);
 }
+.controller-editor-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 8px 12px; padding: 10px 12px; }
+.controller-editor-row + .controller-editor-row { border-top: 1px solid var(--vmax-line); }
+.controller-editor-row > label { display: grid; gap: 4px; min-width: 0; color: var(--vmax-muted); font-size: 12px; }
+.controller-editor-row > label > span { display: flex; justify-content: space-between; }
+.controller-editor-row select { width: 100%; font-size: 13px; }
+.controller-editor-row input { accent-color: var(--vmax-accent); }
+.controller-editor-row input[type="range"] { width: 100%; height: 24px; }
+.controller-editor-row > label.controller-editor-check { display: flex; align-items: center; gap: 8px; min-height: 38px; color: var(--vmax-text); font-size: 13px; }
+.controller-editor-buttons { display: flex; gap: 6px; }
+.controller-editor-buttons > button { flex: 1; }
+.controller-editor-dock p { margin: 0; padding: 10px 12px 0; }
+.controller-editor-dock p[role="alert"] { color: var(--vmax-danger); }
 
-.controller-editor-dock p { margin: 0; color: #ffb7b7; }
-.controller-editor-row { justify-content: center; flex-wrap: wrap; }
-.controller-editor-row input { accent-color: #2d92ff; }
-.controller-editor-row input[type="range"] { width: clamp(42px, 10vw, 110px); }
+@media (max-width: 480px) { .controller-editor-save svg { display: none; } }
+/* Phones held sideways: one line per row, between the shoulder buttons and above the sticks. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .controller-editor-dock { width: min(600px, calc(100% - 200px)); }
+  .controller-editor-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 10px; padding: 6px 10px; }
+  .controller-editor-row[aria-label="Whole layout"], .controller-editor-dock[role="alertdialog"] .controller-editor-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .controller-editor-buttons > button { min-width: 0; padding-inline: 6px; }
+  .controller-editor-row > label { gap: 1px; }
+  .controller-editor button:not(.touch-gamepad-control), .controller-editor select { min-height: 32px; padding-block: 2px; }
+  .controller-editor-row > label.controller-editor-check { min-height: 32px; }
+}
 
 .touch-gamepad[data-portrait="true"] {
   --pad-base: clamp(31px, 10vw, 56px);
   --pad-button: min(calc(var(--pad-base) * var(--pad-scale)), calc(100cqw / 9.6), calc(100cqh / 8.8));
-}
-
-@media (orientation: portrait) {
-  .controller-editor .touch-gamepad { bottom: calc(env(safe-area-inset-bottom) + 142px); }
-}
-
-@media (max-width: 480px) {
-  .controller-editor-header h2 { padding-inline: 8px; }
-  .controller-editor-header h2 svg { display: none; }
-  .controller-editor-header { gap: 4px; }
-  .controller-editor-actions { gap: 3px; }
-  .controller-editor-header button:not(.touch-gamepad-control), .controller-editor-header select { padding-inline: 5px; }
-}
-
-@media (max-width: 375px) {
-  .controller-editor-header h2 span { max-width: 75px; overflow: hidden; text-overflow: ellipsis; }
 }
 
 .stream-handle,

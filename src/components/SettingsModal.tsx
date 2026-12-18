@@ -1,22 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ChevronDown,
   CircleUser,
-  Cpu,
   Eye,
   Gamepad2,
-  LayoutGrid,
   Monitor,
-  MousePointer,
   Network,
+  Palette,
   RotateCcw,
   Server,
   Settings,
-  SlidersHorizontal,
-  ShieldCheck,
-  Sparkles,
   Users,
   Volume2,
   X,
@@ -34,10 +29,12 @@ import type {
   VmaXConfig,
 } from "../types";
 import { SpeedometerSvg } from "./BitrateGauge";
+import { ControllerEditor } from "./ControllerEditor";
+import { loadControllerLayout, saveControllerLayout } from "../config/touchController";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES } from "../config/defaults";
 import { PERFORMANCE_MODES, performanceModeOf, performanceModePatch, type SettingsPreset } from "../config/presets";
 
-export type SettingsTab = "account" | "general" | "video" | "client" | "network_audio" | "relay" | "customization" | "connections" | "advanced" | "controller";
+export type SettingsTab = "account" | "general" | "video" | "client" | "audio" | "network" | "relay" | "customization" | "connections" | "controller";
 
 interface RelaySecretsStatus {
   cloudflare_key_id: boolean;
@@ -93,21 +90,26 @@ const NVENC_NUMBER_OPTIONS = [
   { key: "refreshFrames", label: "Intra refresh length in frames", hint: "Frames over which each refresh wave is spread.", min: 1, max: 60 },
 ] as const;
 
-const CATEGORIES: readonly {
-  id: SettingsTab;
-  label: string;
-  icon: typeof Monitor;
+const CATEGORY_GROUPS: readonly {
+  title: string;
+  items: readonly { id: SettingsTab; label: string; about: string; icon: typeof Monitor }[];
 }[] = [
-  { id: "customization", label: "Appearance", icon: LayoutGrid },
-  { id: "video", label: "Host", icon: Monitor },
-  { id: "client", label: "Client", icon: Eye },
-  { id: "network_audio", label: "Network & Audio", icon: Network },
-  { id: "controller", label: "Controller", icon: Gamepad2 },
-  { id: "relay", label: "Relay", icon: Server },
-  { id: "general", label: "General", icon: Settings },
-  { id: "account", label: "Account", icon: CircleUser },
-  { id: "connections", label: "Friends", icon: Users },
-  { id: "advanced", label: "Advanced", icon: SlidersHorizontal },
+  { title: "Streaming", items: [
+    { id: "video", label: "Video", about: "What this device sends when it hosts.", icon: Monitor },
+    { id: "client", label: "Viewer", about: "How this device shows a stream it watches.", icon: Eye },
+    { id: "audio", label: "Audio", about: "The sound a host sends.", icon: Volume2 },
+    { id: "controller", label: "Controller", about: "Touch buttons and vibration.", icon: Gamepad2 },
+  ] },
+  { title: "Connection", items: [
+    { id: "network", label: "Network", about: "How devices reach each other and recover lost data.", icon: Network },
+    { id: "relay", label: "Relays", about: "Your own backup servers for when a direct connection is blocked.", icon: Server },
+    { id: "connections", label: "Friends", about: "People and networks you saved.", icon: Users },
+  ] },
+  { title: "VmaX", items: [
+    { id: "general", label: "General", about: "Updates and how VmaX starts.", icon: Settings },
+    { id: "customization", label: "Appearance", about: "Pick a look for VmaX.", icon: Palette },
+    { id: "account", label: "Account", about: "Sign in to find your own devices.", icon: CircleUser },
+  ] },
 ];
 
 const RESOLUTION_OPTIONS: readonly { value: ResolutionOption; label: string }[] = [
@@ -128,29 +130,28 @@ const AUDIO_BITRATE_OPTIONS: readonly { value: AudioBitrateKbps; label: string }
 interface SettingRowProps {
   title: string;
   hint: string;
-  icon?: ReactNode;
   children: ReactNode;
 }
 
 const FIELD_CLASS =
   "min-w-0 rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-2.5 py-2 text-sm text-[var(--vmax-text)] placeholder:text-[var(--vmax-muted)] focus:outline-none focus:border-[var(--vmax-accent)]";
 const CARD_CLASS = "rounded-xl border border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)] p-5";
-const SECTION_LABEL_CLASS =
-  "flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[var(--vmax-muted)]";
 
-function SettingRow({ title, hint, icon, children }: SettingRowProps) {
+function SettingGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)] px-5 py-4">
-      <div className="flex items-start gap-3 min-w-0">
-        {icon && (
-          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--vmax-glass-edge)] bg-[var(--vmax-card)] text-[var(--vmax-muted)]">
-            {icon}
-          </div>
-        )}
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-[var(--vmax-text)]">{title}</p>
-          <p className="text-xs text-[var(--vmax-muted)] mt-0.5">{hint}</p>
-        </div>
+    <section aria-label={title}>
+      <h4 className="mb-2 text-[13px] font-semibold text-[var(--vmax-text)]">{title}</h4>
+      <div className="vmax-list">{children}</div>
+    </section>
+  );
+}
+
+function SettingRow({ title, hint, children }: SettingRowProps) {
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-5 px-4 py-3">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-[var(--vmax-text)]">{title}</p>
+        <p className="text-xs text-[var(--vmax-muted)] mt-0.5">{hint}</p>
       </div>
       <div className="shrink-0">{children}</div>
     </div>
@@ -249,10 +250,10 @@ function hasTauriRuntime(): boolean {
 
 function NvencControls({ settings, onChange }: { settings: NvencSettings; onChange: (settings: NvencSettings) => void }) {
   return (
-    <details className="rounded-xl border border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)] p-3">
-      <summary className="cursor-pointer text-sm font-semibold text-[var(--vmax-text)]">NVIDIA NVENC tuning</summary>
-      <p className="my-2 text-xs text-[var(--vmax-muted)]">Applies when the next hosted stream starts. Supported settings vary by GPU and driver.</p>
-      <div className="space-y-2">
+    <details>
+      <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-[var(--vmax-text)]">NVIDIA NVENC tuning</summary>
+      <p className="px-4 pb-2 text-xs text-[var(--vmax-muted)]">Applies when the next hosted stream starts. Supported settings vary by GPU and driver.</p>
+      <div className="vmax-setting-rows">
         <SettingRow title="NVENC preset" hint="P4 is the default. P5 sharpens the picture further at the same bitrate; P3 and P2 lower encoder load.">
           <SelectControl id="vmax-nvenc-preset" ariaLabel="NVENC preset" value={String(settings.preset)}
             options={[{ value: "4", label: "P4" }, { value: "5", label: "P5" }, { value: "3", label: "P3" }, { value: "2", label: "P2" }]}
@@ -321,6 +322,10 @@ export function SettingsModal({
   const [uacBusy, setUacBusy] = useState(false);
   const [uacError, setUacError] = useState("");
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const category = CATEGORY_GROUPS.flatMap((group) => group.items).find(({ id }) => id === activeTab)!;
+  const [editingLayout, setEditingLayout] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [activeTab]);
   useEffect(() => {
     if (open && desktop) void invoke<boolean>("autostart_enabled").then(setAutostart).catch(() => {});
     if (open && isWindows && hasTauriRuntime()) {
@@ -413,7 +418,7 @@ export function SettingsModal({
       .catch(() => setGraphicsCaps(null));
   }, [open]);
   useEffect(() => {
-    if (!open || activeTab !== "network_audio" || !pcHost || !hasTauriRuntime()) return;
+    if (!open || activeTab !== "audio" || !pcHost || !hasTauriRuntime()) return;
     void invoke<{ id: string; name: string }[]>("list_host_audio_outputs").then(setAudioOutputs).catch(() => setAudioOutputs([]));
   }, [open, activeTab, pcHost]);
   useEffect(() => { if (open) setActiveTab(initialTab); }, [open, initialTab]);
@@ -472,6 +477,20 @@ export function SettingsModal({
     return null;
   }
 
+  if (editingLayout) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[var(--vmax-base)]" role="dialog" aria-modal="true" aria-label="Controller studio">
+        <ControllerEditor initial={loadControllerLayout()} opacity={config.customization.controllerOpacity} size={config.customization.controllerSize}
+          onClose={() => setEditingLayout(false)}
+          onSave={(layout) => {
+            if (!saveControllerLayout(layout)) return false;
+            setEditingLayout(false);
+            return true;
+          }} />
+      </div>
+    );
+  }
+
   return (
     <div
       className="vmax-settings-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-2.5 sm:p-8"
@@ -524,258 +543,148 @@ export function SettingsModal({
               className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-1 gap-1.5"
               aria-label="Settings categories"
             >
-              {CATEGORIES.map((cat) => {
-                const Icon = cat.icon;
-                const active = activeTab === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setActiveTab(cat.id)}
-                    aria-pressed={active}
-                    className={`flex min-w-0 items-center gap-2.5 rounded-lg min-h-[38px] px-3 py-2 text-left transition-colors cursor-pointer touch-manipulation ${
-                      active
-                        ? "vmax-active-tab"
-                        : "text-[var(--vmax-muted)] border border-transparent hover:bg-[var(--vmax-card)] hover:text-[var(--vmax-text)]"
-                    }`}
-                  >
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${active ? "text-[var(--vmax-accent)]" : "text-[var(--vmax-muted)]"}`}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-medium leading-tight">
-                        {cat.label}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
+              {CATEGORY_GROUPS.map((group) => (
+                <Fragment key={group.title}>
+                  <p className="vmax-settings-nav-title hidden md:block">{group.title}</p>
+                  {group.items.map((cat) => {
+                    const Icon = cat.icon;
+                    const active = activeTab === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setActiveTab(cat.id)}
+                        aria-pressed={active}
+                        className={`flex min-w-0 items-center gap-2.5 rounded-lg min-h-[38px] px-3 py-2 text-left transition-colors cursor-pointer touch-manipulation ${
+                          active
+                            ? "vmax-active-tab"
+                            : "text-[var(--vmax-muted)] border border-transparent hover:bg-[var(--vmax-card)] hover:text-[var(--vmax-text)]"
+                        }`}
+                      >
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${active ? "text-[var(--vmax-accent)]" : "text-[var(--vmax-muted)]"}`}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-medium leading-tight">
+                            {cat.label}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </Fragment>
+              ))}
             </nav>
           </aside>
 
           {/* Content Area */}
-          <div className="vmax-settings-content flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-8 space-y-5">
-            {activeTab === "account" && accountPanel}
-            {activeTab === "general" && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className={SECTION_LABEL_CLASS}>
-                    <Settings className="h-3.5 w-3.5" />
-                    <span>General</span>
-                  </div>
-                </div>
-
-                {updatePanel}
-
-                <section className="vmax-preset-panel" aria-label="Settings presets">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[var(--vmax-text)]">Presets</p>
-                      <p className="text-xs text-[var(--vmax-muted)]">
-                        One click sets resolution, FPS, bitrate, pacing, FEC, packet window, audio and the overlay together.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        aria-label="New preset name"
-                        placeholder="Name this setup"
-                        value={presetName}
-                        maxLength={40}
-                        onChange={(event) => setPresetName(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Enter") return;
-                          event.preventDefault();
-                          onSavePreset(presetName);
-                          setPresetName("");
-                        }}
-                        className={FIELD_CLASS}
-                      />
-                      <button
-                        type="button"
-                        className="vmax-secondary"
-                        onClick={() => {
-                          onSavePreset(presetName);
-                          setPresetName("");
-                        }}
-                      >
-                        Save current
-                      </button>
-                    </div>
-                  </div>
-                  <div className="vmax-chip-row vmax-preset-row mt-3">
-                    {presets.map((preset) => (
-                      <span
-                        key={preset.id}
-                        className="vmax-preset-chip"
-                      >
-                        <button
-                          type="button"
-                          aria-pressed={preset.id === activePresetId}
-                          title={preset.summary}
-                          onClick={() => onApplyPreset(preset.id)}
-                        >
-                          {preset.name}
-                        </button>
-                        {!preset.builtin && (
-                          <button
-                            type="button"
-                            className="vmax-preset-remove"
-                            aria-label={`Delete preset ${preset.name}`}
-                            title="Delete this preset"
-                            onClick={() => onDeletePreset(preset.id)}
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                  {activePreset ? (
-                    <p className="vmax-status mt-3" role="status">
-                      {activePreset.summary}
-                    </p>
-                  ) : (
-                    <p className="vmax-status mt-3" role="status">
-                      Custom settings — save them as a preset to come back to them later.
-                    </p>
-                  )}
-                </section>
-                <section className="vmax-preset-panel" aria-label="Performance mode">
-                  <p className="text-sm font-semibold text-[var(--vmax-text)]">Performance mode</p>
-                  <p className="text-xs text-[var(--vmax-muted)]">
-                    How hard the host GPU works on each frame. No mode lowers the frame rate.
-                  </p>
-                  <div className="vmax-chip-row vmax-preset-row mt-3">
-                    {PERFORMANCE_MODES.map((mode) => (
-                      <span key={mode.id} className="vmax-preset-chip">
-                        <button
-                          type="button"
-                          aria-pressed={performanceModeOf(config.video) === mode.id}
-                          title={mode.summary}
-                          onClick={() => onUpdateVideo(performanceModePatch(config.video, mode.id))}
-                        >
-                          {mode.label}
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                  <p className="vmax-status mt-3" role="status">
-                    {PERFORMANCE_MODES.find((mode) => mode.id === performanceModeOf(config.video))?.summary
-                      ?? "Custom encoder settings. Pick a mode to reset them."}
-                  </p>
-                </section>
-                {desktop && (
-                  <div className="space-y-3.5">
-                    <SettingRow
-                      title="Start minimized to tray on boot"
-                      hint={autostartError ? autostartError : "Keep VmaX available from the desktop tray."}
-                    >
-                      <ToggleSwitch
-                        checked={autostart}
-                        ariaLabel="Start minimized to tray on boot"
-                        onToggle={() => {
-                          const enabled = !autostart;
-                          setAutostartError("");
-                          void invoke("set_autostart", { enabled })
-                            .then(() => setAutostart(enabled))
-                            .catch((error) => setAutostartError(String(error)));
-                        }}
-                      />
-                    </SettingRow>
-                    {isWindows && (
-                      <SettingRow
-                        title="Run as administrator"
-                        hint={runAsAdminError ? runAsAdminError : "Lets people you host control Task Manager and other administrator apps. Windows asks each time VmaX starts. Applies next time you open VmaX."}
-                      >
-                        <ToggleSwitch
-                          checked={runAsAdmin}
-                          ariaLabel="Run as administrator"
-                          onToggle={() => {
-                            const enabled = !runAsAdmin;
-                            setRunAsAdminError("");
-                            void invoke("set_run_as_admin", { enabled })
-                              .then(() => setRunAsAdmin(enabled))
-                              .catch((error) => setRunAsAdminError(String(error)));
-                          }}
-                        />
-                      </SettingRow>
-                    )}
-                    {isWindows && (
-                      <section className={CARD_CLASS + " space-y-3"} aria-label="UAC & lock-screen control">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-semibold text-[var(--vmax-text)]">UAC &amp; lock-screen control (service)</p>
-                            <p className="text-xs text-[var(--vmax-muted)] mt-0.5">
-                              Optional Windows background service that keeps video and clicks working on User Account Control prompts and the lock screen.
-                            </p>
-                          </div>
-                          <span className={`vmax-chip ${uacStatus?.running ? "vmax-chip-accent" : ""}`}>
-                            {uacStatus?.running
-                              ? "Running"
-                              : uacStatus?.installed
-                                ? "Stopped"
-                                : "Not installed"}
-                          </span>
-                        </div>
-                        <div className="vmax-warning-box">
-                          <strong>Security warning:</strong> This service runs with full system rights. Anyone you let control your PC — including a friend with <em>Skip approval</em> enabled — could click <strong>Yes</strong> on Windows admin prompts.
-                        </div>
-                        {uacStatus?.installed && uacStatus.running && !uacStatus.processElevated && (
-                          <p className="text-xs text-[var(--vmax-warm)]" role="status">
-                            Run as administrator is off, so VmaX cannot connect to VmaXService for UAC or lock-screen prompts. Turn Run as administrator back on and restart VmaX.
-                          </p>
-                        )}
-                        {!uacStatus?.installed && uacStatus && !uacStatus.helperPresent && (
-                          <p className="text-xs text-[var(--vmax-muted)]">
-                            Install via <code>VmaX-Setup.exe</code> (or place <code>VmaXService.exe</code> next to <code>VmaX.exe</code>) to enable this switch.
-                          </p>
-                        )}
-                        {uacError && <p className="vmax-error text-xs" role="alert">{uacError}</p>}
-                        <div className="flex flex-wrap gap-2">
-                          {!uacStatus?.installed ? (
-                            <button
-                              type="button"
-                              className="vmax-secondary"
-                              disabled={uacBusy || !uacStatus?.helperPresent}
-                              onClick={() => void runUacAction("install")}
-                            >
-                              {uacBusy ? "Installing…" : "Install service (Admin)"}
-                            </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="vmax-secondary"
-                                disabled={uacBusy}
-                                onClick={() => void runUacAction(uacStatus.running ? "stop" : "start")}
-                              >
-                                {uacBusy ? "Working…" : uacStatus.running ? "Stop service" : "Start service"}
-                              </button>
-                              <button
-                                type="button"
-                                className="vmax-secondary vmax-danger-button"
-                                disabled={uacBusy}
-                                onClick={() => void runUacAction("uninstall")}
-                              >
-                                Uninstall service
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </section>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+          <div ref={contentRef} className="vmax-settings-content flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-7 space-y-6">
+            <header>
+              <h3 className="text-base font-semibold text-[var(--vmax-text)]">{category.label}</h3>
+              <p className="mt-0.5 text-xs text-[var(--vmax-muted)]">{category.about}</p>
+            </header>
             {activeTab === "video" && (
               <>
-                <div className={SECTION_LABEL_CLASS}>
-                  <Monitor className="h-3.5 w-3.5" />
-                  <span>Host &middot; what this PC streams</span>
+                <div className="grid gap-3">
+                  <section className="vmax-preset-panel" aria-label="Settings presets">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--vmax-text)]">Presets</p>
+                        <p className="text-xs text-[var(--vmax-muted)]">
+                          One click sets resolution, FPS, bitrate, pacing, FEC, packet window, audio and the overlay together.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          aria-label="New preset name"
+                          placeholder="Name this setup"
+                          value={presetName}
+                          maxLength={40}
+                          onChange={(event) => setPresetName(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Enter") return;
+                            event.preventDefault();
+                            onSavePreset(presetName);
+                            setPresetName("");
+                          }}
+                          className={FIELD_CLASS}
+                        />
+                        <button
+                          type="button"
+                          className="vmax-secondary"
+                          onClick={() => {
+                            onSavePreset(presetName);
+                            setPresetName("");
+                          }}
+                        >
+                          Save current
+                        </button>
+                      </div>
+                    </div>
+                    <div className="vmax-chip-row vmax-preset-row mt-3">
+                      {presets.map((preset) => (
+                        <span
+                          key={preset.id}
+                          className="vmax-preset-chip"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={preset.id === activePresetId}
+                            title={preset.summary}
+                            onClick={() => onApplyPreset(preset.id)}
+                          >
+                            {preset.name}
+                          </button>
+                          {!preset.builtin && (
+                            <button
+                              type="button"
+                              className="vmax-preset-remove"
+                              aria-label={`Delete preset ${preset.name}`}
+                              title="Delete this preset"
+                              onClick={() => onDeletePreset(preset.id)}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                    {activePreset ? (
+                      <p className="vmax-status mt-3" role="status">
+                        {activePreset.summary}
+                      </p>
+                    ) : (
+                      <p className="vmax-status mt-3" role="status">
+                        Custom settings — save them as a preset to come back to them later.
+                      </p>
+                    )}
+                  </section>
+                  <section className="vmax-preset-panel" aria-label="Performance mode">
+                    <p className="text-sm font-semibold text-[var(--vmax-text)]">Performance mode</p>
+                    <p className="text-xs text-[var(--vmax-muted)]">
+                      How hard the host GPU works on each frame. No mode lowers the frame rate.
+                    </p>
+                    <div className="vmax-chip-row vmax-preset-row mt-3">
+                      {PERFORMANCE_MODES.map((mode) => (
+                        <span key={mode.id} className="vmax-preset-chip">
+                          <button
+                            type="button"
+                            aria-pressed={performanceModeOf(config.video) === mode.id}
+                            title={mode.summary}
+                            onClick={() => onUpdateVideo(performanceModePatch(config.video, mode.id))}
+                          >
+                            {mode.label}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <p className="vmax-status mt-3" role="status">
+                      {PERFORMANCE_MODES.find((mode) => mode.id === performanceModeOf(config.video))?.summary
+                        ?? "Custom encoder settings. Pick a mode to reset them."}
+                    </p>
+                  </section>
                 </div>
-
-                <div className="space-y-3.5">
+                <SettingGroup title="Picture">
                   <SettingRow
                     title="Resolution"
                     hint="Target capture and display canvas size"
@@ -791,17 +700,18 @@ export function SettingsModal({
                       }}
                     />
                   </SettingRow>
-
                   <SettingRow
-                    title="Automatic configuration"
-                    hint="Picks the codec and follows the available bandwidth, without going over your frame rate and resolution."
+                    title="Lock resolution"
+                    hint="Keep the selected frame size within the host display’s limits."
                   >
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" className="vmax-secondary" onClick={onAutomaticConfig}>Auto configure</button>
-                      <button type="button" className="vmax-secondary" onClick={onLongDistanceConfig}>Weak or distant connection</button>
-                    </div>
+                    <ToggleSwitch
+                      checked={config.video.lockResolution}
+                      onToggle={() =>
+                        onUpdateVideo({ lockResolution: !config.video.lockResolution })
+                      }
+                      ariaLabel="Lock stream resolution"
+                    />
                   </SettingRow>
-
                   <SettingRow
                     title="Frame rate"
                     hint="Maximum frames encoded per second"
@@ -817,7 +727,6 @@ export function SettingsModal({
                       }}
                     />
                   </SettingRow>
-
                   <SettingRow
                     title="Constant FPS"
                     hint={`Keep sending at the selected ${config.video.framerate} FPS, even when the desktop is static.`}
@@ -832,9 +741,44 @@ export function SettingsModal({
                       />
                     )}
                   </SettingRow>
-
-                  {/* Target Bitrate Slider + Synchronized Speedometer */}
-                  <div className={CARD_CLASS}>
+                  <SettingRow title="Chroma sampling" hint="4:4:4 preserves colored text and one-pixel edges. The next session uses 4:2:0 if either device lacks HEVC 4:4:4 support.">
+                    <SelectControl id="vmax-chroma" ariaLabel="Chroma sampling" value={config.video.chroma}
+                      options={[
+                        { value: "420", label: "4:2:0 · wider compatibility" },
+                        { value: "444", label: "4:4:4 · sharper colored text" },
+                      ]}
+                      onChangeValue={(value) => onUpdateVideo({ chroma: value === "444" ? "444" : "420" })} />
+                  </SettingRow>
+                  <SettingRow
+                    title="Host sharpening"
+                    hint="Hardware sharpening on the scaling pass. 0 is off; 40-60 restores detail lost to downscaling."
+                  >
+                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
+                      <input
+                        type="range"
+                        aria-label="Sharpness"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={config.video.sharpness}
+                        className="w-24 accent-[var(--vmax-accent)]"
+                        onChange={(event) => onUpdateVideo({ sharpness: Number(event.target.value) })}
+                      />
+                      <span className="min-w-11 tabular-nums">{config.video.sharpness}%</span>
+                    </div>
+                  </SettingRow>
+                </SettingGroup>
+                <SettingGroup title="Bitrate">
+                  <SettingRow
+                    title="Automatic configuration"
+                    hint="Auto picks the codec and follows the available bandwidth, without going over your frame rate and resolution."
+                  >
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className="vmax-secondary" onClick={onAutomaticConfig}>Auto configure</button>
+                      <button type="button" className="vmax-secondary" onClick={onLongDistanceConfig}>Weak or distant connection</button>
+                    </div>
+                  </SettingRow>
+                  <div className="p-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
                       <div className="flex-1 space-y-4">
                         <div className="flex items-center justify-between gap-3">
@@ -844,7 +788,7 @@ export function SettingsModal({
                               Video bitrate before audio and packet recovery overhead
                             </p>
                           </div>
-                          <span className="rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-3 py-1 font-mono text-xs font-semibold text-[var(--vmax-text)] tabular-nums">
+                          <span className="rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] whitespace-nowrap px-3 py-1 font-mono text-xs font-semibold text-[var(--vmax-text)] tabular-nums">
                             {config.video.bitrateMbps} Mbps
                           </span>
                         </div>
@@ -882,16 +826,45 @@ export function SettingsModal({
                       </div>
                     </div>
                   </div>
-
-                  <SettingRow title="Chroma sampling" hint="4:4:4 preserves colored text and one-pixel edges. The next session uses 4:2:0 if either device lacks HEVC 4:4:4 support.">
-                    <SelectControl id="vmax-chroma" ariaLabel="Chroma sampling" value={config.video.chroma}
+                  <SettingRow
+                    title="Bitrate mode"
+                    hint="Fixed never lowers the picture for the connection: if it really can’t carry the bitrate, the stream pauses for a moment to catch up instead of getting blurry. Adaptive lowers the bitrate during a real slowdown and goes straight back after it."
+                  >
+                    <SelectControl
+                      id="vmax-bitrate-mode"
+                      ariaLabel="Bitrate mode"
+                      value={config.video.unlimitedBitrate ? "fixed" : "adaptive"}
                       options={[
-                        { value: "420", label: "4:2:0 · wider compatibility" },
-                        { value: "444", label: "4:4:4 · sharper colored text" },
+                        { value: "fixed", label: "Fixed · never lower quality" },
+                        { value: "adaptive", label: "Adaptive · use available bandwidth" },
                       ]}
-                      onChangeValue={(value) => onUpdateVideo({ chroma: value === "444" ? "444" : "420" })} />
+                      onChangeValue={(value) => onUpdateVideo({ unlimitedBitrate: value === "fixed" })}
+                    />
                   </SettingRow>
-
+                  <SettingRow title="Frame pacing" hint="Choose what the next hosted stream prioritizes as bandwidth falls.">
+                    <SelectControl
+                      id="vmax-frame-pacing"
+                      ariaLabel="Frame pacing"
+                      value={config.video.framePacing}
+                      options={[
+                        { value: "balanced", label: "Balanced" },
+                        { value: "motion", label: "Smoother motion" },
+                        { value: "detail", label: "Sharper frames" },
+                      ]}
+                      onChangeValue={(value) => onUpdateVideo({ framePacing: value as FramePacing })}
+                    />
+                  </SettingRow>
+                  <SettingRow title="Host upload speed" hint="Mbps available to the host. Video uses up to 80%.">
+                    <input aria-label="Host upload speed in Mbps" type="number" min={1} max={1000} value={config.video.hostUploadMbps}
+                      onChange={e => onUpdateVideo({ hostUploadMbps: Math.max(1, Math.min(1000, Math.round(Number(e.target.value)))) })}
+                      className={FIELD_CLASS + " w-24 text-right"} />
+                  </SettingRow>
+                  <SettingRow title="Keep a minimum quality per viewer" hint="Reserves 10 Mbps (HEVC) or 12 Mbps (H.264) for each viewer, so fewer people can join on a slow upload.">
+                    <ToggleSwitch ariaLabel="Enforce minimum quality" checked={config.video.strictQuality}
+                      onToggle={() => onUpdateVideo({ strictQuality: !config.video.strictQuality })} />
+                  </SettingRow>
+                </SettingGroup>
+                <SettingGroup title="Encoder">
                   <SettingRow title="Preferred codec" hint="The next hosted stream tries this codec first when both devices support it.">
                     <SelectControl id="vmax-stream-codec" ariaLabel="Preferred codec" value={config.video.codec}
                       options={[
@@ -903,11 +876,9 @@ export function SettingsModal({
                       ]}
                       onChangeValue={(value) => onUpdateVideo({ codec: value as StreamVideoSettings["codec"] })} />
                   </SettingRow>
-
                   <SettingRow
                     title="Encode with"
                     hint="The graphics card that compresses the stream. Automatic picks the fastest one. The CPU is slower."
-                    icon={<Cpu className="h-4 w-4" />}
                   >
                     <SelectControl id="vmax-encoder-gpu" ariaLabel="Encode with"
                       value={video.encoder === "software" ? CPU_ENCODER : video.encoderGpu}
@@ -921,85 +892,300 @@ export function SettingsModal({
                       onChangeValue={(value) => onUpdateVideo(value === CPU_ENCODER
                         ? { encoder: "software" } : { encoder: "hardware", encoderGpu: value })} />
                   </SettingRow>
-                </div>
+                  {config.video.encoder === "hardware" && (!pickedGpu || pickedGpu.vendor_id === NVIDIA_VENDOR_ID) && (
+                    <NvencControls settings={config.video.nvenc} onChange={(nvenc) => onUpdateVideo({ nvenc })} />
+                  )}
+                </SettingGroup>
               </>
             )}
-
             {activeTab === "client" && (
               <>
-                <div className={SECTION_LABEL_CLASS}>
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>Client &middot; how this PC shows a stream</span>
-                </div>
-                <div className="space-y-3.5">
-                {isWindows ? (
+                <SettingGroup title="Picture">
+                  {isWindows ? (
+                    <SettingRow
+                      title="Viewer graphics"
+                      hint={graphicsCaps
+                        ? `Drawing with ${graphicsCaps.viewer} now. ${graphicsCaps.d3d11 ? "" : "Direct3D 11 isn't working on this PC, so Auto uses OpenGL. "}Applies next time you open VmaX.`
+                        : "Applies next time you open VmaX."}
+                    >
+                      <SelectControl
+                        id="vmax-viewer-graphics"
+                        ariaLabel="Viewer graphics"
+                        value={video.renderer === "d3d12" ? "auto" : video.renderer}
+                        options={[
+                          { value: "auto", label: "Auto" },
+                          { value: "d3d11", label: "Direct3D 11" },
+                          ...(graphicsCaps?.vulkan === false && video.renderer !== "vulkan"
+                            ? [] : [{ value: "vulkan", label: "Vulkan" }]),
+                          { value: "opengl", label: "OpenGL · older graphics cards" },
+                        ]}
+                        onChangeValue={(value) => onUpdateVideo({ renderer: value as GraphicsBackend })} />
+                    </SettingRow>
+                  ) : (
+                    <SettingRow
+                      title="Graphics backend"
+                      hint={graphicsCaps?.note ?? "Detecting graphics backend…"}
+                    >
+                      <span className="text-sm text-[var(--vmax-text)]">{graphicsCaps?.effective ?? "—"}</span>
+                    </SettingRow>
+                  )}
+                  <SettingRow title="Viewer sharpening" hint="Sharpens the picture on this device. 0% turns it off.">
+                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
+                      <input type="range" aria-label="Viewer sharpening" min={0} max={100} step={5}
+                        value={config.video.viewerSharpness} className="w-24 accent-[var(--vmax-accent)]"
+                        onChange={(event) => onUpdateVideo({ viewerSharpness: Number(event.target.value) })} />
+                      <span className="min-w-11 tabular-nums">{config.video.viewerSharpness}%</span>
+                    </div>
+                  </SettingRow>
                   <SettingRow
-                    title="Viewer graphics"
-                    hint={graphicsCaps
-                      ? `Drawing with ${graphicsCaps.viewer} now. ${graphicsCaps.d3d11 ? "" : "Direct3D 11 isn't working on this PC, so Auto uses OpenGL. "}Applies next time you open VmaX.`
-                      : "Applies next time you open VmaX."}
+                    title="Host cursor"
+                    hint="The host draws the pointer into the video. Turn it off to use this device's pointer, which moves instantly but only follows your own input."
+                  >
+                    <ToggleSwitch
+                      checked={config.network.hardwareCursor}
+                      onToggle={() =>
+                        onUpdateNetwork({
+                          hardwareCursor: !config.network.hardwareCursor,
+                        })
+                      }
+                      ariaLabel="Toggle hardware cursor"
+                    />
+                  </SettingRow>
+                </SettingGroup>
+                <SettingGroup title="On screen">
+                  <SettingRow
+                    title="Stats overlay"
+                    hint="Show FPS, ping, delay and packet loss while streaming. Click it, or press Ctrl+Shift+M, for every detail."
+                  >
+                    <ToggleSwitch
+                      checked={config.customization.statsOverlay}
+                      onToggle={() =>
+                        onUpdateCustomization({
+                          statsOverlay: !config.customization.statsOverlay,
+                        })
+                      }
+                      ariaLabel="Toggle stats overlay"
+                    />
+                  </SettingRow>
+                </SettingGroup>
+              </>
+            )}
+            {activeTab === "audio" && (
+              <>
+                <SettingGroup title="Sound">
+                  <SettingRow title="Stream computer audio" hint="Capture playback in the next hosted session.">
+                    <ToggleSwitch
+                      checked={config.audio.streamComputerAudio}
+                      onToggle={() => onUpdateAudio({ streamComputerAudio: !config.audio.streamComputerAudio })}
+                      ariaLabel="Stream computer audio"
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    title="Audio bitrate"
+                    hint="Opus stereo frame bandwidth"
                   >
                     <SelectControl
-                      id="vmax-viewer-graphics"
-                      ariaLabel="Viewer graphics"
-                      value={video.renderer === "d3d12" ? "auto" : video.renderer}
+                      id="vmax-audio-bitrate"
+                      ariaLabel="Audio bitrate"
+                      value={String(config.audio.bitrateKbps)}
+                      options={AUDIO_BITRATE_OPTIONS.map((o) => ({
+                        value: String(o.value),
+                        label: o.label,
+                      }))}
+                      onChangeValue={(val) => {
+                        const num = Number(val);
+                        const match = AUDIO_BITRATE_OPTIONS.find((o) => o.value === num);
+                        if (match) onUpdateAudio({ bitrateKbps: match.value });
+                      }}
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    title="Noise suppression"
+                    hint="Filters background noise out of the audio the host sends."
+                  >
+                    <ToggleSwitch
+                      checked={config.audio.aiNoiseSuppression}
+                      onToggle={() =>
+                        onUpdateAudio({
+                          aiNoiseSuppression: !config.audio.aiNoiseSuppression,
+                        })
+                      }
+                      ariaLabel="Noise suppression"
+                    />
+                  </SettingRow>
+                </SettingGroup>
+                {pcHost && (
+                  <SettingGroup title="What this PC shares">
+                    {pcHost && (
+                      <SettingRow title="Exclude Discord audio" hint="Open Discord desktop before hosting. VmaX shares other apps across playback devices.">
+                        <ToggleSwitch checked={config.audio.excludeDiscord} ariaLabel="Exclude Discord audio"
+                          onToggle={() => onUpdateAudio({ excludeDiscord: !config.audio.excludeDiscord, gameOnly: false })} />
+                      </SettingRow>
+                    )}
+                    {pcHost && !config.audio.excludeDiscord && (
+                      <SettingRow title="Game audio only" hint={`Share one ${isWindows ? "Windows " : ""}process and its child processes while keeping Discord private. Applies the next time you host.`}>
+                        <ToggleSwitch checked={config.audio.gameOnly} ariaLabel="Game audio only"
+                          onToggle={() => onUpdateAudio({ gameOnly: !config.audio.gameOnly })} />
+                      </SettingRow>
+                    )}
+                    {pcHost && config.audio.gameOnly && !config.audio.excludeDiscord && (
+                      <SettingRow title="Game process ID" hint={isWindows
+                        ? "Open Task Manager → Details and enter the PID of the running game. Update it after restarting the game."
+                        : "Open your system monitor, or run pidof with the game's name, and enter the PID of the running game. Update it after restarting the game."}>
+                        <input aria-label="Game process ID" type="text" inputMode="numeric" maxLength={10}
+                          className={FIELD_CLASS + " w-32"}
+                          value={config.audio.gamePid} onChange={(event) => onUpdateAudio({ gamePid: event.target.value.replace(/\D/g, "") })} />
+                      </SettingRow>
+                    )}
+                    {pcHost && !config.audio.gameOnly && !config.audio.excludeDiscord && (
+                      <SettingRow title="Host audio output" hint="Shares everything played through this device. Applies the next time you host.">
+                        <SelectControl
+                          id="vmax-host-audio-output"
+                          ariaLabel="Host audio output"
+                          value={config.audio.outputDeviceId}
+                          options={[
+                            { value: "", label: isWindows ? "Windows default playback" : "Default output" },
+                            ...(config.audio.outputDeviceId && !audioOutputs.some((device) => device.id === config.audio.outputDeviceId)
+                              ? [{ value: config.audio.outputDeviceId, label: "Saved device (unavailable)" }] : []),
+                            ...audioOutputs.map((device) => ({ value: device.id, label: device.name })),
+                          ]}
+                          onChangeValue={(value) => onUpdateAudio({ outputDeviceId: value })}
+                        />
+                      </SettingRow>
+                    )}
+                  </SettingGroup>
+                )}
+              </>
+            )}
+            {activeTab === "controller" && (
+              <>
+                <SettingGroup title="Touch controls">
+                  <SettingRow title="Button layout" hint="Move, resize, hide or remap the on-screen buttons.">
+                    <button type="button" className="vmax-secondary" onClick={() => setEditingLayout(true)}>Edit layout</button>
+                  </SettingRow>
+                  <SettingRow title="Touch control size" hint="Adjust the size for your grip.">
+                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
+                      <input type="range" aria-label="Touch control size" min={75} max={115} value={config.customization.controllerSize}
+                        className="w-24 accent-[var(--vmax-accent)]"
+                        onChange={(event) => onUpdateCustomization({ controllerSize: Number(event.target.value) })} />
+                      <span className="min-w-10 tabular-nums">{config.customization.controllerSize}%</span>
+                    </div>
+                  </SettingRow>
+                  <SettingRow title="Touch control opacity" hint="Used until you set an opacity in the layout editor.">
+                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
+                      <input type="range" aria-label="Touch control opacity" min={35} max={100} value={config.customization.controllerOpacity}
+                        className="w-24 accent-[var(--vmax-accent)]"
+                        onChange={(event) => onUpdateCustomization({ controllerOpacity: Number(event.target.value) })} />
+                      <span className="min-w-10 tabular-nums">{config.customization.controllerOpacity}%</span>
+                    </div>
+                  </SettingRow>
+                </SettingGroup>
+                <SettingGroup title="Vibration">
+                  <SettingRow title="Controller haptic feedback" hint="Vibrate supported controllers on host game rumble events.">
+                    <ToggleSwitch
+                      checked={config.customization.hapticsEnabled}
+                      ariaLabel="Controller haptic feedback"
+                      onToggle={() => onUpdateCustomization({ hapticsEnabled: !config.customization.hapticsEnabled })}
+                    />
+                  </SettingRow>
+                  <SettingRow title="Vibration intensity" hint="Strength of controller vibration motors.">
+                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
+                      <input type="range" aria-label="Vibration intensity" min={0} max={100} value={config.customization.hapticsIntensity}
+                        disabled={!config.customization.hapticsEnabled} className="w-24 accent-[var(--vmax-accent)]"
+                        onChange={(event) => onUpdateCustomization({ hapticsIntensity: Number(event.target.value) })} />
+                      <span className="min-w-10 tabular-nums">{config.customization.hapticsIntensity}%</span>
+                    </div>
+                  </SettingRow>
+                </SettingGroup>
+              </>
+            )}
+            {activeTab === "network" && (
+              <>
+                <SettingGroup title="Connection">
+                  <SettingRow
+                    title="Protocol"
+                    hint="Auto uses Raw UDP when a direct probe succeeds and WebRTC otherwise."
+                  >
+                    <SelectControl
+                      id="vmax-transport"
+                      ariaLabel="Transport protocol"
+                      value={config.network.protocol}
                       options={[
                         { value: "auto", label: "Auto" },
-                        { value: "d3d11", label: "Direct3D 11" },
-                        ...(graphicsCaps?.vulkan === false && video.renderer !== "vulkan"
-                          ? [] : [{ value: "vulkan", label: "Vulkan" }]),
-                        { value: "opengl", label: "OpenGL · older graphics cards" },
+                        { value: "quic", label: "Legacy QUIC" },
+                        { value: "raw_udp", label: "Legacy Raw UDP" },
                       ]}
-                      onChangeValue={(value) => onUpdateVideo({ renderer: value as GraphicsBackend })} />
+                      onChangeValue={(protocol) => {
+                        if (protocol === "auto" || protocol === "quic" || protocol === "raw_udp")
+                          onUpdateNetwork({ protocol });
+                      }}
+                    />
                   </SettingRow>
-                ) : (
                   <SettingRow
-                    title="Graphics backend"
-                    hint={graphicsCaps?.note ?? "Detecting graphics backend…"}
+                    title="Relays for blocked connections"
+                    hint={(config.network.turnServer ?? "").trim()
+                      ? `TURN server configured (${config.network.turnServer?.trim()}).`
+                      : "Optional fallback relays when direct peer-to-peer is blocked."}
                   >
-                    <span className="text-sm text-[var(--vmax-text)]">{graphicsCaps?.effective ?? "—"}</span>
+                    <button type="button" className="vmax-secondary" onClick={() => setActiveTab("relay")}>
+                      Manage relays
+                    </button>
                   </SettingRow>
-                )}
-                <SettingRow title="Viewer sharpening" hint="Sharpens the picture on this device. 0% turns it off.">
-                  <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
-                    <input type="range" aria-label="Viewer sharpening" min={0} max={100} step={5}
-                      value={config.video.viewerSharpness} className="w-24 accent-[var(--vmax-accent)]"
-                      onChange={(event) => onUpdateVideo({ viewerSharpness: Number(event.target.value) })} />
-                    <span className="min-w-11 tabular-nums">{config.video.viewerSharpness}%</span>
+                </SettingGroup>
+                <SettingGroup title="Weak connections">
+                  <div className="space-y-4 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div>
+                          <p className="text-sm font-medium text-[var(--vmax-text)]">
+                            Forward Error Correction (FEC)
+                          </p>
+                          <p className="text-xs text-[var(--vmax-muted)] mt-0.5">
+                            Starting parity budget. Enabled QUIC sessions adapt it to packet loss.
+                          </p>
+                        </div>
+                      </div>
+                      <span className="rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-3 py-1 font-mono text-xs font-semibold text-[var(--vmax-text)] tabular-nums">
+                        {config.network.fecRedundancyPct}%
+                      </span>
+                    </div>
+
+                    <div className="py-1">
+                      <input
+                        id="vmax-fec-slider"
+                        type="range"
+                        min={0}
+                        max={20}
+                        step={1}
+                        value={config.network.fecRedundancyPct}
+                        aria-label="Forward Error Correction redundancy percentage"
+                        onChange={(e) =>
+                          onUpdateNetwork({
+                            fecRedundancyPct: Number(e.target.value),
+                          })
+                        }
+                        className="w-full h-2.5 sm:h-1.5 rounded-lg bg-[var(--vmax-line)] accent-[var(--vmax-accent)] cursor-pointer touch-manipulation"
+                      />
+                      <div className="flex justify-between text-[10px] font-mono text-[var(--vmax-muted)] mt-2">
+                        <span>0% &middot; off</span>
+                        <span>10%</span>
+                        <span>20%</span>
+                      </div>
+                    </div>
                   </div>
-                </SettingRow>
-                <SettingRow title="Packet recovery window" hint="Allow extra time for late packets and short send bursts on the next connection. Complete frames play immediately.">
-                  <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
-                    <input type="range" aria-label="Packet recovery window" min={8} max={80} step={1}
-                      value={config.network.packetWindowMs} className="w-24 accent-[var(--vmax-accent)]"
-                      onChange={(event) => onUpdateNetwork({ packetWindowMs: Number(event.target.value) })} />
-                    <span className="min-w-11 tabular-nums">{config.network.packetWindowMs} ms</span>
-                  </div>
-                </SettingRow>
-                <SettingRow
-                  title="Stats Overlay"
-                  hint="Show FPS, ping, delay and packet loss while streaming. Click it, or press Ctrl+Shift+M, for every detail."
-                >
-                  <ToggleSwitch
-                    checked={config.customization.statsOverlay}
-                    onToggle={() =>
-                      onUpdateCustomization({
-                        statsOverlay: !config.customization.statsOverlay,
-                      })
-                    }
-                    ariaLabel="Toggle stats overlay"
-                  />
-                </SettingRow>
-                </div>
+                  <SettingRow title="Packet recovery window" hint="Allow extra time for late packets and short send bursts on the next connection. Complete frames play immediately.">
+                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
+                      <input type="range" aria-label="Packet recovery window" min={8} max={80} step={1}
+                        value={config.network.packetWindowMs} className="w-24 accent-[var(--vmax-accent)]"
+                        onChange={(event) => onUpdateNetwork({ packetWindowMs: Number(event.target.value) })} />
+                      <span className="min-w-11 tabular-nums">{config.network.packetWindowMs} ms</span>
+                    </div>
+                  </SettingRow>
+                </SettingGroup>
               </>
             )}
             {activeTab === "relay" && (
               <>
-                <div className={SECTION_LABEL_CLASS}>
-                  <Server className="h-3.5 w-3.5" />
-                  <span>Relay</span>
-                </div>
-
                 <div className="space-y-3.5">
                   <section className="vmax-preset-panel" aria-label="Host relay">
                     <p className="text-sm font-semibold text-[var(--vmax-text)]">Host relay (your own free accounts)</p>
@@ -1189,332 +1375,118 @@ export function SettingsModal({
                 </div>
               </>
             )}
-
-            {activeTab === "network_audio" && (
-              <>
-                <div className={SECTION_LABEL_CLASS}>
-                  <Network className="h-3.5 w-3.5" />
-                  <span>Network &amp; Audio</span>
-                </div>
-
-                <div className="space-y-3.5">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--vmax-muted)]">Network</p>
-                  <SettingRow
-                    title="Protocol"
-                    hint="Auto uses Raw UDP when a direct probe succeeds and WebRTC otherwise."
-                  >
-                    <SelectControl
-                      id="vmax-transport"
-                      ariaLabel="Transport protocol"
-                      value={config.network.protocol}
-                      options={[
-                        { value: "auto", label: "Auto" },
-                        { value: "quic", label: "Legacy QUIC" },
-                        { value: "raw_udp", label: "Legacy Raw UDP" },
-                      ]}
-                      onChangeValue={(protocol) => {
-                        if (protocol === "auto" || protocol === "quic" || protocol === "raw_udp")
-                          onUpdateNetwork({ protocol });
-                      }}
-                    />
-                  </SettingRow>
-
-                  <div className={CARD_CLASS + " space-y-4"}>
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--vmax-glass-edge)] bg-[var(--vmax-card)] text-[var(--vmax-muted)]">
-                          <ShieldCheck className="h-4 w-4" />
-                        </div>
-                        <div>
-                          <p className="text-sm font-medium text-[var(--vmax-text)]">
-                            Forward Error Correction (FEC)
-                          </p>
-                          <p className="text-xs text-[var(--vmax-muted)] mt-0.5">
-                            Starting parity budget. Enabled QUIC sessions adapt it to packet loss.
-                          </p>
-                        </div>
-                      </div>
-                      <span className="rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-3 py-1 font-mono text-xs font-semibold text-[var(--vmax-text)] tabular-nums">
-                        {config.network.fecRedundancyPct}%
-                      </span>
-                    </div>
-
-                    <div className="py-1">
-                      <input
-                        id="vmax-fec-slider"
-                        type="range"
-                        min={0}
-                        max={20}
-                        step={1}
-                        value={config.network.fecRedundancyPct}
-                        aria-label="Forward Error Correction redundancy percentage"
-                        onChange={(e) =>
-                          onUpdateNetwork({
-                            fecRedundancyPct: Number(e.target.value),
-                          })
-                        }
-                        className="w-full h-2.5 sm:h-1.5 rounded-lg bg-[var(--vmax-line)] accent-[var(--vmax-accent)] cursor-pointer touch-manipulation"
-                      />
-                      <div className="flex justify-between text-[10px] font-mono text-[var(--vmax-muted)] mt-2">
-                        <span>0% &middot; off</span>
-                        <span>10%</span>
-                        <span>20%</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <SettingRow
-                    title="TURN &amp; fallback relays"
-                    hint={(config.network.turnServer ?? "").trim()
-                      ? `TURN server configured (${config.network.turnServer?.trim()}).`
-                      : "Optional fallback relays when direct peer-to-peer is blocked."}
-                    icon={<Server className="h-4 w-4" />}
-                  >
-                    <button type="button" className="vmax-secondary" onClick={() => setActiveTab("relay")}>
-                      Manage relays
-                    </button>
-                  </SettingRow>
-
-                  <p className="pt-2 text-xs font-semibold uppercase tracking-wider text-[var(--vmax-muted)]">Audio &amp; Cursor</p>
-                  <SettingRow
-                    title="Audio Bitrate"
-                    hint="Opus stereo frame bandwidth"
-                    icon={<Volume2 className="h-4 w-4" />}
-                  >
-                    <SelectControl
-                      id="vmax-audio-bitrate"
-                      ariaLabel="Audio bitrate"
-                      value={String(config.audio.bitrateKbps)}
-                      options={AUDIO_BITRATE_OPTIONS.map((o) => ({
-                        value: String(o.value),
-                        label: o.label,
-                      }))}
-                      onChangeValue={(val) => {
-                        const num = Number(val);
-                        const match = AUDIO_BITRATE_OPTIONS.find((o) => o.value === num);
-                        if (match) onUpdateAudio({ bitrateKbps: match.value });
-                      }}
-                    />
-                  </SettingRow>
-
-                  <SettingRow title="Stream computer audio" hint="Capture playback in the next hosted session.">
-                    <ToggleSwitch
-                      checked={config.audio.streamComputerAudio}
-                      onToggle={() => onUpdateAudio({ streamComputerAudio: !config.audio.streamComputerAudio })}
-                      ariaLabel="Stream computer audio"
-                    />
-                  </SettingRow>
-                  {pcHost && (
-                    <SettingRow title="Exclude Discord audio" hint="Open Discord desktop before hosting. VmaX shares other apps across playback devices.">
-                      <ToggleSwitch checked={config.audio.excludeDiscord} ariaLabel="Exclude Discord audio"
-                        onToggle={() => onUpdateAudio({ excludeDiscord: !config.audio.excludeDiscord, gameOnly: false })} />
-                    </SettingRow>
-                  )}
-                  {pcHost && !config.audio.excludeDiscord && (
-                    <SettingRow title="Game audio only" hint={`Share one ${isWindows ? "Windows " : ""}process and its child processes while keeping Discord private. Applies the next time you host.`}>
-                      <ToggleSwitch checked={config.audio.gameOnly} ariaLabel="Game audio only"
-                        onToggle={() => onUpdateAudio({ gameOnly: !config.audio.gameOnly })} />
-                    </SettingRow>
-                  )}
-                  {pcHost && config.audio.gameOnly && !config.audio.excludeDiscord && (
-                    <SettingRow title="Game process ID" hint={isWindows
-                      ? "Open Task Manager → Details and enter the PID of the running game. Update it after restarting the game."
-                      : "Open your system monitor, or run pidof with the game's name, and enter the PID of the running game. Update it after restarting the game."}>
-                      <input aria-label="Game process ID" type="text" inputMode="numeric" maxLength={10}
-                        className={FIELD_CLASS + " w-32"}
-                        value={config.audio.gamePid} onChange={(event) => onUpdateAudio({ gamePid: event.target.value.replace(/\D/g, "") })} />
-                    </SettingRow>
-                  )}
-                  {pcHost && !config.audio.gameOnly && !config.audio.excludeDiscord && (
-                    <SettingRow title="Host audio output" hint="Shares everything played through this device. Applies the next time you host.">
-                      <SelectControl
-                        id="vmax-host-audio-output"
-                        ariaLabel="Host audio output"
-                        value={config.audio.outputDeviceId}
-                        options={[
-                          { value: "", label: isWindows ? "Windows default playback" : "Default output" },
-                          ...(config.audio.outputDeviceId && !audioOutputs.some((device) => device.id === config.audio.outputDeviceId)
-                            ? [{ value: config.audio.outputDeviceId, label: "Saved device (unavailable)" }] : []),
-                          ...audioOutputs.map((device) => ({ value: device.id, label: device.name })),
-                        ]}
-                        onChangeValue={(value) => onUpdateAudio({ outputDeviceId: value })}
-                      />
-                    </SettingRow>
-                  )}
-
-                  <SettingRow
-                    title="Noise suppression"
-                    hint="Filters background noise out of the audio the host sends."
-                    icon={<Sparkles className="h-4 w-4" />}
-                  >
-                    <ToggleSwitch
-                      checked={config.audio.aiNoiseSuppression}
-                      onToggle={() =>
-                        onUpdateAudio({
-                          aiNoiseSuppression: !config.audio.aiNoiseSuppression,
-                        })
-                      }
-                      ariaLabel="Noise suppression"
-                    />
-                  </SettingRow>
-
-                  <SettingRow
-                    title="Host cursor"
-                    hint="The host draws the pointer into the video. Turn it off to use this device's pointer, which moves instantly but only follows your own input."
-                    icon={<MousePointer className="h-4 w-4" />}
-                  >
-                    <ToggleSwitch
-                      checked={config.network.hardwareCursor}
-                      onToggle={() =>
-                        onUpdateNetwork({
-                          hardwareCursor: !config.network.hardwareCursor,
-                        })
-                      }
-                      ariaLabel="Toggle hardware cursor"
-                    />
-                  </SettingRow>
-                </div>
-              </>
-            )}
-
-            {activeTab === "controller" && (
-              <>
-                <div className={SECTION_LABEL_CLASS}>
-                  <Gamepad2 className="h-3.5 w-3.5" />
-                  <span>Controller</span>
-                </div>
-                <div className="space-y-3.5">
-                  <SettingRow title="Controller haptic feedback" hint="Vibrate supported controllers on host game rumble events.">
-                    <ToggleSwitch
-                      checked={config.customization.hapticsEnabled}
-                      ariaLabel="Controller haptic feedback"
-                      onToggle={() => onUpdateCustomization({ hapticsEnabled: !config.customization.hapticsEnabled })}
-                    />
-                  </SettingRow>
-                  <SettingRow title="Vibration intensity" hint="Strength of controller vibration motors.">
-                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
-                      <input type="range" aria-label="Vibration intensity" min={0} max={100} value={config.customization.hapticsIntensity}
-                        disabled={!config.customization.hapticsEnabled} className="w-24 accent-[var(--vmax-accent)]"
-                        onChange={(event) => onUpdateCustomization({ hapticsIntensity: Number(event.target.value) })} />
-                      <span className="min-w-10 tabular-nums">{config.customization.hapticsIntensity}%</span>
-                    </div>
-                  </SettingRow>
-                  <SettingRow title="Touch control opacity" hint="Applies to the on-screen gamepad.">
-                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
-                      <input type="range" aria-label="Touch control opacity" min={35} max={100} value={config.customization.controllerOpacity}
-                        className="w-24 accent-[var(--vmax-accent)]"
-                        onChange={(event) => onUpdateCustomization({ controllerOpacity: Number(event.target.value) })} />
-                      <span className="min-w-10 tabular-nums">{config.customization.controllerOpacity}%</span>
-                    </div>
-                  </SettingRow>
-                  <SettingRow title="Touch control size" hint="Adjust the size for your grip.">
-                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
-                      <input type="range" aria-label="Touch control size" min={75} max={115} value={config.customization.controllerSize}
-                        className="w-24 accent-[var(--vmax-accent)]"
-                        onChange={(event) => onUpdateCustomization({ controllerSize: Number(event.target.value) })} />
-                      <span className="min-w-10 tabular-nums">{config.customization.controllerSize}%</span>
-                    </div>
-                  </SettingRow>
-                </div>
-              </>
-            )}
-            {activeTab === "advanced" && (
-              <>
-                <div className={SECTION_LABEL_CLASS}>
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>Advanced</span>
-                </div>
-                <div className="space-y-3.5">
-                  <SettingRow title="Frame pacing" hint="Choose what the next hosted stream prioritizes as bandwidth falls.">
-                    <SelectControl
-                      id="vmax-frame-pacing"
-                      ariaLabel="Frame pacing"
-                      value={config.video.framePacing}
-                      options={[
-                        { value: "balanced", label: "Balanced" },
-                        { value: "motion", label: "Smoother motion" },
-                        { value: "detail", label: "Sharper frames" },
-                      ]}
-                      onChangeValue={(value) => onUpdateVideo({ framePacing: value as FramePacing })}
-                    />
-                  </SettingRow>
-                  <SettingRow
-                    title="Sharpness"
-                    hint="Hardware sharpening on the scaling pass. 0 is off; 40-60 restores detail lost to downscaling."
-                  >
-                    <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
-                      <input
-                        type="range"
-                        aria-label="Sharpness"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={config.video.sharpness}
-                        className="w-24 accent-[var(--vmax-accent)]"
-                        onChange={(event) => onUpdateVideo({ sharpness: Number(event.target.value) })}
-                      />
-                      <span className="min-w-11 tabular-nums">{config.video.sharpness}%</span>
-                    </div>
-                  </SettingRow>
-                  <SettingRow
-                    title="Resolution and reconstruction"
-                    hint="The host fits the capture to the selected resolution. The client scales and sharpens the picture for its display."
-                  >
-                    <span className="font-mono text-xs text-[var(--vmax-muted)]">Client-side</span>
-                  </SettingRow>
-                  <SettingRow
-                    title="Lock resolution"
-                    hint="Keep the selected frame size within the host display’s limits."
-                  >
-                    <ToggleSwitch
-                      checked={config.video.lockResolution}
-                      onToggle={() =>
-                        onUpdateVideo({ lockResolution: !config.video.lockResolution })
-                      }
-                      ariaLabel="Lock stream resolution"
-                    />
-                  </SettingRow>
-                  <SettingRow title="Host upload speed" hint="Mbps available to the host. Video uses up to 80%.">
-                    <input aria-label="Host upload speed in Mbps" type="number" min={1} max={1000} value={config.video.hostUploadMbps}
-                      onChange={e => onUpdateVideo({ hostUploadMbps: Math.max(1, Math.min(1000, Math.round(Number(e.target.value)))) })}
-                      className={FIELD_CLASS + " w-24 text-right"} />
-                  </SettingRow>
-                  <SettingRow title="Keep a minimum quality per viewer" hint="Reserves 10 Mbps (HEVC) or 12 Mbps (H.264) for each viewer, so fewer people can join on a slow upload.">
-                    <ToggleSwitch ariaLabel="Enforce minimum quality" checked={config.video.strictQuality}
-                      onToggle={() => onUpdateVideo({ strictQuality: !config.video.strictQuality })} />
-                  </SettingRow>
-                  <SettingRow
-                    title="Bitrate mode"
-                    hint="Fixed never lowers the picture for the connection: if it really can’t carry the bitrate, the stream pauses for a moment to catch up instead of getting blurry. Adaptive lowers the bitrate during a real slowdown and goes straight back after it."
-                  >
-                    <SelectControl
-                      id="vmax-bitrate-mode"
-                      ariaLabel="Bitrate mode"
-                      value={config.video.unlimitedBitrate ? "fixed" : "adaptive"}
-                      options={[
-                        { value: "fixed", label: "Fixed · never lower quality" },
-                        { value: "adaptive", label: "Adaptive · use available bandwidth" },
-                      ]}
-                      onChangeValue={(value) => onUpdateVideo({ unlimitedBitrate: value === "fixed" })}
-                    />
-                  </SettingRow>
-                  {config.video.encoder === "hardware" && (!pickedGpu || pickedGpu.vendor_id === NVIDIA_VENDOR_ID) && (
-                    <NvencControls settings={config.video.nvenc} onChange={(nvenc) => onUpdateVideo({ nvenc })} />
-                  )}
-                </div>
-              </>
-            )}
             {activeTab === "connections" && savedConnections}
-            {activeTab === "customization" && (
+            {activeTab === "general" && (
               <>
-                <div className={SECTION_LABEL_CLASS}>
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>Customization</span>
-                </div>
-
-                {appearancePanel}
+                {updatePanel}
+                {desktop && (
+                  <>
+                    <SettingGroup title="Startup">
+                      <SettingRow
+                        title="Start minimized to tray on boot"
+                        hint={autostartError ? autostartError : "Keep VmaX available from the desktop tray."}
+                      >
+                        <ToggleSwitch
+                          checked={autostart}
+                          ariaLabel="Start minimized to tray on boot"
+                          onToggle={() => {
+                            const enabled = !autostart;
+                            setAutostartError("");
+                            void invoke("set_autostart", { enabled })
+                              .then(() => setAutostart(enabled))
+                              .catch((error) => setAutostartError(String(error)));
+                          }}
+                        />
+                      </SettingRow>
+                      {isWindows && (
+                        <SettingRow
+                          title="Run as administrator"
+                          hint={runAsAdminError ? runAsAdminError : "Lets people you host control Task Manager and other administrator apps. Windows asks each time VmaX starts. Applies next time you open VmaX."}
+                        >
+                          <ToggleSwitch
+                            checked={runAsAdmin}
+                            ariaLabel="Run as administrator"
+                            onToggle={() => {
+                              const enabled = !runAsAdmin;
+                              setRunAsAdminError("");
+                              void invoke("set_run_as_admin", { enabled })
+                                .then(() => setRunAsAdmin(enabled))
+                                .catch((error) => setRunAsAdminError(String(error)));
+                            }}
+                          />
+                        </SettingRow>
+                      )}
+                    </SettingGroup>
+                    {isWindows && (
+                      <section className={CARD_CLASS + " space-y-3"} aria-label="UAC & lock-screen control">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold text-[var(--vmax-text)]">UAC &amp; lock-screen control (service)</p>
+                            <p className="text-xs text-[var(--vmax-muted)] mt-0.5">
+                              Optional Windows background service that keeps video and clicks working on User Account Control prompts and the lock screen.
+                            </p>
+                          </div>
+                          <span className={`vmax-chip ${uacStatus?.running ? "vmax-chip-accent" : ""}`}>
+                            {uacStatus?.running
+                              ? "Running"
+                              : uacStatus?.installed
+                                ? "Stopped"
+                                : "Not installed"}
+                          </span>
+                        </div>
+                        <div className="vmax-warning-box">
+                          <strong>Security warning:</strong> This service runs with full system rights. Anyone you let control your PC — including a friend with <em>Skip approval</em> enabled — could click <strong>Yes</strong> on Windows admin prompts.
+                        </div>
+                        {uacStatus?.installed && uacStatus.running && !uacStatus.processElevated && (
+                          <p className="text-xs text-[var(--vmax-warm)]" role="status">
+                            Run as administrator is off, so VmaX cannot connect to VmaXService for UAC or lock-screen prompts. Turn Run as administrator back on and restart VmaX.
+                          </p>
+                        )}
+                        {!uacStatus?.installed && uacStatus && !uacStatus.helperPresent && (
+                          <p className="text-xs text-[var(--vmax-muted)]">
+                            Install via <code>VmaX-Setup.exe</code> (or place <code>VmaXService.exe</code> next to <code>VmaX.exe</code>) to enable this switch.
+                          </p>
+                        )}
+                        {uacError && <p className="vmax-error text-xs" role="alert">{uacError}</p>}
+                        <div className="flex flex-wrap gap-2">
+                          {!uacStatus?.installed ? (
+                            <button
+                              type="button"
+                              className="vmax-secondary"
+                              disabled={uacBusy || !uacStatus?.helperPresent}
+                              onClick={() => void runUacAction("install")}
+                            >
+                              {uacBusy ? "Installing…" : "Install service (Admin)"}
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="vmax-secondary"
+                                disabled={uacBusy}
+                                onClick={() => void runUacAction(uacStatus.running ? "stop" : "start")}
+                              >
+                                {uacBusy ? "Working…" : uacStatus.running ? "Stop service" : "Start service"}
+                              </button>
+                              <button
+                                type="button"
+                                className="vmax-secondary vmax-danger-button"
+                                disabled={uacBusy}
+                                onClick={() => void runUacAction("uninstall")}
+                              >
+                                Uninstall service
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </section>
+                    )}
+                  </>
+                )}
               </>
             )}
+            {activeTab === "customization" && appearancePanel}
+            {activeTab === "account" && accountPanel}
           </div>
         </div>
 
