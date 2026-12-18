@@ -54,6 +54,34 @@ struct Asset {
 
 /// The update already swapped in during this run, and the program to start for it.
 static INSTALLED: Mutex<Option<(Update, PathBuf)>> = Mutex::const_new(None);
+/// Avoid repeating a desktop notification for the same version across 6-hour checks.
+static NOTIFIED_VERSION: Mutex<Option<String>> = Mutex::const_new(None);
+
+async fn notify_update(app: &AppHandle, update: &Update) {
+    let mut notified = NOTIFIED_VERSION.lock().await;
+    if notified.as_deref() == Some(update.version.as_str()) {
+        return;
+    }
+    *notified = Some(update.version.clone());
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let (title, body) = if update.ready {
+            (
+                format!("VmaX {} is ready", update.version),
+                "Restart VmaX when you aren't streaming to finish updating.".to_owned(),
+            )
+        } else {
+            (
+                format!("VmaX {} is available", update.version),
+                "Open VmaX when you're free to install the update.".to_owned(),
+            )
+        };
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+}
 
 fn newer(tag: &str, current: &Version) -> Option<Version> {
     Version::parse(tag.trim_start_matches('v')).ok().filter(|latest| latest > current)
@@ -472,6 +500,7 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
     {
         let Some(program) = program else {
             update.installable = true;
+            notify_update(&app, &update).await;
             return Ok(Some(update));
         };
         let bytes = download(&clients, asset, Some(state.inner())).await?;
@@ -484,6 +513,7 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
             Err(error) => tracing::warn!(%error, "could not replace VmaX with the update"),
         }
     }
+    notify_update(&app, &update).await;
     Ok(Some(update))
 }
 

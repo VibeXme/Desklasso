@@ -21,17 +21,57 @@ service cloud.firestore {
     function smallString(value, max) {
       return value is string && value.size() <= max;
     }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(me()));
+    }
+    function validAvatar(data) {
+      return !('avatar' in data)
+        || data.avatar == null
+        || data.avatar == ''
+        || (data.avatar is string
+          && data.avatar.size() <= 48000
+          && data.avatar.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
 
     match /users/{userId} {
       allow read, write: if signedIn() && me() == userId;
     }
 
-    // A name and friend ID anyone signed in can look up. No email is stored here.
+    // A name, friend ID and optional avatar anyone signed in can look up. No email is stored here.
     match /profiles/{uid} {
       allow get: if signedIn();
-      allow write: if signedIn() && me() == uid
+      allow list: if isAdmin();
+      allow create, update: if signedIn() && (me() == uid || isAdmin())
         && smallString(request.resource.data.name, 32)
-        && smallString(request.resource.data.code, 6);
+        && smallString(request.resource.data.code, 6)
+        && validAvatar(request.resource.data);
+    }
+
+    // Verified admins provisioned in Firebase Console or via Admin SDK.
+    match /admins/{uid} {
+      allow get: if signedIn() && (me() == uid || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // VIP crown and badges, readable by signed-in users and editable only by admins.
+    match /badges/{uid} {
+      allow get, list: if signedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.vip is bool
+        && (!('label' in request.resource.data) || request.resource.data.label == null || smallString(request.resource.data.label, 24))
+        && (!('tier' in request.resource.data) || request.resource.data.tier == null || smallString(request.resource.data.tier, 24));
+      allow delete: if isAdmin();
+    }
+
+    // Global announcements authored by verified admins.
+    match /announcements/{id} {
+      allow get, list: if signedIn();
+      allow create, update: if isAdmin()
+        && smallString(request.resource.data.title, 80)
+        && smallString(request.resource.data.body, 280)
+        && (!('kind' in request.resource.data) || smallString(request.resource.data.kind, 16));
+      allow delete: if isAdmin();
     }
 
     // Friend ID → uid. Claimed once, never moved to someone else.

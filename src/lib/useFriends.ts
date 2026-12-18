@@ -3,13 +3,17 @@ import { invoke } from "@tauri-apps/api/core";
 import type { GuestTelemetry } from "../types";
 import {
   FriendsError,
+  checkIsAdmin,
   ensureProfile,
+  fetchAnnouncement,
+  fetchBadge,
   loadFriends,
   loadKnocks,
   publishComputer,
   publishPresence,
   sameGuestName,
   type Friend,
+  type GlobalAnnouncement,
   type Knock,
   type MyComputer,
   type Profile,
@@ -45,6 +49,8 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
   const [profile, setProfile] = useState<Profile | null>(null);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [knocks, setKnocks] = useState<Knock[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [announcement, setAnnouncement] = useState<GlobalAnnouncement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const friendsRef = useRef<Friend[]>([]);
@@ -54,6 +60,8 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     setProfile(null);
     setFriends([]);
     setKnocks([]);
+    setIsAdmin(false);
+    setAnnouncement(null);
     setError(null);
     if (!signedIn) return;
     let cancelled = false;
@@ -68,14 +76,33 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     return () => { cancelled = true; window.clearTimeout(retry); };
   }, [signedIn, email]);
 
+  const profileUid = profile?.uid ?? null;
+  useEffect(() => {
+    if (!profileUid) {
+      setIsAdmin(false);
+      setAnnouncement(null);
+      return;
+    }
+    let cancelled = false;
+    void checkIsAdmin(profileUid).then((yes) => { if (!cancelled) setIsAdmin(yes); }).catch(() => {});
+    void fetchAnnouncement().then((next) => { if (!cancelled) setAnnouncement((prev) => same(prev, next) ? prev : next); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [profileUid]);
+
   // Every state change here redraws the whole app, stream included, so a check that finds
   // nothing new must leave state alone. A redraw every 10 s showed up as late frames.
   async function refresh(quiet = false) {
     if (!profile) return;
     if (!quiet) setLoading(true);
     try {
-      const next = await loadFriends(profile);
+      const [next, myBadge, nextAnnouncement] = await Promise.all([
+        loadFriends(profile),
+        fetchBadge(profile.uid),
+        fetchAnnouncement(),
+      ]);
       setFriends((previous) => same(previous, next) ? previous : next);
+      setProfile((previous) => previous && !same(previous.badge ?? null, myBadge) ? { ...previous, badge: myBadge } : previous);
+      setAnnouncement((previous) => same(previous, nextAnnouncement) ? previous : nextAnnouncement);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -152,5 +179,21 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     });
   }, [guests, friends]);
 
-  return { profile, setProfile, friends, setFriends, knocks, setKnocks, error, loading, refresh, slotPermissions, setSlotPermissions, friendSlots };
+  return {
+    profile,
+    setProfile,
+    friends,
+    setFriends,
+    knocks,
+    setKnocks,
+    isAdmin,
+    announcement,
+    setAnnouncement,
+    error,
+    loading,
+    refresh,
+    slotPermissions,
+    setSlotPermissions,
+    friendSlots,
+  };
 }

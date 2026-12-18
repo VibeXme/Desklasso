@@ -504,7 +504,17 @@ fn masked(doc_url: &str, fields: &[&str]) -> String {
 
 /// Collections the friends feature reads and writes. Firestore rules decide who may touch which
 /// document; this list only keeps the app from being turned into a general Firestore client.
-pub const FRIEND_COLLECTIONS: &[&str] = &["profiles", "friendCodes", "presence", "friendships", "shares", "knocks"];
+pub const FRIEND_COLLECTIONS: &[&str] = &[
+    "profiles",
+    "friendCodes",
+    "presence",
+    "friendships",
+    "shares",
+    "knocks",
+    "admins",
+    "badges",
+    "announcements",
+];
 
 /// A friends request from the UI: `path` is `collection/docId`, or empty for a `runQuery`.
 #[derive(Debug, Clone, Deserialize)]
@@ -903,6 +913,9 @@ mod tests {
         let config = FirebaseConfig { api_key: "k".into(), project_id: "p".into(), ..Default::default() };
         let call = |method: &str, path: &str| FriendsCall { method: method.into(), path: path.into(), update_mask: vec![], exists: None, body: None };
         assert!(friends_url(&config, &call("GET", "profiles/abc123")).is_ok());
+        assert!(friends_url(&config, &call("GET", "admins/abc123")).is_ok());
+        assert!(friends_url(&config, &call("GET", "badges/abc123")).is_ok());
+        assert!(friends_url(&config, &call("GET", "announcements/global")).is_ok());
         assert!(friends_url(&config, &call("GET", "users/abc123")).is_err());
         assert!(friends_url(&config, &call("GET", "profiles/../users/x")).is_err());
         assert!(friends_url(&config, &call("GET", "profiles")).is_err());

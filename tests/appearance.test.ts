@@ -43,21 +43,32 @@ test("the declaration counter skips comments and selectors", () => {
   assert.equal(countDeclarations(""), 0);
 });
 
-test("Paper, Retro Anime and Manga Ink keep their base, accent and backdrop", () => {
-  for (const name of ["paper", "retro-anime", "manga-ink"]) {
-    const preset = PRESETS.find((item) => item.id === name);
-    assert.ok(preset, `missing preset ${name}`);
-    const look = parseAppearance({ ...preset.values, preset: name });
-    assert.equal(look.preset, name);
+test("every base theme and look preset meets readable contrast", () => {
+  for (const theme of BASE_THEMES) {
+    assert.ok(contrastRatio(theme.colors.text, theme.colors.base) >= 7, `${theme.id} text on base contrast too low`);
+    assert.ok(contrastRatio(theme.colors.muted, theme.colors.card) >= 4.5, `${theme.id} muted on card contrast too low`);
+  }
+  for (const preset of PRESETS) {
+    const look = parseAppearance({ ...preset.values, preset: preset.id });
+    assert.equal(look.preset, preset.id);
     assert.equal(look.base, preset.values.base);
     assert.equal(look.backdrop, preset.values.backdrop);
     const theme = BASE_THEMES.find((item) => item.id === look.base);
     assert.ok(theme, `missing base theme ${look.base}`);
-    assert.ok(contrastRatio(look.accent, theme.colors.base) >= 4.5, `${name} accent is hard to read`);
+    assert.ok(contrastRatio(look.accent, theme.colors.base) >= 4.5, `${preset.id} accent is hard to read`);
   }
-  for (const backdrop of ["sunset", "sakura", "forest", "paper", "halftone"]) {
+  for (const backdrop of ["sunset", "sakura", "forest", "nebula", "ocean", "ember", "cyber", "paper", "halftone"]) {
     assert.equal(parseAppearance({ backdrop }).backdrop, backdrop);
   }
+});
+
+test("wallpaper options are clamped and validated", () => {
+  const custom = parseAppearance({ backdrop: "wallpaper", wallpaperDim: 200, wallpaperBlur: -5, wallpaperFit: "contain" });
+  assert.equal(custom.backdrop, "wallpaper");
+  assert.equal(custom.wallpaperDim, 75);
+  assert.equal(custom.wallpaperBlur, 0);
+  assert.equal(custom.wallpaperFit, "contain");
+  assert.equal(parseAppearance({ wallpaperFit: "stretch" }).wallpaperFit, DEFAULT_APPEARANCE.wallpaperFit);
 });
 
 test("accents taken from a picture stay readable on the surface", () => {

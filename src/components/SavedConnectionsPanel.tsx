@@ -16,8 +16,8 @@ interface Props {
   onResume: () => void;
 }
 
-const field = "min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100";
-const action = "rounded-lg border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40";
+const field = "min-w-0 rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-3 py-2 text-sm text-[var(--vmax-text)]";
+const action = "vmax-secondary min-h-0 px-3 py-2 text-xs";
 
 function normalizeEndpoint(endpoint: string) {
   try {
@@ -75,7 +75,7 @@ export function SavedConnectionsPanel({
             onClick={() => void update({ kind: "save_network", name: networkName, endpoint: newEndpoint.trim() || endpoint })}>Save</button>
         </div>
         {saved.networks.map((network) => (
-          <div key={network.endpoint} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 p-3">
+          <div key={network.endpoint} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)] p-3">
             <div className="min-w-0 flex-1">
               <div className="font-medium text-zinc-200">{network.name}</div>
               <div className="break-all text-xs text-zinc-400">{network.endpoint}</div>
@@ -102,7 +102,7 @@ export function SavedConnectionsPanel({
           <p className="text-xs text-zinc-400">Connect through an invite first, then add your friend here.</p>
         )}
         {saved.devices.map((device) => (
-          <div key={`${device.role}:${device.fingerprint}`} className="space-y-2 rounded-lg border border-zinc-800 p-3">
+          <div key={`${device.role}:${device.fingerprint}`} className="space-y-2 rounded-lg border border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)] p-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-zinc-200">{device.name} <span className="text-xs text-zinc-400">· {device.role}</span></div>
@@ -146,7 +146,7 @@ export function SavedConnectionsPanel({
           <button className={action} type="button" onClick={onResume}>Resume automatic connections</button>
         )}
       </section>
-      {error && <p role="alert" className="order-3 text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="order-3 vmax-error text-xs">{error}</p>}
     </div>
   );
 }

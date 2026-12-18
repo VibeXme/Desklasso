@@ -9,6 +9,7 @@ import {
   Globe,
   Star,
   Link2,
+  Megaphone,
   Monitor,
   MonitorPlay,
   Palette,
@@ -17,10 +18,12 @@ import {
   RefreshCw,
   Search,
   Share2,
+  Shield,
   SlidersHorizontal,
   Square,
   Wifi,
   Users,
+  X,
 } from "lucide-react";
 import "./App.css";
 import { HostingDashboard, type GuestPermissions } from "./components/HostingDashboard";
@@ -35,8 +38,10 @@ import { TitleBar } from "./components/TitleBar";
 import { FirstRun } from "./components/FirstRun";
 import { AppearanceStudio } from "./components/AppearanceStudio";
 import { FriendsPage } from "./components/FriendsPage";
+import { AdminConsole } from "./components/AdminConsole";
 import { StreamPreview } from "./components/StreamPreview";
 import { measureRefreshHz, recommendPreset, type EncoderGpu, type Recommendation } from "./config/recommend";
+import { loadLocalAvatar, saveLocalAvatar } from "./lib/avatar";
 import {
   BASE_THEMES,
   PRESETS,
@@ -160,7 +165,7 @@ function hasTauriRuntime(): boolean {
   );
 }
 
-type Page = "home" | "friends" | "sessions" | "preview" | "appearance";
+type Page = "home" | "friends" | "sessions" | "preview" | "appearance" | "admin";
 
 function storedPalette(): string[] | null {
   try {
@@ -1044,6 +1049,25 @@ export function App() {
     visible: page === "friends" && view === "lobby",
     guests: telemetry.role === "host" ? telemetry.guests : undefined,
   });
+  const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
+  useEffect(() => {
+    setLocalAvatar(loadLocalAvatar(friendsState.profile?.uid));
+  }, [friendsState.profile?.uid]);
+  function handleAvatarChange(next: string | null) {
+    setLocalAvatar(next);
+    saveLocalAvatar(next, friendsState.profile?.uid);
+  }
+  const [dismissedAnnAt, setDismissedAnnAt] = useState<number | null>(() => {
+    try {
+      const saved = Number(localStorage.getItem("vmax.dismissedAnnouncement") ?? "");
+      return Number.isFinite(saved) && saved > 0 ? saved : null;
+    } catch { return null; }
+  });
+  useEffect(() => {
+    if (page === "admin" && (!signedIn || !friendsState.isAdmin)) {
+      setPage("home");
+    }
+  }, [page, signedIn, friendsState.isAdmin]);
   const pendingGrant = useRef<Knock | null>(null);
   async function allowKnock(request: Knock) {
     const me = friendsState.profile;
@@ -1337,7 +1361,13 @@ export function App() {
     <TitleBar
       settingsOpen={settingsOpen}
       onOpenSettings={() => openSettings()}
-      account={account?.configured ? { email: account.email, signedIn } : null}
+      account={account?.configured ? {
+        email: account.email,
+        signedIn,
+        name: friendsState.profile?.name ?? null,
+        avatar: friendsState.profile?.avatar ?? localAvatar,
+        badge: friendsState.profile?.badge ?? null,
+      } : null}
       onOpenAccount={() => openSettings("account")}
       updateVersion={isSessionActive ? null : update?.version ?? null}
       onOpenUpdate={() => openSettings("general")}
@@ -1471,6 +1501,9 @@ export function App() {
               {friendsState.friends.some((friend) => friend.status === "incoming") && <span className="vmax-nav-badge" aria-label="new requests">{friendsState.friends.filter((friend) => friend.status === "incoming").length}</span>}</button>
             <button type="button" aria-pressed={page === "preview"} onClick={() => setPage("preview")}><MonitorPlay size={20} /><span>Stream <span className="vmax-nav-long">Preview</span></span></button>
             <button type="button" aria-pressed={page === "appearance"} onClick={() => setPage("appearance")}><Palette size={20} />Appearance</button>
+            {signedIn && friendsState.isAdmin && (
+              <button type="button" aria-pressed={page === "admin"} onClick={() => setPage("admin")}><Shield size={20} />Admin</button>
+            )}
           </nav>
           {view === "hosting" && page === "sessions" ? (
               <HostingDashboard
@@ -1499,12 +1532,36 @@ export function App() {
                 }}
                 onRemoveGuest={async (slot) => { await invoke("remove_guest", { slot }); }}
                 friendSlots={friendsState.friendSlots}
+                friends={friendsState.friends}
                 resolutionLabel={config.video.resolution === "native" ? "Native" : config.video.resolution}
                 onStopHosting={() => { void handleStop(!!saved.autoHostEndpoint && !telemetry.saved_session && !autoSuspended); }}
               />
           ) : (
           <main className="vmax-lobby vmax-workspace-content">
             <section className="vmax-panel">
+              {friendsState.announcement && dismissedAnnAt !== friendsState.announcement.updated && (
+                <div className="vmax-announcement" data-kind={friendsState.announcement.kind} role="status">
+                  <span className="flex items-start gap-2.5 min-w-0">
+                    <Megaphone size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      {friendsState.announcement.title && <strong className="block">{friendsState.announcement.title}</strong>}
+                      {friendsState.announcement.body && <span className="block text-xs opacity-90">{friendsState.announcement.body}</span>}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="vmax-icon-button"
+                    aria-label="Dismiss announcement"
+                    onClick={() => {
+                      const stamp = friendsState.announcement?.updated ?? Date.now();
+                      setDismissedAnnAt(stamp);
+                      try { localStorage.setItem("vmax.dismissedAnnouncement", String(stamp)); } catch { /* ignore */ }
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
               {page === "home" && (
                 <header className="vmax-home">
                   <div><p className="vmax-kicker">Connect</p><h1>Connect to a computer</h1><p>Paste an invite, scan a QR code or pick a device.</p></div>
@@ -1542,6 +1599,7 @@ export function App() {
                     accountsAvailable={!!account?.configured}
                     profile={friendsState.profile}
                     onProfile={friendsState.setProfile}
+                    onAvatar={handleAvatarChange}
                     friends={friendsState.friends}
                     onFriends={friendsState.setFriends}
                     error={friendsState.error}
@@ -1747,6 +1805,20 @@ export function App() {
                   streamPalette={streamPalette}
                 />
               )}
+              {page === "admin" && signedIn && friendsState.isAdmin && friendsState.profile && (
+                <AdminConsole
+                  myUid={friendsState.profile.uid}
+                  announcement={friendsState.announcement}
+                  onAnnouncement={(next) => {
+                    friendsState.setAnnouncement(next);
+                    setDismissedAnnAt(null);
+                  }}
+                  onSelfBadge={(badge) => {
+                    friendsState.setProfile((prev) => prev ? { ...prev, badge } : prev);
+                  }}
+                  onRefreshFriends={() => friendsState.refresh(true)}
+                />
+              )}
               {busy && <p role="status" className="vmax-status">Connecting…</p>}
               {(uiError || telemetry.last_error) && <p role="alert" className="vmax-error">{uiError ?? telemetry.last_error}</p>}
               {isSessionActive && <button type="button" className="vmax-secondary" disabled={busy} onClick={() => void handleStop()}><Square size={14} /> Disconnect</button>}
@@ -1887,7 +1959,16 @@ export function App() {
               {PRESETS.map((preset) => (
                 <button type="button" key={preset.id} className="vmax-look" data-look={preset.id} aria-pressed={appearance.preset === preset.id}
                   onClick={() => setAppearance({ ...appearance, ...preset.values, preset: preset.id })}>
-                  <span className="vmax-look-swatch" aria-hidden="true" /><strong>{preset.name}</strong><small>{preset.note}</small>
+                  <span
+                    className="vmax-look-swatch"
+                    aria-hidden="true"
+                    style={{
+                      ["--look-accent" as string]: preset.values.accent,
+                      ["--look-base" as string]: BASE_THEMES.find((t) => t.id === preset.values.base)?.colors.base,
+                    }}
+                  />
+                  <strong>{preset.name}</strong>
+                  <small>{preset.note}</small>
                 </button>
               ))}
             </div>
@@ -1915,6 +1996,13 @@ export function App() {
           <AccountPanel
             account={account}
             onAccountChange={refreshAccount}
+            profile={friendsState.profile}
+            onProfile={friendsState.setProfile}
+            avatar={localAvatar}
+            onAvatar={handleAvatarChange}
+            badge={friendsState.profile?.badge ?? null}
+            isAdmin={friendsState.isAdmin}
+            onOpenAdmin={() => { setSettingsOpen(false); setPage("admin"); }}
             devices={accountDevices}
             devicesError={accountDevicesError}
             thisDeviceId={thisDevice.current}

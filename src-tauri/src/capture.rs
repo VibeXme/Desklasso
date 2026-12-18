@@ -1032,6 +1032,15 @@ pub mod win {
                 DXGI_ADAPTER_DESC1,
                 windows::Win32::Foundation::RECT,
             )> = None;
+            // A display blocked by a secure desktop (UAC / lock screen) when the
+            // optional VmaX UAC background service can read it instead.
+            let mut service_fallback: Option<(
+                ID3D11Device,
+                ID3D11DeviceContext,
+                IDXGIOutput1,
+                DXGI_ADAPTER_DESC1,
+                windows::Win32::Foundation::RECT,
+            )> = None;
 
             let mut adapter_idx = 0u32;
             while let Ok(adapter) = unsafe { factory.EnumAdapters1(adapter_idx) } {
@@ -1118,6 +1127,8 @@ pub mod win {
                             refused = Some(format!("{} ({name}, 0x{:08X})", duplication_help(code), code.0));
                             if fallback.is_none() && gdi_can_capture(code) {
                                 fallback = Some((device, context, output1, adapter_desc, bounds));
+                            } else if service_fallback.is_none() {
+                                service_fallback = Some((device, context, output1, adapter_desc, bounds));
                             }
                         }
                     }
@@ -1130,6 +1141,12 @@ pub mod win {
             }
             if chosen.is_none() && let Some((device, context, output1, adapter_desc, bounds)) = fallback {
                 return Self::with_gdi(device, context, output1, adapter_desc, bounds, best_vram_bytes, max_width, max_height);
+            }
+            if chosen.is_none()
+                && let Some((device, context, output1, adapter_desc, bounds)) = service_fallback
+                && crate::service_client::probe_status().is_some()
+            {
+                return Self::with_service_desktop(device, context, output1, adapter_desc, bounds, best_vram_bytes, max_width, max_height);
             }
 
             let Some((
@@ -1221,6 +1238,71 @@ pub mod win {
                 pointer_staging: None,
                 gdi_name,
                 full_depth,
+                picture: hdr::Picture::Bgra,
+                display: hdr::DisplayState::default(),
+                display_checked: None,
+                to_sdr: None,
+                gdi: None,
+                compatibility: false,
+            })
+        }
+
+        /// Fallback capturer initialized while a secure desktop (UAC / lock screen) is active.
+        #[allow(clippy::too_many_arguments)]
+        fn with_service_desktop(
+            device: ID3D11Device,
+            context: ID3D11DeviceContext,
+            output1: IDXGIOutput1,
+            adapter_desc: DXGI_ADAPTER_DESC1,
+            desktop_bounds: windows::Win32::Foundation::RECT,
+            best_vram_bytes: usize,
+            max_width: u32,
+            max_height: u32,
+        ) -> Result<Self, String> {
+            let native_w = (desktop_bounds.right - desktop_bounds.left).max(64) as u32;
+            let native_h = (desktop_bounds.bottom - desktop_bounds.top).max(64) as u32;
+            let (encode_w, encode_h) = fit_resolution(native_w, native_h, max_width, max_height);
+            let work_tex = create_bgra_texture(&device, encode_w, encode_h, false)?;
+            let scaler = if encode_w != native_w || encode_h != native_h {
+                VideoScaler::new(&device, &context, &work_tex, native_w, native_h, encode_w, encode_h).ok()
+            } else {
+                None
+            };
+            let name_len = adapter_desc.Description.iter().position(|&c| c == 0).unwrap_or(adapter_desc.Description.len());
+            let adapter_name = String::from_utf16_lossy(&adapter_desc.Description[..name_len]);
+            let gdi_name = unsafe { output1.GetDesc() }.map(|desc| desc.DeviceName).unwrap_or_default();
+            Ok(Self {
+                device,
+                context,
+                acquired_frame: None,
+                capture_discontinuity: false,
+                duplication: None,
+                output1: Some(output1),
+                rotation: DXGI_MODE_ROTATION_IDENTITY,
+                work_tex,
+                staging_tex: None,
+                scaler,
+                native_width: native_w,
+                native_height: native_h,
+                desktop_bounds,
+                encode_width: encode_w,
+                encode_height: encode_h,
+                adapter_vendor_id: adapter_desc.VendorId,
+                adapter_luid: luid_to_i64(adapter_desc.AdapterLuid.LowPart, adapter_desc.AdapterLuid.HighPart),
+                vram_total_gb: (best_vram_bytes.max(adapter_desc.DedicatedVideoMemory) as f64 / (1024.0 * 1024.0 * 1024.0)) as f32,
+                adapter_name,
+                has_valid_frame: false,
+                surface_size: (0, 0),
+                static_screen: false,
+                refinement_frames_left: 2,
+                last_picture: Instant::now(),
+                pointer_shape: None,
+                pointer_position: (0, 0),
+                pointer_visible: false,
+                pointer_overlay: true,
+                pointer_staging: None,
+                gdi_name,
+                full_depth: false,
                 picture: hdr::Picture::Bgra,
                 display: hdr::DisplayState::default(),
                 display_checked: None,
@@ -1461,6 +1543,46 @@ pub mod win {
             std::mem::take(&mut self.capture_discontinuity)
         }
 
+        fn capture_service_desktop(&mut self, force_frame: bool) -> Option<bool> {
+            let Ok((secure, changed, pixels)) = crate::service_client::capture_frame(
+                self.desktop_bounds,
+                self.encode_width,
+                self.encode_height,
+                self.pointer_overlay,
+            ) else {
+                crate::service_client::set_secure_desktop_active(false);
+                return None;
+            };
+            // Service draws the cursor directly into the captured secure-desktop frame.
+            self.pointer_visible = false;
+            if !secure && self.reacquire_duplication(Duration::ZERO) {
+                crate::service_client::set_secure_desktop_active(false);
+                return Some(self.has_valid_frame);
+            }
+            if !changed && self.has_valid_frame {
+                return Some(self.should_emit_static_frame(force_frame));
+            }
+            let expected = self.encode_width as usize * self.encode_height as usize * 4;
+            if pixels.len() != expected {
+                return None;
+            }
+            unsafe {
+                self.context.UpdateSubresource(
+                    &self.work_tex,
+                    0,
+                    None,
+                    pixels.as_ptr().cast(),
+                    self.encode_width * 4,
+                    0,
+                );
+            }
+            self.static_screen = false;
+            self.has_valid_frame = true;
+            self.refinement_frames_left = 2;
+            self.last_picture = Instant::now();
+            Some(true)
+        }
+
         pub fn capture_frame(
             &mut self,
             timeout_ms: u32,
@@ -1470,6 +1592,9 @@ pub mod win {
                 return self.capture_gdi(force_frame);
             }
             if self.duplication.is_none() && !self.reacquire_duplication(Duration::ZERO) {
+                if let Some(captured) = self.capture_service_desktop(force_frame) {
+                    return Ok(captured);
+                }
                 return if self.needs_recovery() {
                     Err("Desktop capture device was removed".into())
                 } else {
@@ -1538,6 +1663,20 @@ pub mod win {
                     self.surface_size = (desc.Width, desc.Height);
 
                     let src_tex = self.to_sdr(src_tex, &desc)?;
+                    if self.scaler.is_none()
+                        && ((desc.Width, desc.Height) != (self.encode_width, self.encode_height)
+                            || self.rotation.0 > 1)
+                    {
+                        self.scaler = Some(VideoScaler::new(
+                            &self.device,
+                            &self.context,
+                            &self.work_tex,
+                            desc.Width,
+                            desc.Height,
+                            self.encode_width,
+                            self.encode_height,
+                        )?);
+                    }
                     if let Some(scaler) = &self.scaler {
                         scaler.scale(&src_tex)?;
                     } else {
@@ -1557,7 +1696,11 @@ pub mod win {
                     self.has_valid_frame = false;
                     drop(dupl);
                     if self.reacquire_duplication(Duration::ZERO) {
+                        crate::service_client::set_secure_desktop_active(false);
                         return Ok(self.has_valid_frame);
+                    }
+                    if let Some(captured) = self.capture_service_desktop(force_frame) {
+                        return Ok(captured);
                     }
                     if self.needs_recovery() {
                         Err(format!("Desktop duplication lost access: {e}"))
@@ -1627,6 +1770,7 @@ pub mod win {
                     if unsafe { dupl.GetDesc() }.Rotation != self.rotation { return false; }
                     self.duplication = Some(dupl);
                     self.full_depth = full_depth;
+                    crate::service_client::set_secure_desktop_active(false);
                     // HDR may have been switched on or off: look again.
                     self.display_checked = None;
                     return true;

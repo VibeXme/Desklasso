@@ -26,6 +26,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Check presets and performance modes
+        run: node tools/check-presets.mts
       - name: Frontend unit tests
         run: node --experimental-strip-types --test tests/*.test.ts
 
@@ -78,6 +80,14 @@ jobs:
             Write-Output "::error title=Windows Rust tests failed::$summary"
             exit $status
           }
+
+      - name: Test and build Windows UAC background service helper
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --bin vmax-service --target x86_64-pc-windows-msvc --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --manifest-path src-tauri/Cargo.toml --bin vmax-service --target x86_64-pc-windows-msvc --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 
   android-build:

@@ -3,9 +3,12 @@ import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MousePointer2, Square
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { QRCodeSVG } from "qrcode.react";
 import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
+import { sameGuestName, type Friend } from "../lib/friends";
 import { diagnose } from "../lib/streamHealth";
 import { HardwareStats } from "./HardwareStats";
 import { PingGraph } from "./PingGraph";
+import { UserAvatar } from "./UserAvatar";
+import { VipCrown } from "./VipCrown";
 
 // The free, signed installer for the virtual Xbox controller driver guests play through.
 const CONTROLLER_DRIVER_URL = "https://github.com/nefarius/ViGEmBus/releases/latest";
@@ -31,6 +34,7 @@ interface HostingDashboardProps {
   onRemoveGuest: (slot: number) => Promise<void>;
   /** Guests recognised as friends, by slot. */
   friendSlots: Record<number, string>;
+  friends?: Friend[];
   resolutionLabel: string;
 }
 
@@ -58,7 +62,7 @@ const INPUTS = [
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestPermissions, onGuestPermissions, slotPermissions, onSlotPermissions, onRemoveGuest, friendSlots, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestPermissions, onGuestPermissions, slotPermissions, onSlotPermissions, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   const connected = telemetry.phase === "connected";
   const [inputError, setInputError] = useState("");
@@ -179,11 +183,16 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                 {guests.map((guest) => {
                   const mine = slotPermissions[guest.slot] ?? ALL_INPUT;
                   const name = guest.name ?? `Player ${guest.slot + 1}`;
+                  const matchedFriend = friends?.find((item) => item.status === "accepted" && sameGuestName(guest.name, item.name));
                   return (
                     <li key={guest.slot}>
-                      <div className="vmax-avatar" aria-hidden="true">{name.charAt(0).toUpperCase()}</div>
+                      <UserAvatar name={name} avatar={matchedFriend?.avatar} />
                       <span className="vmax-guest-text">
-                        <b>{name}{friendSlots[guest.slot] && <span className="vmax-chip">Friend</span>}</b>
+                        <b className="inline-flex flex-wrap items-center gap-1.5">
+                          <span>{name}</span>
+                          {matchedFriend?.badge?.vip && <VipCrown badge={matchedFriend.badge} />}
+                          {friendSlots[guest.slot] && <span className="vmax-chip">Friend</span>}
+                        </b>
                         <small>Controller slot {guest.slot + 1}{guest.slot === ownerSlot ? " · keyboard and mouse" : ""} · {guest.rtt_ms > 0 ? `${Math.round(guest.rtt_ms)} ms` : "—"}</small>
                       </span>
                       <span className="vmax-guest-perms" role="group" aria-label={`What ${name} can use`}>
@@ -212,7 +221,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
         {telemetry.saved_session && !connected && <p className="vmax-status">Waiting for an approved device.</p>}
 
         {logs.some((entry) => entry.summary.includes("ViGEmBus")) && (
-          <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3 py-2 text-sm text-[var(--vmax-text)]">
             <span>Guests can't use a controller: this PC is missing the free ViGEmBus controller driver.</span>
             <button type="button" onClick={() => void openUrl(CONTROLLER_DRIVER_URL).catch(() => {})}
               className="flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-medium text-zinc-950 hover:bg-amber-400">

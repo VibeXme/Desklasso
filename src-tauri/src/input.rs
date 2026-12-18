@@ -573,7 +573,7 @@ impl HeldRemoteInputs {
             let area = bounds.unwrap_or_else(win32::virtual_desktop);
             let point = desktop_point(x_norm, y_norm, Some(area));
             let previous = self.last_absolute.replace((point.x, point.y));
-            if cursor_hidden() {
+            if !crate::service_client::is_secure_desktop_active() && cursor_hidden() {
                 let size = (area.right - area.left, area.bottom - area.top);
                 return viewer_delta(previous, (point.x, point.y), size).is_none_or(|(dx, dy)| {
                     inject_native(&InputEvent::MouseMoveRel { dx, dy }, bounds)
@@ -702,6 +702,11 @@ mod win32 {
     }
 
     pub(super) fn inject_win32_input(event: &InputEvent, bounds: Option<RECT>) -> bool {
+        if crate::service_client::is_secure_desktop_active()
+            && let Some(ok) = crate::service_client::inject_input(event, bounds)
+        {
+            return ok;
+        }
         match *event {
             // Without NOCOALESCE Windows merges moves that queue up and a game that reads
             // the cursor sees uneven steps.

@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Check, ChevronDown, Copy, Gamepad2, Keyboard, Monitor, MousePointer2, Pencil, RefreshCw, Search, ShieldAlert, Star, UserMinus, UserPlus, X } from "lucide-react";
+import { ArrowRight, Camera, Check, ChevronDown, Copy, Gamepad2, Keyboard, Monitor, MousePointer2, Pencil, RefreshCw, Search, ShieldAlert, Star, UserMinus, UserPlus, X } from "lucide-react";
+import { resizeAvatarFile } from "../lib/avatar";
 import {
   FriendsError,
   acceptFriend,
@@ -10,12 +11,15 @@ import {
   renameProfile,
   saveFriendPermissions,
   setFavorite,
+  updateProfileAvatar,
   waitForGrant,
   type Friend,
   type FriendComputer,
   type FriendPermissions,
   type Profile,
 } from "../lib/friends";
+import { UserAvatar } from "./UserAvatar";
+import { VipCrown } from "./VipCrown";
 
 interface FriendsPageProps {
   signedIn: boolean;
@@ -23,6 +27,7 @@ interface FriendsPageProps {
   accountsAvailable: boolean;
   profile: Profile | null;
   onProfile: (profile: Profile) => void;
+  onAvatar?: (avatar: string | null) => void;
   friends: Friend[];
   onFriends: (friends: Friend[]) => void;
   error: string | null;
@@ -62,7 +67,19 @@ export function FriendsPage(props: FriendsPageProps) {
   const [filter, setFilter] = useState<"all" | "online" | "favorites">("all");
   const [copied, setCopied] = useState(false);
   const [confirmUnfriend, setConfirmUnfriend] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const cancelWait = useRef(false);
+
+  async function pickPhoto(file: File | undefined) {
+    if (!file || !profile) return;
+    await run("avatar", async () => {
+      const next = await resizeAvatarFile(file);
+      const updated = await updateProfileAvatar(profile, next);
+      props.onProfile(updated);
+      props.onAvatar?.(next);
+      return "Profile picture updated.";
+    });
+  }
 
   async function run(key: string, action: () => Promise<string | void>) {
     setWorking(key);
@@ -148,7 +165,14 @@ export function FriendsPage(props: FriendsPageProps) {
   return (
     <>
       <section className="vmax-glass-card vmax-friend-me" aria-label="Your friend ID">
-        <div className="vmax-avatar" aria-hidden="true">{(profile?.name ?? "?").charAt(0).toUpperCase()}</div>
+        <UserAvatar name={profile?.name ?? "?"} avatar={profile?.avatar} size="lg" />
+        <input
+          ref={avatarInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          hidden
+          onChange={(event) => { void pickPhoto(event.target.files?.[0]); event.target.value = ""; }}
+        />
         {renaming && profile ? (
           <form className="vmax-field-row" onSubmit={(event) => {
             event.preventDefault();
@@ -160,7 +184,10 @@ export function FriendsPage(props: FriendsPageProps) {
           </form>
         ) : (
           <div className="vmax-friend-me-text">
-            <strong>{profile ? profile.name : "Setting up your friend ID…"}</strong>
+            <strong className="flex flex-wrap items-center gap-2">
+              <span>{profile ? profile.name : "Setting up your friend ID…"}</span>
+              <VipCrown badge={profile?.badge} />
+            </strong>
             {profile && <small>Friend ID <b className="vmax-mono">{profile.code}</b></small>}
           </div>
         )}
@@ -169,6 +196,8 @@ export function FriendsPage(props: FriendsPageProps) {
             <button type="button" className="vmax-secondary" onClick={() => {
               void navigator.clipboard.writeText(`${profile.name}#${profile.code}`).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500); }).catch(() => {});
             }}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Copied" : "Copy ID"}</button>
+            <button type="button" className="vmax-secondary" aria-label="Change your profile picture" title="Profile picture"
+              disabled={working === "avatar"} onClick={() => avatarInputRef.current?.click()}><Camera size={15} /></button>
             <button type="button" className="vmax-secondary" aria-label="Change your name" onClick={() => { setNameInput(profile.name); setRenaming(true); }}><Pencil size={15} /></button>
           </div>
         )}
@@ -195,8 +224,14 @@ export function FriendsPage(props: FriendsPageProps) {
           <div className="vmax-list">
             {incoming.map((friend) => (
               <div className="vmax-computer" key={friend.uid}>
-                <div className="vmax-avatar" aria-hidden="true">{friend.name.charAt(0).toUpperCase()}</div>
-                <div><strong>{friend.name}</strong><small>#{friend.code} wants to be friends</small></div>
+                <UserAvatar name={friend.name} avatar={friend.avatar} />
+                <div>
+                  <strong className="inline-flex flex-wrap items-center gap-2">
+                    <span>{friend.name}</span>
+                    <VipCrown badge={friend.badge} />
+                  </strong>
+                  <small>#{friend.code} wants to be friends</small>
+                </div>
                 <div className="vmax-chip-row">
                   <button type="button" className="vmax-primary" disabled={!!working} onClick={() => profile && void run(friend.uid, () => acceptFriend(profile, friend.uid))}>Accept</button>
                   <button type="button" className="vmax-secondary" disabled={!!working} onClick={() => profile && void run(friend.uid, () => removeFriend(profile, friend.uid))}>Decline</button>
@@ -231,9 +266,15 @@ export function FriendsPage(props: FriendsPageProps) {
           {shown.map((friend) => (
             <div className="vmax-friend" key={friend.uid} data-online={friend.online}>
               <div className="vmax-friend-head">
-                <div className="vmax-avatar" aria-hidden="true">{friend.name.charAt(0).toUpperCase()}<span className="vmax-presence" /></div>
+                <span className="vmax-avatar-wrap">
+                  <UserAvatar name={friend.name} avatar={friend.avatar} />
+                  <span className="vmax-presence" />
+                </span>
                 <div className="vmax-friend-text">
-                  <strong>{friend.name}</strong>
+                  <strong className="inline-flex flex-wrap items-center gap-2">
+                    <span>{friend.name}</span>
+                    <VipCrown badge={friend.badge} />
+                  </strong>
                   <small>{friend.hosting ? "Online · hosting" : friend.online ? "Online" : `Offline · seen ${ago(friend.lastSeen)}`}</small>
                 </div>
                 <button type="button" className="vmax-icon-button" aria-label={friend.favorite ? "Remove favorite" : "Add favorite"} aria-pressed={friend.favorite}
@@ -307,8 +348,14 @@ export function FriendsPage(props: FriendsPageProps) {
           <div className="vmax-list">
             {outgoing.map((friend) => (
               <div className="vmax-computer" key={friend.uid}>
-                <div className="vmax-avatar" aria-hidden="true">{friend.name.charAt(0).toUpperCase()}</div>
-                <div><strong>{friend.name}</strong><small>#{friend.code} · pending</small></div>
+                <UserAvatar name={friend.name} avatar={friend.avatar} />
+                <div>
+                  <strong className="inline-flex flex-wrap items-center gap-2">
+                    <span>{friend.name}</span>
+                    <VipCrown badge={friend.badge} />
+                  </strong>
+                  <small>#{friend.code} · pending</small>
+                </div>
                 <button type="button" className="vmax-secondary" disabled={!!working} onClick={() => profile && void run(friend.uid, () => removeFriend(profile, friend.uid))}>Cancel</button>
               </div>
             ))}

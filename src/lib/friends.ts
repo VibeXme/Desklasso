@@ -12,6 +12,7 @@
  * "Can connect without approval" for that friend; only then does the share hold a live invite.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { safeAvatarUrl } from "./avatar.ts";
 
 export interface FriendsCall {
   method: "GET" | "PATCH" | "DELETE" | "QUERY";
@@ -144,10 +145,50 @@ const now = () => Math.floor(Date.now() / 1000);
 
 // ---------------------------------------------------------------- profile ---
 
+export interface UserBadge {
+  vip: boolean;
+  label: string | null;
+  tier: string | null;
+}
+
+export interface GlobalAnnouncement {
+  title: string;
+  body: string;
+  kind: "info" | "warn";
+  updated: number;
+}
+
+export interface AdminUserLookup {
+  uid: string;
+  name: string;
+  code: string;
+  avatar: string | null;
+  badge: UserBadge | null;
+}
+
 export interface Profile {
   uid: string;
   name: string;
   code: string;
+  avatar?: string | null;
+  badge?: UserBadge | null;
+}
+
+export function parseBadge(data: { [key: string]: Plain } | null | undefined): UserBadge | null {
+  if (!data || data.vip !== true) return null;
+  const label = typeof data.label === "string" && data.label.trim() ? data.label.trim().slice(0, 24) : null;
+  const tier = typeof data.tier === "string" && data.tier.trim() ? data.tier.trim().slice(0, 24) : null;
+  return { vip: true, label, tier };
+}
+
+export function parseAnnouncement(data: { [key: string]: Plain } | null | undefined): GlobalAnnouncement | null {
+  if (!data) return null;
+  const title = typeof data.title === "string" ? data.title.trim().slice(0, 80) : "";
+  const body = typeof data.body === "string" ? data.body.trim().slice(0, 280) : "";
+  if (!title && !body) return null;
+  const kind = data.kind === "warn" ? "warn" : "info";
+  const updated = typeof data.updated === "number" ? data.updated : 0;
+  return { title, body, kind, updated };
 }
 
 /** Friend IDs: 6 letters and digits that can't be misread (no 0/O, 1/I/L). */
@@ -173,7 +214,14 @@ export async function ensureProfile(email: string | null): Promise<Profile> {
   if (!uid) throw new FriendsError("Sign in to use friends.", 401);
   const existing = await getDoc(`profiles/${uid}`);
   if (existing && typeof existing.name === "string" && typeof existing.code === "string") {
-    return { uid, name: existing.name, code: existing.code };
+    const badgeDoc = await getDoc(`badges/${uid}`).catch(() => null);
+    return {
+      uid,
+      name: existing.name,
+      code: existing.code,
+      avatar: safeAvatarUrl(existing.avatar),
+      badge: parseBadge(badgeDoc),
+    };
   }
   const name = cleanName(email?.split("@")[0] ?? "") || "VmaX player";
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -181,7 +229,7 @@ export async function ensureProfile(email: string | null): Promise<Profile> {
     const claim = await call({ method: "PATCH", path: `friendCodes/${code}`, exists: false, updateMask: ["uid"], body: { fields: toFields({ uid }) } });
     if (claim.status >= 300) continue; // Taken by someone else: try another.
     await setDoc(`profiles/${uid}`, { name, code, updated: now() });
-    return { uid, name, code };
+    return { uid, name, code, avatar: null, badge: null };
   }
   throw new FriendsError("Couldn't make a friend ID. Try again.", 500);
 }
@@ -191,6 +239,17 @@ export async function renameProfile(profile: Profile, name: string): Promise<Pro
   if (!clean) throw new FriendsError("Enter a name.", 400);
   await setDoc(`profiles/${profile.uid}`, { name: clean, updated: now() });
   return { ...profile, name: clean };
+}
+
+export async function updateProfileAvatar(profile: Profile, avatar: string | null): Promise<Profile> {
+  const nextAvatar = avatar ? safeAvatarUrl(avatar) : null;
+  if (avatar && !nextAvatar) throw new FriendsError("Invalid profile picture format or size.", 400);
+  await setDoc(
+    `profiles/${profile.uid}`,
+    { avatar: nextAvatar ?? "", updated: now() },
+    { mask: ["avatar", "updated"] },
+  );
+  return { ...profile, avatar: nextAvatar };
 }
 
 // ------------------------------------------------------------ friendships ---
@@ -222,6 +281,8 @@ export interface Friend {
   uid: string;
   name: string;
   code: string;
+  avatar?: string | null;
+  badge?: UserBadge | null;
   status: "accepted" | "incoming" | "outgoing";
   online: boolean;
   hosting: boolean;
@@ -337,11 +398,16 @@ export async function loadFriends(me: Profile): Promise<Friend[]> {
     if (!uid) return null;
     const accepted = data.status === "accepted";
     const status = accepted ? "accepted" : data.to === me.uid ? "incoming" : "outgoing";
-    const profile = await getDoc(`profiles/${uid}`).catch(() => null);
+    const [profile, badgeDoc] = await Promise.all([
+      getDoc(`profiles/${uid}`).catch(() => null),
+      getDoc(`badges/${uid}`).catch(() => null),
+    ]);
     const base: Friend = {
       uid,
       name: typeof profile?.name === "string" ? profile.name : "Friend",
       code: typeof profile?.code === "string" ? profile.code : "",
+      avatar: safeAvatarUrl(profile?.avatar),
+      badge: parseBadge(badgeDoc),
       status,
       online: false,
       hosting: false,
@@ -490,4 +556,121 @@ export async function waitForGrant(me: Profile, friendUid: string, cancelled: ()
 export function sameGuestName(guest: string | null | undefined, friend: string): boolean {
   const norm = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
   return !!guest && norm(guest) === norm(friend);
+}
+
+// ------------------------------------------------------ badges & admin ---
+
+export async function checkIsAdmin(uid: string): Promise<boolean> {
+  if (!uid) return false;
+  const doc = await getDoc(`admins/${uid}`).catch(() => null);
+  return doc !== null;
+}
+
+export async function fetchBadge(uid: string): Promise<UserBadge | null> {
+  if (!uid) return null;
+  const doc = await getDoc(`badges/${uid}`).catch(() => null);
+  return parseBadge(doc);
+}
+
+export async function fetchAnnouncement(): Promise<GlobalAnnouncement | null> {
+  const doc = await getDoc("announcements/global").catch(() => null);
+  return parseAnnouncement(doc);
+}
+
+async function listCollection(collection: string, limit = 50) {
+  const reply = ok(await call({
+    method: "QUERY",
+    body: {
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        limit,
+      },
+    },
+  }), `Couldn't load ${collection}`);
+  return ((reply.body as { document?: unknown }[]) ?? [])
+    .filter((row) => row.document)
+    .map((row) => ({ id: docId(row.document), data: docData(row.document) }));
+}
+
+export async function adminLookupUser(queryInput: string): Promise<AdminUserLookup> {
+  const trimmed = queryInput.trim();
+  const code = normalizeFriendCode(trimmed);
+  let uid: string | null = null;
+  if (code) {
+    const owner = await getDoc(`friendCodes/${code}`);
+    uid = typeof owner?.uid === "string" ? owner.uid : null;
+    if (!uid) throw new FriendsError(`No account found for friend ID ${code}.`, 404);
+  } else if (/^[A-Za-z0-9_-]{12,64}$/.test(trimmed)) {
+    uid = trimmed;
+  } else {
+    throw new FriendsError("Enter a 6-character friend ID (e.g. K7Q2MX) or a valid user UID.", 400);
+  }
+  const [profile, badgeDoc] = await Promise.all([
+    getDoc(`profiles/${uid}`),
+    getDoc(`badges/${uid}`).catch(() => null),
+  ]);
+  if (!profile) throw new FriendsError("Profile not found.", 404);
+  return {
+    uid,
+    name: typeof profile.name === "string" ? profile.name : "VmaX user",
+    code: typeof profile.code === "string" ? profile.code : "",
+    avatar: safeAvatarUrl(profile.avatar),
+    badge: parseBadge(badgeDoc),
+  };
+}
+
+export async function adminListUsers(limit = 50): Promise<AdminUserLookup[]> {
+  const [profiles, badges] = await Promise.all([
+    listCollection("profiles", limit),
+    listCollection("badges", 200).catch(() => []),
+  ]);
+  const badgeMap = new Map<string, UserBadge | null>();
+  for (const row of badges) {
+    badgeMap.set(row.id, parseBadge(row.data));
+  }
+  return profiles
+    .map((row) => ({
+      uid: row.id,
+      name: typeof row.data.name === "string" ? row.data.name : "VmaX user",
+      code: typeof row.data.code === "string" ? row.data.code : "",
+      avatar: safeAvatarUrl(row.data.avatar),
+      badge: badgeMap.get(row.id) ?? null,
+    }))
+    .sort((a, b) => Number(!!b.badge?.vip) - Number(!!a.badge?.vip) || a.name.localeCompare(b.name));
+}
+
+export async function adminSetUserBadge(
+  uid: string,
+  badge: { vip: boolean; label?: string | null; tier?: string | null },
+): Promise<UserBadge | null> {
+  if (!uid.trim()) throw new FriendsError("Missing user ID.", 400);
+  if (!badge.vip) {
+    await deleteDoc(`badges/${uid}`);
+    return null;
+  }
+  const label = (badge.label ?? "").trim().slice(0, 24) || "VIP";
+  const tier = (badge.tier ?? "vip").trim().slice(0, 24) || "vip";
+  await setDoc(`badges/${uid}`, { vip: true, label, tier, updated: now() });
+  return { vip: true, label, tier };
+}
+
+export async function adminClearUserAvatar(uid: string): Promise<void> {
+  if (!uid.trim()) throw new FriendsError("Missing user ID.", 400);
+  await setDoc(`profiles/${uid}`, { avatar: "", updated: now() }, { mask: ["avatar", "updated"] });
+}
+
+export async function adminSetAnnouncement(
+  next: { title: string; body: string; kind: "info" | "warn" } | null,
+): Promise<GlobalAnnouncement | null> {
+  if (!next) {
+    await deleteDoc("announcements/global");
+    return null;
+  }
+  const title = next.title.trim().slice(0, 80);
+  const body = next.body.trim().slice(0, 280);
+  if (!title && !body) throw new FriendsError("Enter a title or message for the announcement.", 400);
+  const kind = next.kind === "warn" ? "warn" : "info";
+  const updated = now();
+  await setDoc("announcements/global", { title, body, kind, updated });
+  return { title, body, kind, updated };
 }

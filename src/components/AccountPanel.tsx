@@ -1,13 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, Monitor, RefreshCw, Smartphone } from "lucide-react";
+import { Camera, ChevronDown, Monitor, RefreshCw, Shield, Smartphone, Trash2 } from "lucide-react";
+import { resizeAvatarFile } from "../lib/avatar";
+import { updateProfileAvatar, type Profile, type UserBadge } from "../lib/friends";
 import type { AccountDevice, NetworkSettings, SyncStatus } from "../types";
+import { UserAvatar } from "./UserAvatar";
+import { VipCrown } from "./VipCrown";
 
 interface AccountPanelProps {
   /** Null while loading, or when the app could not read the account state. */
   account: SyncStatus | null;
   /** Re-reads the account after signing in or out. */
   onAccountChange: () => Promise<unknown>;
+  profile?: Profile | null;
+  onProfile?: (next: Profile) => void;
+  avatar?: string | null;
+  onAvatar?: (next: string | null) => void;
+  badge?: UserBadge | null;
+  isAdmin?: boolean;
+  onOpenAdmin?: () => void;
   devices: readonly AccountDevice[];
   devicesError: string | null;
   thisDeviceId: string;
@@ -30,7 +41,8 @@ interface RestoredKeys {
 
 /** Settings → Account: sign-in, this account's devices and the encrypted relay key backup. */
 export function AccountPanel({
-  account, onAccountChange, devices, devicesError, thisDeviceId, isReady, onRefreshDevices,
+  account, onAccountChange, profile, onProfile, avatar, onAvatar, badge, isAdmin, onOpenAdmin,
+  devices, devicesError, thisDeviceId, isReady, onRefreshDevices,
   canHost, alwaysAvailable, onAlwaysAvailable, network, onUpdateNetwork,
 }: AccountPanelProps) {
   const [email, setEmail] = useState("");
@@ -39,7 +51,32 @@ export function AccountPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const signedIn = !!account?.signed_in;
+  const shownAvatar = profile?.avatar ?? avatar ?? null;
+  const shownBadge = profile?.badge ?? badge ?? null;
+
+  async function pickAvatar(file: File | undefined) {
+    if (!file) return;
+    await run(async () => {
+      const next = await resizeAvatarFile(file);
+      onAvatar?.(next);
+      if (profile) {
+        const updated = await updateProfileAvatar(profile, next);
+        onProfile?.(updated);
+      }
+    }, "Profile picture updated.");
+  }
+
+  async function clearAvatar() {
+    await run(async () => {
+      onAvatar?.(null);
+      if (profile) {
+        const updated = await updateProfileAvatar(profile, null);
+        onProfile?.(updated);
+      }
+    }, "Profile picture removed.");
+  }
 
   useEffect(() => { if (signedIn) onRefreshDevices(); }, [signedIn]);
 
@@ -81,8 +118,8 @@ export function AccountPanel({
 
   const messages = (
     <>
-      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
-      {notice && <p role="status" className="text-xs text-zinc-400">{notice}</p>}
+      {error && <p role="alert" className="vmax-error text-xs">{error}</p>}
+      {notice && <p role="status" className="text-xs text-[var(--vmax-muted)]">{notice}</p>}
     </>
   );
 
@@ -94,7 +131,7 @@ export function AccountPanel({
     return (
       <form className="vmax-account-panel grid max-w-md gap-3" onSubmit={(event) => { event.preventDefault(); void signIn(false); }}>
         <div>
-          <h3 className="text-base font-semibold text-white">Sign in to VmaX</h3>
+          <h3 className="text-base font-semibold text-[var(--vmax-text)]">Sign in to VmaX</h3>
           <p className="vmax-status">Your PCs and phone find each other without a code, and your settings follow you. An account is optional.</p>
         </div>
         {account.google && (
@@ -126,14 +163,44 @@ export function AccountPanel({
   return (
     <div className="vmax-account-panel grid gap-5">
       <div className="vmax-list">
-        <div className="vmax-row">
-          <span className="flex items-center gap-3">
-            <span className="vmax-avatar" aria-hidden="true">{(account.email ?? "V").charAt(0).toUpperCase()}</span>
-            <span className="min-w-0"><strong className="block text-sm font-semibold text-white">{account.email || "Your VmaX account"}</strong>
-              <small className="text-xs text-zinc-500">Signed in. App settings sync automatically.</small></span>
+        <div className="vmax-row flex-wrap">
+          <span className="flex items-center gap-3 min-w-0">
+            <UserAvatar name={profile?.name ?? account.email ?? "V"} avatar={shownAvatar} size="lg" />
+            <span className="min-w-0">
+              <strong className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--vmax-text)]">
+                <span>{profile?.name || account.email || "Your VmaX account"}</span>
+                <VipCrown badge={shownBadge} />
+                {isAdmin && <span className="vmax-chip vmax-chip-accent">Admin</span>}
+              </strong>
+              <small className="text-xs text-[var(--vmax-muted)]">
+                {account.email || "Signed in"}. App settings sync automatically.
+              </small>
+            </span>
           </span>
-          <button type="button" className="vmax-secondary" disabled={busy}
-            onClick={() => void run(async () => { await invoke("sync_sign_out"); await onAccountChange(); }, "Signed out.")}>Sign out</button>
+          <div className="vmax-chip-row">
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              onChange={(event) => { void pickAvatar(event.target.files?.[0]); event.target.value = ""; }}
+            />
+            <button type="button" className="vmax-secondary" disabled={busy} onClick={() => avatarInputRef.current?.click()}>
+              <Camera size={14} /> {shownAvatar ? "Change photo" : "Add photo"}
+            </button>
+            {shownAvatar && (
+              <button type="button" className="vmax-icon-button vmax-danger-button" aria-label="Remove profile picture" title="Remove photo" disabled={busy} onClick={() => void clearAvatar()}>
+                <Trash2 size={14} />
+              </button>
+            )}
+            {isAdmin && onOpenAdmin && (
+              <button type="button" className="vmax-secondary" onClick={onOpenAdmin}>
+                <Shield size={14} /> Admin Console
+              </button>
+            )}
+            <button type="button" className="vmax-secondary" disabled={busy}
+              onClick={() => void run(async () => { await invoke("sync_sign_out"); await onAccountChange(); }, "Signed out.")}>Sign out</button>
+          </div>
         </div>
         {canHost && (
           <label className="vmax-row">
@@ -145,19 +212,19 @@ export function AccountPanel({
 
       <section aria-label="Your devices">
         <div className="mb-2 flex items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-white">Your devices</h3>
+          <h3 className="text-sm font-semibold text-[var(--vmax-text)]">Your devices</h3>
           <button type="button" className="vmax-secondary" aria-label="Refresh devices" onClick={onRefreshDevices}><RefreshCw size={15} /></button>
         </div>
-        {devicesError ? <p role="alert" className="text-xs text-red-400">{devicesError}</p>
+        {devicesError ? <p role="alert" className="vmax-error text-xs">{devicesError}</p>
           : devices.length === 0 ? <p className="vmax-status">No PCs yet. Sign in on a Windows or Linux PC and it appears here.</p>
             : (
               <div className="vmax-list">{devices.map((device) => (
                 <div className="vmax-row" key={device.id}>
                   <span className="flex items-center gap-3">
                     {device.platform === "android" ? <Smartphone size={18} /> : <Monitor size={18} />}
-                    <strong className="text-sm font-medium text-white">{device.name}</strong>
+                    <strong className="text-sm font-medium text-[var(--vmax-text)]">{device.name}</strong>
                   </span>
-                  <small className="text-xs text-zinc-400">{device.id === thisDeviceId ? "This device" : isReady(device) ? "Ready to connect" : "Offline"}</small>
+                  <small className="text-xs text-[var(--vmax-muted)]">{device.id === thisDeviceId ? "This device" : isReady(device) ? "Ready to connect" : "Offline"}</small>
                 </div>
               ))}</div>
             )}

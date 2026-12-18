@@ -32,8 +32,8 @@ export function FirstRun({ canHost, google, onDone }: FirstRunProps) {
 
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-labelledby="vmax-first-run-title">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 shadow-2xl">
-        <h1 id="vmax-first-run-title" className="text-xl font-semibold text-white">Welcome to VmaX</h1>
+      <div className="w-full max-w-md rounded-2xl border border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)] p-6 shadow-2xl">
+        <h1 id="vmax-first-run-title" className="text-xl font-semibold text-[var(--vmax-text)]">Welcome to VmaX</h1>
         <p className="mt-2 text-sm text-zinc-400">
           Sign in with the same account on your PCs and phone and they find each other: no invite link or QR code needed.
         </p>
@@ -52,9 +52,9 @@ export function FirstRun({ canHost, google, onDone }: FirstRunProps) {
           )}
           {google && <p className="text-center text-xs text-zinc-500">or use email</p>}
             <>
-              <input className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white" type="email" aria-label="Email" placeholder="Email"
+              <input className="rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-3 py-2 text-sm text-[var(--vmax-text)]" type="email" aria-label="Email" placeholder="Email"
                 autoComplete="email" autoCapitalize="none" spellCheck={false} value={email} disabled={busy} onChange={(event) => setEmail(event.target.value)} />
-              <input className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white" type="password" aria-label="Password" placeholder="Password (6+ characters)"
+              <input className="rounded-lg border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-3 py-2 text-sm text-[var(--vmax-text)]" type="password" aria-label="Password" placeholder="Password (6+ characters)"
                 autoComplete="current-password" value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />
               <div className="grid grid-cols-2 gap-2">
                 <button type="button" className="vmax-primary" disabled={busy || !email.trim() || password.length < 6} onClick={() => void signIn(false)}>Sign in</button>
@@ -65,7 +65,7 @@ export function FirstRun({ canHost, google, onDone }: FirstRunProps) {
             Skip for now
           </button>
         </div>
-        {error && <p role="alert" className="mt-3 text-xs text-red-400">{error}</p>}
+        {error && <p role="alert" className="mt-3 vmax-error text-xs">{error}</p>}
         <p className="mt-4 text-xs text-zinc-500">You can sign in later in Settings → Account. VmaX works fully without an account.</p>
       </div>
     </div>

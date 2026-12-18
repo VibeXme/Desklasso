@@ -2965,7 +2965,11 @@ fn register_session<'a>(
                                 // Windows drops input to an administrator window silently, so
                                 // `accepted` stays true: check the window in front once a second.
                                 if elevation_check.is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(1)) {
-                                    elevation_check = Some((Instant::now(), crate::input::foreground_blocks_input()));
+                                    elevation_check = Some((
+                                        Instant::now(),
+                                        !crate::service_client::is_secure_desktop_active()
+                                            && crate::input::foreground_blocks_input(),
+                                    ));
                                 }
                                 let elevated = elevation_check.is_some_and(|(_, blocked)| blocked);
                                 if (!accepted || elevated)
@@ -3449,6 +3453,22 @@ pub async fn restart_as_administrator(
         let _ = (app, state);
         Err("Administrator hosting is available on Windows.".into())
     }
+}
+
+#[tauri::command]
+pub async fn uac_service_status() -> Result<crate::service_client::UacServiceStatus, String> {
+    tokio::task::spawn_blocking(crate::service_client::query_status)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn control_uac_service(
+    action: String,
+) -> Result<crate::service_client::UacServiceStatus, String> {
+    tokio::task::spawn_blocking(move || crate::service_client::run_action(&action))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
