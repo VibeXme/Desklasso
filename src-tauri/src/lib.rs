@@ -18,6 +18,8 @@ pub mod cursor;
 pub mod encoder;
 pub mod encoder_quality;
 pub mod encoder_recovery;
+mod file_picker;
+mod game_overlay;
 pub mod graphics;
 pub mod handshake;
 pub mod haptics;
@@ -474,8 +476,9 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         return Ok(());
     };
     let base = config.additional_browser_args.clone().unwrap_or_default();
+    let args = game_overlay::WEBVIEW_ARGS.get_or_init(|| graphics::webview_args(&base, startup.angle));
     tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
-        .additional_browser_args(&graphics::webview_args(&base, startup.angle))
+        .additional_browser_args(args)
         .build()?;
     tracing::info!(
         requested = requested.label(),
@@ -727,6 +730,7 @@ pub fn run() {
     let result = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
+        .manage(file_picker::PickedFiles::default())
         .manage(AppState::default())
         .manage(presence::PresenceState::default())
         .setup(setup_app)
@@ -813,7 +817,12 @@ pub fn run() {
             commands::set_stream_input_paused,
             commands::set_host_only_input,
             commands::set_exclusive_input,
+            file_picker::pick_files,
+            file_picker::read_picked,
+            file_picker::close_picked,
+            game_overlay::set_game_overlay,
             social::send_chat,
+            social::send_profile,
             social::offer_file,
             social::answer_file,
             social::send_file_part,

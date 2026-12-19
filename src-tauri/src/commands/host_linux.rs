@@ -1054,6 +1054,7 @@ fn run(
     let mut cadence = CaptureCadence::default();
     let mut resolution = CaptureResolution::default();
     let mut fps_limit = EncodeFpsLimit::default();
+    let mut link_fps_limit = LinkFpsLimit::default();
     let mut size_guard = EncodeSizeGuard::new(started);
     let mut encoder_lost = false;
     let mut telemetry = crate::telemetry::TelemetryCore::new();
@@ -1183,7 +1184,7 @@ fn run(
         let target_bps = controls.target_bitrate_bps.load(Ordering::Relaxed);
         let constant = crate::capture::is_constant_fps();
         let pace_fps =
-            if constant { fps } else { cadence.fps(now, target_bps, fps, params.frame_pacing) };
+            if constant { link_fps_limit.fps(now, target_bps, size(), fps) } else { cadence.fps(now, target_bps, fps, params.frame_pacing) };
         let pace_fps = fps_limit.fps(now, encode_ms, pace_fps);
         let (max_w, max_h) = size();
         let locked = crate::capture::is_lock_resolution();

@@ -82,6 +82,58 @@ const MIN_ENCODE_FPS_SCALE: f32 = 0.5;
 /// of oscillating around the budget.
 const ENCODE_FPS_SCALE_STEP: f32 = 0.15;
 
+/// Falls back to 30 FPS while the connection carries too little for a clean 60: every picture
+/// then gets twice the bits, and a steady 30 looks better than a broken 60.
+#[derive(Default)]
+struct LinkFpsLimit {
+    slow: bool,
+    since: Option<Instant>,
+}
+
+impl LinkFpsLimit {
+    /// What 1080p60 in H.265 needs before motion falls apart; larger pictures lose size first.
+    const NEEDED_BPS: u32 = 4_000_000;
+
+    fn fps(&mut self, now: Instant, bps: u32, (width, height): (u32, u32), fps: u16) -> u16 {
+        let pixels = u64::from(width) * u64::from(height);
+        let needed = (pixels.saturating_mul(u64::from(Self::NEEDED_BPS)) / (1920 * 1080)).min(u64::from(Self::NEEDED_BPS)) as u32;
+        // A gap between the two limits, so the rate does not flip back and forth.
+        let turn = if self.slow { bps >= needed + needed / 5 } else { bps < needed };
+        if !turn {
+            self.since = None;
+        } else if now.saturating_duration_since(*self.since.get_or_insert(now))
+            >= Duration::from_secs(if self.slow { 6 } else { 2 })
+        {
+            self.slow = !self.slow;
+            self.since = None;
+        }
+        if self.slow { fps.min(30) } else { fps }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_weak_connection_gets_a_steady_thirty_fps() {
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let size = (1920, 1080);
+    let mut limit = LinkFpsLimit::default();
+    assert_eq!(limit.fps(at(0), 3_000_000, size, 60), 60);
+    // A short dip keeps 60.
+    assert_eq!(limit.fps(at(1), 8_000_000, size, 60), 60);
+    assert_eq!(limit.fps(at(2), 3_000_000, size, 60), 60);
+    assert_eq!(limit.fps(at(4), 3_000_000, size, 60), 30);
+    // Just above the limit is not enough, nor is a moment of speed.
+    assert_eq!(limit.fps(at(20), 4_200_000, size, 60), 30);
+    assert_eq!(limit.fps(at(21), 6_000_000, size, 60), 30);
+    assert_eq!(limit.fps(at(27), 6_000_000, size, 60), 60);
+    // Native size is unlimited: 4K is judged like 1080p, 720p needs less.
+    assert_eq!(LinkFpsLimit::default().fps(at(0), 5_000_000, (u32::MAX, u32::MAX), 60), 60);
+    let mut small = LinkFpsLimit::default();
+    small.fps(at(0), 2_500_000, (1280, 720), 60);
+    assert_eq!(small.fps(at(9), 2_500_000, (1280, 720), 60), 60);
+}
+
 /// Falls back to 60 and then 30 FPS while the encoder cannot finish a frame inside the
 /// frame time. Late frames stutter more than a steady lower rate does.
 #[derive(Default)]
@@ -1468,6 +1520,7 @@ async fn spawn_host_capture_thread(
             // Smoothness guard state: encode-throughput scaling with hysteresis.
             let mut size_guard = EncodeSizeGuard::new(Instant::now());
             let mut encode_fps_limit = EncodeFpsLimit::default();
+            let mut link_fps_limit = LinkFpsLimit::default();
             let mut last_idr: Option<(Instant, Duration)> = None;
 
             let mut backlog_skips = 0u32;
@@ -1618,9 +1671,8 @@ async fn spawn_host_capture_thread(
                     .map_or(max_fps, |display| display.constrain(max_w, max_h, max_fps).2);
                 let now = Instant::now();
                 let pace_fps = if constant_fps {
-                    // Constant FPS holds the configured rate; the bitrate
-                    // budget never changes the frame cadence.
-                    next_fps
+                    // Constant FPS holds the configured rate until the link is too weak for it.
+                    link_fps_limit.fps(now, desired_bps, (max_w, max_h), next_fps)
                 } else {
                     cadence.fps(now, desired_bps, next_fps, frame_pacing)
                 };

@@ -1,6 +1,6 @@
 [package]
 name = "vmax"
-version = "7.8.2"
+version = "7.8.3"
 description = "VmaX — Ultra-low-latency P2P remote desktop and game streaming"
 authors = ["VmaX Contributors"]
 edition = "2024"
@@ -139,6 +139,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Input_XboxController",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

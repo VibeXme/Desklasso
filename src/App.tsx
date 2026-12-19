@@ -42,6 +42,7 @@ import { AdminConsole } from "./components/AdminConsole";
 import { StreamPreview } from "./components/StreamPreview";
 import { measureRefreshHz, recommendPreset, type EncoderGpu, type Recommendation } from "./config/recommend";
 import { loadLocalAvatar, saveLocalAvatar } from "./lib/avatar";
+import { installWindowsPicker } from "./lib/pickFile";
 import {
   BASE_THEMES,
   applyAppearance,
@@ -58,6 +59,7 @@ import { updateProfileAvatar } from "./lib/friends";
 import { useFriends } from "./lib/useFriends";
 import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
 import { useSocial } from "./lib/useSocial";
+import { useGameOverlay } from "./lib/gameOverlay";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
   AccountDevice,
@@ -376,8 +378,8 @@ export function App() {
   useEffect(() => {
     if (hasTauriRuntime()) void applySoundChoice(loadSoundChoice()).catch(() => {});
   }, []);
-  const social = useSocial(telemetry.phase === "connected", notify);
   const [uiError, setUiError] = useState<string | null>(null);
+  useEffect(() => installWindowsPicker(setUiError), []);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<SavedConnections>(EMPTY_SAVED);
   const [account, setAccount] = useState<SyncStatus | null>(null);
@@ -1070,6 +1072,8 @@ export function App() {
     guests: telemetry.role === "host" ? telemetry.guests : undefined,
   });
   const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
+  const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, friendsState.profile?.avatar ?? localAvatar);
+  const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, telemetry.rtt_ms, hardware.fps, setUiError);
   // A picture chosen before the profile had loaded is sent once it has.
   const pendingAvatar = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -1532,6 +1536,7 @@ export function App() {
             onOpenFriends={isConnected ? () => openSettings("connections") : undefined}
             onDisconnect={() => void handleStop()}
             social={social}
+            gameOverlay={gameOverlay}
             onNotice={notify}
           />
         </div>
@@ -1566,6 +1571,7 @@ export function App() {
                   setExclusiveInput(enabled);
                 }}
                 social={social}
+                gameOverlay={gameOverlay}
                 onToggleHostOnly={async () => {
                   await invoke("set_host_only_input", { enabled: !hostOnlyInput });
                   setHostOnlyInput(!hostOnlyInput);

@@ -815,7 +815,8 @@ impl Room {
                             base_rtt: base,
                             received_bps: player.received_bps,
                             sent_bps: Some(sent_bps),
-                        };
+                        }
+                        .without_foreign_delay(player.drain.foreign_delay(now));
                         let queue = player.estimate.update(elapsed, &report);
                         let probe = player.probes.fresh.take().map(|(rtt, at)| (rtt.saturating_sub(base), at));
                         let pause = player.drain.update(now, queue, probe);
@@ -1141,6 +1142,7 @@ pub(crate) async fn run_host(
     let mut previous_display = None;
     let mut abr = StreamRate::default();
     let mut loss_probe = LossProbe::default();
+    let mut was_foreign = false;
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
@@ -1151,6 +1153,13 @@ pub(crate) async fn run_host(
                 }
             }
             _ = tick.tick() => {
+                let now = Instant::now();
+                let is_foreign = room.state.0.slots.lock().unwrap().iter().flatten()
+                    .any(|peer| peer.active && !peer.drain.foreign_delay(now).is_zero());
+                if is_foreign && !was_foreign {
+                    abr.forget_brakes();
+                }
+                was_foreign = is_foreign;
                 let (count, path, codecs, mut ceiling, congested, display, link, queue, fixed, loss) = {
                     let slots = room.state.0.slots.lock().unwrap();
                     let count = slots.iter().flatten().filter(|peer| peer.active).count();

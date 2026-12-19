@@ -36,6 +36,7 @@ const BYTES_PER_SEC: u64 = 512 * 1024;
 const IN_FLIGHT: u64 = 2 * PART_LEN as u64;
 const MAX_FILE: u64 = 1024 * 1024 * 1024;
 const MAX_CHAT: usize = 1_000;
+const MAX_AVATAR: usize = 6_000;
 /// Unanswered offers kept from one person.
 const MAX_OFFERS: usize = 8;
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -61,6 +62,8 @@ pub enum SocialMessage {
     /// From the host only.
     Roster { you: u8, people: Vec<Person> },
     Chat { text: String },
+    /// How the sender looks in the chat. Versions before 7.8.3 ignore it.
+    Profile { name: Option<String>, avatar: Option<String> },
     FileOffer { id: u32, name: String, size: u64 },
     FileAccept { id: u32 },
     FileAck { id: u32, received: u64 },
@@ -192,6 +195,10 @@ impl Social {
                 match &mut message {
                     SocialMessage::Chat { text } => {
                         *text = clean_chat(text)?;
+                    }
+                    SocialMessage::Profile { name, avatar } => {
+                        *name = name.as_deref().and_then(crate::protocol::guest_name);
+                        *avatar = avatar.take().filter(|avatar| is_small_avatar(avatar));
                     }
                     SocialMessage::FileOffer { id, name, size } => {
                         *name = safe_file_name(name);
@@ -386,6 +393,14 @@ fn mark_from_internet(path: &Path) {
 }
 
 /// What a chat line may hold; `None` when nothing is left.
+/// A picture small enough for one packet, and nothing but a picture.
+fn is_small_avatar(avatar: &str) -> bool {
+    avatar.len() <= MAX_AVATAR
+        && avatar.strip_prefix("data:image/jpeg;base64,").is_some_and(|data| {
+            !data.is_empty() && data.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+        })
+}
+
 pub fn clean_chat(text: &str) -> Option<String> {
     let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).take(MAX_CHAT).collect();
     let text = text.trim();
@@ -441,6 +456,14 @@ pub async fn send_chat(state: State<'_, AppState>, text: String) -> Result<Strin
     let tx = session(&state).await?;
     sent(tx.send_social(message(EVERYONE, &SocialMessage::Chat { text: text.clone() })))?;
     Ok(text)
+}
+
+/// Shows this user's name and picture to one person, or to everyone in the room.
+#[tauri::command]
+pub async fn send_profile(state: State<'_, AppState>, to: Option<u8>, name: Option<String>, avatar: Option<String>) -> Result<(), String> {
+    let name = name.as_deref().and_then(crate::protocol::guest_name);
+    let avatar = avatar.filter(|avatar| is_small_avatar(avatar));
+    sent(session(&state).await?.send_social(message(to.unwrap_or(EVERYONE), &SocialMessage::Profile { name, avatar })))
 }
 
 /// Offers a file to everyone in the room. Nothing is sent until someone takes it.
@@ -578,6 +601,18 @@ mod tests {
         assert!(decode(&[8, 0, 0, CHUNK, 1]).is_none());
         // Something a later version sends must not be an error.
         let Some((_, _, Body::Message(SocialMessage::Unknown))) = decode(b"\x08\x00\xff\x00{\"type\":\"reaction\"}") else { panic!("not decoded") };
+    }
+
+    #[test]
+    fn a_profile_fits_one_packet_and_carries_only_a_picture() {
+        let picture = |len| format!("data:image/jpeg;base64,{}", "A".repeat(len));
+        assert!(is_small_avatar(&picture(100)));
+        assert!(!is_small_avatar(&picture(MAX_AVATAR)));
+        assert!(!is_small_avatar("data:image/svg+xml;base64,AAAA"));
+        assert!(!is_small_avatar("data:image/jpeg;base64,AA\"x"));
+        let widest = SocialMessage::Profile { name: Some("\u{1f600}".repeat(40)), avatar: Some(picture(MAX_AVATAR - 23)) };
+        assert!(message(EVERYONE, &widest).len() <= MAX_PACKET);
+        assert!(decode(&message(EVERYONE, &widest)).is_some());
     }
 
     #[test]

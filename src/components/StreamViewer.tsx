@@ -106,6 +106,7 @@ interface StreamViewerProps {
   onDisconnect: () => void;
   /** Chat, files and voice, once the host can do them. */
   social: Social;
+  gameOverlay: { on: boolean; toggle: () => void };
   onNotice: (text: string) => void;
 }
 
@@ -395,6 +396,7 @@ export function StreamViewer({
   onOpenFriends,
   onDisconnect,
   social,
+  gameOverlay,
   onNotice,
 }: StreamViewerProps) {
   const sharpnessRef = useRef(viewerSharpness / 100);
@@ -1969,8 +1971,11 @@ export function StreamViewer({
       }
       const scale = event.deltaMode === 1 ? 40 : 1.2;
       const clampI16 = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v)));
-      const deltaX = clampI16(event.deltaX * scale);
-      const deltaY = clampI16(event.deltaY * scale);
+      // wheelDelta is 120 a notch everywhere. deltaY shrinks with Windows' display scaling and
+      // scroll lines, and games ignore less than a whole notch.
+      const native = event.nativeEvent as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
+      const deltaX = clampI16(native.wheelDeltaX ? -native.wheelDeltaX : event.deltaX * scale);
+      const deltaY = clampI16(native.wheelDeltaY ? -native.wheelDeltaY : event.deltaY * scale);
       if (deltaX !== 0 || deltaY !== 0) {
         dispatchRemoteInput({
           kind: "mouse_wheel",
@@ -2809,7 +2814,7 @@ export function StreamViewer({
       )}
       {connected && !editingController && socialOpen && social.me !== null && (
         <div data-stream-controls className="stream-social">
-          <SocialPanel social={social} onClose={() => setSocialOpen(false)} />
+          <SocialPanel social={social} overlay={gameOverlay} onClose={() => setSocialOpen(false)} />
         </div>
       )}
     </div>

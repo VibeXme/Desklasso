@@ -5,6 +5,8 @@ import {
   EMPTY_SOCIAL, MAX_FILE_BYTES, addItem, applySocial, personName, setTransfer,
   type SocialEvent, type SocialState,
 } from "./social";
+import type { FileSource } from "./pickFile";
+import { chatAvatar } from "./avatar";
 
 const PART_BYTES = 64 * 1024;
 const VOICE_OFF = { joined: false, muted: false, deafened: false };
@@ -26,7 +28,7 @@ async function askForMicrophone() {
 }
 
 /** Chat, files and voice with everyone in the current stream. */
-export function useSocial(active: boolean, onNotice: (text: string) => void) {
+export function useSocial(active: boolean, onNotice: (text: string) => void, myName: string | null, myAvatar: string | null) {
   const [state, setState] = useState<SocialState>(EMPTY_SOCIAL);
   const [voice, setVoiceState] = useState(VOICE_OFF);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -43,7 +45,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
   volumesNow.current = volumes;
   const notice = useRef(onNotice);
   notice.current = onNotice;
-  const files = useRef(new Map<number, File>());
+  const files = useRef(new Map<number, FileSource>());
   const nextKey = useRef(0);
 
   const update = useCallback((change: (state: SocialState) => SocialState) => {
@@ -58,7 +60,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
     try {
       for (let offset = 0; offset < file.size; offset += PART_BYTES) {
         const end = Math.min(file.size, offset + PART_BYTES);
-        const data = await toBase64(file.slice(offset, end));
+        const data = await toBase64(await file.slice(offset, end));
         await invoke("send_file_part", { to: peer, id, offset, data, last: end === file.size });
         update((state) => setTransfer(state, peer, id, end === file.size ? "done" : end));
       }
@@ -67,6 +69,26 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
       void invoke("cancel_file", { peer, id }).catch(() => {});
     }
   }, [update]);
+
+  // Everyone who comes gets my name and picture once, and everyone again when they change.
+  const [small, setSmall] = useState<string | null>(null);
+  useEffect(() => {
+    let stale = false;
+    void chatAvatar(myAvatar).catch(() => null).then((avatar) => { if (!stale) setSmall(avatar); });
+    return () => { stale = true; };
+  }, [myAvatar]);
+  const told = useRef({ profile: "", people: new Set<number>() });
+  useEffect(() => {
+    const profile = JSON.stringify([myName, small]);
+    if (told.current.profile !== profile) told.current = { profile, people: new Set() };
+    const here = state.people.filter((person) => person.social && person.id !== state.me).map((person) => person.id);
+    const before = told.current.people;
+    told.current.people = new Set(here);
+    if (!myName && !small) return;
+    for (const to of here.filter((id) => !before.has(id))) {
+      void invoke("send_profile", { to, name: myName, avatar: small }).catch(() => told.current.people.delete(to));
+    }
+  }, [state.people, state.me, myName, small]);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -101,6 +123,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
     if (active) return;
     // A host that only waits for the next guest keeps its session, and with it the microphone.
     if (voiceOn.current) void invoke("set_voice", VOICE_OFF).catch(() => {});
+    files.current.forEach((file) => file.close?.());
     files.current.clear();
     update(() => EMPTY_SOCIAL);
     setVoiceState(VOICE_OFF);
@@ -119,15 +142,19 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
     }
   }, []);
 
-  const mine = () => ({ key: String(nextKey.current++), from: current.current.me ?? 0, name: "You", mine: true, at: Date.now() });
+  const face = useRef<string | null>(null);
+  face.current = small;
+  const names = useRef<string | null>(null);
+  names.current = myName;
+  const mine = () => ({ key: String(nextKey.current++), from: current.current.me ?? 0, name: names.current ?? "You", avatar: face.current, mine: true, at: Date.now() });
 
   const say = useCallback((text: string) => attempt(async () => {
     const sent = await invoke<string>("send_chat", { text });
     update((state) => addItem(state, { ...mine(), kind: "text", text: sent }));
   }), [attempt, update]);
 
-  const offer = useCallback((list: FileList | null) => attempt(async () => {
-    for (const file of list ?? []) {
+  const offer = useCallback((list: Iterable<FileSource> | null | Promise<FileSource[]>) => attempt(async () => {
+    for (const file of (list instanceof Promise ? await list : list) ?? []) {
       if (file.size > MAX_FILE_BYTES) throw new Error("Files can be up to 1 GB.");
       const id = crypto.getRandomValues(new Uint32Array(1))[0];
       files.current.set(id, file);
@@ -179,7 +206,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
     if (shown) setUnread(0);
   }, []);
 
-  return { ...state, voice, voiceBusy, error, unread, speaking, volumes, setVolume, say, offer, answer, cancel, setVoice, setVisible };
+  return { ...state, myAvatar: small, voice, voiceBusy, error, unread, speaking, volumes, setVolume, say, offer, answer, cancel, setVoice, setVisible };
 }
 
 export type Social = ReturnType<typeof useSocial>;

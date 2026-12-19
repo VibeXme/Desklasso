@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Download, FileIcon, Headphones, HeadphoneOff, Mic, MicOff, Paperclip, PhoneOff, Send, SlidersHorizontal, X } from "lucide-react";
+import { Download, FileIcon, Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Paperclip, PhoneOff, Send, SlidersHorizontal, X } from "lucide-react";
 import { HOST_ID, fileSize, messageParts, personName, startsTurn, transferLabel, type ChatItem } from "../lib/social";
 import type { Social } from "../lib/useSocial";
+import { hasNativePicker, pickFiles } from "../lib/pickFile";
 import { SoundDevices } from "./SoundDevices";
+import { UserAvatar } from "./UserAvatar";
 
 const PHONE = /Android/i.test(navigator.userAgent);
 
@@ -39,7 +41,7 @@ function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>;
 }
 
 /** Voice, chat and files for everyone in the stream. */
-export function SocialPanel({ social, onClose }: { social: Social; onClose?: () => void }) {
+export function SocialPanel({ social, overlay, onClose }: { social: Social; overlay: { on: boolean; toggle: () => void }; onClose?: () => void }) {
   const [text, setText] = useState("");
   const [options, setOptions] = useState(false);
   const list = useRef<HTMLUListElement>(null);
@@ -74,6 +76,10 @@ export function SocialPanel({ social, onClose }: { social: Social; onClose?: () 
             <button type="button" className="vmax-icon-button" aria-label="Voice settings" title="Voice settings" aria-expanded={options} aria-pressed={options}
               onClick={() => setOptions(!options)}><SlidersHorizontal size={16} /></button>
           )}
+          {!PHONE && (
+            <button type="button" className="vmax-icon-button" aria-label="Game overlay" title="Game overlay: voices, messages and ping over your game" aria-pressed={overlay.on}
+              onClick={overlay.toggle}><MonitorUp size={16} /></button>
+          )}
         </div>
         {onClose && <button type="button" className="vmax-icon-button" aria-label="Close chat" onClick={onClose}><X size={16} /></button>}
       </header>
@@ -93,6 +99,7 @@ export function SocialPanel({ social, onClose }: { social: Social; onClose?: () 
         {people.map((person) => (
           <li key={person.id} data-voice={person.voice} data-speaking={social.speaking.has(person.id)}
             title={person.social ? undefined : "Needs a newer VmaX to chat"}>
+            <UserAvatar name={personName(people, person.id)} avatar={person.id === me ? social.myAvatar : person.profile?.avatar} size="sm" />
             {person.voice && (person.muted ? <MicOff size={12} aria-label="muted" /> : <Mic size={12} aria-label="in voice" />)}
             {person.id === me ? "You" : personName(people, person.id)}{person.id === HOST_ID && person.id !== me && " (host)"}
           </li>
@@ -103,7 +110,7 @@ export function SocialPanel({ social, onClose }: { social: Social; onClose?: () 
         {items.map((item, index) => (
           <li key={item.key} data-mine={item.mine}>
             {startsTurn(items, index) && (
-              <small>{!item.mine && <b>{item.name}</b>} <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></small>
+              <small className="vmax-chat-who"><UserAvatar name={item.name} avatar={item.avatar} size="sm" /><b>{item.name}</b> <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></small>
             )}
             {item.kind === "text" ? <MessageText text={item.text} /> : <FileLine item={item} social={social} />}
           </li>
@@ -118,7 +125,11 @@ export function SocialPanel({ social, onClose }: { social: Social; onClose?: () 
           const input = event.target;
           void social.offer(input.files).finally(() => { input.value = ""; });
         }} />
-        <button type="button" className="vmax-icon-button" aria-label="Send a file" title="Send a file" disabled={alone} onClick={() => picker.current?.click()}><Paperclip size={16} /></button>
+        <button type="button" className="vmax-icon-button" aria-label="Send a file" title="Send a file" disabled={alone} onClick={() => {
+          // Read piece by piece: a shared file can be 1 GB.
+          if (hasNativePicker()) void social.offer(pickFiles("any", true));
+          else picker.current?.click();
+        }}><Paperclip size={16} /></button>
         <input aria-label="Message" placeholder="Message" value={text} maxLength={1000} disabled={alone} onChange={(event) => setText(event.target.value)} />
         <button type="submit" className="vmax-icon-button" aria-label="Send" disabled={alone || !text.trim()}><Send size={16} /></button>
       </form>

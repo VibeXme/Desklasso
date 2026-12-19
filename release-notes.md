@@ -1,3 +1,19 @@
+## VmaX 7.8.3
+
+**Chat** (everyone needs 7.8.3)
+- Names and profile pictures show beside messages and in the people list.
+- Adding photos and files works when VmaX runs as administrator.
+
+**Game overlay**
+- A small see-through panel over your game shows who is talking, new messages, FPS and ping. Turn it on with the screen button in the chat panel. Games in exclusive fullscreen cover it.
+
+**Streaming** (update the host)
+- When other traffic causes the delay, the picture no longer stays at low quality.
+- A connection too weak for a clean 60 FPS gets a steady 30 until it recovers.
+
+**Mouse**
+- The wheel scrolls whole steps in games when Windows display scaling is above 100%. Update the viewer for this.
+
 ## VmaX 7.8.2
 
 **Streaming**

@@ -903,6 +903,9 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-social form { display: flex; gap: 6px; }
 .vmax-social form input:not([type="file"]) { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
 .vmax-chat a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.vmax-chat .vmax-chat-who { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.vmax-chat > li[data-mine="true"] .vmax-chat-who { justify-content: flex-end; }
+.vmax-people .vmax-avatar { margin-left: -5px; }
 .vmax-chat time { font-variant-numeric: tabular-nums; }
 /* More lines by the same person sit closer together. */
 .vmax-chat > li:not(:first-child):not(:has(> small)) { margin-top: -5px; }
@@ -1197,3 +1200,14 @@ select option { background-color: var(--vmax-surface); color: var(--vmax-text); 
 }
 html[data-overlay-side="right"] [data-native-video-group] { left: auto; right: .75rem; grid-template-columns: 1fr auto auto; justify-items: end; }
 html[data-overlay-side="right"] .stream-social { right: auto; left: 12px; }
+
+/* The see-through window over a game. Its own dark pills stay readable on any game and theme. */
+html.vmax-game-overlay, html.vmax-game-overlay :is(body, #root) { background: transparent !important; overflow: hidden; }
+html.vmax-game-overlay :is(body, #root)::before, html.vmax-game-overlay :is(body, #root)::after { display: none !important; }
+.game-overlay { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: #fff; font-size: 13px; }
+.game-overlay p { display: flex; align-items: flex-start; gap: 6px; max-width: 100%; margin: 0; padding: 4px 9px 4px 5px; border-radius: 12px; background: rgb(12 14 18 / .72); overflow-wrap: anywhere; }
+.game-overlay p[data-speaking] { align-items: center; opacity: .75; }
+.game-overlay p[data-speaking="true"] { opacity: 1; }
+.game-overlay p[data-speaking="true"] .vmax-avatar { box-shadow: 0 0 0 2px #3ddc84; }
+.game-overlay .game-overlay-stats { padding: 2px 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.game-overlay-line span:last-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }

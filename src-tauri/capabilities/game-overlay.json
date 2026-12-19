@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "game-overlay",
+  "description": "The overlay over games only listens",
+  "windows": ["game-overlay"],
+  "platforms": ["windows", "linux", "macOS"],
+  "permissions": ["core:event:default"]
+}

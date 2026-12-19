@@ -69,6 +69,23 @@ async function openPicture(file: File): Promise<ImageBitmap | HTMLImageElement> 
   }
 }
 
+/** The picture as chat sends it: 64 px, within one packet (MAX_AVATAR in social.rs). */
+export async function chatAvatar(avatar: string | null): Promise<string | null> {
+  const safe = safeAvatarUrl(avatar);
+  if (!safe) return null;
+  const image = new Image();
+  image.src = safe;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.drawImage(image, 0, 0, 64, 64);
+  return [0.85, 0.7, 0.5, 0.3].map((quality) => canvas.toDataURL("image/jpeg", quality)).find((url) => url.length <= 6_000) ?? null;
+}
+
 /** Center-crops and resizes an image file into a square JPEG data URL <= 36 KB. */
 export async function resizeAvatarFile(file: File): Promise<string> {
   const image = await openPicture(file);

@@ -15,6 +15,19 @@ test("people are named, and a message keeps the name of whoever wrote it", () =>
   assert.equal(state.items[0].name, "Desk");
 });
 
+test("a chat profile names its sender and survives roster changes", () => {
+  let state = applySocial(EMPTY_SOCIAL, roster(person(HOST_ID, "Desk"), person(1)), "0");
+  state = applySocial(state, { from: 1, message: { type: "profile", name: "Ana", avatar: "data:image/jpeg;base64,AA" } }, "1");
+  state = applySocial(state, roster(person(HOST_ID, "Desk"), person(1), person(2)), "2");
+  assert.equal(personName(state.people, 1), "Ana");
+  state = applySocial(state, { from: 1, message: { type: "chat", text: "hi" } }, "3");
+  const last = state.items[state.items.length - 1];
+  assert.deepEqual([last.name, last.avatar], ["Ana", "data:image/jpeg;base64,AA"]);
+  // Whoever takes the seat next must not wear the old name.
+  state = applySocial(applySocial(state, roster(person(HOST_ID)), "4"), roster(person(HOST_ID), person(1)), "5");
+  assert.equal(personName(state.people, 1), "Player 2");
+});
+
 test("a file someone offers ends when it is whole, stopped, or they leave", () => {
   const base = applySocial(EMPTY_SOCIAL, roster(person(0), person(1), person(2)), "0");
   const offered = applySocial(base, { from: 1, message: { type: "file_offer", id: 7, name: "a.zip", size: 100 } }, "1");

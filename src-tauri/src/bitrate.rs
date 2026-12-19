@@ -945,6 +945,11 @@ impl LinkReport {
         self.queue() >= bar || estimate.is_some_and(|queue| queue >= bar)
     }
 
+    /// The same report without the delay other traffic causes; a queue on top of it still shows.
+    pub fn without_foreign_delay(self, foreign: Duration) -> Self {
+        Self { rtt: self.rtt.saturating_sub(foreign).max(self.base_rtt), ..self }
+    }
+
     /// The viewer's longest queue and smallest received rate decide for a room.
     pub fn worst(reports: impl IntoIterator<Item = LinkReport>) -> Option<LinkReport> {
         reports.into_iter().reduce(|a, b| LinkReport {
@@ -1054,6 +1059,12 @@ impl StreamRate {
             65
         } else if step_down { 85 } else if low { 150 } else if current < ceiling / 2 { 125 } else { 110 };
         (u64::from(current) * percent / 100).clamp(u64::from(floor), u64::from(ceiling)) as u32
+    }
+
+    /// The delay turned out to be other traffic's: the brakes for it said nothing about what
+    /// this link carries, so they must not hold the next climb down.
+    pub fn forget_brakes(&mut self) {
+        self.brakes.clear();
     }
 
     /// The highest rate to climb to while the link is unsteady.
@@ -1406,6 +1417,8 @@ pub struct DrainGate {
     /// When a pause ended with round trips still long. Until one is short again the delay may
     /// be other traffic's, which no pause of ours empties.
     unproven: Option<Instant>,
+    /// The shortest delay above the base since then, rising slowly to follow a change.
+    steady: Duration,
 }
 
 /// A queue this long already makes new frames late.
@@ -1418,6 +1431,10 @@ pub const MAX_BLIND_DRAIN: Duration = Duration::from_secs(2);
 pub const MAX_DRAIN: Duration = Duration::from_secs(6);
 /// Shortest time between pauses while the last one did not shorten the round trip.
 const UNPROVEN_WAIT: Duration = Duration::from_secs(10);
+/// A queue of our own is gone well before this.
+const FOREIGN_AFTER: Duration = Duration::from_secs(4);
+/// Per probe (five a second), far slower than a queue of our own grows.
+const STEADY_RISE: Duration = Duration::from_millis(5);
 
 impl DrainGate {
     /// `estimate` is the queue from [`QueueEstimate`]; `probe` is a new round-trip sample
@@ -1426,6 +1443,8 @@ impl DrainGate {
         let short_probe = probe.is_some_and(|(queue, _)| queue <= DRAIN_CLEAR);
         if short_probe {
             self.unproven = None;
+        } else if let (Some(_), Some((queue, _))) = (self.unproven, probe) {
+            self.steady = queue.min(self.steady + STEADY_RISE);
         }
         if let Some(since) = self.since {
             let paused = now.saturating_duration_since(since);
@@ -1437,6 +1456,7 @@ impl DrainGate {
                 self.since = None;
                 self.high = 0;
                 self.unproven = (!short_probe).then_some(now);
+                self.steady = Duration::MAX / 2;
                 return false;
             }
             return true;
@@ -1460,6 +1480,13 @@ impl DrainGate {
 
     pub fn draining(&self) -> bool {
         self.since.is_some()
+    }
+
+    /// The delay that stayed well after a pause, or zero. Other traffic causes it, so a lower
+    /// rate here would only cost picture quality.
+    pub fn foreign_delay(&self, now: Instant) -> Duration {
+        let lasting = self.unproven.is_some_and(|ended| now.saturating_duration_since(ended) >= FOREIGN_AFTER);
+        if lasting && self.since.is_none() && self.steady < Duration::MAX / 2 { self.steady } else { Duration::ZERO }
     }
 }
 
@@ -2211,6 +2238,11 @@ mod slow_wifi_tests {
 
     /// `speeds` is the range the link's speed moves in, `every` how long each speed lasts.
     fn watch(speeds: (f64, f64), every: f64, buffer_bytes: f64, seed: u64) -> Seen {
+        watch_delayed(speeds, every, buffer_bytes, seed, 0.0)
+    }
+
+    /// `foreign` seconds of delay by other traffic start after 5 s and never end.
+    fn watch_delayed(speeds: (f64, f64), every: f64, buffer_bytes: f64, seed: u64, foreign: f64) -> Seen {
         const SECONDS: f64 = 60.0;
         const PACKET: f64 = 1188.0 * 8.0;
         const BASE: f64 = 0.012;
@@ -2233,6 +2265,7 @@ mod slow_wifi_tests {
         let (mut draining, mut keyframe_from, mut pauses, mut last_whole) = (false, Some(0.0f64), 0u32, 0.0f64);
         let mut probes: Vec<(f64, f64)> = vec![];
         let (mut min_rtt, mut late, mut mean) = (f64::MAX, 0.0, 0.0);
+        let mut was_foreign = false;
         let total = (SECONDS * 60.0) as usize;
         for n in 0..total {
             let t = n as f64 / 60.0;
@@ -2287,7 +2320,8 @@ mod slow_wifi_tests {
                 continue;
             }
             let tick = Duration::from_millis(200);
-            probes.push((t, t + BASE + (free_at - t).max(0.0)));
+            let extra = if t >= 5.0 { foreign } else { 0.0 };
+            probes.push((t, t + BASE + extra + (free_at - t).max(0.0)));
             let back = probes.iter().rev().find(|(_, back)| *back <= t).copied();
             let waiting = probes.iter().find(|(_, back)| *back > t).map_or(0.0, |(left, _)| t - left);
             let rtt = back.map_or(BASE, |(left, back)| back - left).max(waiting);
@@ -2301,7 +2335,12 @@ mod slow_wifi_tests {
                 base_rtt: Duration::from_secs_f64(min_rtt),
                 received_bps: Some((received / 0.2) as u32),
                 sent_bps: Some(history.rate(at(t), tick, Duration::from_secs_f64(min_rtt))),
-            };
+            }.without_foreign_delay(gate.foreign_delay(at(t)));
+            let is_foreign = !gate.foreign_delay(at(t)).is_zero();
+            if is_foreign && !was_foreign {
+                abr.forget_brakes();
+            }
+            was_foreign = is_foreign;
             let queue = estimate.update(tick, &report);
             let pause = gate.update(at(t), queue, back.map(|(left, back)| (Duration::from_secs_f64(back - left - min_rtt), at(left))));
             if pause && !draining {
@@ -2332,6 +2371,17 @@ mod slow_wifi_tests {
             pauses_per_min: f64::from(pauses) / minutes,
             mean_mbps: mean,
         }
+    }
+
+    #[test]
+    fn a_delay_by_other_traffic_does_not_cost_the_picture() {
+        let seen = watch_delayed((40e6, 40e6), 1.5, 1_000_000.0, 1, 1.1);
+        println!("1.1 s of foreign delay: {seen:?}");
+        assert!(seen.mean_mbps > 12.0 && seen.pauses_per_min <= 2.0, "{seen:?}");
+        // The same delay on a link that is really slow must not overfill it.
+        let slow = watch_delayed((4e6, 4e6), 1.5, 1_000_000.0, 1, 1.1);
+        println!("on a 4 Mbps link: {slow:?}");
+        assert!(slow.mean_mbps < 5.5 && slow.late_ms < 400.0, "{slow:?}");
     }
 
     /// Run with --nocapture to see the numbers. Before 7.8 the small buffer gave 560 to 850

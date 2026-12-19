@@ -11,12 +11,16 @@ export interface Person {
   social: boolean;
   voice: boolean;
   muted: boolean;
+  /** What they sent about themselves; the roster never has it. */
+  profile?: Profile;
 }
+
+export interface Profile { name: string | null; avatar: string | null }
 
 /** Bytes that arrived, or how it ended. */
 export type Transfer = number | "done" | "stopped";
 
-export type ChatItem = { key: string; from: number; name: string; mine: boolean; at: number } & (
+export type ChatItem = { key: string; from: number; name: string; avatar?: string | null; mine: boolean; at: number } & (
   | { kind: "text"; text: string }
   | {
     kind: "file"; id: number; file: string; size: number;
@@ -31,6 +35,7 @@ export type SocialEvent =
   | { from: number; message:
     | { type: "roster"; you: number; people: Person[] }
     | { type: "chat"; text: string }
+    | ({ type: "profile" } & Profile)
     | { type: "file_offer"; id: number; name: string; size: number }
     | { type: "file_accept" | "file_cancel"; id: number }
     | { type: "voice" } }
@@ -48,7 +53,8 @@ export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [] };
 const MAX_ITEMS = 300;
 
 export function personName(people: readonly Person[], id: number): string {
-  const name = people.find((person) => person.id === id)?.name;
+  const person = people.find((person) => person.id === id);
+  const name = person?.profile?.name || person?.name;
   return name || (id === HOST_ID ? "Host" : `Player ${id + 1}`);
 }
 
@@ -74,11 +80,15 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
   const { from } = event;
   if (!("message" in event)) return setTransfer(state, from, event.id, event.path ? "done" : event.received);
   const { message } = event;
-  const about = { key, from, name: personName(state.people, from), mine: false, at };
+  const about = { key, from, name: personName(state.people, from), avatar: state.people.find((person) => person.id === from)?.profile?.avatar, mine: false, at };
   switch (message.type) {
     case "roster": {
       const here = new Set(message.people.map((person) => person.id));
-      let next: SocialState = { ...state, me: message.you, people: message.people };
+      const people = message.people.map((person) => {
+        const profile = state.people.find((before) => before.id === person.id)?.profile;
+        return profile ? { ...person, profile } : person;
+      });
+      let next: SocialState = { ...state, me: message.you, people };
       // A transfer with someone who left is over.
       for (const item of state.items) {
         if (item.kind !== "file") continue;
@@ -87,6 +97,10 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
         }
       }
       return next;
+    }
+    case "profile": {
+      const profile = { name: message.name, avatar: message.avatar };
+      return { ...state, people: state.people.map((person) => person.id === from ? { ...person, profile } : person) };
     }
     case "chat":
       return addItem(state, { ...about, kind: "text", text: message.text });
