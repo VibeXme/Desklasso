@@ -2529,7 +2529,7 @@ export function StreamViewer({
               <button
                 type="button"
                 className="stream-disconnect"
-                aria-label="Disconnect"
+                data-danger aria-label="Disconnect"
                 title="Disconnect"
                 onClick={onDisconnect}
               >
@@ -2802,7 +2802,7 @@ export function StreamViewer({
               <div className="stream-panel-foot">
                 {onOpenFriends && <button type="button" className="vmax-icon-button" aria-label="Friends" title="Friends" onClick={onOpenFriends}><Users size={16} /></button>}
                 <button type="button" className="vmax-icon-button" aria-label="Open settings" title="Settings" onClick={onOpenSettings}><Settings size={16} /></button>
-                <button type="button" className="vmax-secondary vmax-danger-button" aria-label="Disconnect" onClick={onDisconnect}><LogOut size={15} /> Disconnect</button>
+                <button type="button" className="vmax-secondary vmax-danger-button" data-danger aria-label="Disconnect" onClick={onDisconnect}><LogOut size={15} /> Disconnect</button>
               </div>
             )}
           </div>

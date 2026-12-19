@@ -427,7 +427,7 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 
 /* :where keeps the touch gamepad's own outlines, so the editor matches the game. */
 [data-stream-controls] button:where(:not(.touch-gamepad-control)) { border-color: var(--vmax-control-border); }
-[data-stream-controls] button[aria-label="Disconnect"] { color: var(--vmax-danger); border-color: color-mix(in srgb, var(--vmax-danger), transparent 40%); }
+[data-stream-controls] button[data-danger] { color: var(--vmax-danger); border-color: color-mix(in srgb, var(--vmax-danger), transparent 40%); }
 
 .vmax-avatar {
   position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex: none;

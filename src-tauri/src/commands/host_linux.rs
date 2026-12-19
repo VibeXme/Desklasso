@@ -109,7 +109,7 @@ impl Awake {
                 let reply = bus
                     .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Inhibit", &ask)
                     .await?;
-                let lock: zbus::zvariant::OwnedFd = reply.body().deserialize()?;
+                let lock: zbus::OwnedFd = reply.body().deserialize()?;
                 zbus::Result::Ok(lock)
             };
             let (screen, sleep) = tokio::join!(screen, sleep);

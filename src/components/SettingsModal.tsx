@@ -16,6 +16,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { LANGUAGES, pickLanguage, savedLanguage, setLanguage, translate, type Language } from "../lib/languages";
 import type {
   AudioBitrateKbps,
   AudioSettings,
@@ -306,6 +307,7 @@ export function SettingsModal({
   const activePreset = presets.find((preset) => preset.id === activePresetId) ?? null;
   const [autostart, setAutostart] = useState(false);
   const [autostartError, setAutostartError] = useState("");
+  const [language, setLanguageChoice] = useState(savedLanguage);
   const isWindows = /Windows/i.test(navigator.userAgent);
   // Windows and Linux hosts share the same audio choices.
   const pcHost = isWindows || (/Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent));
@@ -1369,6 +1371,17 @@ export function SettingsModal({
             {activeTab === "general" && (
               <>
                 {updatePanel}
+                <SettingRow title="Language" hint={language === "en" ? "" : "Some texts are still in English."}>
+                  <div translate="no">
+                    <SelectControl
+                      id="vmax-language"
+                      ariaLabel="Language"
+                      value={language}
+                      onChangeValue={(value) => { setLanguage(value as Language | ""); setLanguageChoice(value as Language | ""); }}
+                      options={[{ value: "", label: translate("Automatic", pickLanguage("", navigator.languages)) }, ...Object.entries(LANGUAGES).map(([value, label]) => ({ value, label }))]}
+                    />
+                  </div>
+                </SettingRow>
                 {desktop && (
                   <>
                     <SettingGroup title="Startup">
