@@ -1,3 +1,8 @@
+## VmaX 7.8.1
+
+**Joining**
+- After the host removed a guest, others often couldn't join. The viewer now waits while the host decides, and a try that was given up no longer blocks the next one.
+
 ## VmaX 7.8.0
 
 **Steadier on slow Wi-Fi**

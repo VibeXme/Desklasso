@@ -341,6 +341,24 @@ impl HostControl {
         }))
     }
 
+    /// Asks the host's owner to let a viewer in. A viewer that gives up (`gone`) frees the
+    /// question at once, so its next try is not turned away.
+    async fn ask_to_join<T>(&self, events: &Events, gone: impl Future<Output = T>) -> Result<()> {
+        let (reply, answer) = oneshot::channel();
+        {
+            let mut pending = self.0.pending_join.lock().unwrap();
+            ensure!(pending.as_ref().is_none_or(|old| old.is_closed()), "Host is answering another viewer");
+            *pending = Some(reply);
+        }
+        let _ = events.send(NetworkEvent::JoinRequest);
+        let allowed = tokio::select! {
+            _ = gone => bail!("The viewer gave up waiting"),
+            answer = tokio::time::timeout(Duration::from_secs(60), answer) => matches!(answer, Ok(Ok(true))),
+        };
+        ensure!(allowed, "The host did not allow this viewer");
+        Ok(())
+    }
+
     /// Ends one guest's stream. The host closes the link itself, so it works on any version.
     pub(crate) fn remove(&self, slot: usize) -> bool {
         let slots = self.0.slots.lock().unwrap();
@@ -586,15 +604,7 @@ impl Room {
         // The full link carries the key and joins at once; a bare room code needs the host's yes,
         // and so does everyone once the host removed someone.
         if hello.token != self.token.as_ref() || self.state.0.ask_everyone.load(Ordering::Acquire) {
-            let (reply, answer) = oneshot::channel();
-            {
-                let mut pending = self.state.0.pending_join.lock().unwrap();
-                ensure!(pending.as_ref().is_none_or(|old| old.is_closed()), "Host is answering another viewer");
-                *pending = Some(reply);
-            }
-            let _ = self.events.send(NetworkEvent::JoinRequest);
-            let allowed = matches!(tokio::time::timeout(Duration::from_secs(60), answer).await, Ok(Ok(true)));
-            ensure!(allowed, "The host did not allow this viewer");
+            self.state.ask_to_join(&self.events, connection.closed()).await?;
         }
         let codecs = supported_codecs(hello.codecs);
         let Ok(permit) = self.state.0.permits.clone().try_acquire_owned() else {
@@ -1308,8 +1318,9 @@ async fn connect_client(
         }
         initial_controls.push(message);
     }
-    // Without a key the host's owner has 60 s to press Allow.
-    let wait = Duration::from_secs(if token.is_empty() { 65 } else { 10 });
+    // The host's owner may have to press Allow, even for a full link once someone was removed,
+    // and has 60 s for it. A host that is gone ends the connection sooner.
+    let wait = Duration::from_secs(65);
     setup::write(
         &mut send,
         &Hello {
@@ -1610,6 +1621,20 @@ fn bitrate_decision(rate: u32, path: Option<Path>) -> BitrateDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_viewer_that_gave_up_does_not_block_the_next_one() {
+        let host = HostControl::new(&NetworkConfig::default());
+        let (events, mut seen) = mpsc::unbounded_channel();
+        assert!(host.ask_to_join(&events, std::future::ready(())).await.is_err());
+        let _ = seen.recv().await;
+        let asking = host.ask_to_join(&events, std::future::pending::<()>());
+        let answering = async {
+            assert!(matches!(seen.recv().await, Some(NetworkEvent::JoinRequest)));
+            assert!(host.answer_join(true));
+        };
+        assert!(tokio::join!(asking, answering).0.is_ok());
+    }
 
     #[test]
     fn close_reasons_stay_short_and_on_one_line() {
