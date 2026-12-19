@@ -1094,8 +1094,9 @@ export function App() {
   // The account's picture wins, also when it was removed on another device.
   const myAvatar = friendsState.profile?.avatar === undefined ? localAvatar : friendsState.profile.avatar;
   const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, myAvatar);
-  const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, telemetry.rtt_ms, hardware.fps, setUiError);
-  const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined, gameOverlay.toggle);
+  const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, telemetry.rtt_ms, hardware.fps,
+    { shown: config.customization.statsOverlay, show: (statsOverlay) => updateCustomization({ statsOverlay }) }, setUiError);
+  const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined, gameOverlay.press);
   // A picture chosen before the profile had loaded, or that never reached the account, is sent now.
   const pendingAvatar = useRef<string | null | undefined>(undefined);
   useEffect(() => {

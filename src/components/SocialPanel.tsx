@@ -130,7 +130,7 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
           <button type="button" className="vmax-icon-button" aria-label="Games" title="Games on the host" aria-expanded={open === "games"} aria-pressed={open === "games"}
             onClick={() => setOpen(open === "games" ? null : "games")}><Gamepad2 size={16} /></button>
           {!PHONE && (
-            <button type="button" className="vmax-icon-button" aria-label="Game overlay" title="Game overlay: voices, messages and ping over your game (Ctrl+Shift+O)" aria-pressed={overlay.on}
+            <button type="button" className="vmax-icon-button" aria-label="Game overlay" title="Game overlay: voices, messages and ping over your game (Ctrl+Shift+O, or F8 to hide everything)" aria-pressed={overlay.on}
               onClick={overlay.toggle}><MonitorUp size={16} /></button>
           )}
         </div>
@@ -154,8 +154,8 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
               <label className="vmax-slider"><span>Overlay size<b>{overlay.options.size}%</b></span>
                 <input type="range" min={70} max={160} step={10} value={overlay.options.size} onChange={(event) => overlay.change({ size: Number(event.target.value) })} /></label>
               <div className="vmax-chip-row">
-                <Check label="FPS and ping" checked={overlay.options.stats} onChange={(stats) => overlay.change({ stats })} />
-                <Check label="Voices" checked={overlay.options.voices} onChange={(voices) => overlay.change({ voices })} />
+                <Check label="FPS and ping" hint="F6" checked={overlay.options.stats} onChange={(stats) => overlay.change({ stats })} />
+                <Check label="Voices" hint="F7" checked={overlay.options.voices} onChange={(voices) => overlay.change({ voices })} />
                 <Check label="Messages" checked={overlay.options.messages} onChange={(messages) => overlay.change({ messages })} />
               </div>
             </>}

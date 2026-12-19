@@ -34,9 +34,11 @@ pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool, corne
         let place = |window: &tauri::WebviewWindow| {
             let scale = monitor.scale_factor() * scale.clamp(0.5, 2.0);
             let (width, height, gap) = ((300.0 * scale) as u32, (420.0 * scale) as u32, (12.0 * scale) as i32);
+            // Below the stream's own control bar, and other programs' counters at the top edge.
+            let top = (64.0 * monitor.scale_factor()) as i32;
             let (at, size) = (monitor.position(), monitor.size());
             let x = if corner.ends_with("right") { size.width as i32 - width as i32 - gap } else { gap };
-            let y = if corner.starts_with("bottom") { size.height as i32 - height as i32 - gap } else { gap };
+            let y = if corner.starts_with("bottom") { size.height as i32 - height as i32 - gap } else { top };
             // The place first: on another screen Windows would change the size again.
             let _ = window.set_position(tauri::PhysicalPosition::new(at.x + x, at.y + y));
             let _ = window.set_size(tauri::PhysicalSize::new(width, height));

@@ -1,3 +1,12 @@
+## VmaX 7.9.1
+
+- Linux hosts try other ways to read the screen when the first one sends no picture.
+- Sending a file over a slow connection no longer ends the stream.
+- The VmaX icon on Android now looks like the one on the PC.
+- New overlay keys: F6 for FPS and ping, F7 for voices, F8 for everything.
+- The game overlay sits a little lower, so it no longer covers VmaX's own bar.
+- The empty grey box in Stream details is gone.
+
 ## VmaX 7.9.0
 
 **Share with the other side** (host and guest need 7.9.0)

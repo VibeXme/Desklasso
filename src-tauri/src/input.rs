@@ -827,33 +827,47 @@ mod win32 {
     }
 }
 
-/// True when this key completes Ctrl+Shift+O. `held` has a bit for each Ctrl and Shift, and O.
+/// What an overlay key asks for: Ctrl+Shift+O the overlay itself, F6 its performance line, F7 its
+/// voices, F8 everything. `held` has a bit for each Ctrl, Shift and Alt, O and the three keys.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-fn wants_overlay(held: &std::sync::atomic::AtomicU8, scan: u32, pressed: bool) -> bool {
+fn overlay_key(held: &std::sync::atomic::AtomicU16, scan: u32, pressed: bool) -> Option<&'static str> {
     use std::sync::atomic::Ordering;
-    const O: u8 = 16;
-    let bit = match scan {
-        0x1d => 1,
-        0xe01d => 2,
-        0x2a => 4,
-        0x36 => 8,
-        0x18 => O,
-        _ => return false,
+    let (bit, asks) = match scan {
+        0x1d => (1, None),
+        0xe01d => (2, None),
+        0x2a => (4, None),
+        0x36 => (8, None),
+        0x38 => (16, None),
+        0xe038 => (32, None),
+        0x18 => (64, Some("open")),
+        0x40 => (128, Some("stats")),
+        0x41 => (256, Some("voice")),
+        0x42 => (512, Some("all")),
+        _ => return None,
     };
     let before = if pressed { held.fetch_or(bit, Ordering::Relaxed) } else { held.fetch_and(!bit, Ordering::Relaxed) };
-    pressed && bit == O && before & O == 0 && before & 3 != 0 && before & 12 != 0
+    let combined = if bit == 64 { before & 3 != 0 && before & 12 != 0 } else { before & 63 == 0 };
+    asks.filter(|_| pressed && before & bit == 0 && combined)
 }
 
 #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 #[test]
-fn ctrl_shift_o_counts_once_per_press() {
-    let held = std::sync::atomic::AtomicU8::new(0);
-    assert!(!wants_overlay(&held, 0x18, true));
-    wants_overlay(&held, 0x18, false);
-    wants_overlay(&held, 0x1d, true);
-    wants_overlay(&held, 0x36, true);
-    assert!(wants_overlay(&held, 0x18, true));
-    assert!(!wants_overlay(&held, 0x18, true), "held down, or heard twice");
-    wants_overlay(&held, 0x18, false);
-    assert!(wants_overlay(&held, 0x18, true));
+fn overlay_keys_count_once_per_press() {
+    let held = std::sync::atomic::AtomicU16::new(0);
+    assert_eq!(overlay_key(&held, 0x18, true), None);
+    overlay_key(&held, 0x18, false);
+    assert_eq!(overlay_key(&held, 0x41, true), Some("voice"));
+    assert_eq!(overlay_key(&held, 0x41, true), None, "held down, or heard twice");
+    overlay_key(&held, 0x41, false);
+    overlay_key(&held, 0x38, true);
+    assert_eq!(overlay_key(&held, 0x42, true), None, "Alt+F8 resizes windows on Linux");
+    overlay_key(&held, 0x42, false);
+    overlay_key(&held, 0x38, false);
+    overlay_key(&held, 0x1d, true);
+    overlay_key(&held, 0x36, true);
+    assert_eq!(overlay_key(&held, 0x42, true), None, "Ctrl+Shift+F8 is another program's");
+    assert_eq!(overlay_key(&held, 0x18, true), Some("open"));
+    assert_eq!(overlay_key(&held, 0x18, true), None);
+    overlay_key(&held, 0x18, false);
+    assert_eq!(overlay_key(&held, 0x18, true), Some("open"));
 }

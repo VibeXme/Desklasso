@@ -46,6 +46,10 @@ const CARRIER_DATAGRAM_BUFFER: usize = 1024 * 1024;
 /// still lets a keyframe through.
 const CARRIER_QUEUE_LIMIT: Duration = Duration::from_millis(150);
 const MIN_CARRIER_QUEUE_BYTES: usize = 64 * 1024;
+/// What the data channels may hold in all, and how much of it chat, files, voice and motion may
+/// take. The rest is kept for controls and clicks, which end the session when they find no room.
+const CHANNEL_BUFFER: usize = 512 * 1024;
+const DROPPABLE_BUFFER: usize = 256 * 1024;
 
 pub(super) struct RtcLink {
     rtc: Rtc,
@@ -163,6 +167,7 @@ impl RtcLink {
                 Extension::with_serializer("urn:vmax:frame-meta:1", MetaExtension),
             )
             .set_reordering_size_video(32)
+            .set_sctp_max_buffered_amount(CHANNEL_BUFFER)
             .set_stats_interval(Some(Duration::from_millis(500)))
             .enable_bwe(Some(Bitrate::bps(u64::from(config.initial_bitrate_bps))))
             .build(Instant::now());
@@ -704,22 +709,35 @@ impl StreamTransport for RtcLink {
 impl RtcLink {
     async fn write(&mut self, packet: Bytes, fast: bool) -> Result<()> {
         let id = if fast { self.motion } else { self.control };
-        if let Some(id) = id
-            && let Some(mut channel) = self.rtc.channel(id)
-        {
-            let sent = channel.write(true, &packet)?;
+        if let Some(id) = id {
+            // A file piece that finds no room fails that file, never the stream.
+            let may_drop = fast || packet.first() == Some(&(ChannelId::Social as u8));
+            let sent = write_channel(&mut self.rtc, [self.control, self.motion], id, &packet, may_drop)?;
             self.copy_input = !fast && packet.first() == Some(&(ChannelId::Input as u8));
             let drained = self.drain().await;
             self.copy_input = false;
             drained?;
-            // A file piece that finds no room fails that file, never the stream.
-            let may_drop = fast || packet.first() == Some(&(ChannelId::Social as u8));
             ensure!(
                 sent || may_drop,
                 "The WebRTC control channel exceeded its send limit"
             );
         }
         Ok(())
+    }
+}
+
+/// Queues a packet, or says there is no room. One that may be dropped leaves room for the rest.
+fn write_channel(rtc: &mut Rtc, all: [Option<DataChannel>; 2], id: DataChannel, packet: &[u8], may_drop: bool) -> Result<bool> {
+    if may_drop {
+        let waiting: usize =
+            all.into_iter().flatten().filter_map(|id| rtc.channel(id).map(|mut channel| channel.buffered_amount())).sum();
+        if waiting + packet.len() > DROPPABLE_BUFFER {
+            return Ok(false);
+        }
+    }
+    match rtc.channel(id) {
+        Some(mut channel) => Ok(channel.write(true, packet)?),
+        None => Ok(true),
     }
 }
 
@@ -878,6 +896,35 @@ mod tests {
 
     fn data(events: &[Event]) -> usize {
         events.iter().filter(|event| matches!(event, Event::ChannelData(_))).count()
+    }
+
+    #[test]
+    fn a_file_on_a_stuck_link_leaves_room_for_controls() {
+        let mut now = Instant::now();
+        let addrs: [SocketAddr; 2] = ["10.0.0.1:1000".parse().unwrap(), "10.0.0.2:2000".parse().unwrap()];
+        let mut peers = addrs.map(|addr| {
+            let mut rtc = Rtc::builder().set_sctp_max_buffered_amount(CHANNEL_BUFFER).build(now);
+            rtc.add_local_candidate(Candidate::host(addr, "udp").unwrap());
+            rtc
+        });
+        let mut change = peers[0].sdp_api();
+        let id = change.add_channel(CONTROL.into());
+        let (offer, pending) = change.apply().unwrap();
+        let answer = peers[1].sdp_api().accept_offer(offer).unwrap();
+        peers[0].sdp_api().accept_answer(pending, answer).unwrap();
+        for _ in 0..1000 {
+            now += Duration::from_millis(5);
+            exchange(&mut peers, addrs, now, false);
+        }
+        // Nothing is delivered from here on.
+        let piece = [7u8; 4096 + 16];
+        let pieces = (0..1000).take_while(|_| write_channel(&mut peers[0], [Some(id), None], id, &piece, true).unwrap()).count();
+        assert!(pieces * 4096 >= 192 * 1024, "a file's pieces on their way fit: {pieces}");
+        assert!(pieces < 1000, "the file was held back");
+        // Ten seconds of probes and reports, after which the viewer counts as gone.
+        for _ in 0..200 {
+            assert!(write_channel(&mut peers[0], [Some(id), None], id, &[2u8; 64], false).unwrap());
+        }
     }
 
     #[test]

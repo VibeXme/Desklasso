@@ -2340,7 +2340,7 @@ export function StreamViewer({
         />
       )}
 
-      {connected && !editingController && (
+      {connected && !editingController && (overlayVisible || !gameOverlay.hidden) && (
         <div
           data-stream-controls
           // One hole per child: the bar is wider than the panel, and a shared hole blacked out the video beside it.

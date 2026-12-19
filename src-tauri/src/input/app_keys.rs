@@ -1,10 +1,10 @@
-//! VmaX's own keys while a game is in front: push-to-talk, and Ctrl+Shift+O for the overlay.
+//! VmaX's own keys while a game is in front: push-to-talk, and the overlay's.
 //!
 //! A keyboard hook, because only that tells the user's own key from one typed for a guest: a
 //! guest must never open the host's microphone. It swallows nothing and remembers nothing else.
 //! shortcut: a key let go while Windows shows its secure screen is missed, so talking goes on
-//! until the key is pressed and let go again.
-use std::sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering}};
+//! until the key is pressed and let go again. A missed Ctrl or Alt likewise stops F6 to F8.
+use std::sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering}};
 use tauri::{AppHandle, Emitter};
 use windows::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
@@ -20,9 +20,9 @@ static THREAD: Mutex<Option<u32>> = Mutex::new(None);
 /// Scan code of the talk key; 0 for none.
 static TALK: AtomicU32 = AtomicU32::new(0);
 static OVERLAY: AtomicBool = AtomicBool::new(false);
-static HELD: AtomicU8 = AtomicU8::new(0);
+static HELD: AtomicU16 = AtomicU16::new(0);
 
-/// The talk key's scan code, and whether Ctrl+Shift+O is wanted. Neither ends the hook.
+/// The talk key's scan code, and whether the overlay's keys are wanted. Neither ends the hook.
 pub fn set(app: &AppHandle, talk: Option<u32>, overlay: bool) -> Result<(), String> {
     let _ = APP.set(app.clone());
     let mut thread = THREAD.lock().unwrap_or_else(|e| e.into_inner());
@@ -84,11 +84,11 @@ pub fn note(scan: u32, pressed: bool) {
     if talk != 0 && scan == talk {
         crate::voice::talk_key(pressed);
     }
-    if OVERLAY.load(Ordering::Relaxed) && super::wants_overlay(&HELD, scan, pressed) && let Some(app) = APP.get() {
+    if OVERLAY.load(Ordering::Relaxed) && let Some(key) = super::overlay_key(&HELD, scan, pressed) && scan != talk && let Some(app) = APP.get() {
         let app = app.clone();
         // The hook has to return at once.
         tauri::async_runtime::spawn(async move {
-            let _ = app.emit("vmax://toggle-game-overlay", ());
+            let _ = app.emit("vmax://overlay-key", key);
         });
     }
 }

@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const manifest = new URL(
   "../src-tauri/gen/android/app/src/main/AndroidManifest.xml",
@@ -66,6 +66,18 @@ copyFileSync(new URL("./VmaxScreen.kt", import.meta.url), new URL("./java/com/vm
 copyFileSync(new URL("./VmaxUpdater.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxUpdater.kt", manifest));
 copyFileSync(new URL("./VmaxGamepad.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxGamepad.kt", manifest));
 copyFileSync(new URL("./VmaxPointer.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxPointer.kt", manifest));
+
+// The PC's icon. Without an adaptive icon Android puts the picture on a white plate.
+const res = new URL("./res/", manifest);
+const adaptiveIcon = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background><color android:color="#0C131A" /></background>
+    <foreground><inset android:drawable="@drawable/vmax_icon" android:inset="15.5%" /></foreground>
+</adaptive-icon>
+`;
+for (const folder of ["drawable-nodpi/", "mipmap-anydpi-v26/"]) mkdirSync(new URL(folder, res), { recursive: true });
+copyFileSync(new URL("../src-tauri/icons/icon.png", import.meta.url), new URL("drawable-nodpi/vmax_icon.png", res));
+for (const name of ["ic_launcher", "ic_launcher_round"]) writeFileSync(new URL(`mipmap-anydpi-v26/${name}.xml`, res), adaptiveIcon);
 
 const proguard = new URL("../../proguard-rules.pro", manifest);
 const decoderRule = `

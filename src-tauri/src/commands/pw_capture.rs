@@ -526,21 +526,24 @@ unsafe fn picture(shared: &Shared, buffer: &PwBuffer) -> Option<gst::Sample> {
     }
     let plane = unsafe { &*spa.datas };
     let chunk = unsafe { plane.chunk.as_ref()? };
-    if chunk.flags & CHUNK_CORRUPTED != 0 || chunk.size == 0 {
+    // Desktops may leave the sizes of graphics memory at 0; only shared memory needs them.
+    let dma = plane.kind == DATA_DMA_BUF;
+    if chunk.flags & CHUNK_CORRUPTED != 0 || chunk.size == 0 && !dma {
         return None;
     }
     let stride = if chunk.stride > 0 { chunk.stride as usize } else { agreed.width * 4 };
     let (width, height) = (agreed.width, agreed.height);
+    let maxsize = if dma && plane.maxsize == 0 { chunk.offset + (stride * height) as u32 } else { plane.maxsize };
     let mut pixels = None;
     // Other kinds (a memory id) carry a number, not an address, in `data`.
-    let mapped = matches!(plane.kind, DATA_MEM_PTR | DATA_MEM_FD | DATA_DMA_BUF) && plane.maxsize > 0;
+    let mapped = matches!(plane.kind, DATA_MEM_PTR | DATA_MEM_FD | DATA_DMA_BUF) && maxsize > 0;
     if mapped && !plane.data.is_null() {
-        let size = (plane.maxsize as usize).saturating_sub(chunk.offset as usize);
+        let size = (maxsize as usize).saturating_sub(chunk.offset as usize);
         let src = unsafe { std::slice::from_raw_parts((plane.data as *const u8).add(chunk.offset as usize), size) };
         pixels = convert(layout, src, stride, width, height);
-    } else if mapped && plane.kind == DATA_DMA_BUF {
+    } else if mapped && dma {
         unsafe {
-            read_dma_buf(plane.fd as c_int, plane.mapoffset + chunk.offset, plane.maxsize.saturating_sub(chunk.offset), |src| {
+            read_dma_buf(plane.fd as c_int, plane.mapoffset + chunk.offset, maxsize.saturating_sub(chunk.offset), |src| {
                 pixels = convert(layout, src, stride, width, height);
             })
         };

@@ -109,7 +109,7 @@ There's no code and no approval, so use a strong password for your account.
 
 **Everyday use**
 - **Host from Windows or Linux**, and watch from Windows, Linux or Android.
-- **A small overlay for your games.** See who is talking, new messages, FPS and ping over the game. Press Ctrl+Shift+O to show or hide it.
+- **A small overlay for your games.** See who is talking, new messages, FPS and ping over the game. Press Ctrl+Shift+O to turn it on or off. F6 hides FPS and ping, F7 hides the voices, and F8 hides everything.
 - **In your language.** English, Spanish, Portuguese, French, German and Hindi.
 - **Plain answers when it lags.** VmaX names the cause of a stutter while you stream, and suggests a fix.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
@@ -190,7 +190,7 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 - Ubuntu or Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
 - Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
 
-**Push-to-talk or Ctrl+Shift+O does nothing in a game.** On Wayland these keys only work while VmaX is in front. On X11 they work everywhere.
+**Push-to-talk or the overlay keys do nothing in a game.** On Wayland these keys only work while VmaX is in front. On X11 they work everywhere.
 
 **Text typed on a phone comes out wrong.** On Wayland desktops that don't let apps type text, phone typing needs a US keyboard layout on the PC.
 

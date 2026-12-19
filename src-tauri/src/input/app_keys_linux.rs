@@ -1,4 +1,4 @@
-//! VmaX's own keys while a game is in front, on X11: push-to-talk, and Ctrl+Shift+O for the overlay.
+//! VmaX's own keys while a game is in front, on X11: push-to-talk, and the overlay's.
 //!
 //! X11 tells which keyboard a key came from, so one typed for a guest never counts: a guest must
 //! never open the host's microphone. Nothing is swallowed and no other key is remembered.
@@ -7,7 +7,7 @@
 use super::{host_linux, type_linux};
 use std::{
     os::fd::AsRawFd,
-    sync::{Mutex, atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering}},
+    sync::{Mutex, atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering}},
 };
 use tauri::Emitter;
 use x11rb::{
@@ -23,7 +23,7 @@ static CHANGE: Mutex<()> = Mutex::new(());
 static TALK: AtomicU32 = AtomicU32::new(0);
 static OVERLAY: AtomicBool = AtomicBool::new(false);
 
-/// The talk key's scan code, and whether Ctrl+Shift+O is wanted. False when only the page can
+/// The talk key's scan code, and whether the overlay's keys are wanted. False when only the page can
 /// hear them.
 pub fn set(app: &tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<bool, String> {
     if type_linux::is_wayland() {
@@ -39,8 +39,8 @@ pub fn set(app: &tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<b
     let (wanted, listening) = (overlay || talk != 0, turn % 2 == 1);
     if wanted && !listening {
         let app = app.clone();
-        listen(turn + 1, move || {
-            let _ = app.emit("vmax://toggle-game-overlay", ());
+        listen(turn + 1, move |key| {
+            let _ = app.emit("vmax://overlay-key", key);
         })?;
     } else if !wanted && listening {
         TURN.store(turn + 1, Ordering::Release);
@@ -48,13 +48,13 @@ pub fn set(app: &tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<b
     Ok(true)
 }
 
-fn listen(turn: u32, toggle: impl Fn() + Send + 'static) -> Result<(), String> {
+fn listen(turn: u32, overlay: impl Fn(&'static str) + Send + 'static) -> Result<(), String> {
     let conn = connect().map_err(|error| error.to_string())?;
     TURN.store(turn, Ordering::Release);
     std::thread::Builder::new()
         .name("vmax-app-keys".into())
         .spawn(move || {
-            if let Err(error) = run(&conn, turn, &toggle) {
+            if let Err(error) = run(&conn, turn, &overlay) {
                 tracing::warn!(%error, "keys outside VmaX are not heard any more");
                 // The next `set` starts again.
                 let _ = TURN.compare_exchange(turn, turn + 1, Ordering::AcqRel, Ordering::Acquire);
@@ -82,8 +82,8 @@ fn connect() -> Result<RustConnection, Box<dyn std::error::Error>> {
     Ok(conn)
 }
 
-fn run(conn: &RustConnection, turn: u32, toggle: &dyn Fn()) -> Result<(), Box<dyn std::error::Error>> {
-    let held = AtomicU8::new(0);
+fn run(conn: &RustConnection, turn: u32, overlay: &dyn Fn(&'static str)) -> Result<(), Box<dyn std::error::Error>> {
+    let held = AtomicU16::new(0);
     while TURN.load(Ordering::Acquire) == turn {
         let Some(event) = conn.poll_for_event()? else {
             let mut waiting = libc::pollfd { fd: conn.stream().as_raw_fd(), events: libc::POLLIN, revents: 0 };
@@ -99,15 +99,19 @@ fn run(conn: &RustConnection, turn: u32, toggle: &dyn Fn()) -> Result<(), Box<dy
         let code = key.detail.saturating_sub(8);
         let talk = TALK.load(Ordering::Relaxed);
         let for_talk = talk != 0 && code == talk;
-        let scan = if code == 97 { 0xe01d } else { code };
-        if !(for_talk || matches!(scan, 0x1d | 0xe01d | 0x2a | 0x36 | 0x18)) || from_a_guest(conn, key.sourceid) {
+        let scan = match code {
+            97 => 0xe01d,
+            100 => 0xe038,
+            code => code,
+        };
+        if !(for_talk || matches!(scan, 0x1d | 0xe01d | 0x2a | 0x36 | 0x38 | 0xe038 | 0x18 | 0x40..=0x42)) || from_a_guest(conn, key.sourceid) {
             continue;
         }
         if for_talk {
             crate::voice::talk_key(pressed);
         }
-        if super::wants_overlay(&held, scan, pressed) && OVERLAY.load(Ordering::Relaxed) {
-            toggle();
+        if let Some(key) = super::overlay_key(&held, scan, pressed) && !for_talk && OVERLAY.load(Ordering::Relaxed) {
+            overlay(key);
         }
     }
     Ok(())

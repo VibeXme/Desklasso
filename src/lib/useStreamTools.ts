@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { keyboardCodeToAtScancode } from "../config/scancodes";
+import { OVERLAY_KEYS, type OverlayKey } from "./overlayKeys";
 
 const PHONE = /Android/i.test(navigator.userAgent);
 
@@ -22,7 +23,9 @@ export function keyName(code: string): string {
 }
 
 /** The shared clipboard, push-to-talk and shared games: what is on, while a stream runs. */
-export function useStreamTools(active: boolean, inVoice: boolean, toggleOverlay: () => void) {
+export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: (key: OverlayKey) => void) {
+  const overlay = useRef(pressOverlay);
+  overlay.current = pressOverlay;
   const [clipboard, setClipboard] = useSaved("vmax.shareClipboard", false);
   const [shareGames, setShareGames] = useSaved("vmax.shareGames", false);
   const [pushToTalk, setPushToTalk] = useSaved("vmax.pushToTalk", false);
@@ -42,7 +45,7 @@ export function useStreamTools(active: boolean, inVoice: boolean, toggleOverlay:
   const talking = pushToTalk && inVoice && !PHONE;
   useEffect(() => {
     if (!here || PHONE || !active) return;
-    const hotkey = listen("vmax://toggle-game-overlay", toggleOverlay);
+    const hotkey = listen<OverlayKey>("vmax://overlay-key", ({ payload }) => overlay.current(payload));
     // Where keys are heard everywhere the page must not count them a second time.
     let everywhere = false;
     void invoke<boolean>("set_app_keys", { talk: talking ? keyboardCodeToAtScancode(talkKey) : null, overlay: true })
@@ -50,13 +53,18 @@ export function useStreamTools(active: boolean, inVoice: boolean, toggleOverlay:
     // shortcut: on Wayland the keys only work while VmaX is in front; it keeps the others from apps.
     const talk = (down: boolean) => void invoke("push_to_talk_down", { down }).catch(() => {});
     const key = (event: KeyboardEvent) => {
+      const plain = !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
+      const asks = plain ? OVERLAY_KEYS[event.code] : undefined;
+      // F7 is caret browsing in WebView2. The stream still gets the key.
+      if (asks) event.preventDefault();
       if (everywhere) return;
       const down = event.type === "keydown";
+      if (asks && down && !event.repeat && !(talking && event.code === talkKey)) overlay.current(asks);
       if (talking && event.code === talkKey && !event.repeat) talk(down);
       if (down && event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyO") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!event.repeat) toggleOverlay();
+        if (!event.repeat) overlay.current("open");
       }
     };
     const away = () => { if (!everywhere) talk(false); };
@@ -71,7 +79,7 @@ export function useStreamTools(active: boolean, inVoice: boolean, toggleOverlay:
       window.removeEventListener("keyup", key, true);
       window.removeEventListener("blur", away);
     };
-  }, [here, active, talking, talkKey, toggleOverlay]);
+  }, [here, active, talking, talkKey]);
 
   return { clipboard, setClipboard, shareGames, setShareGames, pushToTalk, setPushToTalk, talkKey, setTalkKey };
 }

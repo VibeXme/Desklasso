@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
+import { afterOverlayKey, type OverlayKey } from "./overlayKeys";
 import { personName, type ChatItem } from "./social";
 import type { Social } from "./useSocial";
 
@@ -56,11 +57,14 @@ export function recentLines(items: readonly ChatItem[], now: number): OverlayLin
 }
 
 /** Keeps the overlay window open while `on`, and up to date. */
-export function useGameOverlay(active: boolean, host: boolean, social: Social, ping: number, fps: number, onError: (message: string) => void) {
+export function useGameOverlay(active: boolean, host: boolean, social: Social, ping: number, fps: number,
+  bar: { shown: boolean; show: (shown: boolean) => void }, onError: (message: string) => void) {
   const [on, setOn] = useState(() => {
     try { return localStorage.getItem(KEY) === "1"; } catch { return false; }
   });
   const [ready, setReady] = useState(0);
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => { if (!active) setHidden(false); }, [active]);
   const [options, setOptions] = useState(() => {
     try { return readOverlayOptions(JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "null")); } catch { return readOverlayOptions(null); }
   });
@@ -69,13 +73,19 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, p
     setOptions(next);
     try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(next)); } catch { /* It still works until VmaX closes. */ }
   };
-  const toggle = useCallback(() => setOn((was) => {
-    try { localStorage.setItem(KEY, was ? "0" : "1"); } catch { /* It still works until VmaX closes. */ }
-    return !was;
-  }), []);
+  const press = (key: OverlayKey) => {
+    const was = { on, hidden, stats: options.stats, voices: options.voices, bar: host ? null : bar.shown };
+    const next = afterOverlayKey(key, was);
+    setHidden(next.hidden);
+    if (next.stats !== was.stats || next.voices !== was.voices) change({ stats: next.stats, voices: next.voices });
+    if (next.bar !== null && next.bar !== was.bar) bar.show(next.bar);
+    if (next.on === on) return;
+    setOn(next.on);
+    try { localStorage.setItem(KEY, next.on ? "1" : "0"); } catch { /* It still works until VmaX closes. */ }
+  };
   const { corner, size, stats, voices, messages } = options;
   const place = { corner, scale: size / 100 };
-  const open = on && active;
+  const open = on && active && !hidden;
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window) || !open) return;
     const started = listen(READY, () => setReady((count) => count + 1));
@@ -108,7 +118,7 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, p
     };
     void emitTo(OVERLAY_LABEL, DATA, data).catch(() => {});
   }, [open, ready, people, speaking, items, me, myAvatar, Math.round(ping), Math.round(fps), corner, size, stats, voices, messages]);
-  return { on, toggle, options, change };
+  return { on, hidden, toggle: () => press("open"), press, options, change };
 }
 
 export type GameOverlayControl = ReturnType<typeof useGameOverlay>;

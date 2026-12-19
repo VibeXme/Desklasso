@@ -444,6 +444,9 @@ enum Feed {
     Native(PwCapture),
 }
 
+/// How long one way of reading the screen gets before the next is tried.
+const FIRST_PICTURE: Duration = Duration::from_secs(4);
+
 /// The newest screen picture, delivered by the capture's own thread.
 struct Capture {
     feed: Feed,
@@ -453,17 +456,26 @@ struct Capture {
 impl Capture {
     fn start(source: &Source, fps: u16, pointer: bool) -> Result<Self, String> {
         let gst = Self::start_gst(source, fps, pointer);
-        let (Err(error), Source::Portal { fd, node, .. }) = (&gst, source) else { return gst };
+        let Source::Portal { fd, node, .. } = source else { return gst };
+        // pipewiresrc can start without complaint and then fail, or never send a picture, so
+        // only a picture counts.
+        let error = match gst.and_then(|capture| capture.with_picture()) {
+            Ok(capture) => return Ok(capture),
+            Err(error) => error,
+        };
         // pipewiresrc knows only 8-bit formats in plain memory: a 10-bit screen, or a desktop
         // that shares only graphics memory, gets "no more input formats". VmaX reads those itself,
         // from shared memory first, then from graphics memory the CPU can read.
         let mut reasons = vec![error.clone()];
         for linear in [false, true] {
-            match PwCapture::start(Some(fd), *node, u32::from(fps), linear) {
-                Ok(native) => {
-                    eprintln!("[host] pipewiresrc failed ({error}); VmaX reads the screen itself ({})", native.format());
-                    let mailbox = native.mailbox.clone();
-                    return Ok(Self { feed: Feed::Native(native), mailbox });
+            let native = PwCapture::start(Some(fd), *node, u32::from(fps), linear).and_then(|native| {
+                let (format, mailbox) = (native.format(), native.mailbox.clone());
+                Ok((Self { feed: Feed::Native(native), mailbox }.with_picture()?, format))
+            });
+            match native {
+                Ok((capture, format)) => {
+                    eprintln!("[host] pipewiresrc failed ({error}); VmaX reads the screen itself ({format})");
+                    return Ok(capture);
                 }
                 Err(reason) => reasons.push(reason),
             }
@@ -512,6 +524,24 @@ impl Capture {
         );
         play(&pipeline).map_err(|e| format!("Screen capture could not start: {e}"))?;
         Ok(Self { feed: Feed::Gst(pipeline), mailbox })
+    }
+
+    /// This capture once its first picture is there, which stays in the mailbox.
+    fn with_picture(self) -> Result<Self, String> {
+        let deadline = Instant::now() + FIRST_PICTURE;
+        loop {
+            // In short waits, since GStreamer's errors arrive on its bus, not in the mailbox.
+            if let Some(sample) = self.wait(Instant::now() + Duration::from_millis(100)) {
+                self.mailbox.0.lock().unwrap_or_else(|e| e.into_inner()).sample.get_or_insert(sample);
+                return Ok(self);
+            }
+            if let Some(error) = self.error() {
+                return Err(error);
+            }
+            if Instant::now() >= deadline {
+                return Err("the screen sent no picture".into());
+            }
+        }
     }
 
     /// Why the capture stopped, once it has.
