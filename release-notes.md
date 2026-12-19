@@ -1,3 +1,32 @@
+## VmaX 7.9.0
+
+**Share with the other side** (host and guest need 7.9.0)
+- Shared clipboard for text and pictures between computers. It is off until you turn it on.
+- Drop files on the stream to send them.
+- Show your game list to the people in your stream.
+
+**Joining**
+- One-time links: choose what the guest may do before you send one.
+- When someone joins with a code, both sides see a number to compare.
+
+**Streaming**
+- A virtual screen in the viewer's size on Windows. It needs the free Virtual Display Driver.
+- Leave chosen apps out of the stream's sound.
+- AV1 works in auto rooms when both graphics cards support it.
+- Viewers use the real refresh rate of their screen on Windows and Linux.
+
+**Linux**
+- Hosting keeps going when the screen changes or locks.
+- Watching in H.265 where the graphics card supports it, with H.264 as the way back.
+- Push-to-talk and Ctrl+Shift+O work inside games on X11. On Wayland, VmaX must be in front.
+
+**More**
+- Push-to-talk, and more choices for the game overlay.
+- On phones: pinch to zoom, and tap with three fingers for right-click.
+- Spanish, Portuguese, French, German and Hindi.
+- A new name or picture now reaches your other devices.
+- Easier to read labels in the light themes.
+
 ## VmaX 7.8.3
 
 **Chat** (everyone needs 7.8.3)
