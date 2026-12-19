@@ -227,6 +227,8 @@ export interface AudioSettings {
   outputDeviceId: string;
   gameOnly: boolean;
   excludeDiscord: boolean;
+  /** More programs guests do not hear: "teams, zoom". */
+  excludeApps: string;
   gamePid: string;
   aiNoiseSuppression: boolean;
   bitrateKbps: AudioBitrateKbps;

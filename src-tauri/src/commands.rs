@@ -427,9 +427,18 @@ pub struct StartSessionParams {
     pub audio_process_id: Option<u32>,
     #[serde(default)]
     pub exclude_discord_audio: bool,
+    /// More programs whose sound guests do not hear, by name.
+    #[serde(default)]
+    pub exclude_apps: Vec<String>,
     pub capture_display: Option<String>,
     #[serde(default)]
     pub match_viewer_display: bool,
+    /// Hosting started by itself, so a question on the screen may have nobody to answer it.
+    #[serde(default)]
+    pub unattended: bool,
+    /// Streams a virtual screen in the first viewer's size (Windows, with the driver installed).
+    #[serde(default)]
+    pub virtual_display: bool,
     #[serde(default)]
     pub host_only_input: bool,
     #[serde(default)]
@@ -1544,6 +1553,9 @@ async fn spawn_host_capture_thread(
             let mut retry_capture = false;
             let mut retry_delay = Duration::from_millis(15);
             let mut next_retry = Instant::now();
+            // Before the mode, so it is dropped after it.
+            let mut virtual_screen: Option<crate::virtual_display::Screen> = None;
+            let mut virtual_tried = false;
             let mut matched_mode = None;
             let mut attempted_mode = None;
             let mut awake = false;
@@ -1583,7 +1595,50 @@ async fn spawn_host_capture_thread(
                         });
                     }
                 }
-                if let Some(monitor) = selected_display.as_deref().filter(|_| params.match_viewer_display) {
+                let viewer = (params.virtual_display && live)
+                    .then(|| controls.client_display.lock().ok().and_then(|display| *display))
+                    .flatten();
+                let next_screen = match viewer {
+                    Some(display) if !virtual_tried => {
+                        virtual_tried = true;
+                        let most = (controls.desired_max_w.load(Ordering::Relaxed), controls.desired_max_h.load(Ordering::Relaxed));
+                        let (_, _, hz) = display.constrain(most.0, most.1, controls.desired_fps.load(Ordering::Relaxed));
+                        let size = (u32::from(display.screen_width), u32::from(display.screen_height));
+                        match crate::virtual_display::Screen::start(size, most, u32::from(hz)) {
+                            Ok(screen) => {
+                                let name = screen.name().to_owned();
+                                virtual_screen = Some(screen);
+                                Some(Some(name))
+                            }
+                            Err(error) => {
+                                emit_packet_log(&app_thread, "CAPTURE", "WARN", error);
+                                None
+                            }
+                        }
+                    }
+                    None if !live && virtual_tried => {
+                        virtual_tried = false;
+                        virtual_screen.is_some().then(|| params.capture_display.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(next) = next_screen {
+                    drop(encoder.take());
+                    drop(capturer.take());
+                    drop(matched_mode.take());
+                    if !live {
+                        drop(virtual_screen.take());
+                    }
+                    selected_display = next;
+                    attempted_mode = None;
+                    retry_capture = true;
+                    retry_delay = Duration::from_millis(15);
+                    next_retry = Instant::now();
+                    switched_at = Some(Instant::now());
+                    controls.publish_screens(list_screens(), Some(None));
+                }
+                // The virtual screen already has the viewer's size.
+                if let Some(monitor) = selected_display.as_deref().filter(|_| params.match_viewer_display && virtual_screen.is_none()) {
                     let requested = controls.connected.load(Ordering::Relaxed).then(|| {
                         controls.client_display.lock().ok().and_then(|display| *display)
                     }).flatten()
@@ -3936,6 +3991,7 @@ async fn start_host_session_internal(
             params.audio_output_id.clone(),
             params.audio_process_id,
             params.exclude_discord_audio,
+            params.exclude_apps.clone(),
         ) {
             Ok(ac) => {
                 ac.set_rnnoise_enabled(params.ai_noise_suppression);

@@ -20,8 +20,8 @@ pub(super) enum Choice {
     Output(Option<String>),
     /// One program and the programs it started.
     Game(u32),
-    /// Every program but Discord (and VmaX itself).
-    AllButDiscord,
+    /// Every program but these (and VmaX itself).
+    AllBut { apps: Vec<String>, discord: bool },
 }
 
 /// A program's sound stream.
@@ -140,7 +140,13 @@ pub(super) fn chosen(
         .filter(|stream| match choice {
             Choice::Output(_) => false,
             Choice::Game(root) => stream.pid.is_some_and(|pid| descends_from(pid, *root, parent)),
-            Choice::AllButDiscord => !is_discord(stream) && stream.pid != Some(own_pid),
+            Choice::AllBut { apps, discord } => {
+                let named = |app: &String| {
+                    let app = app.trim().to_lowercase();
+                    !app.is_empty() && (stream.binary.to_lowercase() == app || stream.name.to_lowercase() == app)
+                };
+                !(*discord && is_discord(stream) || apps.iter().any(named) || stream.pid == Some(own_pid))
+            }
         })
         .map(|stream| (stream.serial, stream.id))
         .collect();
@@ -290,7 +296,8 @@ mod tests {
         };
         let serials = |choice| chosen(&streams, &choice, 300, parent).into_iter().map(|(serial, _)| serial).collect::<Vec<_>>();
         assert_eq!(serials(Choice::Game(100)), [50, 51]);
-        assert_eq!(serials(Choice::AllButDiscord), [50, 51, 54]);
+        assert_eq!(serials(Choice::AllBut { apps: vec![], discord: true }), [50, 51, 54]);
+        assert_eq!(serials(Choice::AllBut { apps: vec![" Firefox".into()], discord: false }), [50, 51, 52]);
         assert_eq!(serials(Choice::Output(None)), [] as [u64; 0]);
         assert_eq!(chosen(&streams, &Choice::Game(100), 300, parent)[0], (50, 40));
         assert_eq!(outputs_in(&objects), [Output { id: "node40".into(), name: "Output 40".into() }]);
@@ -346,12 +353,12 @@ mod tests {
         let binary_of = |pid| streams.iter().find(|s| s.pid == Some(pid)).map(|s| s.binary.clone());
         assert_eq!(binary_of(game_pid).as_deref(), Some("gst-launch-1.0"));
         let only_game = loudest(Choice::Game(game_pid));
-        let both = loudest(Choice::AllButDiscord);
+        let both = loudest(Choice::AllBut { apps: vec![], discord: true });
         let _ = game.kill();
         let _ = game.wait();
         std::thread::sleep(Duration::from_secs(1));
         let only_discord = loudest(Choice::Game(discord.id()));
-        let without_discord = loudest(Choice::AllButDiscord);
+        let without_discord = loudest(Choice::AllBut { apps: vec![], discord: true });
         let _ = discord.kill();
         let _ = discord.wait();
         assert!(only_game > 0.5, "the game is heard: {only_game}");

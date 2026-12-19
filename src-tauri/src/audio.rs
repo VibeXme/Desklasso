@@ -16,6 +16,9 @@ use tracing::{info, warn};
 #[cfg(target_os = "linux")]
 #[path = "audio_linux.rs"]
 mod linux;
+#[cfg(target_os = "windows")]
+#[path = "audio_mix.rs"]
+mod mix;
 
 const RNNOISE_SAMPLE_RATE: u32 = 48_000;
 const RNNOISE_FRAME_LEN: usize = DenoiseState::FRAME_SIZE; // 480 samples (10 ms @ 48 kHz)
@@ -545,6 +548,7 @@ pub fn start_host_audio_capture(
     output_id: Option<String>,
     process_id: Option<u32>,
     exclude_discord: bool,
+    exclude_apps: Vec<String>,
 ) -> Result<AudioCaptureHandle, String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let rnnoise_flag = Arc::new(AtomicBool::new(rnnoise_enabled));
@@ -559,35 +563,32 @@ pub fn start_host_audio_capture(
             // Viewers drop packets whose number goes back, so it has to survive a restart.
             let sequence = Arc::new(AtomicU32::new(1));
             #[cfg(target_os = "windows")]
-            if exclude_discord || process_id.is_some() || output_id.is_none() {
+            if exclude_discord || !exclude_apps.is_empty() || process_id.is_some() || output_id.is_none() {
                 keep_capturing(&stop_worker, &init_tx, || {
-                    let target = if let Some(pid) = process_id {
-                        (pid, true)
-                    } else if exclude_discord {
-                        let discord = discord_root_pids().ok().and_then(|roots| roots.first().copied());
-                        (discord.unwrap_or_else(std::process::id), false)
+                    if let Some(pid) = process_id {
+                        capture_process_audio(pid, true, &|| false, &sequence, &audio_tx, &stop_worker, &init_tx)
                     } else {
-                        (std::process::id(), false)
-                    };
-                    let follow_discord = process_id.is_none() && exclude_discord;
-                    capture_process_audio(target.0, target.1, follow_discord, &sequence, &audio_tx, &stop_worker, &init_tx)
+                        let names = mix::names(&exclude_apps, exclude_discord);
+                        mix::capture_without(&names, &sequence, &audio_tx, &stop_worker, &init_tx)
+                    }
                 });
                 return;
             }
             #[cfg(target_os = "linux")]
             {
                 let channels = if audio_bitrate_kbps >= 96 { 2 } else { 1 };
-                let choice = match (process_id, exclude_discord) {
-                    (_, true) => linux::Choice::AllButDiscord,
-                    (Some(pid), false) => linux::Choice::Game(pid),
-                    (None, false) => linux::Choice::Output(output_id),
+                let leave_out = exclude_discord || !exclude_apps.is_empty();
+                let choice = match process_id {
+                    _ if leave_out => linux::Choice::AllBut { apps: exclude_apps, discord: exclude_discord },
+                    Some(pid) => linux::Choice::Game(pid),
+                    None => linux::Choice::Output(output_id),
                 };
                 keep_capturing(&stop_worker, &init_tx, || {
                     linux::capture(&choice, channels, &sequence, &audio_tx, &stop_worker, &rnnoise_worker, &init_tx)
                 });
             }
             #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-            let _ = (process_id, exclude_discord);
+            let _ = (process_id, exclude_discord, exclude_apps);
             #[cfg(not(target_os = "linux"))]
             keep_capturing(&stop_worker, &init_tx, || {
             let host = cpal::default_host();
@@ -803,50 +804,10 @@ fn audio_capture_restarts_after_a_lost_device_but_not_after_a_failed_start() {
 }
 
 #[cfg(target_os = "windows")]
-/// Every running Discord app; empty when there is none.
-// shortcut: Windows can exclude one app only, so a second Discord app is still heard.
-fn discord_root_pids() -> Result<Vec<u32>, String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
-    };
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
-        .map_err(|err| err.to_string())?;
-    let mut entry = PROCESSENTRY32W {
-        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut discord = Vec::new();
-    let mut next = unsafe { Process32FirstW(snapshot, &mut entry) };
-    while next.is_ok() {
-        let len = entry
-            .szExeFile
-            .iter()
-            .position(|&ch| ch == 0)
-            .unwrap_or(entry.szExeFile.len());
-        let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
-        if matches!(
-            name.as_str(),
-            "discord.exe" | "discordptb.exe" | "discordcanary.exe" | "discorddevelopment.exe"
-        ) {
-            discord.push((entry.th32ProcessID, entry.th32ParentProcessID));
-        }
-        next = unsafe { Process32NextW(snapshot, &mut entry) };
-    }
-    let _ = unsafe { CloseHandle(snapshot) };
-    Ok(discord
-        .iter()
-        .filter(|(_, parent)| !discord.iter().any(|(pid, _)| pid == parent))
-        .map(|&(pid, _)| pid)
-        .collect())
-}
-
-#[cfg(target_os = "windows")]
 fn capture_process_audio(
     pid: u32,
     include: bool,
-    follow_discord: bool,
+    changed: &dyn Fn() -> bool,
     sequence: &AtomicU32,
     tx: &mpsc::Sender<AudioPacket>,
     stop: &AtomicBool,
@@ -880,12 +841,9 @@ fn capture_process_audio(
         let _ = ready.send(Ok(()));
         let mut next_check = std::time::Instant::now();
         while !stop.load(Ordering::Relaxed) {
-            if follow_discord && std::time::Instant::now() >= next_check {
-                // Discord started, restarted or closed: capture again without its current process.
-                let changed = discord_root_pids().is_ok_and(|roots| {
-                    if roots.is_empty() { pid != std::process::id() } else { !roots.contains(&pid) }
-                });
-                if changed {
+            if std::time::Instant::now() >= next_check {
+                // A program to leave out started or closed: look again at what to record.
+                if changed() {
                     break;
                 }
                 next_check = std::time::Instant::now() + std::time::Duration::from_millis(500);
@@ -1354,7 +1312,7 @@ mod tests {
 fn real_linux_sound_is_captured() {
     use std::time::{Duration, Instant};
     let (tx, mut rx) = mpsc::channel(64);
-    let capture = start_host_audio_capture(tx, 128, false, None, None, false).unwrap();
+    let capture = start_host_audio_capture(tx, 128, false, None, None, false, Vec::new()).unwrap();
     let started = Instant::now();
     let (mut first, mut frames, mut peak) = (None, 0, 0);
     // An idle output may need a moment to wake up; after that sound must keep up with time.

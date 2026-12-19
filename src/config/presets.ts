@@ -56,7 +56,7 @@ const NVENC_KEYS = [
 function cloneAudio(audio: AudioSettings): AudioSettings {
   // The output device id names hardware on *this* host, so it must never travel
   // inside a preset.
-  return { ...audio, outputDeviceId: "" };
+  return { ...audio, outputDeviceId: "", excludeApps: "" };
 }
 
 function makePreset(
@@ -294,6 +294,7 @@ export function applyPresetToConfig(config: VmaXConfig, preset: SettingsPreset):
     audio: {
       ...preset.audio,
       outputDeviceId: config.audio.outputDeviceId,
+      excludeApps: config.audio.excludeApps,
       gamePid: "",
     },
     customization: { ...config.customization, statsOverlay: preset.statsOverlay },

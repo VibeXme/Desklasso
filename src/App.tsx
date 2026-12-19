@@ -61,6 +61,7 @@ import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
 import { useSocial } from "./lib/useSocial";
 import { useGameOverlay } from "./lib/gameOverlay";
 import { useStreamTools } from "./lib/useStreamTools";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
   AccountDevice,
@@ -325,6 +326,9 @@ export function App() {
   const [displays, setDisplays] = useState<{ id: string; width: number; height: number; x: number; y: number }[]>([]);
   const [captureDisplay, setCaptureDisplay] = useState("");
   const [matchViewerDisplay, setMatchViewerDisplay] = useState(false);
+  /** Saved, because a PC without a monitor hosts again by itself after a restart. */
+  const [virtualDisplay, setVirtualDisplay] = useState(() => localStorage.getItem("vmax.virtualDisplay") === "1");
+  const [virtualDriver, setVirtualDriver] = useState(false);
   const [hostOnlyInput, setHostOnlyInput] = useState(() => storedFlag("vmax.hostOnlyInput"));
   const [guestControllerOnly, setGuestControllerOnly] = useState(() => storedFlag("vmax.guestControllerOnly"));
   // One person at a time on the keyboard and mouse, the host first.
@@ -346,10 +350,17 @@ export function App() {
   }
   const [displayError, setDisplayError] = useState("");
 
+  const findVirtualDriver = useCallback(async () => {
+    setVirtualDriver(await invoke<string>("virtual_display").catch(() => "missing") !== "missing");
+  }, []);
+  // At once, because hosting can start by itself before anyone opens the Host page.
+  useEffect(() => { if (hasTauriRuntime()) void findVirtualDriver(); }, [findVirtualDriver]);
+
   async function refreshDisplays() {
     if (!hasTauriRuntime()) return;
     try {
       setDisplays(await invoke<typeof displays>("list_host_displays"));
+      await findVirtualDriver();
       setDisplayError("");
     } catch (err) {
       setDisplayError(String(err));
@@ -765,12 +776,14 @@ export function App() {
       audio_output_id: config.audio.outputDeviceId || null,
       capture_display: captureDisplay || null,
       match_viewer_display: !!captureDisplay && matchViewerDisplay,
+      virtual_display: virtualDriver && virtualDisplay,
       host_only_input: hostOnlyInput,
       exclusive_input: exclusiveInput,
       direct_only: directOnly,
       guest_controller_only: guestControllerOnly,
       audio_process_id: config.audio.gameOnly ? Number(config.audio.gamePid) : null,
       exclude_discord_audio: config.audio.excludeDiscord,
+      exclude_apps: config.audio.gameOnly ? [] : config.audio.excludeApps.split(",").map((app) => app.trim()).filter(Boolean),
       audio_bitrate_kbps: config.audio.bitrateKbps,
       fec_redundancy_pct: config.network.fecRedundancyPct,
       hardware_cursor: config.network.hardwareCursor,
@@ -812,6 +825,7 @@ export function App() {
           ...params,
           relay_only: relayOnly && (auto || /^wss:\/\//i.test(params.signaling_url)),
           direct_only: directOnly && !relayOnly,
+          unattended: automatic,
         },
         savedOnly: !!savedEndpoint,
       });
@@ -1780,6 +1794,18 @@ export function App() {
                       <input type="checkbox" checked={matchViewerDisplay} disabled={!captureDisplay || busy || isSessionActive}
                         onChange={(event) => setMatchViewerDisplay(event.target.checked)} />
                     </label>
+                    {/Windows/i.test(navigator.userAgent) && (virtualDriver ? (
+                      <label className="vmax-row">
+                        <span><strong>Virtual display</strong><small>A screen in the viewer’s size, only while they watch</small></span>
+                        <input type="checkbox" checked={virtualDisplay} disabled={busy || isSessionActive}
+                          onChange={(event) => { setVirtualDisplay(event.target.checked); localStorage.setItem("vmax.virtualDisplay", event.target.checked ? "1" : "0"); }} />
+                      </label>
+                    ) : (
+                      <div className="vmax-row">
+                        <span><strong>Virtual display</strong><small>Needs the free Virtual Display Driver. Refresh monitors after installing.</small></span>
+                        <button type="button" className="vmax-secondary" onClick={() => void openUrl("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest").catch((error) => setUiError(String(error)))}>Get driver</button>
+                      </div>
+                    ))}
                     <label className="vmax-row">
                       <span><strong>Host-only input</strong><small>Guests only watch</small></span>
                       <input type="checkbox" checked={hostOnlyInput} disabled={busy || isSessionActive}

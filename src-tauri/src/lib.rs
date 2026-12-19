@@ -498,6 +498,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "windows")]
     admin::accept_forwarded_links();
     let handle = app.handle().clone();
+    #[cfg(target_os = "windows")]
+    std::thread::spawn(virtual_display::restore_after_crash);
     if let Ok(dir) = app.path().app_local_data_dir() {
         secret_store::init(dir.join("relay-secrets.bin"));
         relay_usage::init(dir.join("relay-usage.json"));
@@ -829,7 +831,6 @@ pub fn run() {
             games::list_games,
             games::start_game,
             virtual_display::virtual_display,
-            virtual_display::set_virtual_display,
             social::ask_games,
             social::ask_start_game,
             voice::set_push_to_talk,

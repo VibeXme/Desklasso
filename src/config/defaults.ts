@@ -72,6 +72,7 @@ export const DEFAULT_VMAX_CONFIG: VmaXConfig = {
     outputDeviceId: "",
     gameOnly: false,
     excludeDiscord: true,
+    excludeApps: "",
     gamePid: "",
     aiNoiseSuppression: false,
     bitrateKbps: 96,
@@ -384,6 +385,7 @@ export function parseConfig(raw: string | null): VmaXConfig {
         outputDeviceId: typeof a.outputDeviceId === "string" ? a.outputDeviceId : "",
         gameOnly: asBoolean(a.gameOnly, false),
         excludeDiscord: asBoolean(a.excludeDiscord, false),
+        excludeApps: typeof a.excludeApps === "string" ? a.excludeApps.slice(0, 300) : "",
         gamePid: "",
         aiNoiseSuppression: asBoolean(
           a.aiNoiseSuppression,

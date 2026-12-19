@@ -1000,9 +1000,16 @@ export function SettingsModal({
                 {pcHost && (
                   <SettingGroup title="What this PC shares">
                     {pcHost && (
-                      <SettingRow title="Exclude Discord audio" hint="Open Discord before you host.">
+                      <SettingRow title="Exclude Discord audio" hint="Guests never hear VmaX's own voice chat back.">
                         <ToggleSwitch checked={config.audio.excludeDiscord} ariaLabel="Exclude Discord audio"
                           onToggle={() => onUpdateAudio({ excludeDiscord: !config.audio.excludeDiscord, gameOnly: false })} />
+                      </SettingRow>
+                    )}
+                    {!config.audio.gameOnly && (
+                      <SettingRow title="Other apps to leave out" hint="Program names, with commas between. Applies the next time you host.">
+                        <input aria-label="Other apps to leave out" type="text" maxLength={300} placeholder="teams, zoom" spellCheck={false}
+                          className={FIELD_CLASS + " w-40"}
+                          value={config.audio.excludeApps} onChange={(event) => onUpdateAudio({ excludeApps: event.target.value })} />
                       </SettingRow>
                     )}
                     {pcHost && !config.audio.excludeDiscord && (

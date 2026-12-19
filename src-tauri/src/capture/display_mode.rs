@@ -54,6 +54,7 @@ impl DisplayMode {
             return Err("Windows could not apply the requested display mode".into());
         }
         let applied = read_mode(name, ENUM_CURRENT_SETTINGS).unwrap_or(mode);
+        crate::virtual_display::changed_mode(&String::from_utf16_lossy(&device[..device.len() - 1]), true);
         Ok(Some(Self {
             device,
             original,
@@ -73,7 +74,9 @@ impl Drop for DisplayMode {
             } != DISP_CHANGE_SUCCESSFUL
         {
             tracing::warn!("Windows could not restore the previous display mode");
+            return;
         }
+        crate::virtual_display::changed_mode(&String::from_utf16_lossy(&self.device[..self.device.len() - 1]), false);
     }
 }
 
