@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  # SignPath reads the files to sign from this run.
+  actions: read
 
 # Account sync built into release apps so anyone can sign in with email.
 # A Firebase web API key is public by design (Firestore rules guard the data).
@@ -122,6 +124,19 @@ jobs:
           pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'src-tauri\windows\nsis\app\VmaXService.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Sign the programs with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: ./.github/actions/signpath
+        with:
+          name: programs
+          files: |
+            VmaX.exe
+            src-tauri\windows\nsis\app\VmaXService.exe
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+
       - name: Build Windows installer
         shell: pwsh
         run: |
@@ -156,6 +171,18 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX-Setup.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Sign the installer with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: ./.github/actions/signpath
+        with:
+          name: installer
+          files: |
+            VmaX-Setup.exe
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -309,6 +336,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          # Leaves out the unsigned files that were handed to SignPath.
+          pattern: vmax-*
           merge-multiple: true
 
       - name: Verify release files

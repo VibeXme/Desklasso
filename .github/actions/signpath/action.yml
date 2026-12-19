@@ -1,0 +1,60 @@
+name: Sign with SignPath
+description: Sends Windows files to SignPath and puts the signed ones back in their place.
+# Only loaded when the step that uses it runs, so releases without SignPath do not depend on it.
+inputs:
+  files:
+    description: One path per line. The file names must differ.
+    required: true
+  name:
+    description: Names the hand-over, and is the SignPath artifact configuration.
+    required: true
+  token:
+    required: true
+  organization:
+    required: true
+  project:
+    required: true
+  policy:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        FILES: ${{ inputs.files }}
+        FOLDER: ${{ runner.temp }}/signpath-${{ inputs.name }}
+      run: |
+        New-Item -ItemType Directory -Force -Path "$env:FOLDER/unsigned" | Out-Null
+        foreach ($file in $env:FILES.Split("`n").Trim() | Where-Object { $_ }) {
+          Copy-Item -LiteralPath $file -Destination "$env:FOLDER/unsigned"
+        }
+    - id: unsigned
+      uses: actions/upload-artifact@v4
+      with:
+        # Must not start with "vmax-": the release only takes those.
+        name: unsigned-${{ inputs.name }}
+        path: ${{ runner.temp }}/signpath-${{ inputs.name }}/unsigned
+        if-no-files-found: error
+        retention-days: 1
+    # v3.3
+    - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+      with:
+        api-token: ${{ inputs.token }}
+        organization-id: ${{ inputs.organization }}
+        project-slug: ${{ inputs.project }}
+        signing-policy-slug: ${{ inputs.policy }}
+        artifact-configuration-slug: ${{ inputs.name }}
+        github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+        output-artifact-directory: ${{ runner.temp }}/signpath-${{ inputs.name }}/signed
+    - shell: pwsh
+      env:
+        FILES: ${{ inputs.files }}
+        FOLDER: ${{ runner.temp }}/signpath-${{ inputs.name }}
+      run: |
+        foreach ($file in $env:FILES.Split("`n").Trim() | Where-Object { $_ }) {
+          $signed = Join-Path "$env:FOLDER/signed" (Split-Path $file -Leaf)
+          $signature = Get-AuthenticodeSignature -LiteralPath $signed
+          if ($signature.Status -ne 'Valid') { throw "SignPath returned ${file} without a valid signature: $($signature.StatusMessage)" }
+          Copy-Item -LiteralPath $signed -Destination $file -Force
+          Write-Host "Signed $file as $($signature.SignerCertificate.Subject)"
+        }

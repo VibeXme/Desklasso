@@ -11,7 +11,7 @@ Buy a **code-signing certificate** from a CA such as DigiCert, Sectigo, SSL.com 
 - **Organization Validation (OV)** shows your verified name as the publisher. It works with Secure Boot and UAC. SmartScreen ("Windows protected your PC") trust builds up over downloads.
 - **Extended Validation (EV)** also shows your name and usually gets SmartScreen trust immediately.
 - Since June 2023, CA/Browser Forum rules require the private key to live in FIPS 140-2 Level 2 (or Common Criteria) hardware or a cloud HSM. Most CAs now sell a hardware token or a cloud signing service. Pick one that lets you export a `.pfx` (password-protected) **or** exposes a signing tool that `signtool.exe` can call.
-- VmaX is source-available but not open source, so free open-source signing programs generally do not apply.
+- VmaX is source-available but not open source, so free open-source signing programs do not apply. SignPath Foundation, for example, requires an [OSI-approved licence for every component](https://signpath.org/terms). Changing the licence is a decision for the owner; a paid SignPath account works with the licence as it is.
 - Shop around and confirm identity requirements (business registration, phone/video verification) with the CA before paying.
 
 Signing fixes **"Unknown publisher"**. SmartScreen's separate "Windows protected your PC" prompt depends on reputation; an EV certificate or steady download volume clears it faster.
@@ -45,6 +45,16 @@ Add these under **Settings -> Secrets and variables -> Actions**:
 For cloud-HSM certificates, run the CA's signing tool to produce a `.pfx` (and timestamp URL) or adapt `tools/sign-windows.ps1` to call the CA's `signtool` integration (for example Azure Trusted Signing or SSL.com eSigner).
 
 Never commit a certificate, password or exported `.pfx` to the repository.
+
+### SignPath
+
+The release workflow can also have the files signed by [SignPath](https://about.signpath.io), which keeps the private key in its own hardware, so no `.pfx` has to exist. The steps run only once `SIGNPATH_ORGANIZATION_ID` is set. Use SignPath or a certificate, not both.
+
+1. In SignPath, create a project for `VibeXme/VmaX` with GitHub as a trusted build system, and a signing policy for releases.
+2. Add two artifact configurations, named exactly `programs` (a zip with `VmaX.exe` and `VmaXService.exe`) and `installer` (a zip with `VmaX-Setup.exe`). Each signs its files with Authenticode.
+3. In GitHub, under **Settings -> Secrets and variables -> Actions**, add the secret `SIGNPATH_API_TOKEN` and the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG`.
+
+The programs are signed before they go into the installer, and the installer after it. A file that comes back without a valid signature stops the release. If the signing policy needs a person's approval, it has to come within ten minutes.
 
 ### Local build
 
