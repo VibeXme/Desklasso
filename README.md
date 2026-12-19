@@ -47,10 +47,10 @@ Older versions are on the [releases page](https://github.com/VibeXme/VmaX/releas
 2. **Send the invite.** Copy the invite link, show the QR code, or read out the short code.
 3. **On the other device,** open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
 
-Someone who types only the short code waits until you allow them in. The [first stream guide](https://vibexme.github.io/VmaX/start.html) walks through it with pictures.
+Someone who types only the short code waits until you allow them in, and both screens show the same number so you know it's them. The [first stream guide](https://vibexme.github.io/VmaX/start.html) walks through it with pictures.
 
 > [!WARNING]
-> Treat the invite link like a password. Whoever has the full link joins right away, without asking, and can control your PC while you're hosting.
+> Treat the invite link like a password. Whoever has the full link joins right away, without asking, and can control your PC while you're hosting. For one guest, a **One-time link** on the Host page is safer.
 
 <details>
 <summary><b>Join your own devices without a link</b></summary>
@@ -85,11 +85,13 @@ There's no code and no approval, so use a strong password for your account.
 - **1080p at 60 FPS by default**, encoded and decoded on your graphics hardware. Presets go up to 1440p at 120 FPS on a home network.
 - **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, VmaX uses the processor. Pick one in **Encode with** in host settings.
 - **HDR and 10-bit Windows desktops look right.** The host converts them to normal colour before encoding.
-- **The PC's sound comes with the picture.**
+- **The PC's sound comes with the picture.** Leave chosen apps out of it if you like.
+- **A screen that fits the viewer.** On Windows, a virtual screen in the viewer's size can exist just while they watch. It needs the free [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest).
 - **Watch any of the host's screens.** Switch while you stream with Ctrl+Shift+M, or Ctrl+Shift+D for the next one.
 
 **Control**
 - **Your phone is the mouse.** Swipe to look around in games, and hold Left or Right to drag or aim.
+- **Trackpad gestures.** Pinch to zoom, and tap with three fingers for right-click.
 - **PC keys on a phone.** A key bar adds Ctrl, Alt, Esc and the F keys, plus Alt+Tab and Task Manager in one tap.
 - **Bring your controller.** Xbox and PlayStation controllers work, phone controllers and rumble work on Android, and you get on-screen controls without one.
 - **A raw game mouse.** Mouse moves go out 1:1, with no Windows pointer acceleration. OTG and Bluetooth mice work on Android.
@@ -97,12 +99,18 @@ There's no code and no approval, so use a strong password for your account.
 
 **Sharing**
 - **Four players, one PC.** Everyone gets a controller slot. The first to join also gets the keyboard and mouse.
+- **One-time links.** Make a link for one person that expires, and choose if they get the controller, keyboard or mouse.
+- **Chat, voice and files.** Talk with push-to-talk or an open microphone, and drop files on the stream to send them.
+- **Shared clipboard.** Copy text or a picture on one computer and paste it on the other. It's off until you turn it on.
+- **Your game list.** Show the others in the stream which games you have.
 - **You decide what guests touch.** Keyboard, mouse and controller each have a switch, and one button takes all control back.
 - **Friends.** Share this computer with a friend, join theirs from the Friends page, and see who is watching and their ping.
 - **Your own devices, no codes.** Sign in if you like, and your PC shows up on your phone, ready to connect.
 
 **Everyday use**
 - **Host from Windows or Linux**, and watch from Windows, Linux or Android.
+- **A small overlay for your games.** See who is talking, new messages, FPS and ping over the game. Press Ctrl+Shift+O to show or hide it.
+- **In your language.** English, Spanish, Portuguese, French, German and Hindi.
 - **Plain answers when it lags.** VmaX names the cause of a stutter while you stream, and suggests a fix.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
 - **Stays up to date** by itself.
@@ -184,7 +192,7 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 
 **Push-to-talk or Ctrl+Shift+O does nothing in a game.** On Wayland these keys only work while VmaX is in front. On X11 they work everywhere.
 
-**Text typed on a phone comes out wrong.** Phone typing needs a US keyboard layout on the PC for now.
+**Text typed on a phone comes out wrong.** On Wayland desktops that don't let apps type text, phone typing needs a US keyboard layout on the PC.
 
 **The AppImage does not open at all.** Some distributions leave out FUSE. Run it with `--appimage-extract-and-run`.
 
