@@ -139,7 +139,7 @@ pub(super) fn va_driver_help(vendors: &[u32]) -> Option<&'static str> {
 /// For `vmax --self-test`: the desktop, screen sharing and graphics driver setup.
 pub(super) fn report(vendors: &[u32]) -> String {
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty());
+    let wayland = crate::input::type_linux::is_wayland();
     let mut lines = vec![format!(
         "Desktop: {} ({})",
         if desktop().is_empty() { "unknown".into() } else { desktop() },

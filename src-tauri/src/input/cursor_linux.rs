@@ -21,7 +21,7 @@ static WATCH: Mutex<Watch> = Mutex::new(Watch { conn: None, tried: false, checke
 
 fn connect() -> Option<(RustConnection, usize)> {
     use x11rb::protocol::xfixes::ConnectionExt;
-    if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty()) {
+    if super::type_linux::is_wayland() {
         return None;
     }
     let (conn, screen) = x11rb::connect(None).ok()?;

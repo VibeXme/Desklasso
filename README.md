@@ -156,6 +156,22 @@ sudo dnf install ./VmaX-Linux-x86_64.rpm
 The self-test checks screen capture, video encoding and decoding on your PC.
 
 <details>
+<summary><b>When can a Linux PC host?</b></summary>
+
+| Situation | Hosting |
+| --- | --- |
+| X11 desktop | Yes, without a question on the screen |
+| GNOME, KDE and other Wayland desktops with a screen sharing portal | Yes. The desktop asks once which screen to share |
+| Hosting that starts by itself on Wayland | Yes, after you allowed the screen once by hand, where the desktop remembers it |
+| No hardware encoder | Yes, on the processor, with more load and delay |
+| `/dev/uinput` not allowed | Guests only watch until you press "Install controller driver" on the Host page |
+| Wayland desktop without a portal or PipeWire | No. VmaX names the packages that are missing |
+| No desktop running, such as a server without a screen, or the login screen | No |
+| ARM computers, such as a Raspberry Pi | No download yet |
+
+</details>
+
+<details>
 <summary><b>Fixes for common Linux problems</b></summary>
 
 **Viewers can watch but not control the PC.** Press **Install controller driver** on the Host page, then sign out and back in.

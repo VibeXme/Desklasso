@@ -375,7 +375,7 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
   border-radius: var(--vmax-radius-lg);
   background: var(--vmax-surface);
 }
-.vmax-qr { padding: 8px; background: #fff; border-radius: var(--vmax-radius); line-height: 0; }
+.vmax-qr { width: fit-content; padding: 8px; background: #fff; border-radius: var(--vmax-radius); line-height: 0; }
 .vmax-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius-lg); overflow: hidden; background: var(--vmax-line); }
 .vmax-metrics div { padding: 12px 14px; background: var(--vmax-surface); min-width: 0; }
 .vmax-metrics dt { color: var(--vmax-muted); font-size: 12px; }
@@ -668,7 +668,7 @@ html.vmax-streaming .vmax-live-dot[data-live="true"]::after { animation: none; }
 .vmax-page-head p { margin-top: 4px; color: var(--vmax-muted); font-size: 13px; max-width: 60ch; }
 .vmax-page-head > .vmax-chip-row { justify-content: flex-end; }
 .vmax-section-title { color: var(--vmax-muted) !important; font-size: 12px !important; font-weight: 650 !important; letter-spacing: .06em; text-transform: uppercase; margin-top: 8px; }
-.vmax-glass-card > .vmax-section-label, section > .vmax-section-label, .vmax-row-tight > .vmax-section-label { margin: 0; display: inline-flex; align-items: center; gap: 8px; }
+.vmax-glass-card > .vmax-section-label, section > .vmax-section-label, .vmax-invite .vmax-section-label, .vmax-row-tight > .vmax-section-label { margin: 0; display: inline-flex; align-items: center; gap: 8px; }
 .vmax-field-label { display: flex; align-items: center; gap: 6px; color: var(--vmax-muted); font-size: 12px; font-weight: 600; }
 .vmax-muted { color: var(--vmax-muted); }
 .vmax-mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .04em; }

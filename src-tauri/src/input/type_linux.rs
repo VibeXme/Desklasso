@@ -79,8 +79,10 @@ fn typist(characters: mpsc::Receiver<char>) {
     }
 }
 
-fn is_wayland() -> bool {
+pub(crate) fn is_wayland() -> bool {
+    // Started with X11 forced on a Wayland desktop, X11 itself would only show a black screen.
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
+        || std::env::var_os("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland")
 }
 
 fn through_portal(keysym: u32) -> bool {
