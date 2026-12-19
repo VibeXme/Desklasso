@@ -84,7 +84,7 @@ export function useStreamHealth(active: boolean, reading: StreamReading) {
       if (judged.captureFps !== null && now.captureFps !== null) judged.captureFps = Math.min(judged.captureFps, now.captureFps);
       const next = diagnose({ ...judged, afterNetworkTrouble: networkTrouble });
       networkTrouble = next.level === "poor" && next.network === true;
-      session.current = addSecond(session.current, next, judged.pingMs);
+      session.current = addSecond(session.current, next, judged);
       setEvents((current) => recordProblem(current, next, new Date()));
       // Bad news shows at once; better news has to last 3 s, so the label doesn't flicker.
       calm = shown && RANK[next.level] < RANK[shown.level] ? calm + 1 : 0;

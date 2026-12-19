@@ -24,7 +24,7 @@ use std::{
 };
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot, watch};
 
-use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, MAX_PLAYERS, PlayerPresence};
+use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, Limits, MAX_PLAYERS, PlayerPresence};
 use crate::{
     bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, codec_floor},
     net::regional,
@@ -147,11 +147,34 @@ struct HostState {
     ask_everyone: AtomicBool,
     /// The host in the people list.
     me: SyncMutex<Person>,
+    passes: SyncMutex<Vec<Pass>>,
+}
+
+/// A link made for one person. Whoever uses it first keeps it until hosting ends, so a dropped
+/// connection can come back.
+struct Pass {
+    key: String,
+    until: Instant,
+    limits: Limits,
+    holder: Option<String>,
+}
+
+fn random_key() -> String {
+    rand::rng().sample_iter(Alphanumeric).take(32).map(char::from).collect()
+}
+
+/// Six digits both ends work out from their encrypted connection, so nobody has to send them.
+/// shortcut: someone who runs the code lookup and has a lot of computing power could forge a match, until the host commits to a secret first.
+fn pairing_pin(connection: &Connection) -> Option<String> {
+    let mut secret = [0u8; 4];
+    connection.export_keying_material(&mut secret, b"vmax pairing pin/1", b"").ok()?;
+    Some(format!("{:06}", u32::from_be_bytes(secret) % 1_000_000))
 }
 
 struct Player {
     id: EndpointId,
     active: bool,
+    limits: Option<Limits>,
     control: mpsc::Sender<ControlMessage>,
     /// Chat, file and voice packets on their way to this guest.
     social: mpsc::Sender<Bytes>,
@@ -201,6 +224,7 @@ impl Player {
         Self {
             id,
             active: false,
+            limits: None,
             control,
             social,
             can_chat: false,
@@ -310,6 +334,7 @@ impl Drop for Slot {
                 .send(NetworkEvent::PlayerPresence(PlayerPresence {
                     slot: self.index,
                     joined: false,
+                    limits: None,
                 }));
             drop(slots);
             self.state.send_roster(&self.events);
@@ -339,19 +364,46 @@ impl HostControl {
             pending_join: SyncMutex::default(),
             ask_everyone: AtomicBool::new(false),
             me: SyncMutex::new(Person { id: social::HOST, social: true, ..Person::default() }),
+            passes: SyncMutex::default(),
         }))
+    }
+
+    /// Makes the key of a link that lets one person in, with these limits.
+    pub(crate) fn one_time_key(&self, limits: Limits, lasts: Duration) -> String {
+        let key = random_key();
+        let mut passes = self.0.passes.lock().unwrap();
+        if passes.len() == 50 {
+            passes.remove(0);
+        }
+        passes.push(Pass { key: key.clone(), until: Instant::now() + lasts, limits, holder: None });
+        key
+    }
+
+    /// The limits of the one-time link this viewer came with, or none for any other link.
+    fn use_pass(&self, key: &str, viewer: &str) -> Result<Option<Limits>> {
+        let mut passes = self.0.passes.lock().unwrap();
+        let Some(pass) = passes.iter_mut().find(|pass| pass.key == key) else { return Ok(None) };
+        match &pass.holder {
+            // Versions before this one don't say who they are, so they can't come back.
+            Some(holder) => ensure!(!holder.is_empty() && holder == viewer, "This one-time link was already used"),
+            None => {
+                ensure!(Instant::now() < pass.until, "This one-time link has expired");
+                pass.holder = Some(viewer.to_owned());
+            }
+        }
+        Ok(Some(pass.limits))
     }
 
     /// Asks the host's owner to let a viewer in. A viewer that gives up (`gone`) frees the
     /// question at once, so its next try is not turned away.
-    async fn ask_to_join<T>(&self, events: &Events, gone: impl Future<Output = T>) -> Result<()> {
+    async fn ask_to_join<T>(&self, events: &Events, pin: Option<String>, gone: impl Future<Output = T>) -> Result<()> {
         let (reply, answer) = oneshot::channel();
         {
             let mut pending = self.0.pending_join.lock().unwrap();
             ensure!(pending.as_ref().is_none_or(|old| old.is_closed()), "Host is answering another viewer");
             *pending = Some(reply);
         }
-        let _ = events.send(NetworkEvent::JoinRequest);
+        let _ = events.send(NetworkEvent::JoinRequest { pin });
         let allowed = tokio::select! {
             _ = gone => bail!("The viewer gave up waiting"),
             answer = tokio::time::timeout(Duration::from_secs(60), answer) => matches!(answer, Ok(Ok(true))),
@@ -581,6 +633,9 @@ struct Hello {
     codecs: Vec<VideoCodec>,
     #[serde(default)]
     regional: bool,
+    /// The same for as long as this viewer's VmaX runs. Older versions leave it out.
+    #[serde(default)]
+    viewer: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -604,8 +659,11 @@ impl Room {
         let hello: Hello = setup::read(&mut recv).await?;
         // The full link carries the key and joins at once; a bare room code needs the host's yes,
         // and so does everyone once the host removed someone.
-        if hello.token != self.token.as_ref() || self.state.0.ask_everyone.load(Ordering::Acquire) {
-            self.state.ask_to_join(&self.events, connection.closed()).await?;
+        let limits = self.state.use_pass(&hello.token, &hello.viewer)?;
+        let invited = limits.is_some() || hello.token == self.token.as_ref();
+        if !invited || self.state.0.ask_everyone.load(Ordering::Acquire) {
+            let pin = if hello.viewer.is_empty() { None } else { pairing_pin(connection) };
+            self.state.ask_to_join(&self.events, pin, connection.closed()).await?;
         }
         // What the link can carry is known once it stands; the viewer then says its codecs again.
         let codecs = supported_codecs(hello.codecs, false);
@@ -647,7 +705,9 @@ impl Room {
                 !slots.iter().flatten().any(|player| player.id == id),
                 "Viewer already connected"
             );
-            slots[index] = Some(Player::new(id, control, social, rumble, codecs));
+            let mut player = Player::new(id, control, social, rumble, codecs);
+            player.limits = limits;
+            slots[index] = Some(player);
             index
         };
         let slot = Slot {
@@ -700,17 +760,18 @@ impl Room {
         let mut audio = self.audio.subscribe();
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let removed = {
+        let (removed, limits) = {
             let mut slots = self.state.0.slots.lock().unwrap();
             let player = slots[index].as_mut().unwrap();
             player.active = true;
-            player.removed.clone()
+            (player.removed.clone(), player.limits)
         };
         let _ = self
             .events
             .send(NetworkEvent::PlayerPresence(PlayerPresence {
                 slot: index,
                 joined: true,
+                limits,
             }));
         self.state.send_roster(&self.events);
         let mut last_pli = None;
@@ -977,6 +1038,7 @@ impl Room {
                     slot: slot as u8,
                     name: player.name.clone(),
                     rtt_ms: player.path.map_or(0.0, |path| path.rtt.as_secs_f64() * 1000.0),
+                    limits: player.limits,
                 })
             })
             .collect()
@@ -1067,6 +1129,16 @@ fn hybrid_error(error: anyhow::Error) -> NetworkError {
     NetworkError::Hybrid(format!("{error:#}"))
 }
 
+/// The host's invite with another key in place of its own.
+pub(crate) fn invite_with_key(invite: &str, key: &str) -> Option<String> {
+    if !is_invite(invite) {
+        return None;
+    }
+    let mut url = url::Url::parse(&public_invite(&url::Url::parse(invite).ok()?)).ok()?;
+    url.query_pairs_mut().append_pair("key", key);
+    Some(url.to_string())
+}
+
 /// The invite the regional relay gives to anyone who types the room code: no key.
 fn public_invite(invite: &url::Url) -> String {
     let mut public = invite.clone();
@@ -1099,11 +1171,7 @@ pub(crate) async fn run_host(
         super::bind_host().await.map_err(hybrid_error)?
     };
     let mut invite = url::Url::parse("vmax://join/auto").unwrap();
-    let token: String = rand::rng()
-        .sample_iter(Alphanumeric)
-        .take(32)
-        .map(char::from)
-        .collect();
+    let token = random_key();
     invite
         .query_pairs_mut()
         .append_pair("ticket", &super::host_ticket(&endpoint))
@@ -1336,6 +1404,7 @@ async fn connect_client(
         }
         initial_controls.push(message);
     }
+    static VIEWER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     // The host's owner may have to press Allow, even for a full link once someone was removed,
     // and has 60 s for it. A host that is gone ends the connection sooner.
     let wait = Duration::from_secs(65);
@@ -1345,10 +1414,25 @@ async fn connect_client(
             token,
             codecs,
             regional: true,
+            viewer: VIEWER.get_or_init(random_key).clone(),
         },
     )
     .await?;
-    let welcome: Welcome = match setup::read_within(&mut recv, wait).await {
+    let answer = {
+        let answer = setup::read_within(&mut recv, wait);
+        tokio::pin!(answer);
+        tokio::select! {
+            answer = &mut answer => answer,
+            // Only the host's owner takes this long.
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                if let Some(pin) = pairing_pin(&connection) {
+                    let _ = events.send(NetworkEvent::PairingPin(pin));
+                }
+                answer.await
+            }
+        }
+    };
+    let welcome: Welcome = match answer {
         Ok(value) => value,
         Err(error) => return Err(join_error(connection.close_reason(), error)),
     };
@@ -1644,14 +1728,75 @@ mod tests {
     async fn a_viewer_that_gave_up_does_not_block_the_next_one() {
         let host = HostControl::new(&NetworkConfig::default());
         let (events, mut seen) = mpsc::unbounded_channel();
-        assert!(host.ask_to_join(&events, std::future::ready(())).await.is_err());
+        assert!(host.ask_to_join(&events, None, std::future::ready(())).await.is_err());
         let _ = seen.recv().await;
-        let asking = host.ask_to_join(&events, std::future::pending::<()>());
+        let asking = host.ask_to_join(&events, None, std::future::pending::<()>());
         let answering = async {
-            assert!(matches!(seen.recv().await, Some(NetworkEvent::JoinRequest)));
+            assert!(matches!(seen.recv().await, Some(NetworkEvent::JoinRequest { .. })));
             assert!(host.answer_join(true));
         };
         assert!(tokio::join!(asking, answering).0.is_ok());
+    }
+
+    #[test]
+    fn a_one_time_link_works_for_one_person_until_it_expires() {
+        let host = HostControl::new(&NetworkConfig::default());
+        let watch = Limits { keyboard: false, mouse: false, controller: false };
+        let key = host.one_time_key(watch, Duration::from_secs(60));
+        assert_eq!(host.use_pass("another key", "ann").unwrap(), None);
+        assert_eq!(host.use_pass(&key, "ann").unwrap(), Some(watch));
+        assert_eq!(host.use_pass(&key, "ann").unwrap(), Some(watch), "a dropped connection comes back");
+        assert!(host.use_pass(&key, "bob").is_err());
+        let old = host.one_time_key(watch, Duration::ZERO);
+        assert!(host.use_pass(&old, "ann").is_err());
+        let unnamed = host.one_time_key(watch, Duration::from_secs(60));
+        assert!(host.use_pass(&unnamed, "").is_ok());
+        assert!(host.use_pass(&unnamed, "").is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn both_ends_show_the_same_digits_and_a_one_time_link_brings_its_limits() {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let mut host = start_host_session(config(false)).await.unwrap();
+            let full = invite(&mut host).await;
+            let code_only = public_invite(&url::Url::parse(&full).unwrap());
+            let mut viewer = start_client_session(config(false), code_only).await.unwrap();
+            let asked = loop {
+                if let NetworkEvent::JoinRequest { pin } = host.event_rx.recv().await.unwrap() {
+                    break pin.unwrap();
+                }
+            };
+            let shown = loop {
+                if let NetworkEvent::PairingPin(pin) = viewer.event_rx.recv().await.unwrap() {
+                    break pin;
+                }
+            };
+            assert_eq!(asked, shown);
+            assert_eq!(asked.len(), 6);
+            viewer.tx.close();
+
+            let pad = Limits { keyboard: false, mouse: false, controller: true };
+            let key = host.tx.hybrid.clone().unwrap().one_time_key(pad, Duration::from_secs(60));
+            let link = invite_with_key(&full, &key).unwrap();
+            let mut guest = start_client_session(config(false), link).await.unwrap();
+            connected(&mut guest).await;
+            loop {
+                if let NetworkEvent::PlayerPresence(presence) = host.event_rx.recv().await.unwrap() {
+                    assert_eq!(presence.limits, Some(pad));
+                    break;
+                }
+            }
+            host.tx.close();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn av1_is_offered_last_and_only_where_the_link_carries_it() {
+        use VideoCodec::{Av1, H264, Hevc};
+        assert_eq!(supported_codecs(vec![Av1, Hevc, H264], true), [Hevc, H264, Av1]);
+        assert_eq!(supported_codecs(vec![Av1, Hevc, H264], false), [Hevc, H264]);
     }
 
     #[test]
@@ -1968,6 +2113,7 @@ mod tests {
                     if let NetworkEvent::PlayerPresence(PlayerPresence {
                         slot: 2,
                         joined: false,
+                        ..
                     }) = host.event_rx.recv().await.unwrap()
                     {
                         break;

@@ -359,6 +359,9 @@ pub struct GuestTelemetry {
     pub slot: u8,
     pub name: Option<String>,
     pub rtt_ms: f64,
+    /// Set by the one-time link this guest came with.
+    #[serde(default)]
+    pub limits: Option<crate::net::host::Limits>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -519,8 +522,11 @@ pub enum NetworkEvent {
     InputEventReceived(InputPacket),
     PlayerInput { slot: usize, packet: InputPacket },
     PlayerPresence(crate::net::host::PlayerPresence),
-    /// A viewer joined with the bare room code and waits for the host's answer.
-    JoinRequest,
+    /// A viewer joined with the bare room code and waits for the host's answer. Newer viewers
+    /// show the same six digits, so the host sees that it is the right person.
+    JoinRequest { pin: Option<String> },
+    /// The six digits this viewer shows while the host decides.
+    PairingPin(String),
     PlayerControl { slot: usize, message: ControlMessage },
     /// A viewer that can pick the host's screen joined: send it the list.
     DisplaysWanted { slot: usize },

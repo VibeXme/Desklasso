@@ -16,7 +16,6 @@ import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   Activity,
   ChevronDown,
-  ClipboardCopy,
   Crosshair,
   Gamepad2,
   Gauge,
@@ -50,7 +49,8 @@ import {
 } from "../types";
 import { FramePresenter } from "../lib/framePresenter";
 import { DecoderHealth } from "../lib/decodeHealth";
-import { buildDiagnosticsReport, codecFromPipeline, copyDiagnostics } from "../lib/diagnostics";
+import { buildDiagnosticsReport, codecFromPipeline } from "../lib/diagnostics";
+import { DiagnosticsButtons } from "./DiagnosticsButtons";
 import type { StreamHealth } from "../lib/streamHealth";
 import { useStreamHealth } from "../lib/useStreamHealth";
 import { sessionReport } from "../lib/streamHealth";
@@ -106,6 +106,8 @@ interface StreamViewerProps {
   onOpenSettings: () => void;
   onOpenFriends?: () => void;
   onDisconnect: () => void;
+  /** Six digits the host sees too, while it decides. */
+  pairingPin: string | null;
   /** Chat, files and voice, once the host can do them. */
   social: Social;
   gameOverlay: GameOverlayControl;
@@ -382,6 +384,7 @@ export function StreamViewer({
   fecRecoveredShards,
   videoFramesReceived,
   udpReceiveRingDrops,
+  pairingPin,
   udpMissingDataPackets,
   networkBitrateMbps,
   hostTargetBps,
@@ -481,7 +484,6 @@ export function StreamViewer({
   const hostScreensRef = useRef(hostScreens);
   hostScreensRef.current = hostScreens;
   const [bitrateFeedback, setBitrateFeedback] = useState<string | null>(null);
-  const [diagnosticsFeedback, setDiagnosticsFeedback] = useState<string | null>(null);
   /** Highest bitrate this session reached while the stream was steady. */
   const [steadyMbps, setSteadyMbps] = useState(0);
 
@@ -2038,14 +2040,11 @@ export function StreamViewer({
    * is what the user is already looking at in this panel, plus the encoder
    * report the host attaches to the pipeline label.
    */
-  async function copyStreamDiagnostics() {
-    setDiagnosticsFeedback(null);
-    let version: string | null = null;
-    try {
-      version = await getVersion();
-    } catch {
-      version = null;
-    }
+  async function streamDiagnostics() {
+    const [version, natType] = await Promise.all([
+      getVersion().catch(() => null),
+      invoke<string>("nat_type").catch(() => null),
+    ]);
     const canvas = canvasRef.current;
     const report = buildDiagnosticsReport(
       {
@@ -2063,6 +2062,15 @@ export function StreamViewer({
         rttMs: pingMs,
         networkMs: displayNetworkMs,
         packetLossPct,
+        jitterMs,
+        natType,
+        drops: {
+          "lost": droppedFrames,
+          "not drawn": playback?.superseded,
+          "repaired": fecRecoveredShards,
+          "missing": udpMissingDataPackets,
+          "ring full": udpReceiveRingDrops,
+        },
         decodeMs: displayDecodeMs,
         encodeMs: displayEncodeMs,
         presentIntervalMs: playback?.intervalMs ?? null,
@@ -2081,10 +2089,7 @@ export function StreamViewer({
       },
     );
     const history = problems.map((problem) => `  ${problem.at.toLocaleTimeString()}  ${problem.label}, ${problem.seconds} s: ${problem.text}`);
-    const copied = await copyDiagnostics(`${report}\n[session]\n${sessionReport(session.current)}\n\nRecent problems\n${history.join("\n") || "  none"}`);
-    setDiagnosticsFeedback(
-      copied ? "Diagnostics copied to the clipboard" : "Could not copy the diagnostics",
-    );
+    return `${report}\n[session]\n${sessionReport(session.current)}\n\nRecent problems\n${history.join("\n") || "  none"}\n`;
   }
 
   const hideCursor = !hardwareCursor || pointerLocked;
@@ -2210,8 +2215,9 @@ export function StreamViewer({
         {!hasFirstFrame && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
             <div role="status" className="rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-4 py-2 font-mono text-xs text-zinc-400">
-              {connected ? streamNotice : "Connecting… If you typed a code, the host has to allow you."}
+              {connected ? streamNotice : pairingPin ? "Waiting for the host. Both screens must show the same number:" : "Connecting…"}
             </div>
+            {!connected && pairingPin && <output aria-label="Your number" className="vmax-pin">{pairingPin}</output>}
             {!connected && (
               <button type="button" data-stream-controls className="vmax-secondary pointer-events-auto" onClick={onDisconnect}>Cancel</button>
             )}
@@ -2616,16 +2622,7 @@ export function StreamViewer({
                   </>}
                 </dl>
               </details>
-              <button
-                type="button"
-                className="vmax-secondary inline-flex w-full items-center justify-center gap-1.5"
-                onClick={() => void copyStreamDiagnostics()}
-              >
-                <ClipboardCopy className="h-3.5 w-3.5" /> Copy diagnostics
-              </button>
-              {diagnosticsFeedback && (
-                <p role="status" className="text-xs text-zinc-400">{diagnosticsFeedback}</p>
-              )}
+              <DiagnosticsButtons build={streamDiagnostics} />
             </section>
             </>}
 

@@ -168,6 +168,8 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
       const friend = friendsRef.current.find((item) => item.status === "accepted" && sameGuestName(guest.name, item.name));
       if (!friend) continue;
       names[guest.slot] = friend.name;
+      // A name proves nothing: whoever came with a one-time link keeps that link's limits.
+      if (guest.limits) continue;
       const key = `${friend.uid}:${JSON.stringify(friend.permissions)}`;
       if (applied.current.get(guest.slot) === key) continue;
       applied.current.set(guest.slot, key);

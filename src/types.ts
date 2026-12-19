@@ -35,6 +35,8 @@ export interface GuestTelemetry {
   slot: number;
   name: string | null;
   rtt_ms: number;
+  /** Set by the one-time link this guest came with. */
+  limits?: { keyboard: boolean; mouse: boolean; controller: boolean } | null;
 }
 
 export interface NetworkTelemetry {

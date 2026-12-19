@@ -2794,14 +2794,18 @@ fn register_session<'a>(
                             session_tx.send_social(reply);
                         }
                     }
-                    NetworkEvent::JoinRequest => {
-                        let _ = ctx.app.emit("vmax://join-request", ());
+                    NetworkEvent::JoinRequest { pin } => {
+                        let _ = ctx.app.emit("vmax://join-request", pin);
+                    }
+                    NetworkEvent::PairingPin(pin) => {
+                        let _ = ctx.app.emit("vmax://pairing-pin", pin);
                     }
                     NetworkEvent::PlayerPresence(presence) => {
                         let _ = ctx.app.emit(crate::net::host::PLAYER_PRESENCE_EVENT, presence);
                         // Whoever takes the seat next starts without the last guest's limits.
                         if let Some(host) = ctx.host_controls.as_ref() {
-                            host.slot_input_blocked[presence.slot].store(host.default_blocked, Ordering::Release);
+                            let blocked = presence.limits.map_or(host.default_blocked, |may| slot_block_mask(may.keyboard, may.mouse, may.controller));
+                            host.slot_input_blocked[presence.slot].store(blocked, Ordering::Release);
                             host.forget_screens(presence.slot);
                         }
                         if !presence.joined {
@@ -4971,6 +4975,56 @@ pub fn set_guest_screens(state: State<'_, AppState>, slot: usize, allowed: bool)
 
 fn slot_block_mask(keyboard: bool, mouse: bool, controller: bool) -> u8 {
     GUEST_ALL & !(u8::from(keyboard) * GUEST_KEYBOARD | u8::from(mouse) * GUEST_MOUSE | u8::from(controller) * GUEST_CONTROLLER)
+}
+
+/// A link that lets one person in, for a while, with only these permissions.
+#[tauri::command]
+pub async fn one_time_invite(
+    state: State<'_, AppState>,
+    minutes: u32,
+    limits: crate::net::host::Limits,
+) -> Result<String, String> {
+    let invite = get_network_snapshot(state.clone()).await?.invite_uri;
+    let host = state.active_tx.lock().await.as_ref().and_then(|tx| tx.hybrid.clone());
+    let (Some(invite), Some(host)) = (invite, host) else {
+        return Err("One-time links need hosting with the Auto connection.".into());
+    };
+    let key = host.one_time_key(limits, Duration::from_secs(u64::from(minutes.clamp(1, 24 * 60)) * 60));
+    crate::net::hybrid::invite_with_key(&invite, &key).ok_or_else(|| "The invite is not ready yet.".into())
+}
+
+/// How this network's router hands out ports, which decides whether two people can connect directly.
+#[tauri::command]
+pub async fn nat_type() -> String {
+    use crate::connectivity::{NatBehavior, classify_nat};
+    let Ok(socket) = tokio::net::UdpSocket::bind("0.0.0.0:0").await else { return "unknown".into() };
+    let seen = crate::stun::ipv4_mappings(&socket, crate::stun::DEFAULT_STUN_SERVERS, Duration::from_secs(2)).await;
+    let [first, second, ..] = seen[..] else {
+        return if seen.is_empty() { "UDP blocked or offline" } else { "unknown (one answer)" }.into();
+    };
+    if first.ip() != second.ip() {
+        return "symmetric, several public addresses (direct connections rarely work)".into();
+    }
+    match classify_nat(Some(first.port()), Some(second.port())) {
+        NatBehavior::EndpointIndependent => "open or cone (direct connections work)",
+        NatBehavior::AddressDependent => "address-dependent (direct connections often work)",
+        NatBehavior::Symmetric => "symmetric (direct connections may need a relay)",
+    }
+    .into()
+}
+
+/// Saves a diagnostics report in Downloads and says where.
+#[tauri::command]
+pub async fn save_diagnostics(app: AppHandle, report: String) -> Result<String, String> {
+    if report.len() > 1 << 20 {
+        return Err("The report is too long.".into());
+    }
+    let folder = app.path().download_dir().map_err(|e| e.to_string())?.join("VmaX");
+    tokio::fs::create_dir_all(&folder).await.map_err(|e| e.to_string())?;
+    let name = format!("VmaX diagnostics {}.txt", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"));
+    let file = folder.join(name);
+    tokio::fs::write(&file, report).await.map_err(|e| format!("The report could not be saved: {e}"))?;
+    Ok(file.display().to_string())
 }
 
 /// Ends one guest's stream. Its input stops at once, and coming back needs the host's yes.

@@ -1,15 +1,20 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MonitorCog, MousePointer2, Square, UserX, Users, Wifi } from "lucide-react";
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { QRCodeSVG } from "qrcode.react";
 import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
 import { sameGuestName, type Friend } from "../lib/friends";
 import { diagnose } from "../lib/streamHealth";
+import { buildHostReport } from "../lib/diagnostics";
 import type { Social } from "../lib/useSocial";
 import type { GameOverlayControl } from "../lib/gameOverlay";
 import type { StreamTools } from "../lib/useStreamTools";
+import { DiagnosticsButtons } from "./DiagnosticsButtons";
 import { HardwareStats } from "./HardwareStats";
+import { OneTimeInvite } from "./OneTimeInvite";
 import { PingGraph } from "./PingGraph";
 import { SocialPanel } from "./SocialPanel";
 import { UserAvatar } from "./UserAvatar";
@@ -112,6 +117,20 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
     relayed: telemetry.relayed,
   });
 
+  async function hostReport() {
+    const [version, natType] = await Promise.all([getVersion().catch(() => null), invoke<string>("nat_type").catch(() => null)]);
+    return buildHostReport({
+      version, natType,
+      pipeline: hardware.pipelineLabel, encodeMs: hardware.encodeLatencyMs, fps: hardware.fps,
+      targetMbps: telemetry.target_bitrate_bps / 1_000_000,
+      path: connectionPathLabel(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr),
+      rttMs: connected ? telemetry.rtt_ms : null,
+      lossPct: telemetry.packet_loss_pct,
+      guestsMs: (telemetry.guests ?? []).map((guest) => guest.rtt_ms),
+      events: logs.map((entry) => `${new Date(entry.ts_ms).toLocaleTimeString()}  ${entry.channel}  ${entry.summary}`),
+    });
+  }
+
   const guests = telemetry.guests ?? [];
   const playerCount = auto ? telemetry.active_players ?? guests.length : connected ? 1 : 0;
   const bitrate = (connected ? telemetry.target_bitrate_bps / 1_000_000 : config.video.bitrateMbps).toFixed(1);
@@ -152,6 +171,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
               </div>
               {copyState === "failed" && <p className="vmax-status" role="status">Select the link and copy it manually.</p>}
             </div>
+            {auto && <OneTimeInvite start={guestControllerOnly ? CONTROLLER_ONLY : ALL_INPUT} />}
           </section>
         )}
 
@@ -196,7 +216,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             {guests.length > 0 && (
               <ul className="vmax-guest-list" aria-label="Guests">
                 {guests.map((guest) => {
-                  const mine = slotPermissions[guest.slot] ?? (guestControllerOnly ? CONTROLLER_ONLY : ALL_INPUT);
+                  const mine = slotPermissions[guest.slot] ?? guest.limits ?? (guestControllerOnly ? CONTROLLER_ONLY : ALL_INPUT);
                   const name = guest.name ?? `Player ${guest.slot + 1}`;
                   const matchedFriend = friends?.find((item) => item.status === "accepted" && sameGuestName(guest.name, item.name));
                   return (
@@ -263,6 +283,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             </dl>
             <PingGraph samples={pingSamples} currentMs={telemetry.rtt_ms} minMs={telemetry.min_rtt_ms} />
             <HardwareStats stats={hardware} rnnoiseEnabled={config.audio.aiNoiseSuppression} />
+            <DiagnosticsButtons build={hostReport} />
             {logs.length > 0 && <ul className="vmax-logs">{logs.map((entry, index) => <li key={entry.ts_ms + ":" + index}>{entry.channel} · {entry.summary}</li>)}</ul>}
           </div>
         </details>

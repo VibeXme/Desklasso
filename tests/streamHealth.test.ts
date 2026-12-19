@@ -30,8 +30,8 @@ test("an encoder that takes 119 ms a frame is the host's problem, not the networ
 test("the session summary counts stretches of trouble, not seconds", () => {
   const bad = diagnose({ ...good, receivedFps: 40, drawnFps: 40, jitterMs: 35 });
   const seconds = [good, good, bad, bad, good, bad].map((item) => ("level" in item ? item : diagnose(item)));
-  const total = seconds.reduce((sum, health, index) => addSecond(sum, health, 20 + index * 2), NEW_SESSION);
+  const total = seconds.reduce((sum, health, index) => addSecond(sum, health, { pingMs: 20 + index * 2, jitterMs: index, lossPct: index }), NEW_SESSION);
   assert.deepEqual([total.seconds, total.stretches, total.longest, total.causes["Unstable network"], total.pingMax], [6, 2, 2, 3, 30]);
-  assert.match(sessionReport(total), /50\.0 % without trouble[\s\S]*20\.0 times a minute, longest 2 s[\s\S]*25 ms average/);
+  assert.match(sessionReport(total), /50\.0 % without trouble[\s\S]*20\.0 times a minute, longest 2 s[\s\S]*25 ms average[\s\S]*5 ms at worst[\s\S]*4 s with 2 % or more, 5\.0 % at worst/);
   assert.match(sessionReport(NEW_SESSION), /nothing measured/);
 });

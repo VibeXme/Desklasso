@@ -39,6 +39,11 @@ export interface StreamDiagnostics {
   rttMs?: number | null;
   networkMs?: number | null;
   packetLossPct?: number | null;
+  jitterMs?: number | null;
+  /** How the router hands out ports, see the `nat_type` command. */
+  natType?: string | null;
+  /** Where frames and packets went missing, named and counted. */
+  drops?: Record<string, number | null | undefined>;
   decodeMs?: number | null;
   encodeMs?: number | null;
   presentIntervalMs?: number | null;
@@ -155,9 +160,14 @@ export function buildDiagnosticsReport(
     "[network]",
     line("path", text(snapshot.transport)),
     snapshot.relayReason ? line("why relay", snapshot.relayReason) : null,
+    line("nat", text(snapshot.natType)),
     line("rtt", ms(snapshot.rttMs)),
+    line("jitter", ms(snapshot.jitterMs)),
     line("one-way", ms(snapshot.networkMs)),
     line("tx loss", pct(snapshot.packetLossPct)),
+    "",
+    "[drops]",
+    ...Object.entries(snapshot.drops ?? {}).map(([name, count]) => line(name, typeof count === "number" ? String(count) : UNKNOWN)),
     "",
     "[client]",
     line("decoder", decoder),
@@ -169,6 +179,50 @@ export function buildDiagnosticsReport(
   ].filter((entry): entry is string => entry !== null);
 
   return `${lines.join("\n")}\n`;
+}
+
+export interface HostDiagnostics {
+  version?: string | null;
+  now?: Date;
+  pipeline?: string;
+  encodeMs: number;
+  fps: number;
+  targetMbps: number;
+  path: string;
+  natType?: string | null;
+  /** Null for a hosted room without a guest. */
+  rttMs: number | null;
+  lossPct: number;
+  /** Round trips of everyone watching; names stay out, the report gets posted in public. */
+  guestsMs: number[];
+  /** The newest events, oldest first. */
+  events: string[];
+}
+
+/** The same report from the host's side. */
+export function buildHostReport(host: HostDiagnostics): string {
+  return [
+    "VmaX host diagnostics",
+    line("time", (host.now ?? new Date()).toISOString()),
+    line("version", text(host.version)),
+    "",
+    "[encoder]",
+    line("pipeline", text(host.pipeline)),
+    line("encode", ms(host.encodeMs)),
+    line("fps", String(host.fps)),
+    line("target", bps(host.targetMbps)),
+    "",
+    "[network]",
+    line("path", text(host.path)),
+    line("nat", text(host.natType)),
+    line("rtt", ms(host.rttMs)),
+    line("loss", pct(host.lossPct)),
+    line("guests", host.guestsMs.length ? host.guestsMs.map((rtt) => ms(rtt, 0)).join(", ") : "none"),
+    "",
+    "[events]",
+    ...(host.events.length ? host.events.map((event) => `  ${event}`) : ["  none"]),
+    "",
+  ].join("\n");
 }
 
 /**

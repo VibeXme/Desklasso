@@ -339,7 +339,8 @@ export function App() {
     storeFlag("vmax.guestControllerOnly", guestControllerOnly);
     storeFlag("vmax.everyoneControls", !exclusiveInput);
   }, [hostOnlyInput, guestControllerOnly, exclusiveInput]);
-  const [viewerRequest, setViewerRequest] = useState(false);
+  const [viewerRequest, setViewerRequest] = useState<{ pin: string | null } | null>(null);
+  const [pairingPin, setPairingPin] = useState<string | null>(null);
   /** Guests waiting for a yes to change the shown screen, and guests that have it. */
   const [screenRequests, setScreenRequests] = useState<number[]>([]);
   const [screenSlots, setScreenSlots] = useState<Record<number, boolean>>({});
@@ -620,13 +621,14 @@ export function App() {
 
     const unlistenPresence = listen<{ slot: number; joined: boolean }>("vmax://player-presence", ({ payload }) => {
       notify(`Player ${payload.slot + 1} ${payload.joined ? "joined" : "left"}`);
-      if (!payload.joined && payload.slot === 0) setViewerRequest(false);
+      if (!payload.joined && payload.slot === 0) setViewerRequest(null);
       setScreenRequests((waiting) => waiting.filter((slot) => slot !== payload.slot));
       setScreenSlots((now) => ({ ...now, [payload.slot]: false }));
     });
     const unlistenScreens = listen<number>("vmax://screen-request", ({ payload }) =>
       setScreenRequests((waiting) => waiting.includes(payload) ? waiting : [...waiting, payload]));
-    const unlistenJoin = listen("vmax://join-request", () => setViewerRequest(true));
+    const unlistenJoin = listen<unknown>("vmax://join-request", ({ payload }) => setViewerRequest({ pin: typeof payload === "string" ? payload : null }));
+    const unlistenPin = listen<string>("vmax://pairing-pin", ({ payload }) => setPairingPin(payload));
 
     const unlistenTel = listen<NetworkTelemetry>("vmax://telemetry", (event) => {
       if (stopping.current) return;
@@ -698,6 +700,7 @@ export function App() {
     return () => {
       unlistenPresence.then((f) => f()).catch(() => {});
       unlistenJoin.then((f) => f()).catch(() => {});
+      unlistenPin.then((f) => f()).catch(() => {});
       unlistenScreens.then((f) => f()).catch(() => {});
       unlistenTel.then((f) => f()).catch(() => {});
       unlistenHw.then((f) => f()).catch(() => {});
@@ -847,6 +850,7 @@ export function App() {
 
   async function handleJoin(device?: SavedDevice, automatic = false, override?: { code?: string; endpoint?: string }) {
     setUiError(null);
+    setPairingPin(null);
     // A friend join shows my friend name to the host; every other join uses the usual name.
     const asFriend = friendJoin.current;
     friendJoin.current = false;
@@ -1465,10 +1469,14 @@ export function App() {
       {viewerRequest && (
         <aside role="alertdialog" aria-label="Viewer wants to connect" className="fixed z-[90] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">Someone wants to connect</h2>
-          <p>If you allow them, they see this screen and can use the keyboard, mouse and controller.</p>
+          {viewerRequest.pin && <>
+            <output aria-label="Their number" className="vmax-pin">{viewerRequest.pin}</output>
+            <p>Their screen shows this number. If it’s different, deny them.</p>
+          </>}
+          <p>If you allow them, they see this screen and {guestControllerOnly ? "can use a controller" : "can use the keyboard, mouse and controller"}.</p>
           <div className="vmax-chip-row">
-            <button type="button" className="vmax-primary" onClick={() => { setViewerRequest(false); void invoke("answer_join_request", { allow: true }).catch((error) => setUiError(String(error))); }}>Allow</button>
-            <button type="button" className="vmax-secondary" onClick={() => { setViewerRequest(false); void invoke<boolean>("answer_join_request", { allow: false }).then((perViewer) => { if (!perViewer) void handleStop(); }, () => void handleStop()); }}>Deny</button>
+            <button type="button" className="vmax-primary" onClick={() => { setViewerRequest(null); void invoke("answer_join_request", { allow: true }).catch((error) => setUiError(String(error))); }}>Allow</button>
+            <button type="button" className="vmax-secondary" onClick={() => { setViewerRequest(null); void invoke<boolean>("answer_join_request", { allow: false }).then((perViewer) => { if (!perViewer) void handleStop(); }, () => void handleStop()); }}>Deny</button>
           </div>
         </aside>
       )}
@@ -1552,6 +1560,7 @@ export function App() {
             onOpenSettings={() => openSettings()}
             onOpenFriends={isConnected ? () => openSettings("connections") : undefined}
             onDisconnect={() => void handleStop()}
+            pairingPin={pairingPin}
             social={social}
             gameOverlay={gameOverlay} tools={tools}
             onNotice={notify}

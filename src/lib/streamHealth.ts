@@ -86,11 +86,11 @@ export function diagnose(sample: StreamSample): StreamHealth {
 }
 
 /** The whole session in numbers, for the copied diagnostics. */
-export interface SessionTotals { seconds: number; stretches: number; longest: number; run: number; causes: Record<string, number>; pingSum: number; pingMax: number }
-export const NEW_SESSION: SessionTotals = { seconds: 0, stretches: 0, longest: 0, run: 0, causes: {}, pingSum: 0, pingMax: 0 };
+export interface SessionTotals { seconds: number; stretches: number; longest: number; run: number; causes: Record<string, number>; pingSum: number; pingMax: number; jitterMax: number; lossMax: number; lossSeconds: number }
+export const NEW_SESSION: SessionTotals = { seconds: 0, stretches: 0, longest: 0, run: 0, causes: {}, pingSum: 0, pingMax: 0, jitterMax: 0, lossMax: 0, lossSeconds: 0 };
 
 /** Adds one watched second. Only seconds that hurt the picture ("poor") count as trouble. */
-export function addSecond(total: SessionTotals, health: StreamHealth, pingMs: number): SessionTotals {
+export function addSecond(total: SessionTotals, health: StreamHealth, { pingMs, jitterMs, lossPct }: Pick<StreamSample, "pingMs" | "jitterMs" | "lossPct">): SessionTotals {
   const bad = health.level === "poor";
   const run = bad ? total.run + 1 : 0;
   return {
@@ -101,6 +101,9 @@ export function addSecond(total: SessionTotals, health: StreamHealth, pingMs: nu
     causes: bad ? { ...total.causes, [health.label]: (total.causes[health.label] ?? 0) + 1 } : total.causes,
     pingSum: total.pingSum + pingMs,
     pingMax: Math.max(total.pingMax, pingMs),
+    jitterMax: Math.max(total.jitterMax, jitterMs),
+    lossMax: Math.max(total.lossMax, lossPct),
+    lossSeconds: total.lossSeconds + (lossPct >= 2 ? 1 : 0),
   };
 }
 
@@ -113,6 +116,8 @@ export function sessionReport(total: SessionTotals): string {
     `  trouble    ${(total.stretches * 60 / total.seconds).toFixed(1)} times a minute, longest ${total.longest} s`,
     `  causes     ${causes.join(", ") || "none"}`,
     `  ping       ${Math.round(total.pingSum / total.seconds)} ms average, ${Math.round(total.pingMax)} ms at worst`,
+    `  jitter     ${Math.round(total.jitterMax)} ms at worst`,
+    `  loss       ${total.lossSeconds} s with 2 % or more, ${total.lossMax.toFixed(1)} % at worst`,
   ].join("\n");
 }
 

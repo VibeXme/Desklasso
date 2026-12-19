@@ -362,6 +362,9 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 
 /* ---------- Hosting dashboard ---------- */
 
+.vmax-invite > .vmax-one-time { grid-column: 1 / -1; }
+/* Two people read this out to each other. */
+.vmax-pin { display: block; font: 700 2rem/1.2 ui-monospace, monospace; letter-spacing: .2em; color: var(--vmax-text); }
 .vmax-invite {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
