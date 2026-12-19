@@ -95,7 +95,8 @@ const INPUT_COPIES: [Duration; 2] = [Duration::from_millis(8), Duration::from_mi
 
 trait StreamTransport: Send {
     fn path(&self) -> Path;
-    fn supports_main10(&self) -> bool {
+    /// Carries every codec, not only the two that WebRTC knows here.
+    fn any_codec(&self) -> bool {
         false
     }
     fn keyframe_in_flight(&self) -> bool {
@@ -606,7 +607,8 @@ impl Room {
         if hello.token != self.token.as_ref() || self.state.0.ask_everyone.load(Ordering::Acquire) {
             self.state.ask_to_join(&self.events, connection.closed()).await?;
         }
-        let codecs = supported_codecs(hello.codecs);
+        // What the link can carry is known once it stands; the viewer then says its codecs again.
+        let codecs = supported_codecs(hello.codecs, false);
         let Ok(permit) = self.state.0.permits.clone().try_acquire_owned() else {
             connection.close(HOST_FULL_CODE.into(), HOST_FULL_REASON);
             return Ok(());
@@ -892,10 +894,10 @@ impl Room {
                     let wants_screens = {
                         let mut slots = self.state.0.slots.lock().unwrap();
                         let player = slots[slot].as_mut().unwrap();
-                        player.codecs = supported_codecs(preferred_codecs);
+                        player.codecs = supported_codecs(preferred_codecs, link.any_codec());
                         if let Some(display) = &mut display {
                             display.hevc_main10 &=
-                                link.supports_main10() && player.codecs.contains(&VideoCodec::Hevc);
+                                link.any_codec() && player.codecs.contains(&VideoCodec::Hevc);
                             display.hevc_444 = false;
                         }
                         player.display = display;
@@ -1043,12 +1045,16 @@ fn track_min_rtt(min: &mut Option<Duration>, window: &mut Option<RttWindow>, rtt
     }
 }
 
-fn supported_codecs(offered: Vec<VideoCodec>) -> Vec<VideoCodec> {
-    let mut codecs = Vec::with_capacity(2);
+/// AV1 comes last: only a host that chose it in its settings moves it to the front.
+fn supported_codecs(offered: Vec<VideoCodec>, av1: bool) -> Vec<VideoCodec> {
+    let mut codecs = Vec::with_capacity(3);
     if offered.contains(&VideoCodec::Hevc) {
         codecs.push(VideoCodec::Hevc);
     }
     codecs.push(VideoCodec::H264);
+    if av1 && offered.contains(&VideoCodec::Av1) {
+        codecs.push(VideoCodec::Av1);
+    }
     codecs
 }
 pub(crate) fn is_invite(invite: &str) -> bool {
@@ -1167,7 +1173,10 @@ pub(crate) async fn run_host(
                         .max_by_key(|path| path.rtt);
                     let hevc = slots.iter().flatten().filter(|peer| peer.active)
                         .all(|peer| peer.codecs.contains(&VideoCodec::Hevc));
-                    let codecs = if hevc { vec![VideoCodec::Hevc, VideoCodec::H264] } else { vec![VideoCodec::H264] };
+                    let mut codecs = if hevc { vec![VideoCodec::Hevc, VideoCodec::H264] } else { vec![VideoCodec::H264] };
+                    if count > 0 && slots.iter().flatten().filter(|peer| peer.active).all(|peer| peer.codecs.contains(&VideoCodec::Av1)) {
+                        codecs.push(VideoCodec::Av1);
+                    }
                     let mut ceiling = room.ceiling(&slots);
                     // Fixed never lowers the picture for the link: only the pause answers a queue.
                     let fixed = room.state.0.fixed.load(Ordering::Relaxed);

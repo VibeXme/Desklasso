@@ -767,7 +767,7 @@ impl RawLink {
 }
 
 impl StreamTransport for RawLink {
-    fn supports_main10(&self) -> bool {
+    fn any_codec(&self) -> bool {
         true
     }
 

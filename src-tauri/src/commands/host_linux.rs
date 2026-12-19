@@ -49,7 +49,77 @@ fn install_help() -> &'static str {
 }
 
 pub(super) fn is_wayland() -> bool {
+    // Started with X11 forced on a Wayland desktop, X11 itself would only show a black screen.
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
+        || std::env::var_os("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland")
+}
+
+/// The desktop's yes to sharing the screen, so it does not ask again.
+struct Permission(StdMutex<Option<String>>, &'static str);
+static REMOTE_PERMISSION: Permission = Permission(StdMutex::new(None), "screen-permission-remote");
+static CAST_PERMISSION: Permission = Permission(StdMutex::new(None), "screen-permission-cast");
+
+impl Permission {
+    /// Someone who starts hosting by hand is asked once per app start, so they can pick another
+    /// screen. Hosting that starts by itself uses the last yes, because nobody may be there.
+    fn get(&self, app: &AppHandle, unattended: bool) -> Option<String> {
+        let here = self.0.lock().ok().and_then(|token| token.clone());
+        here.or_else(|| std::fs::read_to_string(self.file(app)?).ok().filter(|token| unattended && !token.is_empty()))
+    }
+
+    /// Each one works once; the desktop gives the next along.
+    fn keep(&self, app: &AppHandle, token: Option<&str>) {
+        if let Ok(mut here) = self.0.lock() {
+            *here = token.map(str::to_owned);
+        }
+        let Some(file) = self.file(app) else { return };
+        let kept = match token {
+            Some(token) => std::fs::write(file, token),
+            None => std::fs::write(file, ""),
+        };
+        if let Err(error) = kept {
+            tracing::warn!(%error, "the screen permission could not be saved");
+        }
+    }
+
+    fn file(&self, app: &AppHandle) -> Option<std::path::PathBuf> {
+        Some(app.path().app_local_data_dir().ok()?.join(self.1))
+    }
+}
+
+/// Keeps the screen on and the computer awake until dropped. Playing with a controller does not
+/// count as use, so the desktop would lock in the middle of a game.
+struct Awake(#[allow(dead_code)] tokio::sync::oneshot::Sender<()>);
+
+impl Awake {
+    fn start() -> Self {
+        let (hold, done) = tokio::sync::oneshot::channel();
+        tauri::async_runtime::spawn(async move {
+            const WHY: &str = "Someone is using this computer through VmaX";
+            // Both end with their connection. Desktops know one, the other or both.
+            let screen = async {
+                let bus = zbus::Connection::session().await?;
+                let name = "org.freedesktop.ScreenSaver";
+                bus.call_method(Some(name), "/org/freedesktop/ScreenSaver", Some(name), "Inhibit", &("VmaX", WHY)).await?;
+                zbus::Result::Ok(bus)
+            };
+            let sleep = async {
+                let bus = zbus::Connection::system().await?;
+                let ask = ("sleep:idle", "VmaX", WHY, "block");
+                let reply = bus
+                    .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Inhibit", &ask)
+                    .await?;
+                let lock: zbus::zvariant::OwnedFd = reply.body().deserialize()?;
+                zbus::Result::Ok(lock)
+            };
+            let (screen, sleep) = tokio::join!(screen, sleep);
+            if let (Err(screen), Err(sleep)) = (&screen, &sleep) {
+                tracing::warn!(%screen, %sleep, "this desktop may lock the screen while someone watches");
+            }
+            let _ = done.await;
+        });
+        Self(hold)
+    }
 }
 
 /// A monitor the host can pick. Wayland has none: the system's own dialog asks there.
@@ -153,7 +223,18 @@ impl Drop for Screen {
 }
 
 impl Screen {
-    async fn open(app: &AppHandle, display: Option<&str>, pointer: bool) -> Result<Self, String> {
+    /// True when the X11 screen captured here is no longer where, or as big as, it was.
+    fn moved(&self, app: &AppHandle) -> bool {
+        let Source::X11 { x, y, width, height } = self.source else { return false };
+        app.available_monitors().is_ok_and(|monitors| {
+            !monitors.is_empty()
+                && !monitors.iter().any(|m| {
+                    (m.position().x, m.position().y, m.size().width, m.size().height) == (x, y, width, height)
+                })
+        })
+    }
+
+    async fn open(app: &AppHandle, display: Option<&str>, pointer: bool, unattended: bool) -> Result<Self, String> {
         let monitors = app.available_monitors().map_err(|e| e.to_string())?;
         // The portal reports logical coordinates, X11 needs pixels.
         let wayland = is_wayland();
@@ -168,7 +249,7 @@ impl Screen {
         };
         let layout: Vec<Rect> = monitors.iter().map(rect).collect();
         if wayland {
-            return Self::open_portal(&layout, pointer).await.map_err(|error| match error {
+            return Self::open_portal(app, &layout, pointer, unattended).await.map_err(|error| match error {
                 ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => {
                     "Screen sharing was not allowed. Start hosting again and choose a screen in the system's dialog.".to_string()
                 }
@@ -198,24 +279,23 @@ impl Screen {
 
     /// Shares the screen through the desktop's portal. Asks for keyboard control in the same
     /// dialog where the desktop offers it, so text typed on a phone works in any layout.
-    async fn open_portal(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
-        match Self::open_remote(monitors, pointer).await {
+    async fn open_portal(app: &AppHandle, monitors: &[Rect], pointer: bool, unattended: bool) -> ashpd::Result<Self> {
+        match Self::open_remote(app, monitors, pointer, unattended).await {
             Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
                 Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled))
             }
             Err(error) => {
                 tracing::info!(%error, "remote control portal unavailable, sharing the screen only");
-                Self::open_cast(monitors, pointer).await
+                Self::open_cast(app, monitors, pointer, unattended).await
             }
             opened => opened,
         }
     }
 
-    async fn open_remote(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
+    async fn open_remote(app: &AppHandle, monitors: &[Rect], pointer: bool, unattended: bool) -> ashpd::Result<Self> {
         use ashpd::desktop::PersistMode;
         use ashpd::desktop::remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions};
         use ashpd::desktop::screencast::{Screencast, SelectSourcesOptions, SourceType};
-        static TOKEN: StdMutex<Option<String>> = StdMutex::new(None);
 
         let remote = Arc::new(RemoteDesktop::new().await?);
         if !remote.available_device_types().await?.contains(DeviceType::KEYBOARD) {
@@ -224,14 +304,14 @@ impl Screen {
         let cast = Screencast::new().await?;
         let cursor = cursor_mode(&cast, pointer).await;
         let session = Arc::new(remote.create_session(Default::default()).await?);
-        let token = TOKEN.lock().ok().and_then(|token| token.clone());
+        let token = REMOTE_PERMISSION.get(app, unattended);
         let opened: ashpd::Result<(OwnedFd, u32, DesktopArea)> = async {
             remote
                 .select_devices(
                     &session,
                     SelectDevicesOptions::default()
                         .set_devices(DeviceType::KEYBOARD)
-                        .set_persist_mode(PersistMode::Application)
+                        .set_persist_mode(PersistMode::ExplicitlyRevoked)
                         .set_restore_token(token.as_deref()),
                 )
                 .await?
@@ -246,9 +326,7 @@ impl Screen {
             .await?
             .response()?;
             let started = remote.start(&session, None, Default::default()).await?.response()?;
-            if let Ok(mut token) = TOKEN.lock() {
-                *token = started.restore_token().map(str::to_owned);
-            }
+            REMOTE_PERMISSION.keep(app, started.restore_token());
             let stream = started.streams().first().ok_or(ashpd::Error::NoResponse)?;
             let area = stream_area(stream, monitors);
             let fd = cast.open_pipe_wire_remote(&*session, Default::default()).await?;
@@ -267,16 +345,14 @@ impl Screen {
         }
     }
 
-    async fn open_cast(monitors: &[Rect], pointer: bool) -> ashpd::Result<Self> {
+    async fn open_cast(app: &AppHandle, monitors: &[Rect], pointer: bool, unattended: bool) -> ashpd::Result<Self> {
         use ashpd::desktop::PersistMode;
         use ashpd::desktop::screencast::{Screencast, SelectSourcesOptions, SourceType};
-        // Asks once per app start, so restarting VmaX lets a person pick another screen.
-        static TOKEN: StdMutex<Option<String>> = StdMutex::new(None);
 
         let proxy = Screencast::new().await?;
         let cursor = cursor_mode(&proxy, pointer).await;
         let session = proxy.create_session(Default::default()).await?;
-        let token = TOKEN.lock().ok().and_then(|token| token.clone());
+        let token = CAST_PERMISSION.get(app, unattended);
         let opened: ashpd::Result<(OwnedFd, u32, DesktopArea)> = async {
             proxy
                 .select_sources(
@@ -285,15 +361,13 @@ impl Screen {
                         .set_cursor_mode(cursor)
                         .set_sources(SourceType::MONITOR)
                         .set_multiple(false)
-                        .set_persist_mode(PersistMode::Application)
+                        .set_persist_mode(PersistMode::ExplicitlyRevoked)
                         .set_restore_token(token.as_deref()),
                 )
                 .await?
                 .response()?;
             let streams = proxy.start(&session, None, Default::default()).await?.response()?;
-            if let Ok(mut token) = TOKEN.lock() {
-                *token = streams.restore_token().map(str::to_owned);
-            }
+            CAST_PERMISSION.keep(app, streams.restore_token());
             let stream = streams.streams().first().ok_or(ashpd::Error::NoResponse)?;
             let area = stream_area(stream, monitors);
             let fd = proxy.open_pipe_wire_remote(&session, Default::default()).await?;
@@ -967,7 +1041,7 @@ pub(super) async fn spawn(
         emit_packet_log(&app, "INPUT", "WARN", error);
     }
     let pointer = controls.hardware_cursor.load(Ordering::Relaxed);
-    let mut screen = Screen::open(&app, params.capture_display.as_deref(), pointer).await.inspect_err(|error| {
+    let mut screen = Screen::open(&app, params.capture_display.as_deref(), pointer, params.unattended).await.inspect_err(|error| {
         tracing::error!("hosting could not start: {error}");
     })?;
     if let Ok(mut bounds) = controls.desktop_bounds.lock() {
@@ -1016,6 +1090,16 @@ pub(super) async fn spawn(
             Err(error)
         }
     }
+}
+
+/// Captures an X11 screen again, or another one, and waits for its first picture.
+fn reopen(app: &AppHandle, wanted: Option<&str>, fps: u16, pointer: bool) -> Result<(Capture, Screen, gst::Sample), String> {
+    let screen = tauri::async_runtime::block_on(Screen::open(app, wanted, pointer, false))?;
+    let capture = Capture::start(&screen.source, fps, pointer)?;
+    let picture = capture
+        .wait(Instant::now() + Duration::from_secs(2))
+        .ok_or_else(|| capture.error().unwrap_or_else(|| "the screen sent no picture".into()))?;
+    Ok((capture, screen, picture))
 }
 
 type Ready = Option<tokio::sync::oneshot::Sender<Result<String, String>>>;
@@ -1083,23 +1167,56 @@ fn run(
     let x11 = matches!(screen.source, Source::X11 { .. });
     controls.publish_screens(if x11 { host_displays(app) } else { Some(Vec::new()) }, Some(None));
     let mut screens_listed = started;
+    let mut shown_screen = params.capture_display.clone();
+    let mut awake: Option<Awake> = None;
 
     while !stop_flag.load(Ordering::Relaxed) {
-        if let Some(error) = capture.error() {
-            return Err(error);
+        let lost = capture.error();
+        if let Some(error) = &lost
+            && !x11
+        {
+            // On Wayland this is the user's "Stop sharing", or the desktop itself ending.
+            return Err(error.clone());
+        }
+        if lost.is_some() || x11 && screens_listed.elapsed() >= Duration::from_secs(5) && screen.moved(app) {
+            // The resolution changed, or a monitor came or went: X11 wants a new capture.
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                let opened = reopen(app, shown_screen.as_deref(), capture_fps, pointer);
+                match opened {
+                    Ok((next_capture, next, first)) => {
+                        capture = next_capture;
+                        *screen = next;
+                        picture = first;
+                        break;
+                    }
+                    Err(error) if stop_flag.load(Ordering::Relaxed) || Instant::now() > until => return Err(error),
+                    Err(_) => std::thread::sleep(Duration::from_millis(250)),
+                }
+            }
+            if let Ok(mut bounds) = controls.desktop_bounds.lock() {
+                *bounds = Some(screen.area);
+            }
+            fresh = true;
+            last_idr = None;
+            controls.force_idr.store(true, Ordering::Release);
+            emit_packet_log(app, "CAPTURE", "SCREEN", "The screen changed; capturing it again".into());
         }
         let live = controls.connected.load(Ordering::Relaxed);
+        if live != awake.is_some() {
+            awake = live.then(Awake::start);
+        }
         if let Some(choice) = controls.take_display_switch()
             && x11
         {
             // Automatic is the screen hosting started with.
             let wanted = choice.clone().or_else(|| params.capture_display.clone());
-            let switched = tauri::async_runtime::block_on(Screen::open(app, wanted.as_deref(), pointer))
-                .and_then(|next| Ok((Capture::start(&next.source, capture_fps, pointer)?, next)));
-            match switched {
-                Ok((next_capture, next)) => {
+            match reopen(app, wanted.as_deref(), capture_fps, pointer) {
+                Ok((next_capture, next, first)) => {
                     capture = next_capture;
                     *screen = next;
+                    picture = first;
+                    shown_screen = wanted.clone();
                     if let Ok(mut bounds) = controls.desktop_bounds.lock() {
                         *bounds = Some(screen.area);
                     }
@@ -1233,7 +1350,10 @@ fn run(
         }
         // X11 is polled at a fixed rate.
         if matches!(screen.source, Source::X11 { .. }) && fps != capture_fps {
-            capture = Capture::start(&screen.source, fps, pointer)?;
+            // Where this fails the screen just changed, which the next round notices.
+            if let Ok(next) = Capture::start(&screen.source, fps, pointer) {
+                capture = next;
+            }
             capture_fps = fps;
         }
         if picture.caps().is_none_or(|caps| caps != encoder.input.as_ref())
