@@ -21,6 +21,9 @@ pub mod gamepad_client;
 mod gamepad_linux;
 #[cfg(target_os = "windows")]
 pub mod app_keys;
+#[cfg(target_os = "linux")]
+#[path = "input/app_keys_linux.rs"]
+pub mod app_keys;
 #[cfg(target_os = "windows")]
 pub mod keyboard_capture;
 #[cfg(target_os = "windows")]
@@ -822,4 +825,35 @@ mod win32 {
             InputEvent::GamepadState { .. } => true,
         }
     }
+}
+
+/// True when this key completes Ctrl+Shift+O. `held` has a bit for each Ctrl and Shift, and O.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn wants_overlay(held: &std::sync::atomic::AtomicU8, scan: u32, pressed: bool) -> bool {
+    use std::sync::atomic::Ordering;
+    const O: u8 = 16;
+    let bit = match scan {
+        0x1d => 1,
+        0xe01d => 2,
+        0x2a => 4,
+        0x36 => 8,
+        0x18 => O,
+        _ => return false,
+    };
+    let before = if pressed { held.fetch_or(bit, Ordering::Relaxed) } else { held.fetch_and(!bit, Ordering::Relaxed) };
+    pressed && bit == O && before & O == 0 && before & 3 != 0 && before & 12 != 0
+}
+
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+#[test]
+fn ctrl_shift_o_counts_once_per_press() {
+    let held = std::sync::atomic::AtomicU8::new(0);
+    assert!(!wants_overlay(&held, 0x18, true));
+    wants_overlay(&held, 0x18, false);
+    wants_overlay(&held, 0x1d, true);
+    wants_overlay(&held, 0x36, true);
+    assert!(wants_overlay(&held, 0x18, true));
+    assert!(!wants_overlay(&held, 0x18, true), "held down, or heard twice");
+    wants_overlay(&held, 0x18, false);
+    assert!(wants_overlay(&held, 0x18, true));
 }

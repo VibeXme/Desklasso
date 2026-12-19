@@ -15,7 +15,7 @@ pub struct SurfaceRect {
     pub ry: i32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct SurfaceLayout {
     pub picture: SurfaceRect,
     #[cfg(target_os = "windows")]

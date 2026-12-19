@@ -1,5 +1,6 @@
-//! Linux viewer: GStreamer decodes H.264 (VA-API on Intel/AMD, software otherwise) and draws
-//! into a GTK sink widget stacked under the transparent WebView, so the page stays on top.
+//! Linux viewer: GStreamer decodes H.264 (VA-API on Intel/AMD, software otherwise), and H.265
+//! where the graphics card does it, and draws into a GTK sink widget stacked under the
+//! transparent WebView, so the page stays on top.
 //!   appsrc -> h264parse -> decodebin -> [glupload -> glcolorconvert ->] gtk(gl)sink
 //! The window's WebView is moved into a GtkOverlay once: [empty box | fixed with video, WebView].
 
@@ -15,7 +16,7 @@ use gstreamer_app::AppSrc;
 use gtk::prelude::*;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}},
     time::{Duration, Instant},
 };
 use webkit2gtk::WebViewExt;
@@ -45,6 +46,8 @@ struct Shared {
     previous_id: Option<u32>,
     /// Arrival and host time of each buffer in `appsrc`, in the same order.
     waiting: VecDeque<(Instant, u64)>,
+    /// When the decoder was first given something it has not answered with a picture.
+    unanswered: Option<Instant>,
 }
 
 impl Shared {
@@ -57,7 +60,18 @@ impl Shared {
     }
 }
 
+/// One pipeline per codec, because a host may change codec in the middle of a stream.
 pub struct Viewer {
+    /// H.264, then H.265 where a graphics card decodes it.
+    screens: Vec<Screen>,
+    /// The codec arriving, and the one on screen. They differ until its first picture is there.
+    current: AtomicUsize,
+    shown: AtomicUsize,
+    layout: Mutex<Option<SurfaceLayout>>,
+}
+
+struct Screen {
+    codec: VideoCodec,
     pipeline: gst::Pipeline,
     source: AppSrc,
     /// The gtk(gl)sink; its "widget" property is the picture, read on the UI thread.
@@ -69,8 +83,100 @@ impl Viewer {
     // Must be called on the window's UI thread, with the window's default vbox.
     pub fn new(window_box: gtk::Box) -> Result<Self, String> {
         gst::init().map_err(|e| e.to_string())?;
-        prefer_hardware_decoder();
-        let area = video_area(&window_box)?;
+        let hevc = prefer_hardware_decoder();
+        Self::open(&window_box, hevc)
+    }
+
+    fn open(window_box: &gtk::Box, hevc: bool) -> Result<Self, String> {
+        let area = video_area(window_box)?;
+        let mut screens = vec![Screen::open(&area, VideoCodec::H264)?];
+        if hevc {
+            match Screen::open(&area, VideoCodec::Hevc) {
+                Ok(screen) => screens.push(screen),
+                Err(error) => tracing::warn!(%error, "H.265 viewing is unavailable"),
+            }
+        }
+        Ok(Self { screens, current: AtomicUsize::new(0), shown: AtomicUsize::new(0), layout: Mutex::new(None) })
+    }
+
+    /// Whether the host may send H.265. Not any more once it has failed here.
+    pub fn takes_hevc(&self) -> bool {
+        self.screens.get(1).is_some_and(|screen| !screen.playback().failed)
+    }
+
+    fn current(&self) -> &Screen {
+        &self.screens[self.current.load(Ordering::Acquire)]
+    }
+
+    pub fn layout(&self, layout: SurfaceLayout) -> Result<(), String> {
+        *self.layout.lock().unwrap() = Some(layout.clone());
+        let shown = self.shown.load(Ordering::Acquire);
+        for (index, screen) in self.screens.iter().enumerate() {
+            place(&screen.sink, &screen.shared, &layout, index == shown);
+        }
+        Ok(())
+    }
+
+    pub fn offer(&self, frame: &ReassembledFrame) -> bool {
+        let codec = VideoCodec::from_u8(frame.codec);
+        let Some(index) = self.screens.iter().position(|screen| Some(screen.codec) == codec) else {
+            return false;
+        };
+        let screen = &self.screens[index];
+        if self.current.swap(index, Ordering::AcqRel) != index {
+            screen.shared.lock().unwrap().playback.size = None;
+        }
+        let accepted = screen.offer(frame);
+        if self.shown.load(Ordering::Acquire) != index && screen.playback().size.is_some() {
+            self.shown.store(index, Ordering::Release);
+            if let Some(layout) = self.layout.lock().unwrap().clone() {
+                let screens: Vec<_> = self.screens.iter().map(|s| (s.sink.clone(), s.shared.clone())).collect();
+                glib::idle_add_once(move || {
+                    for (at, (sink, shared)) in screens.iter().enumerate() {
+                        place(sink, shared, &layout, at == index);
+                    }
+                });
+            }
+        }
+        // The WebView decodes H.264 at best: H.265 that failed here waits for the host to switch.
+        accepted || codec == Some(VideoCodec::Hevc)
+    }
+
+    pub fn playback(&self) -> Playback {
+        let mut playback = self.current().playback();
+        // The picture before a codec change stays up until the next one is there.
+        if playback.size.is_none() && !playback.failed {
+            playback.size = self.screens[self.shown.load(Ordering::Acquire)].playback().size;
+        }
+        playback
+    }
+
+    pub fn take_keyframe_request(&self) -> bool {
+        std::mem::take(&mut self.current().shared.lock().unwrap().playback.needs_keyframe)
+    }
+}
+
+/// Puts a screen's picture where the page wants it. Only on the UI thread.
+fn place(sink: &gst::Element, shared: &Mutex<Shared>, layout: &SurfaceLayout, front: bool) {
+    let widget = sink.property::<gtk::Widget>("widget");
+    let picture = &layout.picture;
+    let playback = shared.lock().unwrap().playback;
+    if !front || !layout.visible || picture.width <= 0 || picture.height <= 0 || playback.failed || playback.size.is_none() {
+        widget.hide();
+        return;
+    }
+    // The page reports device pixels; GTK places widgets in logical ones.
+    let scale = widget.scale_factor().max(1);
+    if let Some(area) = widget.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok()) {
+        area.move_(&widget, picture.x / scale, picture.y / scale);
+    }
+    // GtkFixed sizes children to their minimum, which this sets (the sink's own is 1 px).
+    widget.set_size_request(picture.width / scale, picture.height / scale);
+    widget.show();
+}
+
+impl Screen {
+    fn open(area: &gtk::Fixed, codec: VideoCodec) -> Result<Self, String> {
         let mut last_error = String::from("No GTK video sink: install the GStreamer GTK plugin (Arch: gst-plugin-gtk; Ubuntu/Debian: gstreamer1.0-gtk3)");
         // GL first; the cairo sink still beats WebView decoding when GL is unavailable.
         for sink in ["glupload ! glcolorconvert ! gtkglsink", "videoconvert ! gtksink"] {
@@ -78,10 +184,10 @@ impl Viewer {
             if gst::ElementFactory::find(factory).is_none() {
                 continue;
             }
-            match Self::start(&area, sink) {
-                Ok(viewer) => {
-                    tracing::info!(sink = factory, "Linux native viewer started");
-                    return Ok(viewer);
+            match Self::start(area, sink, codec) {
+                Ok(screen) => {
+                    tracing::info!(sink = factory, ?codec, "Linux native viewer started");
+                    return Ok(screen);
                 }
                 Err(error) => {
                     tracing::warn!(%error, sink = factory, "Linux native viewer sink failed");
@@ -92,11 +198,12 @@ impl Viewer {
         Err(last_error)
     }
 
-    fn start(area: &gtk::Fixed, sink: &str) -> Result<Self, String> {
+    fn start(area: &gtk::Fixed, sink: &str, codec: VideoCodec) -> Result<Self, String> {
+        let name = if codec == VideoCodec::Hevc { "h265" } else { "h264" };
         let pipeline = gst::parse_launch(&format!(
             "appsrc name=in is-live=true do-timestamp=true format=time max-bytes=0 \
-             caps=\"video/x-h264,stream-format=byte-stream,alignment=au\" \
-             ! h264parse ! decodebin name=decode ! {sink} name=view sync=false force-aspect-ratio=false"
+             caps=\"video/x-{name},stream-format=byte-stream,alignment=au\" \
+             ! {name}parse ! decodebin name=decode ! {sink} name=view sync=false force-aspect-ratio=false"
         ))
         .map_err(|e| e.to_string())?
         .downcast::<gst::Pipeline>()
@@ -130,12 +237,15 @@ impl Viewer {
             gst::PadProbeReturn::Ok
         });
         let counter = shared.clone();
+        let size = Mutex::new(None);
         sink.static_pad("sink").unwrap().add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM,
             move |_, info| {
                 let mut shared = counter.lock().unwrap();
                 match &info.data {
                     Some(gst::PadProbeData::Buffer(_)) => {
+                        shared.unanswered = None;
+                        shared.playback.size = *size.lock().unwrap();
                         shared.playback.decoded += 1;
                         shared.playback.presented += 1;
                         shared.playback.render_attempts += 1;
@@ -144,7 +254,7 @@ impl Viewer {
                         if let gst::EventView::Caps(caps) = event.view()
                             && let Ok(info) = gstreamer_video::VideoInfo::from_caps(caps.caps())
                         {
-                            shared.playback.size = Some((info.width(), info.height()));
+                            *size.lock().unwrap() = Some((info.width(), info.height()));
                         }
                     }
                     _ => {}
@@ -165,42 +275,26 @@ impl Viewer {
         widget.set_no_show_all(true);
         area.put(&widget, 0, 0);
         // From here Drop undoes the widget and pipeline, also on the error returns below.
-        let viewer = Self { pipeline, source, sink, shared };
+        let screen = Self { codec, pipeline, source, sink, shared };
         // Sinks open GL when they start, so a sink without GL fails here, not later.
-        viewer.pipeline.set_state(gst::State::Playing).map_err(|error| error.to_string())?;
-        if viewer.playback().failed {
+        screen.pipeline.set_state(gst::State::Playing).map_err(|error| error.to_string())?;
+        if screen.playback().failed {
             return Err("The GTK video sink could not start".into());
         }
-        Ok(viewer)
+        Ok(screen)
     }
 
-    pub fn layout(&self, layout: SurfaceLayout) -> Result<(), String> {
-        let widget = self.sink.property::<gtk::Widget>("widget");
-        let picture = layout.picture;
-        let playback = self.playback();
-        if !layout.visible || picture.width <= 0 || picture.height <= 0 || playback.failed || playback.size.is_none() {
-            widget.hide();
-            return Ok(());
-        }
-        // The page reports device pixels; GTK places widgets in logical ones.
-        let scale = widget.scale_factor().max(1);
-        if let Some(area) = widget.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok()) {
-            area.move_(&widget, picture.x / scale, picture.y / scale);
-        }
-        // GtkFixed sizes children to their minimum, which this sets (the sink's own is 1 px).
-        widget.set_size_request(picture.width / scale, picture.height / scale);
-        widget.show();
-        Ok(())
-    }
-
-    pub fn offer(&self, frame: &ReassembledFrame) -> bool {
+    fn offer(&self, frame: &ReassembledFrame) -> bool {
         // Same backlog rule as the Windows viewer: past this the decoder has stopped keeping up.
         const MAX_BACKLOG: u64 = 40;
-        if VideoCodec::from_u8(frame.codec) != Some(VideoCodec::H264) {
-            return false;
-        }
         let mut shared = self.shared.lock().unwrap();
         if shared.playback.failed {
+            return false;
+        }
+        // Some drivers claim H.265 and then show nothing, without an error.
+        if self.codec == VideoCodec::Hevc && shared.unanswered.is_some_and(|since| since.elapsed() > Duration::from_secs(3)) {
+            tracing::warn!("The H.265 decoder shows nothing; going back to H.264");
+            shared.playback.failed = true;
             return false;
         }
         // A missing frame takes the references with it: decoding on would show a broken picture.
@@ -218,20 +312,17 @@ impl Viewer {
             return true;
         }
         shared.waiting.push_back((Instant::now(), frame.timestamp_us));
+        shared.unanswered.get_or_insert_with(Instant::now);
         drop(shared);
         self.source.push_buffer(gst::Buffer::from_slice(frame.payload.clone())).is_ok()
     }
 
-    pub fn playback(&self) -> Playback {
+    fn playback(&self) -> Playback {
         self.shared.lock().unwrap().playback
-    }
-
-    pub fn take_keyframe_request(&self) -> bool {
-        std::mem::take(&mut self.shared.lock().unwrap().playback.needs_keyframe)
     }
 }
 
-impl Drop for Viewer {
+impl Drop for Screen {
     fn drop(&mut self) {
         self.shared.lock().unwrap().playback.failed = true;
         let (pipeline, sink) = (self.pipeline.clone(), self.sink.clone());
@@ -248,16 +339,21 @@ impl Drop for Viewer {
 }
 
 /// decodebin takes the highest rank; older GStreamer ranks VA below software (avdec_h264).
-fn prefer_hardware_decoder() {
+/// True when a graphics card decodes H.265 too: GStreamer lists only what the driver offers.
+fn prefer_hardware_decoder() -> bool {
     use glib::translate::{IntoGlib, ToGlibPtr};
-    if let Some(factory) = gst::ElementFactory::find("vah264dec")
-        && factory.rank().into_glib() <= gst::Rank::Primary.into_glib()
-    {
-        let feature = factory.upcast_ref::<gst::PluginFeature>();
-        unsafe {
-            gst::ffi::gst_plugin_feature_set_rank(feature.to_glib_none().0, gst::ffi::GST_RANK_PRIMARY as u32 + 1)
-        };
-    }
+    let prefer = |name: &str| {
+        let Some(factory) = gst::ElementFactory::find(name) else { return false };
+        if factory.rank().into_glib() <= gst::Rank::Primary.into_glib() {
+            let feature = factory.upcast_ref::<gst::PluginFeature>();
+            unsafe {
+                gst::ffi::gst_plugin_feature_set_rank(feature.to_glib_none().0, gst::ffi::GST_RANK_PRIMARY as u32 + 1)
+            };
+        }
+        true
+    };
+    prefer("vah264dec");
+    ["vah265dec", "nvh265dec", "vaapih265dec"].into_iter().any(prefer)
 }
 
 /// Moves the WebView into an overlay above a GtkFixed holding the video, once per window.
@@ -310,19 +406,9 @@ mod tests {
     /// Needs an X server (Xvfb), GStreamer's GTK plugin and x264enc (`--ignored`).
     #[test]
     #[ignore]
-    fn viewer_decodes_and_shows_h264() {
+    fn viewer_decodes_and_shows_h264_and_h265() {
         gtk::init().unwrap();
         gst::init().unwrap();
-        let encoder = gst::parse_launch(
-            "videotestsrc num-buffers=90 ! video/x-raw,width=320,height=240,framerate=30/1 \
-             ! x264enc tune=zerolatency key-int-max=30 \
-             ! video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! appsink name=out sync=false",
-        )
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let out = encoder.by_name("out").unwrap().downcast::<AppSink>().unwrap();
-        encoder.set_state(gst::State::Playing).unwrap();
 
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         let window_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -332,33 +418,90 @@ mod tests {
         window.set_default_size(640, 480);
         window.show_all();
 
-        let viewer = Viewer::new(window_box.clone()).unwrap();
+        let h265 = gst::ElementFactory::find("x265enc").is_some();
+        let viewer = Viewer::open(&window_box, h265).unwrap();
         let area = video_area(&window_box).unwrap();
         assert_eq!(window_box.children().len(), 1, "the WebView moved into the overlay");
         assert_eq!(webview.parent(), area.parent(), "the WebView is stacked over the video");
-        assert_eq!(area.children().len(), 1);
+        assert_eq!(area.children().len(), 1 + usize::from(h265));
+        viewer.layout(wanted()).unwrap();
 
-        let mut sent = 0u32;
+        let mut sent = 0;
+        shows(&viewer, VideoCodec::H264, (320, 240), &mut sent);
+        if h265 {
+            // The host changes codec in the middle of a stream, and back again.
+            shows(&viewer, VideoCodec::Hevc, (640, 360), &mut sent);
+            shows(&viewer, VideoCodec::H264, (320, 240), &mut sent);
+            // H.265 that stopped working is not asked for any more, and never reaches the WebView.
+            viewer.screens[1].shared.lock().unwrap().playback.failed = true;
+            assert!(!viewer.takes_hevc());
+            assert!(viewer.offer(&picture(sent, VideoCodec::Hevc, true, vec![0; 8])));
+            assert!(viewer.playback().failed);
+        } else {
+            println!("x265enc is missing: H.265 not tried");
+        }
+
+        // A frame after a gap is not decoded, and a keyframe is asked for once.
+        assert!(viewer.offer(&picture(sent + 5, VideoCodec::H264, false, vec![0; 8])));
+        assert!(viewer.take_keyframe_request());
+        assert!(viewer.offer(&picture(sent + 6, VideoCodec::H264, false, vec![0; 8])));
+        assert!(!viewer.take_keyframe_request());
+
+        drop(viewer);
+        while gtk::events_pending() {
+            gtk::main_iteration();
+        }
+        assert!(area.children().is_empty(), "the video widget is removed with the viewer");
+    }
+
+    fn wanted() -> SurfaceLayout {
+        SurfaceLayout { picture: SurfaceRect { x: 20, y: 10, width: 300, height: 200, rx: 0, ry: 0 }, visible: true }
+    }
+
+    fn picture(frame_id: u32, codec: VideoCodec, is_keyframe: bool, payload: Vec<u8>) -> ReassembledFrame {
+        ReassembledFrame {
+            frame_id,
+            codec: codec as u8,
+            timestamp_us: frame_id as u64 * 16_667,
+            is_keyframe,
+            fec_recovered_shards: 0,
+            payload: payload.into(),
+            meta: Default::default(),
+        }
+    }
+
+    /// Sends 90 pictures in `codec` and checks that each is decoded and the right widget shows them.
+    fn shows(viewer: &Viewer, codec: VideoCodec, (width, height): (u32, u32), sent: &mut u32) {
+        let (encoder, media) = match codec {
+            VideoCodec::Hevc => ("x265enc tune=zerolatency speed-preset=ultrafast key-int-max=30", "video/x-h265"),
+            _ => ("x264enc tune=zerolatency key-int-max=30", "video/x-h264"),
+        };
+        let encoder = gst::parse_launch(&format!(
+            "videotestsrc num-buffers=90 ! video/x-raw,format=I420,width={width},height={height},framerate=30/1 \
+             ! {encoder} ! {media},stream-format=byte-stream,alignment=au ! appsink name=out sync=false"
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let out = encoder.by_name("out").unwrap().downcast::<AppSink>().unwrap();
+        encoder.set_state(gst::State::Playing).unwrap();
+        let index = viewer.screens.iter().position(|screen| screen.codec == codec).unwrap();
+        let screen = &viewer.screens[index];
+        let before = screen.playback().presented;
+        let first = *sent;
         while let Ok(sample) = out.pull_sample() {
             let buffer = sample.buffer().unwrap();
-            let frame = ReassembledFrame {
-                frame_id: sent,
-                codec: VideoCodec::H264 as u8,
-                timestamp_us: sent as u64 * 16_667,
-                is_keyframe: !buffer.flags().contains(gst::BufferFlags::DELTA_UNIT),
-                fec_recovered_shards: 0,
-                payload: buffer.map_readable().unwrap().to_vec().into(),
-                meta: Default::default(),
-            };
+            let keyframe = !buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
+            let frame = picture(*sent, codec, keyframe, buffer.map_readable().unwrap().to_vec());
             // A live stream arrives paced while GTK draws; a burst would trip the backlog rule.
-            while viewer.source.property::<u64>("current-level-buffers") >= 8 {
+            while screen.source.property::<u64>("current-level-buffers") >= 8 {
                 while gtk::events_pending() {
                     gtk::main_iteration();
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert!(viewer.offer(&frame));
-            sent += 1;
+            *sent += 1;
             // Paced like a live 60 fps stream; a burst of 40+ is treated as a stalled decoder.
             let next = Instant::now() + Duration::from_millis(16);
             while Instant::now() < next {
@@ -368,56 +511,32 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        assert_eq!(sent, 90);
+        encoder.set_state(gst::State::Null).unwrap();
+        assert_eq!(*sent - first, 90);
 
         let deadline = Instant::now() + Duration::from_secs(20);
-        while viewer.playback().presented < 90 && !viewer.playback().failed && Instant::now() < deadline {
+        while screen.playback().presented < before + 90 && !viewer.playback().failed && Instant::now() < deadline {
             while gtk::events_pending() {
                 gtk::main_iteration();
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         let playback = viewer.playback();
-        println!("{playback:?}");
+        println!("{codec:?} {playback:?}");
         assert!(!playback.failed);
-        assert_eq!(playback.size, Some((320, 240)));
-        assert_eq!(playback.presented, 90, "every frame is decoded and drawn");
+        assert_eq!(playback.size, Some((width, height)));
+        assert_eq!(playback.presented, before + 90, "every frame is decoded and drawn");
 
-        // A frame after a gap is not decoded, and a keyframe is asked for once.
-        let after_gap = ReassembledFrame {
-            frame_id: sent + 5,
-            codec: VideoCodec::H264 as u8,
-            timestamp_us: 2_000_000,
-            is_keyframe: false,
-            fec_recovered_shards: 0,
-            payload: vec![0; 8].into(),
-            meta: Default::default(),
-        };
-        assert!(viewer.offer(&after_gap));
-        assert!(viewer.take_keyframe_request());
-        assert!(viewer.offer(&ReassembledFrame { frame_id: sent + 6, ..after_gap }));
-        assert!(!viewer.take_keyframe_request());
-
-        viewer
-            .layout(SurfaceLayout {
-                picture: SurfaceRect { x: 20, y: 10, width: 300, height: 200, rx: 0, ry: 0 },
-                visible: true,
-            })
-            .unwrap();
+        viewer.layout(wanted()).unwrap();
         while gtk::events_pending() {
             gtk::main_iteration();
         }
-        let widget = viewer.sink.property::<gtk::Widget>("widget");
-        assert!(widget.is_visible());
-        let position = widget.translate_coordinates(&area, 0, 0);
-        assert_eq!(position, Some((20, 10)));
+        for (at, other) in viewer.screens.iter().enumerate() {
+            assert_eq!(other.sink.property::<gtk::Widget>("widget").is_visible(), at == index, "{codec:?}: only its own picture shows");
+        }
+        let widget = screen.sink.property::<gtk::Widget>("widget");
+        let area = widget.parent().unwrap();
+        assert_eq!(widget.translate_coordinates(&area, 0, 0), Some((20, 10)));
         assert_eq!((widget.allocated_width(), widget.allocated_height()), (300, 200));
-
-        drop(viewer);
-        while gtk::events_pending() {
-            gtk::main_iteration();
-        }
-        assert!(area.children().is_empty(), "the video widget is removed with the viewer");
-        encoder.set_state(gst::State::Null).unwrap();
     }
 }

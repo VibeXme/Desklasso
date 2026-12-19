@@ -51,15 +51,18 @@ pub fn talk_key(down: bool) {
     let _ = PUSH.compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed);
 }
 
-/// The keys VmaX hears while a game is in front. Elsewhere than on Windows the page listens.
+/// The keys VmaX hears while a game is in front. False where only the page can listen: on Wayland
+/// and phones.
 #[tauri::command]
-pub async fn set_app_keys(app: tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<(), String> {
+pub async fn set_app_keys(app: tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<bool, String> {
     #[cfg(target_os = "windows")]
+    return crate::input::app_keys::set(&app, talk, overlay).map(|()| true);
+    #[cfg(target_os = "linux")]
     return crate::input::app_keys::set(&app, talk, overlay);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (app, talk, overlay);
-        Ok(())
+        Ok(false)
     }
 }
 

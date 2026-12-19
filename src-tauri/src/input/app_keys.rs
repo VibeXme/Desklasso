@@ -20,9 +20,7 @@ static THREAD: Mutex<Option<u32>> = Mutex::new(None);
 /// Scan code of the talk key; 0 for none.
 static TALK: AtomicU32 = AtomicU32::new(0);
 static OVERLAY: AtomicBool = AtomicBool::new(false);
-/// Left and right Ctrl and Shift, one bit each, and the O key.
 static HELD: AtomicU8 = AtomicU8::new(0);
-const O: u8 = 16;
 
 /// The talk key's scan code, and whether Ctrl+Shift+O is wanted. Neither ends the hook.
 pub fn set(app: &AppHandle, talk: Option<u32>, overlay: bool) -> Result<(), String> {
@@ -86,38 +84,11 @@ pub fn note(scan: u32, pressed: bool) {
     if talk != 0 && scan == talk {
         crate::voice::talk_key(pressed);
     }
-    if OVERLAY.load(Ordering::Relaxed) && wants_overlay(&HELD, scan, pressed) && let Some(app) = APP.get() {
+    if OVERLAY.load(Ordering::Relaxed) && super::wants_overlay(&HELD, scan, pressed) && let Some(app) = APP.get() {
         let app = app.clone();
         // The hook has to return at once.
         tauri::async_runtime::spawn(async move {
             let _ = app.emit("vmax://toggle-game-overlay", ());
         });
     }
-}
-
-fn wants_overlay(held: &AtomicU8, scan: u32, pressed: bool) -> bool {
-    let bit = match scan {
-        0x1d => 1,
-        0xe01d => 2,
-        0x2a => 4,
-        0x36 => 8,
-        0x18 => O,
-        _ => return false,
-    };
-    let before = if pressed { held.fetch_or(bit, Ordering::Relaxed) } else { held.fetch_and(!bit, Ordering::Relaxed) };
-    pressed && bit == O && before & O == 0 && before & 3 != 0 && before & 12 != 0
-}
-
-#[cfg(test)]
-#[test]
-fn ctrl_shift_o_counts_once_per_press() {
-    let held = AtomicU8::new(0);
-    assert!(!wants_overlay(&held, 0x18, true));
-    wants_overlay(&held, 0x18, false);
-    wants_overlay(&held, 0x1d, true);
-    wants_overlay(&held, 0x36, true);
-    assert!(wants_overlay(&held, 0x18, true));
-    assert!(!wants_overlay(&held, 0x18, true), "held down, or heard twice");
-    wants_overlay(&held, 0x18, false);
-    assert!(wants_overlay(&held, 0x18, true));
 }

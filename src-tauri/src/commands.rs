@@ -2329,8 +2329,6 @@ struct EventForwarderContext {
     role: SessionRole,
     protocol: TransportProtocol,
     video_channel: Arc<StdMutex<Option<VideoDelivery>>>,
-    client_codecs: Arc<StdMutex<Vec<VideoCodec>>>,
-    client_display: Arc<StdMutex<Option<crate::handshake::ClientDisplay>>>,
     host_controls: Option<HostRuntimeControls>,
     playback_sink: Option<Arc<StdMutex<Option<AudioPlaybackHandle>>>>,
 }
@@ -2687,6 +2685,9 @@ fn register_session<'a>(
                                         last_good_frame_id: None,
                                         reason: "Native decoder switched to WebCodecs".into(),
                                     });
+                                    // H.265 that failed here is off the list now.
+                                    #[cfg(target_os = "linux")]
+                                    send_viewer_codecs(&ctx.app.state::<AppState>(), &session_tx);
                                 }
                                 if native.active {
                                     displayed_frames = playback.presented.saturating_sub(last_native_playback.presented) as u32;
@@ -2918,23 +2919,7 @@ fn register_session<'a>(
                                 let _ = ctx.app.emit("vmax://join-request", ());
                             }
                         } else if is_live {
-                            let codecs = ctx
-                                .client_codecs
-                                .lock()
-                                .map(|g| g.clone())
-                                .unwrap_or_else(|_| vec![VideoCodec::H264]);
-                            let _ = session_tx.control_tx.try_send(
-                                ControlMessage::ClientCapabilities {
-                                    preferred_codecs: codecs,
-                                    display: ctx
-                                        .client_display
-                                        .lock()
-                                        .ok()
-                                        .and_then(|display| *display),
-                                    display_switch: true,
-                                    name: viewer_name(),
-                                },
-                            );
+                            send_viewer_codecs(&ctx.app.state::<AppState>(), &session_tx);
                             let _ =
                                 session_tx
                                     .control_tx
@@ -4043,8 +4028,6 @@ async fn start_host_session_internal(
             role: SessionRole::Host,
             protocol,
             video_channel: Arc::clone(&state.video_channel),
-            client_codecs: Arc::clone(&state.client_codecs),
-            client_display: state.client_display.clone(),
             host_controls: Some(controls),
             playback_sink: None,
         },
@@ -4190,8 +4173,6 @@ pub async fn join_session(
             role: SessionRole::Client,
             protocol,
             video_channel: Arc::clone(&state.video_channel),
-            client_codecs: Arc::clone(&state.client_codecs),
-            client_display: state.client_display.clone(),
             host_controls: None,
             playback_sink: Some(playback_sink),
         },
@@ -5149,7 +5130,17 @@ pub fn viewer_refresh_hz(window: tauri::WebviewWindow) -> u32 {
             .and_then(|monitor| crate::capture::win::DisplayMode::current_hz(monitor.name()?))
             .unwrap_or(0)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        let screen = window.gtk_window().ok().and_then(|window| {
+            let inner = window.window()?;
+            inner.display().monitor_at_window(&inner)
+        });
+        // In thousandths of a hertz.
+        screen.map_or(0, |screen| ((screen.refresh_rate().max(0) + 500) / 1000) as u32)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = window;
         0
@@ -5190,20 +5181,35 @@ pub async fn report_client_capabilities(
         normalized.push(VideoCodec::H264);
     }
     if let Ok(mut guard) = state.client_codecs.lock() {
-        *guard = normalized.clone();
+        *guard = normalized;
     }
     if let Ok(mut guard) = state.client_display.lock() {
         *guard = display;
     }
     if let Some(tx) = state.active_tx.lock().await.clone() {
-        let _ = tx.control_tx.try_send(ControlMessage::ClientCapabilities {
-            preferred_codecs: normalized,
-            display,
-            display_switch: true,
-            name: viewer_name(),
-        });
+        send_viewer_codecs(&state, &tx);
     }
     Ok(())
+}
+
+/// What this viewer can decode now, best first.
+fn viewer_codecs(state: &AppState) -> Vec<VideoCodec> {
+    #[allow(unused_mut)]
+    let mut codecs = state.client_codecs.lock().map(|codecs| codecs.clone()).unwrap_or_else(|_| vec![VideoCodec::H264]);
+    #[cfg(target_os = "linux")]
+    if state.native_viewer.lock().unwrap().as_ref().is_some_and(native_client::Viewer::takes_hevc) {
+        codecs.insert(0, VideoCodec::Hevc);
+    }
+    codecs
+}
+
+fn send_viewer_codecs(state: &AppState, tx: &SessionTx) {
+    let _ = tx.control_tx.try_send(ControlMessage::ClientCapabilities {
+        preferred_codecs: viewer_codecs(state),
+        display: state.client_display.lock().ok().and_then(|display| *display),
+        display_switch: true,
+        name: viewer_name(),
+    });
 }
 
 /// Shows another of the host's screens, or with no id the one the host chose.
@@ -5566,6 +5572,9 @@ pub async fn layout_native_video(
             last_good_frame_id: None,
             reason: "Native viewer attached".into(),
         });
+        // Only the native picture shows H.265 on Linux, so it is offered from now on.
+        #[cfg(target_os = "linux")]
+        send_viewer_codecs(&state, &tx);
     }
     Ok(())
 }

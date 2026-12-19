@@ -182,6 +182,8 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 - Ubuntu or Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
 - Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
 
+**Push-to-talk or Ctrl+Shift+O does nothing in a game.** On Wayland these keys only work while VmaX is in front. On X11 they work everywhere.
+
 **Text typed on a phone comes out wrong.** Phone typing needs a US keyboard layout on the PC for now.
 
 **The AppImage does not open at all.** Some distributions leave out FUSE. Run it with `--appimage-extract-and-run`.

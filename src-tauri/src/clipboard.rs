@@ -203,7 +203,8 @@ fn watch(app: &tauri::AppHandle, turn: u32) {
             change = now;
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
             let copied = if is_secret() { None } else { read(app) };
-            if let Some((mark, content)) = copied.filter(|(mark, _)| *mark != *last) {
+            // Asked again: a password may have been copied while this was read.
+            if let Some((mark, content)) = copied.filter(|(mark, _)| *mark != *last && !is_secret()) {
                 last.clone_from(&mark);
                 drop(last);
                 // What was copied before sharing began stays here.
@@ -262,8 +263,80 @@ fn is_secret() -> bool {
             .into_iter()
             .any(|name| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)).is_ok() })
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        // KeePassXC, KWallet, Bitwarden and others use this one.
+        const MARK: &str = "x-kde-passwordManagerHint";
+        use wl_clipboard_rs::paste::{ClipboardType, Seat, get_mime_types};
+        if crate::input::type_linux::is_wayland()
+            && let Ok(kinds) = get_mime_types(ClipboardType::Regular, Seat::Unspecified)
+        {
+            return kinds.contains(MARK);
+        }
+        x11_offers(MARK).unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     false
+}
+
+/// Whether what is on the X11 clipboard also comes as `kind`.
+#[cfg(target_os = "linux")]
+fn x11_offers(kind: &str) -> Option<bool> {
+    use x11rb::{connection::Connection, protocol::{Event, xproto::{ConnectionExt, CreateWindowAux, WindowClass}}};
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let window = conn.generate_id().ok()?;
+    conn.create_window(0, window, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).ok()?;
+    let atom = |name: &str| Some(conn.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom);
+    let (clipboard, targets, kind) = (atom("CLIPBOARD")?, atom("TARGETS")?, atom(kind)?);
+    conn.convert_selection(window, clipboard, targets, targets, x11rb::CURRENT_TIME).ok()?;
+    conn.flush().ok()?;
+    let end = std::time::Instant::now() + Duration::from_millis(500);
+    loop {
+        match conn.poll_for_event().ok()? {
+            Some(Event::SelectionNotify(answer)) if answer.property == x11rb::NONE => return None,
+            Some(Event::SelectionNotify(_)) => break,
+            _ if std::time::Instant::now() > end => return None,
+            _ => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    let list = conn.get_property(true, window, targets, x11rb::protocol::xproto::AtomEnum::ANY, 0, 1024).ok()?.reply().ok()?;
+    Some(list.value32()?.any(|offered| offered == kind))
+}
+
+/// Needs an X server (`xvfb-run ... --ignored`).
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore]
+fn real_linux_x11_passwords_are_told_apart() {
+    use x11rb::{connection::Connection, protocol::{Event, xproto::*}, wrapper::ConnectionExt as _};
+    let (conn, screen) = x11rb::connect(None).unwrap();
+    let window = conn.generate_id().unwrap();
+    let root = conn.setup().roots[screen].root;
+    conn.create_window(0, window, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).unwrap();
+    let atom = |name: &str| conn.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom;
+    for (kinds, secret) in [(vec!["UTF8_STRING"], false), (vec!["UTF8_STRING", "x-kde-passwordManagerHint"], true)] {
+        conn.set_selection_owner(window, atom("CLIPBOARD"), x11rb::CURRENT_TIME).unwrap().check().unwrap();
+        let asked = std::thread::spawn(|| x11_offers("x-kde-passwordManagerHint"));
+        let request = loop {
+            if let Event::SelectionRequest(request) = conn.wait_for_event().unwrap() {
+                break request;
+            }
+        };
+        let offered: Vec<u32> = kinds.iter().map(|kind| atom(kind)).collect();
+        conn.change_property32(PropMode::REPLACE, request.requestor, request.property, AtomEnum::ATOM, &offered).unwrap();
+        let answer = SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: request.time,
+            requestor: request.requestor,
+            selection: request.selection,
+            target: request.target,
+            property: request.property,
+        };
+        conn.send_event(false, request.requestor, EventMask::NO_EVENT, answer).unwrap().check().unwrap();
+        assert_eq!(asked.join().unwrap(), Some(secret), "{kinds:?}");
+    }
 }
 
 #[cfg(test)]

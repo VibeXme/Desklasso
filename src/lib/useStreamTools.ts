@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { keyboardCodeToAtScancode } from "../config/scancodes";
 
-const WINDOWS = /Windows/i.test(navigator.userAgent);
 const PHONE = /Android/i.test(navigator.userAgent);
 
 function useSaved<T>(key: string, first: T) {
@@ -43,17 +42,15 @@ export function useStreamTools(active: boolean, inVoice: boolean, toggleOverlay:
   const talking = pushToTalk && inVoice && !PHONE;
   useEffect(() => {
     if (!here || PHONE || !active) return;
-    if (WINDOWS) {
-      const hotkey = listen("vmax://toggle-game-overlay", toggleOverlay);
-      void invoke("set_app_keys", { talk: talking ? keyboardCodeToAtScancode(talkKey) : null, overlay: true }).catch(() => {});
-      return () => {
-        void hotkey.then((stop) => stop());
-        void invoke("set_app_keys", { talk: null, overlay: false }).catch(() => {});
-      };
-    }
-    // shortcut: on Linux the keys only work while VmaX is in front; Wayland keeps the others from apps.
+    const hotkey = listen("vmax://toggle-game-overlay", toggleOverlay);
+    // Where keys are heard everywhere the page must not count them a second time.
+    let everywhere = false;
+    void invoke<boolean>("set_app_keys", { talk: talking ? keyboardCodeToAtScancode(talkKey) : null, overlay: true })
+      .then((heard) => { everywhere = heard; }).catch(() => {});
+    // shortcut: on Wayland the keys only work while VmaX is in front; it keeps the others from apps.
     const talk = (down: boolean) => void invoke("push_to_talk_down", { down }).catch(() => {});
     const key = (event: KeyboardEvent) => {
+      if (everywhere) return;
       const down = event.type === "keydown";
       if (talking && event.code === talkKey && !event.repeat) talk(down);
       if (down && event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyO") {
@@ -62,12 +59,14 @@ export function useStreamTools(active: boolean, inVoice: boolean, toggleOverlay:
         if (!event.repeat) toggleOverlay();
       }
     };
-    const away = () => talk(false);
+    const away = () => { if (!everywhere) talk(false); };
     window.addEventListener("keydown", key, true);
     window.addEventListener("keyup", key, true);
     window.addEventListener("blur", away);
     return () => {
       away();
+      void hotkey.then((stop) => stop());
+      void invoke("set_app_keys", { talk: null, overlay: false }).catch(() => {});
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("keyup", key, true);
       window.removeEventListener("blur", away);
