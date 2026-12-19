@@ -94,9 +94,12 @@ impl LinkFpsLimit {
     /// What 1080p60 in H.265 needs before motion falls apart; larger pictures lose size first.
     const NEEDED_BPS: u32 = 4_000_000;
 
-    fn fps(&mut self, now: Instant, bps: u32, (width, height): (u32, u32), fps: u16) -> u16 {
+    /// `limit` is the bitrate the host allows: one set low on purpose is no weak connection, and
+    /// the rate has to be able to climb back past the turning point.
+    fn fps(&mut self, now: Instant, bps: u32, limit: u32, (width, height): (u32, u32), fps: u16) -> u16 {
         let pixels = u64::from(width) * u64::from(height);
         let needed = (pixels.saturating_mul(u64::from(Self::NEEDED_BPS)) / (1920 * 1080)).min(u64::from(Self::NEEDED_BPS)) as u32;
+        let needed = needed.min(limit / 4 * 3);
         // A gap between the two limits, so the rate does not flip back and forth.
         let turn = if self.slow { bps >= needed + needed / 5 } else { bps < needed };
         if !turn {
@@ -118,20 +121,25 @@ fn a_weak_connection_gets_a_steady_thirty_fps() {
     let at = |seconds| start + Duration::from_secs(seconds);
     let size = (1920, 1080);
     let mut limit = LinkFpsLimit::default();
-    assert_eq!(limit.fps(at(0), 3_000_000, size, 60), 60);
+    assert_eq!(limit.fps(at(0), 3_000_000, 20_000_000, size, 60), 60);
     // A short dip keeps 60.
-    assert_eq!(limit.fps(at(1), 8_000_000, size, 60), 60);
-    assert_eq!(limit.fps(at(2), 3_000_000, size, 60), 60);
-    assert_eq!(limit.fps(at(4), 3_000_000, size, 60), 30);
+    assert_eq!(limit.fps(at(1), 8_000_000, 20_000_000, size, 60), 60);
+    assert_eq!(limit.fps(at(2), 3_000_000, 20_000_000, size, 60), 60);
+    assert_eq!(limit.fps(at(4), 3_000_000, 20_000_000, size, 60), 30);
     // Just above the limit is not enough, nor is a moment of speed.
-    assert_eq!(limit.fps(at(20), 4_200_000, size, 60), 30);
-    assert_eq!(limit.fps(at(21), 6_000_000, size, 60), 30);
-    assert_eq!(limit.fps(at(27), 6_000_000, size, 60), 60);
+    assert_eq!(limit.fps(at(20), 4_200_000, 20_000_000, size, 60), 30);
+    assert_eq!(limit.fps(at(21), 6_000_000, 20_000_000, size, 60), 30);
+    assert_eq!(limit.fps(at(27), 6_000_000, 20_000_000, size, 60), 60);
     // Native size is unlimited: 4K is judged like 1080p, 720p needs less.
-    assert_eq!(LinkFpsLimit::default().fps(at(0), 5_000_000, (u32::MAX, u32::MAX), 60), 60);
+    assert_eq!(LinkFpsLimit::default().fps(at(0), 5_000_000, 20_000_000, (u32::MAX, u32::MAX), 60), 60);
     let mut small = LinkFpsLimit::default();
-    small.fps(at(0), 2_500_000, (1280, 720), 60);
-    assert_eq!(small.fps(at(9), 2_500_000, (1280, 720), 60), 60);
+    small.fps(at(0), 2_500_000, 20_000_000, (1280, 720), 60);
+    assert_eq!(small.fps(at(9), 2_500_000, 20_000_000, (1280, 720), 60), 60);
+    // A host that allows 3 Mbps wants that at 60, and gets it back after a dip.
+    let mut low = LinkFpsLimit::default();
+    for (second, bps, fps) in [(0, 3_000_000, 60), (9, 3_000_000, 60), (10, 2_000_000, 60), (12, 2_000_000, 30), (13, 3_000_000, 30), (19, 3_000_000, 60)] {
+        assert_eq!(low.fps(at(second), bps, 3_000_000, size, 60), fps, "second {second}");
+    }
 }
 
 /// Falls back to 60 and then 30 FPS while the encoder cannot finish a frame inside the
@@ -671,6 +679,8 @@ struct HostRuntimeControls {
     /// Sentinel `u32::MAX` means no pending reference invalidation.
     invalidate_after_frame_id: Arc<AtomicU32>,
     target_bitrate_bps: Arc<AtomicU32>,
+    /// The most the host's settings allow.
+    bitrate_limit_bps: Arc<AtomicU32>,
     /// Video waiting in the pacer and the QUIC send buffer. When it reaches its
     /// ceiling, encoding another frame only adds to it, and a dropped encoded
     /// frame costs the viewer a reference chain.
@@ -1672,7 +1682,7 @@ async fn spawn_host_capture_thread(
                 let now = Instant::now();
                 let pace_fps = if constant_fps {
                     // Constant FPS holds the configured rate until the link is too weak for it.
-                    link_fps_limit.fps(now, desired_bps, (max_w, max_h), next_fps)
+                    link_fps_limit.fps(now, desired_bps, controls.bitrate_limit_bps.load(Ordering::Relaxed), (max_w, max_h), next_fps)
                 } else {
                     cadence.fps(now, desired_bps, next_fps, frame_pacing)
                 };
@@ -3847,6 +3857,7 @@ async fn start_host_session_internal(
     }
     let protocol = cfg.protocol;
     let initial_bps = cfg.initial_bitrate_bps;
+    let limit_bps = cfg.max_bitrate_bps;
     // Owner's choice: viewers join without a prompt. Auto (hybrid) hosting still asks per viewer
     // when someone joins with the bare room code instead of the full link, which carries a key.
     let viewer_trusted = true;
@@ -3872,6 +3883,7 @@ async fn start_host_session_internal(
         force_intra_refresh: Arc::new(AtomicU32::new(0)),
         invalidate_after_frame_id: Arc::new(AtomicU32::new(u32::MAX)),
         target_bitrate_bps: Arc::new(AtomicU32::new(initial_bps)),
+        bitrate_limit_bps: Arc::new(AtomicU32::new(limit_bps)),
         send_backlog: handle.tx.video_backlog(),
         desired_max_w: Arc::new(AtomicU32::new(max_w)),
         desired_max_h: Arc::new(AtomicU32::new(max_h)),
@@ -5238,6 +5250,10 @@ pub async fn update_settings(
             ctrl.desired_max_w.store(max_w, Ordering::Relaxed);
             ctrl.desired_max_h.store(max_h, Ordering::Relaxed);
             ctrl.desired_fps.store(clamped_fps, Ordering::Relaxed);
+            ctrl.bitrate_limit_bps.store(
+                session_video_budget(settings.video.bitrate_mbps, settings.video.host_upload_mbps, SessionRole::Host),
+                Ordering::Relaxed,
+            );
             ctrl.desired_encoder_mode.store(enc_mode, Ordering::Relaxed);
             if let Ok(mut gpu) = ctrl.desired_encoder_gpu.lock() {
                 gpu.clone_from(&settings.video.encoder_gpu);

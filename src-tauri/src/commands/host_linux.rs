@@ -708,6 +708,19 @@ fn element_on(kind: &EncoderKind, gpu: Option<&Gpu>) -> Option<String> {
     first.is_some_and(|first| first.node == gpu.node).then(|| kind.element.to_owned())
 }
 
+/// What to ask of an encoder set up for `fps` when it only gets `pace` pictures a second.
+fn bitrate_at(bps: u32, fps: u16, pace: u16) -> u32 {
+    (u64::from(bps) * u64::from(fps.max(1)) / u64::from(pace.clamp(1, fps.max(1)))).min(u64::from(u32::MAX)) as u32
+}
+
+#[cfg(test)]
+#[test]
+fn fewer_pictures_get_more_bits_each() {
+    assert_eq!(bitrate_at(3_000_000, 60, 30), 6_000_000);
+    assert_eq!(bitrate_at(3_000_000, 60, 60), 3_000_000);
+    assert_eq!(bitrate_at(3_000_000, 30, 60), 3_000_000);
+}
+
 /// The property and value that set an encoder's bitrate.
 fn bitrate_setting(element: &str, bps: u32) -> (&'static str, String) {
     if element.starts_with("v4l2") {
@@ -1184,7 +1197,7 @@ fn run(
         let target_bps = controls.target_bitrate_bps.load(Ordering::Relaxed);
         let constant = crate::capture::is_constant_fps();
         let pace_fps =
-            if constant { link_fps_limit.fps(now, target_bps, size(), fps) } else { cadence.fps(now, target_bps, fps, params.frame_pacing) };
+            if constant { link_fps_limit.fps(now, target_bps, controls.bitrate_limit_bps.load(Ordering::Relaxed), size(), fps) } else { cadence.fps(now, target_bps, fps, params.frame_pacing) };
         let pace_fps = fps_limit.fps(now, encode_ms, pace_fps);
         let (max_w, max_h) = size();
         let locked = crate::capture::is_lock_resolution();
@@ -1252,16 +1265,18 @@ fn run(
             }
             encoder_lost = false;
             encode_errors = 0;
-            bitrate = target_bps;
+            bitrate = 0;
             last_idr = None;
             controls.force_idr.store(true, Ordering::Release);
             let (w, h) = encoder.size;
             let message = format!("{} ({w}x{h} @ {fps} FPS)", encoder.label());
             emit_packet_log(app, "VIDEO", "RECONF", message);
         }
-        if target_bps != bitrate {
-            encoder.set_bitrate(target_bps);
-            bitrate = target_bps;
+        // The encoder was told `fps`, and gives each picture that share of a second's bits.
+        let encoder_bps = bitrate_at(target_bps, fps, pace_fps);
+        if encoder_bps != bitrate {
+            encoder.set_bitrate(encoder_bps);
+            bitrate = encoder_bps;
         }
 
         pacing.set_fps(pace_fps);
