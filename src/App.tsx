@@ -1091,16 +1091,20 @@ export function App() {
     guests: telemetry.role === "host" ? telemetry.guests : undefined,
   });
   const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
-  const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, friendsState.profile?.avatar ?? localAvatar);
+  // The account's picture wins, also when it was removed on another device.
+  const myAvatar = friendsState.profile?.avatar === undefined ? localAvatar : friendsState.profile.avatar;
+  const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, myAvatar);
   const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, telemetry.rtt_ms, hardware.fps, setUiError);
   const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined, gameOverlay.toggle);
-  // A picture chosen before the profile had loaded is sent once it has.
+  // A picture chosen before the profile had loaded, or that never reached the account, is sent now.
   const pendingAvatar = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     const { profile, setProfile } = friendsState;
-    const next = pendingAvatar.current;
+    const saved = loadLocalAvatar(profile?.uid);
+    const next = pendingAvatar.current !== undefined ? pendingAvatar.current
+      : profile?.avatar === undefined && saved ? saved : undefined;
     if (!profile || next === undefined) {
-      setLocalAvatar(loadLocalAvatar(profile?.uid));
+      setLocalAvatar(saved);
       return;
     }
     pendingAvatar.current = undefined;
@@ -1422,7 +1426,7 @@ export function App() {
         email: account.email,
         signedIn,
         name: friendsState.profile?.name ?? null,
-        avatar: friendsState.profile?.avatar ?? localAvatar,
+        avatar: myAvatar,
         badge: friendsState.profile?.badge ?? null,
       } : null}
       onOpenAccount={() => openSettings("account")}
@@ -2071,7 +2075,7 @@ export function App() {
             onAccountChange={refreshAccount}
             profile={friendsState.profile}
             onProfile={friendsState.setProfile}
-            avatar={localAvatar}
+            avatar={myAvatar}
             onAvatar={handleAvatarChange}
             badge={friendsState.profile?.badge ?? null}
             isAdmin={friendsState.isAdmin}

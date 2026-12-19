@@ -8,6 +8,7 @@ import {
   fetchAnnouncement,
   fetchBadge,
   fetchBlocked,
+  fetchProfile,
   loadFriends,
   loadKnocks,
   publishComputer,
@@ -46,6 +47,9 @@ interface Options {
  */
 /** Plain data from the server: equal JSON means nothing changed. */
 export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+const sameProfile = (a: Profile, b: Profile) =>
+  a.name === b.name && a.code === b.code && a.avatar === b.avatar && same(a.badge ?? null, b.badge ?? null);
 
 export function useFriends({ signedIn, email, canHost, computer, visible, guests }: Options) {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -101,13 +105,16 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     if (!profile) return;
     if (!quiet) setLoading(true);
     try {
-      const [next, myBadge, nextAnnouncement] = await Promise.all([
+      const [next, mine, myBadge, nextAnnouncement] = await Promise.all([
         loadFriends(profile),
+        fetchProfile(profile.uid).catch(() => null),
         fetchBadge(profile.uid),
         fetchAnnouncement(),
       ]);
       setFriends((previous) => same(previous, next) ? previous : next);
-      setProfile((previous) => previous && !same(previous.badge ?? null, myBadge) ? { ...previous, badge: myBadge } : previous);
+      // Another device may have changed the name or picture. Skipped when this one changed it meanwhile.
+      const latest = { ...(mine ?? profile), badge: myBadge };
+      setProfile((previous) => previous !== profile || sameProfile(previous, latest) ? previous : latest);
       setAnnouncement((previous) => same(previous, nextAnnouncement) ? previous : nextAnnouncement);
       setError(null);
     } catch (err) {
@@ -121,7 +128,10 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     if (!profile) return;
     void refresh();
     const timer = window.setInterval(() => void refresh(true), visible ? 20_000 : 60_000);
-    return () => window.clearInterval(timer);
+    // A phone pauses timers in the background: catch up as soon as the app is opened again.
+    const onShow = () => { if (document.visibilityState === "visible") void refresh(true); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onShow); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, visible]);
 

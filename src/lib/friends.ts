@@ -184,8 +184,19 @@ export interface Profile {
   uid: string;
   name: string;
   code: string;
+  /** Missing when the account never saved a picture, null when it was removed. */
   avatar?: string | null;
   badge?: UserBadge | null;
+}
+
+/** The name, friend ID and picture saved on the account, or null when there is no usable profile. */
+export function parseProfile(uid: string, data: { [key: string]: Plain } | null): Profile | null {
+  if (typeof data?.name !== "string" || typeof data.code !== "string") return null;
+  return { uid, name: data.name, code: data.code, ...("avatar" in data ? { avatar: safeAvatarUrl(data.avatar) } : {}) };
+}
+
+export async function fetchProfile(uid: string): Promise<Profile | null> {
+  return parseProfile(uid, await getDoc(`profiles/${uid}`));
 }
 
 export function parseBadge(data: { [key: string]: Plain } | null | undefined): UserBadge | null {
@@ -226,24 +237,15 @@ export async function ensureProfile(email: string | null): Promise<Profile> {
   await call({ method: "GET", path: "profiles/_probe" }).catch(() => undefined);
   const uid = myUid;
   if (!uid) throw new FriendsError("Sign in to use friends.", 401);
-  const existing = await getDoc(`profiles/${uid}`);
-  if (existing && typeof existing.name === "string" && typeof existing.code === "string") {
-    const badgeDoc = await getDoc(`badges/${uid}`).catch(() => null);
-    return {
-      uid,
-      name: existing.name,
-      code: existing.code,
-      avatar: safeAvatarUrl(existing.avatar),
-      badge: parseBadge(badgeDoc),
-    };
-  }
+  const existing = await fetchProfile(uid);
+  if (existing) return { ...existing, badge: await fetchBadge(uid) };
   const name = cleanName(email?.split("@")[0] ?? "") || "VmaX player";
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = newFriendCode();
     const claim = await call({ method: "PATCH", path: `friendCodes/${code}`, exists: false, updateMask: ["uid"], body: { fields: toFields({ uid }) } });
     if (claim.status >= 300) continue; // Taken by someone else: try another.
     await setDoc(`profiles/${uid}`, { name, code, updated: now() });
-    return { uid, name, code, avatar: null, badge: null };
+    return { uid, name, code, badge: null };
   }
   throw new FriendsError("Couldn't make a friend ID. Try again.", 500);
 }

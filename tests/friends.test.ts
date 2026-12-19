@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanName, fromFields, newFriendCode, normalizeFriendCode, pairId, parseAnnouncement, parseBadge, parseBlocked, parseRole, sameGuestName, toFields } from "../src/lib/friends.ts";
+import { cleanName, fromFields, newFriendCode, normalizeFriendCode, pairId, parseAnnouncement, parseBadge, parseBlocked, parseProfile, parseRole, sameGuestName, toFields } from "../src/lib/friends.ts";
 
 test("friend IDs accept a name#ID, any case and spacing, and refuse look-alike characters", () => {
   assert.equal(normalizeFriendCode("Riya#k7q2mx"), "K7Q2MX");
@@ -31,6 +31,15 @@ test("names are cleaned and guests match friends regardless of spacing and case"
   assert.ok(sameGuestName(" riya  k ", "Riya K"));
   assert.ok(!sameGuestName(null, "Riya"));
   assert.ok(!sameGuestName("Riyaa", "Riya"));
+});
+
+test("a profile tells a removed picture from one that was never saved", () => {
+  const base = { name: "Riya", code: "K7Q2MX" };
+  const picture = "data:image/png;base64,AA";
+  assert.equal(parseProfile("u", { ...base, avatar: picture })?.avatar, picture);
+  assert.equal(parseProfile("u", { ...base, avatar: "" })?.avatar, null);
+  assert.equal(parseProfile("u", base)?.avatar, undefined);
+  assert.equal(parseProfile("u", { name: "Riya" }), null);
 });
 
 test("badges and global announcements parse safely", () => {
