@@ -10,8 +10,8 @@
  * added.
  *
  * The kernel itself is the FidelityFX CAS 3x3 contrast-adaptive filter with the
- * reference amplitude limiter (`min(mn, 2 - mx) / (mx - mn)`): edges gain
- * detail, flat areas and already-clipped highlights do not ring. Sharpness 0.4
+ * reference amplitude limiter (`sqrt(min(mn, 1 - mx) / mx)`, as in
+ * shaders/client_cas.hlsl): detail is gained, clipped highlights do not ring. Sharpness 0.4
  * maps to a maximum neighbour weight of `0.4 * 0.25 = 0.1` per tap (centre
  * weight 1.4), the classic "0.4 CAS" setting.
  *
@@ -60,9 +60,8 @@ void main() {
   vec3 mn = min(min(min(nw, ne), min(sw, se)), min(min(n, s), min(w, e)));
   vec3 mx = max(max(max(nw, ne), max(sw, se)), max(max(n, s), max(w, e)));
 
-  // Contrast-adaptive limiter: full strength on real edges, zero on flat
-  // areas and on values already at black/white.
-  vec3 amplitude = clamp(min(mn, vec3(2.0) - mx) / max(mx - mn, vec3(1e-5)), 0.0, 1.0);
+  // Contrast-adaptive limiter: fades to zero at values already at black or white.
+  vec3 amplitude = sqrt(clamp(min(mn, vec3(1.0) - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
   vec3 k = amplitude * (u_sharpness * 0.25);
 
   vec3 sharpened = c * (1.0 + 4.0 * k) - (n + s + w + e) * k;

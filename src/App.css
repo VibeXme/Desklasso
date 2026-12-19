@@ -1058,7 +1058,7 @@ html[data-base="blueprint"] :is(.vmax-secondary, .vmax-icon-button, .vmax-look) 
 html[data-base="blueprint"] :is(h1, h2, .vmax-section-title) { font-family: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; letter-spacing: .04em; text-transform: uppercase; }
 
 /* Pocket: hard pixels, four greens. */
-html[data-base="pocket"] { --key-edge: var(--vmax-text); --key-shine: inset 0 0 0 0 transparent; }
+html[data-base="pocket"] { --vmax-warm: #6b3700; --key-edge: var(--vmax-text); --key-shine: inset 0 0 0 0 transparent; }
 html[data-base="pocket"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-settings-panel, .vmax-tiles > div) {
   border: 3px solid var(--vmax-text); border-radius: 0; box-shadow: 4px 4px 0 color-mix(in srgb, var(--vmax-text), transparent 55%);
 }
@@ -1073,7 +1073,7 @@ html[data-base="pocket"] .vmax-nav button[aria-pressed="true"] svg { color: inhe
  * headings with a misprinted red plate, speech bubbles. No gradients, no blur, no soft shadows.
  */
 html[data-base="ink"] {
-  --ink-red: #c22f22;
+  --ink-red: #b3281c;
   --ink-tone: radial-gradient(circle, color-mix(in srgb, var(--vmax-text) 34%, transparent) 1.1px, transparent 1.6px) 0 0 / 5px 5px;
   --ink-letters: Impact, Haettenschweiler, "Arial Black", "Roboto Condensed", "Arial Narrow", sans-serif;
   --key-depth: 4px;
@@ -1181,7 +1181,7 @@ html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file):
 .vmax-best-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 999px; background: var(--vmax-accent, #22d3ee); box-shadow: 0 0 6px var(--vmax-accent, #22d3ee); vertical-align: middle; }
 
 /* 7.3.1: Stream Preview with PC and phone frames */
-.vmax-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9999px; border: 1px solid var(--vmax-glass-edge); background: #0004; }
+.vmax-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9999px; border: 1px solid var(--vmax-glass-edge); background: color-mix(in srgb, var(--vmax-text), transparent 92%); }
 .vmax-seg button { min-width: 34px; padding: 5px 12px; border: 0; border-radius: 9999px; background: transparent; color: var(--vmax-muted); font-size: 13px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .vmax-seg button[aria-pressed="true"] { background: var(--vmax-accent); color: var(--vmax-accent-text, #000); }
 .vmax-preview-frame[data-device="phone"] { aspect-ratio: 19.5 / 9; max-width: 720px; margin-inline: auto; border-radius: 28px; border-width: 6px; border-color: #1b1f27; }

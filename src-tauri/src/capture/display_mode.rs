@@ -28,6 +28,13 @@ impl DisplayMode {
             .collect()
     }
 
+    /// The monitor's refresh rate now. Windows reports 59.94 Hz as 59, which would cap a 60 FPS stream.
+    pub(crate) fn current_hz(device: &str) -> Option<u32> {
+        let device = device.encode_utf16().chain([0]).collect::<Vec<_>>();
+        let hz = read_mode(PCWSTR(device.as_ptr()), ENUM_CURRENT_SETTINGS)?.dmDisplayFrequency;
+        Some(nominal_hz(hz)).filter(|hz| *hz >= 30)
+    }
+
     pub(crate) fn apply(device: &str, target: (u32, u32, u32)) -> Result<Option<Self>, String> {
         let device = device.encode_utf16().chain([0]).collect::<Vec<_>>();
         let name = PCWSTR(device.as_ptr());
@@ -88,6 +95,15 @@ fn read_mode(name: PCWSTR, index: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODEW
     unsafe { EnumDisplaySettingsW(name, index, &mut mode) }
         .as_bool()
         .then_some(mode)
+}
+
+fn nominal_hz(hz: u32) -> u32 {
+    if matches!(hz, 59 | 89 | 119 | 143 | 239) { hz + 1 } else { hz }
+}
+
+#[test]
+fn fractional_refresh_rates_do_not_cap_the_stream() {
+    assert_eq!([59, 60, 75, 119, 143, 165].map(nominal_hz), [60, 60, 75, 120, 144, 165]);
 }
 
 fn dimensions(mode: &DEVMODEW) -> (u32, u32, u32) {

@@ -1642,7 +1642,7 @@ async fn spawn_host_capture_thread(
                     let requested = controls.connected.load(Ordering::Relaxed).then(|| {
                         controls.client_display.lock().ok().and_then(|display| *display)
                     }).flatten()
-                        .filter(|display| (30..=240).contains(&display.max_refresh_hz))
+                        .filter(|display| display.max_refresh_hz >= 30)
                         .map(|display| {
                             let width = controls.desired_max_w.load(Ordering::Relaxed);
                             let height = controls.desired_max_h.load(Ordering::Relaxed);
@@ -5136,6 +5136,23 @@ async fn android_panel_refresh_hz(window: &tauri::WebviewWindow) -> u16 {
     match tokio::time::timeout(std::time::Duration::from_secs(1), result).await {
         Ok(Ok(Ok(hz))) => hz,
         _ => 0,
+    }
+}
+
+/// Refresh rate of the screen this window is on; 0 when only the WebView can measure it.
+#[tauri::command]
+pub fn viewer_refresh_hz(window: tauri::WebviewWindow) -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        let monitor = window.current_monitor().ok().flatten();
+        monitor
+            .and_then(|monitor| crate::capture::win::DisplayMode::current_hz(monitor.name()?))
+            .unwrap_or(0)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        0
     }
 }
 

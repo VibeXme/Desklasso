@@ -1191,6 +1191,17 @@ export function StreamViewer({
     const isAndroid = /Android/i.test(navigator.userAgent);
     let refreshHz = 0;
 
+    const screenHz = () => invoke<number>("viewer_refresh_hz").catch(() => 0);
+    // The window may move to another screen, or the screen may change its rate.
+    const screenTimer = window.setInterval(() => {
+      if (!subscribed || document.hidden) return;
+      void screenHz().then((hz) => {
+        if (cancelled || !hz || hz === refreshHz) return;
+        refreshHz = hz;
+        void reportCapabilities(isAndroid).catch(() => {});
+      });
+    }, 3000);
+
     async function reportCapabilities(includeNative: boolean) {
       const preferred: Array<"av1" | "hevc" | "h264"> = [];
       if (av1Config && !rejectedCodecs.has(CODEC_AV1)) preferred.push("av1");
@@ -1204,7 +1215,8 @@ export function StreamViewer({
           deviceType: isAndroid ? "mobile" : "desktop",
           screenWidth: Math.min(16384, Math.round(window.screen.width * scale)),
           screenHeight: Math.min(16384, Math.round(window.screen.height * scale)),
-          maxRefreshHz: refreshHz,
+          // Hosts up to 7.8.3 ignore a screen that says more than 240.
+          maxRefreshHz: Math.min(240, refreshHz),
           maxDecodeMbps: 0,
           supportsHaptics: isAndroid || /Windows|Linux/i.test(navigator.userAgent),
           hevc444: Boolean(hevc444Config && !rejectedCodecs.has(CODEC_HEVC_444)),
@@ -1517,7 +1529,9 @@ export function StreamViewer({
       }
       // Measured next to the decoder probes so the host can pace the encoder at
       // the rate this display can actually present.
-      refreshHz = measuredRefreshHz;
+      // Windows knows the real rate; a busy start can make a 144 Hz screen measure as 60 or 72.
+      refreshHz = (await screenHz()) || measuredRefreshHz;
+      if (cancelled) return;
 
       av1Config = av1;
       hevcConfig = hevc;
@@ -1665,6 +1679,7 @@ export function StreamViewer({
       webviewDecoderReset.current = null;
       document.removeEventListener("visibilitychange", recoverOnVisible);
       window.clearInterval(playbackTimer);
+      window.clearInterval(screenTimer);
       presenter.dispose();
       closeDecoder();
     };
@@ -2175,7 +2190,7 @@ export function StreamViewer({
   }
 
   return (
-    <div className="vmax-stream relative w-full min-w-0 min-h-0 flex-1 overflow-hidden bg-zinc-950 flex flex-col select-none">
+    <div className="vmax-stream relative w-full min-w-0 min-h-0 flex-1 overflow-hidden bg-black flex flex-col select-none">
       <div className="relative flex-1 min-w-0 min-h-0">
         <canvas
           id="stream-canvas"
@@ -2217,7 +2232,7 @@ export function StreamViewer({
             <div role="status" className="rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-4 py-2 font-mono text-xs text-zinc-400">
               {connected ? streamNotice : pairingPin ? "Waiting for the host. Both screens must show the same number:" : "Connecting…"}
             </div>
-            {!connected && pairingPin && <output aria-label="Your number" className="vmax-pin">{pairingPin}</output>}
+            {!connected && pairingPin && <output aria-label="Your number" className="vmax-pin" style={{ color: "#fff" }}>{pairingPin}</output>}
             {!connected && (
               <button type="button" data-stream-controls className="vmax-secondary pointer-events-auto" onClick={onDisconnect}>Cancel</button>
             )}
@@ -2295,7 +2310,7 @@ export function StreamViewer({
                 key={button}
                 type="button"
                 aria-label={`${label} mouse button`}
-                className="h-14 w-20 touch-none rounded-xl border border-white/30 bg-zinc-950/50 text-xs font-medium text-white active:bg-sky-700/70"
+                className="h-14 w-20 touch-none rounded-xl border border-white/30 bg-black/50 text-xs font-medium text-white active:bg-sky-700/70"
                 onPointerDown={(event) => {
                   event.preventDefault();
                   event.currentTarget.setPointerCapture(event.pointerId);
@@ -2807,7 +2822,7 @@ export function StreamViewer({
             )}
           </div>
           {(pointerLockError || windowModeError) && (
-            <p role="status" className="col-span-3 rounded-lg bg-zinc-950 px-3 py-2 text-xs text-white">
+            <p role="status" className="col-span-3 rounded-lg bg-black px-3 py-2 text-xs text-white">
               {pointerLockError || windowModeError}
             </p>
           )}

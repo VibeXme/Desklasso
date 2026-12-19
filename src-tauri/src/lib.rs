@@ -856,6 +856,7 @@ pub fn run() {
             commands::answer_join_request,
             commands::set_touch_gamepad,
             commands::report_client_capabilities,
+            commands::viewer_refresh_hz,
             commands::request_keyframe,
             commands::set_stream_bitrate_limit,
             commands::switch_host_display,
