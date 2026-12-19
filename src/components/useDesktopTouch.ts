@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent } from "react";
 import type { RemoteInputPayload, TouchAction } from "../types";
+import { NO_GESTURE, PINCH_STEP, twoFingerStep, type TwoFingers } from "../lib/touchGestures";
 
 export type StreamPoint = { xNorm: number; yNorm: number };
 type Touch = StreamPoint & { x: number; y: number };
@@ -11,6 +12,10 @@ const DOUBLE_TAP_DELAY = 300;
 const CLICK_MS = 40;
 const RELATIVE_SPEED = 1.5;
 const TRACKPAD_SPEED = 1.33;
+/** Three fingers that stay down longer were not a tap. */
+const THREE_TAP_MS = 400;
+const CTRL = 0x1d;
+const WHEEL_STEP = 120;
 
 /** Finger pixels to picture fractions, the same speed in both directions on any screen or host shape. */
 function trackpadStep(canvas: HTMLCanvasElement, dx: number, dy: number) {
@@ -35,6 +40,10 @@ export function useDesktopTouch(
   const start = useRef<Touch | null>(null);
   const drag = useRef<StreamPoint | null>(null);
   const scrolling = useRef(false);
+  const gesture = useRef<TwoFingers>(NO_GESTURE);
+  const pinch = useRef(0);
+  /** When the third finger came down; 0 once it can no longer be a tap. */
+  const threeDown = useRef(0);
   const scrollX = useRef(0);
   const scrollY = useRef(0);
   const hold = useRef<number | undefined>(undefined);
@@ -76,6 +85,7 @@ export function useDesktopTouch(
       scrolling.current = false;
       scrollX.current = 0;
       scrollY.current = 0;
+      threeDown.current = 0;
       lastTap.current = 0;
       cursorMotion.current = false;
       relativeX.current = 0;
@@ -91,7 +101,7 @@ export function useDesktopTouch(
   }, [enabled, mode, dispatch]);
 
   const down = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (!enabled || touches.current.size >= 2) return;
+    if (!enabled || touches.current.size >= 3) return;
     const point = mode === "trackpad" ? cursor.current : locate(event.currentTarget, event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault();
@@ -99,7 +109,14 @@ export function useDesktopTouch(
     cancelFocus();
     const touch = { ...point, x: event.clientX, y: event.clientY };
     touches.current.set(event.pointerId, touch);
+    if (touches.current.size === 3) {
+      // Two fingers that already scroll or zoom are not the start of a tap.
+      threeDown.current = scrolling.current && !gesture.current.kind ? performance.now() : 0;
+      return;
+    }
     if (touches.current.size === 2) {
+      gesture.current = NO_GESTURE;
+      pinch.current = 0;
       window.clearTimeout(hold.current);
       if (drag.current) send(drag.current, "up");
       drag.current = null;
@@ -128,6 +145,23 @@ export function useDesktopTouch(
     touches.current.set(event.pointerId, touch);
 
     if (scrolling.current && touches.current.size === 2) {
+      const other = [...touches.current].find(([id]) => id !== event.pointerId)?.[1];
+      const apart = (finger: Touch) => other ? Math.hypot(finger.x - other.x, finger.y - other.y) : 0;
+      const spread = apart(touch) - apart(previous);
+      gesture.current = twoFingerStep(gesture.current, touch.x - previous.x, touch.y - previous.y, spread);
+      if (gesture.current.kind === "pinch") {
+        pinch.current += spread;
+        const steps = Math.trunc(pinch.current / PINCH_STEP);
+        if (steps) {
+          pinch.current -= steps * PINCH_STEP;
+          // What a laptop's own trackpad sends for a pinch.
+          dispatch({ kind: "key", scanCode: CTRL, pressed: true, modifiers: 0 });
+          dispatch({ kind: "mouse_wheel", deltaX: 0, deltaY: -steps * WHEEL_STEP });
+          dispatch({ kind: "key", scanCode: CTRL, pressed: false, modifiers: 0 });
+        }
+        return;
+      }
+      if (!gesture.current.kind) return;
       scrollX.current -= (touch.x - previous.x) * 1.5;
       scrollY.current -= (touch.y - previous.y) * 1.5;
     } else if (mode === "trackpad" && !scrolling.current && !dragGesture.current) {
@@ -201,6 +235,11 @@ export function useDesktopTouch(
     touches.current.delete(event.pointerId);
     window.clearTimeout(hold.current);
     if (scrolling.current) {
+      if (cancelled) threeDown.current = 0;
+      if (touches.current.size === 0 && threeDown.current) {
+        if (performance.now() - threeDown.current < THREE_TAP_MS) send(previous, "context");
+        threeDown.current = 0;
+      }
       if (touches.current.size === 0) scrolling.current = false;
       return;
     }
