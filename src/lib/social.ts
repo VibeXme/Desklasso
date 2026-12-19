@@ -24,6 +24,8 @@ export type ChatItem = { key: string; from: number; name: string; avatar?: strin
   | { kind: "text"; text: string }
   | {
     kind: "file"; id: number; file: string; size: number;
+    /** A small picture, when the file is one. */
+    preview?: string | null;
     /** For my own file: how far each person who took it is. */
     sent: Record<number, Transfer>;
     /** For somebody else's: null until I answer. */
@@ -36,19 +38,25 @@ export type SocialEvent =
     | { type: "roster"; you: number; people: Person[] }
     | { type: "chat"; text: string }
     | ({ type: "profile" } & Profile)
-    | { type: "file_offer"; id: number; name: string; size: number }
+    | { type: "file_offer"; id: number; name: string; size: number; preview?: string | null }
+    | { type: "games"; on: boolean; first: boolean; list: Game[] }
+    | { type: "game_started"; name: string }
     | { type: "file_accept" | "file_cancel"; id: number }
     | { type: "voice" } }
   | { from: number; id: number; received: number; path: string | null };
+
+export interface Game { id: number; name: string }
 
 export interface SocialState {
   /** My own id, or null without a room that can chat. */
   me: number | null;
   people: Person[];
   items: ChatItem[];
+  /** The host's games once asked for; `on` is false while the host does not share them. */
+  games: { on: boolean; list: Game[] } | null;
 }
 
-export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [] };
+export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [], games: null };
 /** Old lines go first. */
 const MAX_ITEMS = 300;
 
@@ -105,7 +113,11 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
     case "chat":
       return addItem(state, { ...about, kind: "text", text: message.text });
     case "file_offer":
-      return addItem(state, { ...about, kind: "file", id: message.id, file: message.name, size: message.size, sent: {}, got: null });
+      return addItem(state, { ...about, kind: "file", id: message.id, file: message.name, size: message.size, preview: message.preview, sent: {}, got: null });
+    case "games":
+      return { ...state, games: { on: message.on, list: message.first ? message.list : [...state.games?.list ?? [], ...message.list] } };
+    case "game_started":
+      return addItem(state, { ...about, kind: "text", text: `started ${message.name}` });
     case "file_cancel":
       return setTransfer(state, from, message.id, "stopped");
     default:
@@ -118,7 +130,8 @@ const SAME_TURN_MS = 5 * 60_000;
 
 export function startsTurn(items: readonly ChatItem[], index: number): boolean {
   const [before, item] = [items[index - 1], items[index]];
-  return !before || before.from !== item.from || item.at - before.at > SAME_TURN_MS;
+  // The next guest can get the same number, so the name counts too.
+  return !before || before.from !== item.from || before.name !== item.name || item.at - before.at > SAME_TURN_MS;
 }
 
 /** Splits a message into text and web links. */

@@ -63,4 +63,6 @@ test("a name is shown again after a pause or when someone else writes", () => {
   const say = (from: number, at: number) => ({ key: String(at), from, name: "x", mine: false, at, kind: "text" as const, text: "hi" });
   const items = [say(0, 0), say(0, 1_000), say(1, 2_000), say(1, 400_000)];
   assert.deepEqual(items.map((_, index) => startsTurn(items, index)), [true, false, true, true]);
+  // Somebody else in the same seat.
+  assert.equal(startsTurn([say(0, 0), { ...say(0, 1_000), name: "y" }], 1), true);
 });

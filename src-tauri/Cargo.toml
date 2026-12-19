@@ -96,6 +96,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-clipboard-manager = "2"
+png = "0.18"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 wasapi = "0.27.0"
@@ -105,6 +106,7 @@ vigem-client = { version = "0.1.4", features = ["unstable_xtarget_notification"]
 windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D_Fxc",
@@ -130,6 +132,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Kernel",
     "Win32_System_Pipes",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_Services",
     "Win32_System_StationsAndDesktops",

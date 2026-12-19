@@ -98,6 +98,10 @@ impl Capture {
             let _ = self.sender.send(CaptureEvent::ToggleOverlay);
             return Action::Forward;
         }
+        // Ctrl+Shift+O turns the game overlay on and off; see `app_keys`.
+        if pressed && code == 0x18 && modifiers == 3 {
+            return Action::Forward;
+        }
         // Ctrl+Shift+D shows the host's next screen.
         if pressed && code == 0x20 && modifiers == 3 {
             let _ = self.sender.send(CaptureEvent::NextScreen);
@@ -234,7 +238,7 @@ pub fn start(
     Ok(())
 }
 
-fn scan_code(scan: u32, extended: bool) -> u32 {
+pub(super) fn scan_code(scan: u32, extended: bool) -> u32 {
     let scan = scan & 0xff;
     // Windows flags Right Shift as extended, but its scan code has no E0 prefix.
     if extended && scan != 0x36 { 0xe000 | scan } else { scan }
@@ -261,8 +265,10 @@ unsafe extern "system" fn keyboard_event(code: i32, wparam: WPARAM, lparam: LPAR
                     unsafe { PostQuitMessage(0) };
                     return false;
                 }
+                let scan = scan_code(event.scanCode, event.flags.contains(LLKHF_EXTENDED));
+                super::app_keys::note(scan, !event.flags.contains(LLKHF_UP));
                 match capture.key(
-                    scan_code(event.scanCode, event.flags.contains(LLKHF_EXTENDED)),
+                    scan,
                     !event.flags.contains(LLKHF_UP),
                     Instant::now(),
                 ) {

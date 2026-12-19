@@ -7,6 +7,8 @@ import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type
 import { sameGuestName, type Friend } from "../lib/friends";
 import { diagnose } from "../lib/streamHealth";
 import type { Social } from "../lib/useSocial";
+import type { GameOverlayControl } from "../lib/gameOverlay";
+import type { StreamTools } from "../lib/useStreamTools";
 import { HardwareStats } from "./HardwareStats";
 import { PingGraph } from "./PingGraph";
 import { SocialPanel } from "./SocialPanel";
@@ -33,7 +35,8 @@ interface HostingDashboardProps {
   exclusiveInput: boolean;
   onExclusiveInput: (enabled: boolean) => Promise<void>;
   social: Social;
-  gameOverlay: { on: boolean; toggle: () => void };
+  gameOverlay: GameOverlayControl;
+  tools: StreamTools;
   switchingToApprovedHosting: boolean;
   /** Limits set for one guest, by player slot (missing = what every guest starts with). */
   slotPermissions: Record<number, GuestPermissions>;
@@ -73,7 +76,7 @@ const INPUTS = [
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, gameOverlay, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, gameOverlay, tools, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   const connected = telemetry.phase === "connected";
   const [inputError, setInputError] = useState("");
@@ -237,7 +240,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
         )}
 
         {connected && social.me !== null && (
-          <div className="vmax-glass-card vmax-host-social"><SocialPanel social={social} overlay={gameOverlay} /></div>
+          <div className="vmax-glass-card vmax-host-social"><SocialPanel social={social} overlay={gameOverlay} tools={tools} /></div>
         )}
 
         {telemetry.saved_session && !connected && <p className="vmax-status">Waiting for an approved device.</p>}

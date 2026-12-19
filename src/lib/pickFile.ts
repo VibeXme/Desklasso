@@ -35,6 +35,15 @@ export async function pickFiles(kind: string, multiple: boolean): Promise<FileSo
   }));
 }
 
+/** A picture small enough to look at before it is sent. */
+export async function asPicture(source: FileSource): Promise<Blob | null> {
+  const type = TYPES[source.name.split(".").pop()?.toLowerCase() ?? ""];
+  if (!type?.startsWith("image/") || source.size > 30 * 1024 * 1024) return null;
+  const parts: Blob[] = [];
+  for (let at = 0; at < source.size; at += READ_BYTES) parts.push(await source.slice(at, Math.min(source.size, at + READ_BYTES)));
+  return new Blob(parts, { type });
+}
+
 async function whole(source: FileSource): Promise<File> {
   try {
     if (source.size > MAX_WHOLE_BYTES) throw new Error(`${source.name} is too big.`);

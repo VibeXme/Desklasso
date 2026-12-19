@@ -18,8 +18,11 @@ pub mod cursor;
 pub mod encoder;
 pub mod encoder_quality;
 pub mod encoder_recovery;
+mod clipboard;
 mod file_picker;
+mod games;
 mod game_overlay;
+mod virtual_display;
 pub mod graphics;
 pub mod handshake;
 pub mod haptics;
@@ -821,6 +824,17 @@ pub fn run() {
             file_picker::read_picked,
             file_picker::close_picked,
             game_overlay::set_game_overlay,
+            clipboard::set_clipboard_sharing,
+            games::share_games,
+            games::list_games,
+            games::start_game,
+            virtual_display::virtual_display,
+            virtual_display::set_virtual_display,
+            social::ask_games,
+            social::ask_start_game,
+            voice::set_push_to_talk,
+            voice::push_to_talk_down,
+            voice::set_app_keys,
             social::send_chat,
             social::send_profile,
             social::offer_file,

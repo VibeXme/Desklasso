@@ -60,6 +60,7 @@ import { useFriends } from "./lib/useFriends";
 import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
 import { useSocial } from "./lib/useSocial";
 import { useGameOverlay } from "./lib/gameOverlay";
+import { useStreamTools } from "./lib/useStreamTools";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
   AccountDevice,
@@ -1074,6 +1075,7 @@ export function App() {
   const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
   const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, friendsState.profile?.avatar ?? localAvatar);
   const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, telemetry.rtt_ms, hardware.fps, setUiError);
+  const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined, gameOverlay.toggle);
   // A picture chosen before the profile had loaded is sent once it has.
   const pendingAvatar = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -1427,6 +1429,7 @@ export function App() {
           if (nowSignedIn) void refreshAccount();
         }} />
       )}
+      {social.dropping && <div className="vmax-drop-hint" data-native-video-overlay role="status">Drop to offer it to everyone here</div>}
       <div role="log" aria-label="Player activity" className="pointer-events-none fixed inset-x-4 top-14 z-[80] flex flex-col items-end gap-2">
         {playerNotices.map(({ id, text }) => (
           <div key={id} data-native-video-overlay className="max-w-sm break-words rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 shadow-lg">
@@ -1536,7 +1539,7 @@ export function App() {
             onOpenFriends={isConnected ? () => openSettings("connections") : undefined}
             onDisconnect={() => void handleStop()}
             social={social}
-            gameOverlay={gameOverlay}
+            gameOverlay={gameOverlay} tools={tools}
             onNotice={notify}
           />
         </div>
@@ -1571,7 +1574,7 @@ export function App() {
                   setExclusiveInput(enabled);
                 }}
                 social={social}
-                gameOverlay={gameOverlay}
+                gameOverlay={gameOverlay} tools={tools}
                 onToggleHostOnly={async () => {
                   await invoke("set_host_only_input", { enabled: !hostOnlyInput });
                   setHostOnlyInput(!hostOnlyInput);

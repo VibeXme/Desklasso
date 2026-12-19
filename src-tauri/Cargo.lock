@@ -7971,6 +7971,7 @@ dependencies = [
  "netdev",
  "nnnoiseless",
  "opus1",
+ "png",
  "quinn",
  "rand 0.9.5",
  "rcgen",

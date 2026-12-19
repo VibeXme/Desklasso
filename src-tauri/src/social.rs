@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, atomic::{AtomicU16, Ordering}},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -64,10 +64,27 @@ pub enum SocialMessage {
     Chat { text: String },
     /// How the sender looks in the chat. Versions before 7.8.3 ignore it.
     Profile { name: Option<String>, avatar: Option<String> },
-    FileOffer { id: u32, name: String, size: u64 },
+    FileOffer {
+        id: u32,
+        name: String,
+        size: u64,
+        /// A small picture of a picture.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<String>,
+    },
     FileAccept { id: u32 },
     FileAck { id: u32, received: u64 },
     FileCancel { id: u32 },
+    /// A part of a text or picture someone copied, between the host and a guest only.
+    Clipboard { id: u32, part: u16, of: u16, picture: bool, text: String },
+    /// A guest wants the host's games.
+    AskGames,
+    /// The host's games, in pages. `on` is false when the host does not share them.
+    Games { on: bool, first: bool, list: Vec<crate::games::Game> },
+    /// A guest wants the host to start one of them.
+    StartGame { id: u32 },
+    /// The host started a game for someone.
+    GameStarted { name: String },
     #[serde(other)]
     Unknown,
 }
@@ -146,6 +163,11 @@ pub struct Social {
     incoming: Mutex<HashMap<(u8, u32), Incoming>>,
     outgoing: Mutex<HashMap<(u8, u32), Progress>>,
     next_send: tokio::sync::Mutex<Option<Instant>>,
+    /// My own number in this room, and one more; 0 before the first roster.
+    me: AtomicU16,
+    copied: Mutex<HashMap<u8, crate::clipboard::Parts>>,
+    /// When a guest last asked for something slow.
+    asked: Mutex<Option<std::time::Instant>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -169,6 +191,8 @@ fn emit(app: &AppHandle, from: u8, what: What<'_>) {
 impl Social {
     /// Ends every transfer, with the session.
     pub fn clear(&self) {
+        self.me.store(0, Ordering::Relaxed);
+        self.copied.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.incoming.lock().unwrap_or_else(|e| e.into_inner()).clear();
         for (_, progress) in self.outgoing.lock().unwrap_or_else(|e| e.into_inner()).drain() {
             progress.send_replace(None);
@@ -187,6 +211,49 @@ impl Social {
         });
     }
 
+    fn hosting(&self) -> bool {
+        self.me.load(Ordering::Relaxed) == u16::from(HOST) + 1
+    }
+
+    /// Lists or starts the host's games for a guest, away from the stream's own work.
+    fn games(&self, app: &AppHandle, from: u8, start: Option<u32>) {
+        if !self.hosting() {
+            return;
+        }
+        let Ok(mut asked) = self.asked.lock() else { return };
+        // Reading the list takes a moment, and one press is one game.
+        if asked.is_some_and(|at| at.elapsed() < Duration::from_millis(500)) {
+            return;
+        }
+        *asked = Some(std::time::Instant::now());
+        drop(asked);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let shared = crate::games::shared();
+            let mut answers = vec![];
+            match start {
+                Some(id) if shared => {
+                    if let Ok(Ok(name)) = tauri::async_runtime::spawn_blocking(move || crate::games::start(id)).await {
+                        let started = SocialMessage::GameStarted { name };
+                        emit(&app, from, What::Message { message: &started });
+                        answers.push(started);
+                    }
+                }
+                _ => {
+                    let list = if shared { tauri::async_runtime::spawn_blocking(crate::games::list).await.unwrap_or_default() } else { vec![] };
+                    let mut pages = list.chunks(crate::games::PAGE).map(<[_]>::to_vec);
+                    answers.push(SocialMessage::Games { on: shared, first: true, list: pages.next().unwrap_or_default() });
+                    answers.extend(pages.map(|list| SocialMessage::Games { on: shared, first: false, list }));
+                }
+            }
+            let Ok(tx) = session(app.state::<AppState>().inner()).await else { return };
+            for answer in answers {
+                tx.send_social(self::message(from, &answer));
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        });
+    }
+
     /// Handles one packet. Returns what to send back, if anything.
     pub fn receive(&self, app: &AppHandle, bytes: &[u8]) -> Option<Bytes> {
         let (from, _, body) = decode(bytes)?;
@@ -200,7 +267,8 @@ impl Social {
                         *name = name.as_deref().and_then(crate::protocol::guest_name);
                         *avatar = avatar.take().filter(|avatar| is_small_avatar(avatar));
                     }
-                    SocialMessage::FileOffer { id, name, size } => {
+                    SocialMessage::FileOffer { id, name, size, preview } => {
+                        *preview = preview.take().filter(|preview| is_small_avatar(preview));
                         *name = safe_file_name(name);
                         let mut incoming = self.incoming.lock().ok()?;
                         let waiting = incoming.iter().filter(|(key, file)| key.0 == from && file.file.is_none()).count();
@@ -221,7 +289,34 @@ impl Social {
                         }
                     }
                     SocialMessage::Unknown | SocialMessage::Hello => return None,
-                    SocialMessage::Roster { people, .. } => self.keep(people),
+                    SocialMessage::Clipboard { id, part, of, picture, text } => {
+                        // Between the host and a guest, never from one guest to another.
+                        #[cfg(desktop)]
+                        if crate::clipboard::sharing() && (self.hosting() || from == HOST) {
+                            let whole = self.copied.lock().ok()?.entry(from).or_default().add(*id, *part, *of, *picture, std::mem::take(text));
+                            if let Some(copied) = whole {
+                                crate::clipboard::receive(app, copied);
+                            }
+                        }
+                        #[cfg(not(desktop))]
+                        let _ = (id, part, of, picture, text);
+                        return None;
+                    }
+                    SocialMessage::AskGames => {
+                        self.games(app, from, None);
+                        return None;
+                    }
+                    SocialMessage::StartGame { id } => {
+                        self.games(app, from, Some(*id));
+                        return None;
+                    }
+                    // Only the host has games to show.
+                    SocialMessage::Games { .. } | SocialMessage::GameStarted { .. } if from != HOST => return None,
+                    SocialMessage::Games { .. } | SocialMessage::GameStarted { .. } => {}
+                    SocialMessage::Roster { you, people } => {
+                        self.me.store(u16::from(*you) + 1, Ordering::Relaxed);
+                        self.keep(people);
+                    }
                     SocialMessage::Voice { .. } | SocialMessage::FileAccept { .. } => {}
                 }
                 emit(app, from, What::Message { message: &message });
@@ -392,7 +487,6 @@ fn mark_from_internet(path: &Path) {
     let _ = path;
 }
 
-/// What a chat line may hold; `None` when nothing is left.
 /// A picture small enough for one packet, and nothing but a picture.
 fn is_small_avatar(avatar: &str) -> bool {
     avatar.len() <= MAX_AVATAR
@@ -401,6 +495,7 @@ fn is_small_avatar(avatar: &str) -> bool {
         })
 }
 
+/// What a chat line may hold; `None` when nothing is left.
 pub fn clean_chat(text: &str) -> Option<String> {
     let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).take(MAX_CHAT).collect();
     let text = text.trim();
@@ -442,7 +537,7 @@ pub(crate) fn end(social: &Social, voice: &Mutex<Option<Voice>>) {
 
 const NO_CHAT: &str = "This connection has no chat. Both sides need this version of VmaX and the Auto protocol.";
 
-async fn session(state: &AppState) -> Result<SessionTx, String> {
+pub(crate) async fn session(state: &AppState) -> Result<SessionTx, String> {
     state.active_tx.lock().await.clone().filter(SessionTx::has_social).ok_or_else(|| NO_CHAT.to_string())
 }
 
@@ -468,7 +563,7 @@ pub async fn send_profile(state: State<'_, AppState>, to: Option<u8>, name: Opti
 
 /// Offers a file to everyone in the room. Nothing is sent until someone takes it.
 #[tauri::command]
-pub async fn offer_file(state: State<'_, AppState>, id: u32, name: String, size: u64) -> Result<(), String> {
+pub async fn offer_file(state: State<'_, AppState>, id: u32, name: String, size: u64, preview: Option<String>) -> Result<(), String> {
     if size == 0 {
         return Err("That file is empty.".into());
     }
@@ -476,7 +571,18 @@ pub async fn offer_file(state: State<'_, AppState>, id: u32, name: String, size:
         return Err("Files can be up to 1 GB.".into());
     }
     let tx = session(&state).await?;
-    sent(tx.send_social(message(EVERYONE, &SocialMessage::FileOffer { id, name: safe_file_name(&name), size })))
+    sent(tx.send_social(message(EVERYONE, &SocialMessage::FileOffer { id, name: safe_file_name(&name), size, preview: preview.filter(|preview| is_small_avatar(preview)) })))
+}
+
+/// Asks the host for its games; they arrive as a message.
+#[tauri::command]
+pub async fn ask_games(state: State<'_, AppState>) -> Result<(), String> {
+    sent(session(&state).await?.send_social(message(HOST, &SocialMessage::AskGames)))
+}
+
+#[tauri::command]
+pub async fn ask_start_game(state: State<'_, AppState>, id: u32) -> Result<(), String> {
+    sent(session(&state).await?.send_social(message(HOST, &SocialMessage::StartGame { id })))
 }
 
 #[tauri::command]
@@ -613,6 +719,24 @@ mod tests {
         let widest = SocialMessage::Profile { name: Some("\u{1f600}".repeat(40)), avatar: Some(picture(MAX_AVATAR - 23)) };
         assert!(message(EVERYONE, &widest).len() <= MAX_PACKET);
         assert!(decode(&message(EVERYONE, &widest)).is_some());
+    }
+
+    #[test]
+    fn games_previews_and_copied_text_fit_one_packet() {
+        let list = vec![crate::games::Game { id: u32::MAX, name: "\u{6c49}".repeat(38) }; crate::games::PAGE];
+        let copied = crate::clipboard::split(&"\u{1}".repeat(1_500)).remove(0);
+        let preview = Some(format!("data:image/jpeg;base64,{}", "A".repeat(MAX_AVATAR - 23)));
+        for widest in [
+            SocialMessage::Games { on: true, first: true, list },
+            SocialMessage::Clipboard { id: 1, part: 0, of: 2, picture: false, text: copied },
+            SocialMessage::Clipboard { id: 1, part: 899, of: 900, picture: true, text: "A".repeat(6_000) },
+            SocialMessage::FileOffer { id: 1, name: "\u{6c49}".repeat(120), size: MAX_FILE, preview },
+        ] {
+            assert!(decode(&message(EVERYONE, &widest)).is_some(), "{} bytes", message(EVERYONE, &widest).len());
+        }
+        // An offer from before previews.
+        let old = b"\x08\x00\xff\x00{\"type\":\"file_offer\",\"id\":1,\"name\":\"a\",\"size\":2}";
+        assert!(matches!(decode(old), Some((_, _, Body::Message(SocialMessage::FileOffer { preview: None, .. })))));
     }
 
     #[test]

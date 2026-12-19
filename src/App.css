@@ -900,6 +900,10 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-chat-file { display: flex; align-items: center; gap: 8px; white-space: normal; }
 .vmax-chat-file b { display: block; font-weight: 600; }
 .vmax-chat-file svg { flex: none; }
+.vmax-chat-file img { flex: none; max-width: 96px; max-height: 96px; border-radius: 6px; }
+.vmax-games { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.vmax-games button { width: 100%; justify-content: flex-start; text-align: left; }
+.vmax-drop-hint { position: fixed; inset: 12px; z-index: 95; display: grid; place-items: center; border: 2px dashed var(--vmax-accent); border-radius: var(--vmax-radius); background: rgb(0 0 0 / .55); color: #fff; font-size: 18px; pointer-events: none; }
 .vmax-social form { display: flex; gap: 6px; }
 .vmax-social form input:not([type="file"]) { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
 .vmax-chat a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
@@ -1205,6 +1209,8 @@ html[data-overlay-side="right"] .stream-social { right: auto; left: 12px; }
 html.vmax-game-overlay, html.vmax-game-overlay :is(body, #root) { background: transparent !important; overflow: hidden; }
 html.vmax-game-overlay :is(body, #root)::before, html.vmax-game-overlay :is(body, #root)::after { display: none !important; }
 .game-overlay { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: #fff; font-size: 13px; }
+.game-overlay[data-corner$="right"] { align-items: flex-end; }
+.game-overlay[data-corner^="bottom"] { position: fixed; inset: auto 0 0; }
 .game-overlay p { display: flex; align-items: flex-start; gap: 6px; max-width: 100%; margin: 0; padding: 4px 9px 4px 5px; border-radius: 12px; background: rgb(12 14 18 / .72); overflow-wrap: anywhere; }
 .game-overlay p[data-speaking] { align-items: center; opacity: .75; }
 .game-overlay p[data-speaking="true"] { opacity: 1; }

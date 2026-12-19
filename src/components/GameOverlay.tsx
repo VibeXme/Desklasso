@@ -23,8 +23,8 @@ export function GameOverlay() {
   }, [waiting]);
   if (!data) return null;
   return (
-    <main className="game-overlay">
-      <p className="game-overlay-stats">{data.fps} FPS · {data.ping} ms</p>
+    <main className="game-overlay" data-corner={data.corner} style={{ zoom: data.size / 100 }}>
+      {data.showStats && <p className="game-overlay-stats">{data.fps} FPS · {data.ping} ms</p>}
       {data.voices.map((person) => (
         <p key={person.id} data-speaking={person.speaking}>
           <UserAvatar name={person.name} avatar={person.avatar} size="sm" />{person.name}{person.muted && <MicOff size={12} />}

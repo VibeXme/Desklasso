@@ -86,6 +86,26 @@ export async function chatAvatar(avatar: string | null): Promise<string | null> 
   return [0.85, 0.7, 0.5, 0.3].map((quality) => canvas.toDataURL("image/jpeg", quality)).find((url) => url.length <= 6_000) ?? null;
 }
 
+/** A small picture of a picture for the chat, within one packet, or null when it is no picture. */
+export async function chatPreview(file: Blob): Promise<string | null> {
+  const image = await createImageBitmap(file).catch(() => null);
+  if (!image) return null;
+  for (const side of [160, 110, 72]) {
+    const scale = Math.min(1, side / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const url = [0.7, 0.45, 0.25].map((quality) => canvas.toDataURL("image/jpeg", quality)).find((url) => url.length <= 6_000);
+    if (url) return url;
+  }
+  return null;
+}
+
 /** Center-crops and resizes an image file into a square JPEG data URL <= 36 KB. */
 export async function resizeAvatarFile(file: File): Promise<string> {
   const image = await openPicture(file);

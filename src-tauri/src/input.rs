@@ -20,6 +20,8 @@ pub mod gamepad_client;
 #[cfg(target_os = "linux")]
 mod gamepad_linux;
 #[cfg(target_os = "windows")]
+pub mod app_keys;
+#[cfg(target_os = "windows")]
 pub mod keyboard_capture;
 #[cfg(target_os = "windows")]
 pub mod text_focus;
@@ -787,7 +789,7 @@ mod win32 {
             }
             InputEvent::MouseWheel { delta_x, delta_y } => {
                 let vertical =
-                    delta_y == 0 || send_mouse(0, 0, (-delta_y as i32) as u32, MOUSEEVENTF_WHEEL);
+                    delta_y == 0 || send_mouse(0, 0, (-i32::from(delta_y)) as u32, MOUSEEVENTF_WHEEL);
                 let horizontal =
                     delta_x == 0 || send_mouse(0, 0, (delta_x as i32) as u32, MOUSEEVENTF_HWHEEL);
                 vertical && horizontal

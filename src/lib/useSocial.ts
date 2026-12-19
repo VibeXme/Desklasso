@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  EMPTY_SOCIAL, MAX_FILE_BYTES, addItem, applySocial, personName, setTransfer,
+  EMPTY_SOCIAL, HOST_ID, MAX_FILE_BYTES, addItem, applySocial, personName, setTransfer,
+  type Game,
   type SocialEvent, type SocialState,
 } from "./social";
-import type { FileSource } from "./pickFile";
-import { chatAvatar } from "./avatar";
+import { asPicture, type FileSource } from "./pickFile";
+import { chatAvatar, chatPreview } from "./avatar";
 
 const PART_BYTES = 64 * 1024;
 const VOICE_OFF = { joined: false, muted: false, deafened: false };
@@ -154,14 +155,70 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
   }), [attempt, update]);
 
   const offer = useCallback((list: Iterable<FileSource> | null | Promise<FileSource[]>) => attempt(async () => {
+    // One bad file must not hold back the others.
+    let problem: unknown = null;
     for (const file of (list instanceof Promise ? await list : list) ?? []) {
-      if (file.size > MAX_FILE_BYTES) throw new Error("Files can be up to 1 GB.");
       const id = crypto.getRandomValues(new Uint32Array(1))[0];
-      files.current.set(id, file);
-      await invoke("offer_file", { id, name: file.name, size: file.size });
-      update((state) => addItem(state, { ...mine(), kind: "file", id, file: file.name, size: file.size, sent: {}, got: null }));
+      try {
+        if (file.size > MAX_FILE_BYTES) throw `${file.name} is over 1 GB.`;
+        files.current.set(id, file);
+        const preview = await asPicture(file).then((picture) => picture && chatPreview(picture)).catch(() => null);
+        await invoke("offer_file", { id, name: file.name, size: file.size, preview });
+        update((state) => addItem(state, { ...mine(), kind: "file", id, file: file.name, size: file.size, preview, sent: {}, got: null }));
+      } catch (reason) {
+        files.current.delete(id);
+        file.close?.();
+        problem ??= reason;
+      }
     }
+    if (problem) throw problem;
   }), [attempt, update]);
+
+  /** True while files are dragged over the window. */
+  const [dropping, setDropping] = useState(false);
+  const canSend = state.people.some((person) => person.social && person.id !== state.me);
+  useEffect(() => {
+    let left: number | undefined;
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      // Always, or the window would open the file instead of VmaX.
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = canSend ? "copy" : "none";
+      if (!canSend) return;
+      setDropping(true);
+      // Leaving the window is not reported reliably; a drag over it repeats this all the time.
+      window.clearTimeout(left);
+      left = window.setTimeout(() => setDropping(false), 400);
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      window.clearTimeout(left);
+      setDropping(false);
+      const list = [...event.dataTransfer?.files ?? []];
+      if (!canSend || !list.length) return;
+      void offer(list).then((sent) => {
+        if (sent && !visible.current) notice.current(`${list.length === 1 ? list[0].name : `${list.length} files`}: offered in the chat`);
+      });
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.clearTimeout(left);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, [canSend, offer]);
+
+  const askGames = useCallback(() => attempt(async () => {
+    if (current.current.me !== HOST_ID) return invoke("ask_games");
+    const list = await invoke<Game[]>("list_games");
+    update((state) => ({ ...state, games: { on: true, list } }));
+  }), [attempt, update]);
+  const startGame = useCallback((game: Game) => attempt(async () => {
+    await invoke(current.current.me === HOST_ID ? "start_game" : "ask_start_game", { id: game.id });
+  }), [attempt]);
 
   const answer = useCallback((from: number, id: number, accept: boolean) => attempt(async () => {
     await invoke("answer_file", { from, id, accept });
@@ -206,7 +263,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
     if (shown) setUnread(0);
   }, []);
 
-  return { ...state, myAvatar: small, voice, voiceBusy, error, unread, speaking, volumes, setVolume, say, offer, answer, cancel, setVoice, setVisible };
+  return { ...state, myAvatar: small, voice, voiceBusy, error, unread, speaking, volumes, setVolume, dropping, askGames, startGame, say, offer, answer, cancel, setVoice, setVisible };
 }
 
 export type Social = ReturnType<typeof useSocial>;

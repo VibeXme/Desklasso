@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { personName, type ChatItem } from "./social";
@@ -14,12 +14,37 @@ const KEY = "vmax.gameOverlay";
 export const MESSAGE_MS = 12_000;
 const MAX_LINES = 5;
 
+const OPTIONS_KEY = "vmax.gameOverlayOptions";
+export const CORNERS = [["top-left", "Top left"], ["top-right", "Top right"], ["bottom-left", "Bottom left"], ["bottom-right", "Bottom right"]] as const;
+export interface OverlayOptions {
+  corner: (typeof CORNERS)[number][0];
+  /** In percent. */
+  size: number;
+  stats: boolean;
+  voices: boolean;
+  messages: boolean;
+}
+
+export function readOverlayOptions(saved: unknown): OverlayOptions {
+  const value = (typeof saved === "object" && saved !== null ? saved : {}) as Partial<Record<keyof OverlayOptions, unknown>>;
+  return {
+    corner: CORNERS.find(([id]) => id === value.corner)?.[0] ?? "top-left",
+    size: typeof value.size === "number" && value.size >= 70 && value.size <= 160 ? value.size : 100,
+    stats: value.stats !== false,
+    voices: value.voices !== false,
+    messages: value.messages !== false,
+  };
+}
+
 export interface OverlayLine { key: string; name: string; avatar: string | null; text: string; at: number }
 export interface OverlayData {
   ping: number;
   fps: number;
   voices: { id: number; name: string; avatar: string | null; muted: boolean; speaking: boolean }[];
   lines: OverlayLine[];
+  corner: OverlayOptions["corner"];
+  size: number;
+  showStats: boolean;
 }
 
 /** What others wrote lately. My own lines are no news to me. */
@@ -36,40 +61,57 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, p
     try { return localStorage.getItem(KEY) === "1"; } catch { return false; }
   });
   const [ready, setReady] = useState(0);
-  const toggle = () => {
-    setOn(!on);
-    try { localStorage.setItem(KEY, on ? "0" : "1"); } catch { /* It still works until VmaX closes. */ }
+  const [options, setOptions] = useState(() => {
+    try { return readOverlayOptions(JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "null")); } catch { return readOverlayOptions(null); }
+  });
+  const change = (patch: Partial<OverlayOptions>) => {
+    const next = { ...options, ...patch };
+    setOptions(next);
+    try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(next)); } catch { /* It still works until VmaX closes. */ }
   };
+  const toggle = useCallback(() => setOn((was) => {
+    try { localStorage.setItem(KEY, was ? "0" : "1"); } catch { /* It still works until VmaX closes. */ }
+    return !was;
+  }), []);
+  const { corner, size, stats, voices, messages } = options;
+  const place = { corner, scale: size / 100 };
   const open = on && active;
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window) || !open) return;
     const started = listen(READY, () => setReady((count) => count + 1));
-    void started.then(() => invoke("set_game_overlay", { on: true, host })).catch((error) => {
+    void started.then(() => invoke("set_game_overlay", { on: true, host, ...place })).catch((error) => {
       setOn(false);
       onError(`The game overlay did not open: ${String(error)}`);
     });
     return () => {
       void started.then((stop) => stop());
-      void invoke("set_game_overlay", { on: false, host }).catch(() => {});
+      void invoke("set_game_overlay", { on: false, host, ...place }).catch(() => {});
     };
   }, [open, host]);
+  // Only once the window is there: this moves it.
+  useEffect(() => {
+    if (open && ready) void invoke("set_game_overlay", { on: true, host, ...place }).catch(() => {});
+  }, [open, ready, host, corner, size]);
   const { people, speaking, items, me, myAvatar } = social;
   useEffect(() => {
     if (!open) return;
     const data: OverlayData = {
       ping: Math.round(ping),
       fps: Math.round(fps),
-      voices: people.filter((person) => person.voice).map((person) => ({
+      voices: people.filter((person) => voices && person.voice).map((person) => ({
         id: person.id, name: person.id === me ? "You" : personName(people, person.id),
         avatar: (person.id === me ? myAvatar : person.profile?.avatar) ?? null,
         muted: person.muted, speaking: speaking.has(person.id),
       })),
-      lines: recentLines(items, Date.now()),
+      lines: messages ? recentLines(items, Date.now()) : [],
+      corner, size, showStats: stats,
     };
     void emitTo(OVERLAY_LABEL, DATA, data).catch(() => {});
-  }, [open, ready, people, speaking, items, me, myAvatar, Math.round(ping), Math.round(fps)]);
-  return { on, toggle };
+  }, [open, ready, people, speaking, items, me, myAvatar, Math.round(ping), Math.round(fps), corner, size, stats, voices, messages]);
+  return { on, toggle, options, change };
 }
+
+export type GameOverlayControl = ReturnType<typeof useGameOverlay>;
 
 export function listenAsOverlay(show: (data: OverlayData) => void): () => void {
   const listening = listen<OverlayData>(DATA, ({ payload }) => show(payload));

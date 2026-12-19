@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Download, FileIcon, Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Paperclip, PhoneOff, Send, SlidersHorizontal, X } from "lucide-react";
+import { Download, FileIcon, Gamepad2, Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Paperclip, PhoneOff, Send, SlidersHorizontal, X } from "lucide-react";
 import { HOST_ID, fileSize, messageParts, personName, startsTurn, transferLabel, type ChatItem } from "../lib/social";
 import type { Social } from "../lib/useSocial";
 import { hasNativePicker, pickFiles } from "../lib/pickFile";
+import { CORNERS, type GameOverlayControl } from "../lib/gameOverlay";
+import { keyName, type StreamTools } from "../lib/useStreamTools";
+import { keyboardCodeToAtScancode } from "../config/scancodes";
 import { SoundDevices } from "./SoundDevices";
 import { UserAvatar } from "./UserAvatar";
 
@@ -19,7 +22,7 @@ function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>;
   const peers = Object.entries(item.sent);
   return (
     <div className="vmax-chat-file">
-      <FileIcon size={18} aria-hidden="true" />
+      {item.preview ? <img src={item.preview} alt="" /> : <FileIcon size={18} aria-hidden="true" />}
       <span className="min-w-0 flex-1">
         <b>{item.file}</b>
         <small>{fileSize(item.size)}{!item.mine && item.got !== null && ` · ${item.got === "done" ? "Saved in Downloads › VmaX" : transferLabel(item.got, item.size)}`}</small>
@@ -40,10 +43,58 @@ function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>;
   );
 }
 
+function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return <label className="vmax-check"><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>;
+}
+
+/** Shows the talk key; after a click the next key pressed becomes it. */
+function TalkKey({ tools }: { tools: StreamTools }) {
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const choose = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setAsking(false);
+      if (event.code !== "Escape" && keyboardCodeToAtScancode(event.code) !== null) tools.setTalkKey(event.code);
+    };
+    window.addEventListener("keydown", choose, true);
+    return () => window.removeEventListener("keydown", choose, true);
+  }, [asking, tools]);
+  return <button type="button" className="vmax-secondary" aria-pressed={asking} onClick={() => setAsking(!asking)}>{asking ? "Press a key" : keyName(tools.talkKey)}</button>;
+}
+
+function Games({ social, tools }: { social: Social; tools: StreamTools }) {
+  const [started, setStarted] = useState<number | null>(null);
+  const host = social.me === HOST_ID;
+  const { games, askGames } = social;
+  useEffect(() => { void askGames(); }, [askGames]);
+  return (
+    <div className="vmax-voice-options" role="group" aria-label="Games">
+      {host && <Check label="Guests can start these games" checked={tools.shareGames} onChange={tools.setShareGames} />}
+      {!games ? <p className="vmax-status">Looking for games…</p>
+        : !games.on ? <p className="vmax-status">The host does not share games.</p>
+        : games.list.length === 0 ? <p className="vmax-status">No Steam or Epic games found.</p> : (
+          <ul className="vmax-games" translate="no">
+            {games.list.map((game) => (
+              <li key={game.id}><button type="button" className="vmax-secondary" disabled={started === game.id} onClick={() => {
+                // One press is one game; a launcher takes seconds to show anything.
+                setStarted(game.id);
+                window.setTimeout(() => setStarted(null), 5000);
+                void social.startGame(game);
+              }}><Gamepad2 size={15} />{game.name}</button></li>
+            ))}
+          </ul>
+        )}
+    </div>
+  );
+}
+
 /** Voice, chat and files for everyone in the stream. */
-export function SocialPanel({ social, overlay, onClose }: { social: Social; overlay: { on: boolean; toggle: () => void }; onClose?: () => void }) {
+export function SocialPanel({ social, overlay, tools, onClose }: { social: Social; overlay: GameOverlayControl; tools: StreamTools; onClose?: () => void }) {
   const [text, setText] = useState("");
-  const [options, setOptions] = useState(false);
+  const [open, setOpen] = useState<"options" | "games" | null>(null);
+  const options = open === "options";
   const list = useRef<HTMLUListElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const { voice, setVoice, setVisible, items, people, me } = social;
@@ -73,19 +124,42 @@ export function SocialPanel({ social, overlay, onClose }: { social: Social; over
           )}
           {/* A phone picks its own microphone and speaker, so there it only has volumes. */}
           {(!PHONE || (voice.joined && others.length > 0)) && (
-            <button type="button" className="vmax-icon-button" aria-label="Voice settings" title="Voice settings" aria-expanded={options} aria-pressed={options}
-              onClick={() => setOptions(!options)}><SlidersHorizontal size={16} /></button>
+            <button type="button" className="vmax-icon-button" aria-label="Voice and sharing options" title="Voice and sharing options" aria-expanded={options} aria-pressed={options}
+              onClick={() => setOpen(options ? null : "options")}><SlidersHorizontal size={16} /></button>
           )}
+          <button type="button" className="vmax-icon-button" aria-label="Games" title="Games on the host" aria-expanded={open === "games"} aria-pressed={open === "games"}
+            onClick={() => setOpen(open === "games" ? null : "games")}><Gamepad2 size={16} /></button>
           {!PHONE && (
-            <button type="button" className="vmax-icon-button" aria-label="Game overlay" title="Game overlay: voices, messages and ping over your game" aria-pressed={overlay.on}
+            <button type="button" className="vmax-icon-button" aria-label="Game overlay" title="Game overlay: voices, messages and ping over your game (Ctrl+Shift+O)" aria-pressed={overlay.on}
               onClick={overlay.toggle}><MonitorUp size={16} /></button>
           )}
         </div>
         {onClose && <button type="button" className="vmax-icon-button" aria-label="Close chat" onClick={onClose}><X size={16} /></button>}
       </header>
+      {open === "games" && <Games social={social} tools={tools} />}
       {options && (
-        <div className="vmax-voice-options" role="group" aria-label="Voice settings">
-          {!PHONE && <SoundDevices />}
+        <div className="vmax-voice-options" role="group" aria-label="Voice and sharing options">
+          {!PHONE && <>
+            <Check label="Shared clipboard" hint="Text and pictures you copy go to the others in the stream." checked={tools.clipboard} onChange={tools.setClipboard} />
+            <SoundDevices />
+            <div className="vmax-row-tight">
+              <Check label="Push to talk" checked={tools.pushToTalk} onChange={tools.setPushToTalk} />
+              {tools.pushToTalk && <TalkKey tools={tools} />}
+            </div>
+            {overlay.on && <>
+              <label className="stream-setting"><span>Overlay</span>
+                <select value={overlay.options.corner} onChange={(event) => overlay.change({ corner: event.target.value as typeof overlay.options.corner })}>
+                  {CORNERS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select></label>
+              <label className="vmax-slider"><span>Overlay size<b>{overlay.options.size}%</b></span>
+                <input type="range" min={70} max={160} step={10} value={overlay.options.size} onChange={(event) => overlay.change({ size: Number(event.target.value) })} /></label>
+              <div className="vmax-chip-row">
+                <Check label="FPS and ping" checked={overlay.options.stats} onChange={(stats) => overlay.change({ stats })} />
+                <Check label="Voices" checked={overlay.options.voices} onChange={(voices) => overlay.change({ voices })} />
+                <Check label="Messages" checked={overlay.options.messages} onChange={(messages) => overlay.change({ messages })} />
+              </div>
+            </>}
+          </>}
           {voice.joined && others.map((person) => (
             <label key={person.id} className="vmax-slider">
               <span>{personName(people, person.id)}<b>{social.volumes[person.id] ?? 100}%</b></span>
@@ -95,7 +169,7 @@ export function SocialPanel({ social, overlay, onClose }: { social: Social; over
           ))}
         </div>
       )}
-      <ul className="vmax-people" aria-label="People">
+      <ul className="vmax-people" aria-label="People" translate="no">
         {people.map((person) => (
           <li key={person.id} data-voice={person.voice} data-speaking={social.speaking.has(person.id)}
             title={person.social ? undefined : "Needs a newer VmaX to chat"}>
@@ -106,9 +180,9 @@ export function SocialPanel({ social, overlay, onClose }: { social: Social; over
         ))}
       </ul>
       <ul ref={list} className="vmax-chat" aria-label="Messages" aria-live="polite">
-        {items.length === 0 && <li className="vmax-status">{alone ? "Nobody else is here yet." : "Say hi or send a file."}</li>}
+        {items.length === 0 && <li className="vmax-status">{alone ? "Nobody else is here yet." : "Say hi, or drop or paste a file."}</li>}
         {items.map((item, index) => (
-          <li key={item.key} data-mine={item.mine}>
+          <li key={item.key} data-mine={item.mine} translate="no">
             {startsTurn(items, index) && (
               <small className="vmax-chat-who"><UserAvatar name={item.name} avatar={item.avatar} size="sm" /><b>{item.name}</b> <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></small>
             )}
@@ -117,7 +191,13 @@ export function SocialPanel({ social, overlay, onClose }: { social: Social; over
         ))}
       </ul>
       {social.error && <p className="vmax-error" role="alert">{social.error}</p>}
-      <form onSubmit={(event) => {
+      <form onPaste={(event) => {
+        // Windows blocks drops from Explorer while VmaX runs as administrator; pasting works.
+        const files = [...event.clipboardData.files];
+        if (!files.length || alone) return;
+        event.preventDefault();
+        void social.offer(files);
+      }} onSubmit={(event) => {
         event.preventDefault();
         if (text.trim()) void social.say(text).then((sent) => { if (sent) setText(""); });
       }}>

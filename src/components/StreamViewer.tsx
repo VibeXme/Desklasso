@@ -70,6 +70,8 @@ import { hevcSequence, type VideoSize } from "../config/hevc";
 import { useDesktopTouch, type StreamPoint } from "./useDesktopTouch";
 
 import type { Social } from "../lib/useSocial";
+import type { GameOverlayControl } from "../lib/gameOverlay";
+import type { StreamTools } from "../lib/useStreamTools";
 import { SocialPanel } from "./SocialPanel";
 
 interface StreamViewerProps {
@@ -106,7 +108,8 @@ interface StreamViewerProps {
   onDisconnect: () => void;
   /** Chat, files and voice, once the host can do them. */
   social: Social;
-  gameOverlay: { on: boolean; toggle: () => void };
+  gameOverlay: GameOverlayControl;
+  tools: StreamTools;
   onNotice: (text: string) => void;
 }
 
@@ -397,6 +400,7 @@ export function StreamViewer({
   onDisconnect,
   social,
   gameOverlay,
+  tools,
   onNotice,
 }: StreamViewerProps) {
   const sharpnessRef = useRef(viewerSharpness / 100);
@@ -2814,7 +2818,7 @@ export function StreamViewer({
       )}
       {connected && !editingController && socialOpen && social.me !== null && (
         <div data-stream-controls className="stream-social">
-          <SocialPanel social={social} overlay={gameOverlay} onClose={() => setSocialOpen(false)} />
+          <SocialPanel social={social} overlay={gameOverlay} tools={tools} onClose={() => setSocialOpen(false)} />
         </div>
       )}
     </div>

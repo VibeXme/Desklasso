@@ -9,7 +9,7 @@ use std::{
     num::NonZeroU32,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -25,6 +25,43 @@ const TAIL: Duration = Duration::from_millis(350);
 const PREFILL_MS: usize = 40;
 /// How often the page hears that someone is speaking.
 const SPEAKING_EVERY: Duration = Duration::from_millis(200);
+
+/// Push-to-talk: off, waiting for the key, or the key is down.
+static PUSH: AtomicU8 = AtomicU8::new(OPEN);
+const OPEN: u8 = 0;
+const WAITING: u8 = 1;
+const TALKING: u8 = 2;
+/// Keeps the end of the last word.
+const PUSH_TAIL: Duration = Duration::from_millis(200);
+
+/// With push-to-talk the microphone is only open while the key is down.
+#[tauri::command]
+pub fn set_push_to_talk(on: bool) {
+    PUSH.store(if on { WAITING } else { OPEN }, Ordering::Relaxed);
+}
+
+/// The talk key, where the page itself sees it.
+#[tauri::command]
+pub fn push_to_talk_down(down: bool) {
+    talk_key(down);
+}
+
+pub fn talk_key(down: bool) {
+    let (from, to) = if down { (WAITING, TALKING) } else { (TALKING, WAITING) };
+    let _ = PUSH.compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// The keys VmaX hears while a game is in front. Elsewhere than on Windows the page listens.
+#[tauri::command]
+pub async fn set_app_keys(app: tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    return crate::input::app_keys::set(&app, talk, overlay);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, talk, overlay);
+        Ok(())
+    }
+}
 
 /// How loud each person is here, 1 being as sent. Missing means 1.
 type Volumes = Arc<Mutex<HashMap<u8, f32>>>;
@@ -168,8 +205,14 @@ fn talk(
     let mut gate = Gate::default();
     let mut echo = EchoGuard::default();
     let mut told: Option<Instant> = None;
+    let mut pushed: Option<Instant> = None;
     while let Some(packet) = microphone.blocking_recv() {
-        if muted.load(Ordering::Relaxed) {
+        let push = PUSH.load(Ordering::Relaxed);
+        if push == TALKING {
+            pushed = Some(Instant::now());
+        }
+        let silent = push == WAITING && pushed.is_none_or(|at| at.elapsed() > PUSH_TAIL);
+        if silent || muted.load(Ordering::Relaxed) {
             samples.clear();
             gate = Gate::default();
             continue;

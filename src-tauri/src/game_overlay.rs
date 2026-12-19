@@ -11,11 +11,11 @@ pub const LABEL: &str = "game-overlay";
 #[cfg(target_os = "windows")]
 pub static WEBVIEW_ARGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Opens or closes the overlay. The host's goes on the main screen, where games run; a
+/// Opens, moves or closes the overlay. The host's goes on the main screen, where games run; a
 /// viewer's goes on the screen that shows the stream.
 // Async: building a window inside a blocking command deadlocks on Windows.
 #[tauri::command]
-pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool) -> Result<(), String> {
+pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool, corner: String, scale: f64) -> Result<(), String> {
     #[cfg(desktop)]
     {
         use tauri::Manager;
@@ -27,17 +27,27 @@ pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool) -> Re
             // `close` only hides windows here, see `on_window_event`.
             return open.map_or(Ok(()), |window| window.destroy().map_err(|error| error.to_string()));
         }
-        if open.is_some() {
-            return Ok(());
-        }
         let main = app.get_webview_window("main").ok_or("VmaX has no window")?;
         let monitor = if host { main.primary_monitor() } else { main.current_monitor() };
         let monitor = monitor.map_err(|error| error.to_string())?.ok_or("No screen found")?;
-        let corner = monitor.position().to_logical::<f64>(monitor.scale_factor());
+        // In real pixels: screens can have different scaling.
+        let place = |window: &tauri::WebviewWindow| {
+            let scale = monitor.scale_factor() * scale.clamp(0.5, 2.0);
+            let (width, height, gap) = ((300.0 * scale) as u32, (420.0 * scale) as u32, (12.0 * scale) as i32);
+            let (at, size) = (monitor.position(), monitor.size());
+            let x = if corner.ends_with("right") { size.width as i32 - width as i32 - gap } else { gap };
+            let y = if corner.starts_with("bottom") { size.height as i32 - height as i32 - gap } else { gap };
+            // The place first: on another screen Windows would change the size again.
+            let _ = window.set_position(tauri::PhysicalPosition::new(at.x + x, at.y + y));
+            let _ = window.set_size(tauri::PhysicalSize::new(width, height));
+        };
+        if let Some(window) = open {
+            place(&window);
+            return Ok(());
+        }
         let builder = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::default())
             .title("VmaX overlay")
             .inner_size(300.0, 420.0)
-            .position(corner.x + 12.0, corner.y + 12.0)
             .transparent(true)
             .decorations(false)
             .shadow(false)
@@ -55,11 +65,14 @@ pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool) -> Re
             let _ = window.destroy();
             return Err(error.to_string());
         }
+        // The page is still empty, so nobody sees it move; showing a hidden window instead could
+        // take the focus from the game.
+        place(&window);
         Ok(())
     }
     #[cfg(not(desktop))]
     {
-        let _ = (app, on, host);
+        let _ = (app, on, host, corner, scale);
         Err("The game overlay is for computers".into())
     }
 }
