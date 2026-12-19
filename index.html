@@ -379,7 +379,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
   <p class="lede">VmaX streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller.</p>
   <div class="row"><a class="btn" id="get" href="#download">Download VmaX</a><a class="btn line" href="#how">See how it works</a></div>
   <p class="facts" id="both"><strong>Install VmaX on both devices:</strong> the PC you share, and the one you watch on.</p>
-  <p class="facts">Free, no account needed. <span id="ver">Version 7.0.0</span>.</p>
+  <p class="facts">Free, no account needed. <span id="ver">Version 7.9.0</span>.</p>
  </div>
  <div>
   <div class="stage" id="demo"><div class="rig">
@@ -445,6 +445,12 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
   <div><dt>PC keys on a phone</dt><dd>A key bar adds Ctrl, Alt, Esc and the F keys, plus Alt+Tab and Task Manager in one tap.</dd></div>
   <div><dt>Four players, one PC</dt><dd>Everyone gets a controller slot. The first to join also gets the keyboard and mouse.</dd></div>
   <div><dt>You decide what guests touch</dt><dd>Keyboard, mouse and controller each have a switch, and one button takes all control back.</dd></div>
+  <div><dt>One-time links</dt><dd>Make a link for one person that expires, and choose if they get the controller, keyboard or mouse.</dd></div>
+  <div><dt>Chat, voice and files</dt><dd>Talk while you play, with push-to-talk if you like. Drop files on the stream to send them.</dd></div>
+  <div><dt>Shared clipboard</dt><dd>Copy on one computer and paste on the other. It's off until you turn it on.</dd></div>
+  <div><dt>A screen that fits</dt><dd>On Windows, a virtual screen in the viewer's size can exist just while they watch. It needs a free driver.</dd></div>
+  <div><dt>An overlay for your games</dt><dd>See who is talking, new messages, FPS and ping over the game.</dd></div>
+  <div><dt>In your language</dt><dd>English, Spanish, Portuguese, French, German and Hindi.</dd></div>
   <div><dt>Your own devices, no codes</dt><dd>Sign in if you like, and your PC shows up on your phone, ready to connect.</dd></div>
   <div><dt>Plain answers when it lags</dt><dd>VmaX names the cause of a stutter while you stream, and suggests a fix.</dd></div>
   <div><dt>Stays up to date</dt><dd>VmaX finds new versions by itself. On Windows, the update is ready the next time you open it.</dd></div>
@@ -493,13 +499,13 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
   <div><h3>What VmaX does</h3><ul>
    <li><strong>Encrypts the session</strong>On with the default connection setting. The optional Legacy Raw UDP mode isn't encrypted.</li>
    <li><strong>Checks who it talks to</strong>Each device verifies the other's certificate, so neither trusts an unknown computer.</li>
-   <li><strong>Asks you about codes</strong>Someone who types only the short code waits until you allow them.</li>
+   <li><strong>Asks you about codes</strong>Someone who types only the short code waits until you allow them. Both screens show the same number, so you know it's them.</li>
    <li><strong>Keeps your screen private</strong>No ads, no analytics, and we don't record or store your screen. <a href="privacy.html">Read the privacy policy</a>.</li></ul></div>
   <div><h3>What stays up to you</h3><ul>
-   <li><strong>Guard the invite link</strong>Treat it like a password. Whoever has the full link joins right away while you're hosting.</li>
+   <li><strong>Guard the invite link</strong>Treat it like a password. Whoever has the full link joins right away while you're hosting. For one guest, a one-time link is safer.</li>
    <li><strong>Use a strong account password</strong>With Always available on, your account opens your PC without a code.</li>
    <li><strong>Get it from here</strong>VmaX isn't code-signed, so Windows shows “Unknown publisher”. Download it only from this page or the GitHub releases page.</li>
-   <li><strong>Answer Windows' own prompts at the PC</strong>Yes/No administrator prompts and the lock screen can't be controlled remotely.</li></ul></div>
+   <li><strong>Answer Windows' own prompts at the PC</strong>Guests can't reach Yes/No administrator prompts and the lock screen, unless you install VmaX's optional service.</li></ul></div>
  </div>
 </div></section>
 
@@ -529,7 +535,7 @@ footer p{color:var(--ink-mid);font-size:15px;max-width:32ch}
  <div class="faq"><h2>Questions</h2><div>
   <details><summary>Does it work away from home?</summary><p>Yes. VmaX tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The <a href="away.html">away from home guide</a> shows how.</p></details>
   <details><summary>Can someone join without me knowing?</summary><p>With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own VmaX account.</p></details>
-  <details><summary>Can I host from Linux?</summary><p>Yes, with any of the Linux downloads. Since 7.0.0 the AppImage hosts too, on Arch, Fedora, Ubuntu and other recent distros. Hosting on Linux is new: controllers don't rumble yet, and on Wayland your desktop asks which screen to share. The <a href="linux.html">Linux guide</a> covers installing, the self-test and fixes.</p></details>
+  <details><summary>Can I host from Linux?</summary><p>Yes, with any of the Linux downloads. The AppImage hosts too, on Arch, Fedora, Ubuntu and other recent distros. On Wayland your desktop asks which screen to share. The <a href="linux.html">Linux guide</a> covers installing, the self-test and fixes.</p></details>
   <details><summary>How do I get updates?</summary><p>VmaX looks for new versions by itself. Windows and the Linux AppImage download the update and use it the next time you open VmaX. Android, .deb and .rpm show Update now and ask you to confirm. If Android refuses an update, uninstall VmaX and install the new version.</p></details>
   <details><summary>Is there a Mac or iPhone version?</summary><p>Not at the moment. VmaX hosts on Windows and Linux, and you can view from Windows, Android and Linux.</p></details>
   <details><summary>What does it cost?</summary><p>Nothing. VmaX is free to download and has no ads.</p></details>
@@ -701,7 +707,7 @@ fetch("https://api.github.com/repos/VibeXme/VmaX/releases/latest").then(r=>r.ok?
  for(const a of r.assets){const mb=`${Math.round(a.size/1048576)} MB`,e=document.querySelector(`[data-f="${CSS.escape(a.name)}"]`);if(e)e.textContent="Download, "+mb;
   if(a.name===mine[2])$("mget").textContent=`Download ${v}, ${mb}`}
  /* The notes repeat older versions further down. Only bold openings that are whole sentences make sense on their own. */
- const notes=String(r.body).replace(/\r/g,"").split(/\n## /)[0],focus=/^Focus: (.+)$/m.exec(notes),news=[...notes.matchAll(/^- \*\*([^*]+\.)\*\*/gm)].slice(0,3).map(m=>m[1].replace(/`/g,""));
+ const notes=String(r.body).replace(/\r/g,"").split(/\n## /)[0],focus=/^Focus: (.+)$/m.exec(notes),news=[...notes.matchAll(/^- (.+?\.)(?=\s|\*|$)/gm)].slice(0,4).map(m=>m[1].replace(/[`*]/g,""));
  if(focus)$("focus").textContent=focus[1][0].toUpperCase()+focus[1].slice(1);
  for(const n of news){const li=document.createElement("li");li.textContent=n;$("news").append(li)}$("news").hidden=!news.length;
 }).catch(()=>{});

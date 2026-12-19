@@ -28,7 +28,7 @@
 <section class="head"><div class="ring" aria-hidden="true"></div><div class="in with3d"><div>
  <a class="crumb" href="./">← VmaX home</a>
  <h1>VmaX on Linux</h1>
- <p class="lede">Host or watch from Linux. Since 7.0.0 one AppImage does both on Arch, Fedora, Ubuntu and other recent 64-bit distros.</p>
+ <p class="lede">Host or watch from Linux. One AppImage does both on Arch, Fedora, Ubuntu and other recent 64-bit distros.</p>
  <nav class="jump" aria-label="On this page"><a href="#pick">Pick a download</a><a href="#install">Install</a><a href="#test">Self-test</a><a href="#fix">Fixes</a><a href="#known">Not yet done</a></nav>
  </div>
  <div class="stage3d" data-label="3D laptop running the VmaX self-test. Click to run it again."><canvas data-dist="5.2" data-scene="laptop" aria-hidden="true"></canvas><span class="tip"></span></div>
@@ -38,7 +38,7 @@
  <h2>Pick a download</h2>
  <p class="lede">Every Linux download can host and view. The AppImage is the quickest to try.</p>
  <div class="grid">
-  <div class="tile"><h3>AppImage</h3><p>One file that runs without installing. Since 7.0.0 it carries the video plugins it needs, so it hosts too. It updates itself.</p><p><a href="https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage">Download the AppImage</a></p></div>
+  <div class="tile"><h3>AppImage</h3><p>One file that runs without installing. It carries the video plugins it needs, so it hosts too. It updates itself.</p><p><a href="https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.AppImage">Download the AppImage</a></p></div>
   <div class="tile"><h3>.deb or .rpm</h3><p>For Ubuntu, Debian and Fedora. The package also sets up the virtual keyboard, mouse and controller. Updates ask you first.</p><p><a href="https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-amd64.deb">.deb</a> · <a href="https://github.com/VibeXme/VmaX/releases/latest/download/VmaX-Linux-x86_64.rpm">.rpm</a></p></div>
   <div class="tile"><h3>Arch package</h3><p>Built on your PC with <code>makepkg</code>. It installs every plugin VmaX needs.</p><p><a href="https://github.com/VibeXme/VmaX/releases/latest/download/PKGBUILD">PKGBUILD</a> · <a href="https://github.com/VibeXme/VmaX/releases/latest/download/vmax.install">vmax.install</a></p></div>
  </div>
@@ -69,7 +69,8 @@
  <ul class="list">
   <li><strong>Viewers can watch but not control the PC</strong>Press <b>Install controller driver</b> on the Host page, then sign out and back in.</li>
   <li><strong>The viewer is stuck on “Awaiting keyframe”</strong>Your PC is missing the H.264 decoder. Install it for your distro below.</li>
-  <li><strong>Text typed on a phone comes out wrong</strong>Phone typing needs a US keyboard layout on the PC for now.</li>
+  <li><strong>Text typed on a phone comes out wrong</strong>On Wayland desktops that don't let apps type text, phone typing needs a US keyboard layout on the PC.</li>
+  <li><strong>Push-to-talk or Ctrl+Shift+O does nothing in a game</strong>On Wayland these keys only work while VmaX is in front. On X11 they work everywhere.</li>
  </ul>
  <div data-tabs>
   <div class="tabs" role="tablist" aria-label="Distro"><button role="tab" id="d1" aria-controls="q1">Arch</button><button role="tab" id="d2" aria-controls="q2">Ubuntu or Debian</button><button role="tab" id="d3" aria-controls="q3">Fedora</button></div>
@@ -80,10 +81,12 @@
 </div></section>
 
 <section class="band" id="known"><div class="in split">
- <div><h2>Not yet done</h2><p class="lede">Hosting on Linux is new. Here is what still differs from Windows.</p></div>
+ <div><h2>Not yet done</h2><p class="lede">Here is what still differs from Windows.</p></div>
  <ul class="list">
-  <li><strong>No rumble</strong>Controllers don't rumble on a Linux host yet.</li>
-  <li><strong>US layout for phone typing</strong>Text typed on a phone needs a US keyboard layout on the PC.</li>
+  <li><strong>No virtual screen</strong>A Linux PC shares the screens it has.</li>
+  <li><strong>Viewing in H.264 or H.265</strong>H.265 needs a graphics card that decodes it. 10-bit and AV1 viewing are for Windows.</li>
+  <li><strong>A desktop has to be running</strong>Hosting doesn't work at the login screen, or on a PC without a desktop.</li>
+  <li><strong>No ARM download</strong>The downloads are for 64-bit Intel and AMD PCs.</li>
   <li><strong>Over the internet</strong>Hosting far away needs a direct connection or a relay from Settings. See <a href="away.html">Play away from home</a>.</li>
  </ul>
 </div></section>
