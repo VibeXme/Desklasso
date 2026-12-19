@@ -12,8 +12,8 @@ use windows::{
         UI::WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
             LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, MSG, PM_NOREMOVE, PeekMessageW,
-            PostQuitMessage, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-            WH_KEYBOARD_LL, WM_QUIT, WM_USER,
+            PostQuitMessage, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx,
+            WH_KEYBOARD_LL, WM_QUIT, WM_TIMER, WM_USER,
         },
     },
     core::PCWSTR,
@@ -25,9 +25,15 @@ use windows::{
 /// does nothing else always answers in time.
 static HOOK_THREAD: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
 
+/// How often the hook is set again. Windows drops a slow hook without a word, and a hook another
+/// program sets later sees the keys first; either way Alt+Tab would stay on this PC.
+const REHOOK_MS: u32 = 2_000;
 const ESCAPE: u32 = 0x01;
 /// A second Esc press within this time gives mouse and keyboard back to this PC.
 const DOUBLE_ESCAPE: Duration = Duration::from_millis(400);
+
+/// The page knows this text and keeps quiet about it.
+const NOT_IN_FRONT: &str = "The stream window is not in front";
 
 pub enum CaptureEvent {
     Key(FrontendInputPayload),
@@ -130,6 +136,13 @@ impl Drop for Capture {
     }
 }
 
+fn set_hook() -> windows::core::Result<HHOOK> {
+    unsafe {
+        let module = GetModuleHandleW(PCWSTR::null())?;
+        SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_event), Some(HINSTANCE(module.0)), 0)
+    }
+}
+
 pub fn stop(id: u32) {
     let mut current = HOOK_THREAD.lock().unwrap_or_else(|error| error.into_inner());
     if let Some((active, thread)) = *current
@@ -158,6 +171,10 @@ pub fn start(
     if let Some((_, thread)) = current.take() {
         let _ = unsafe { PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
     }
+    // The page asks again and again, also while another window is in front.
+    if unsafe { GetForegroundWindow() } != hwnd {
+        return Err(NOT_IN_FRONT.into());
+    }
     let window = hwnd.0 as usize;
     let (ready, started) = std::sync::mpsc::channel::<Result<u32, String>>();
     std::thread::Builder::new()
@@ -166,10 +183,7 @@ pub fn start(
             let mut message = MSG::default();
             // Gives this thread a message queue before anyone posts to it.
             let _ = unsafe { PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE) };
-            let hook = unsafe { GetModuleHandleW(PCWSTR::null()) }.and_then(|module| unsafe {
-                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_event), Some(HINSTANCE(module.0)), 0)
-            });
-            let hook = match hook {
+            let hook = match set_hook() {
                 Ok(hook) => hook,
                 Err(error) => {
                     let _ = ready.send(Err(error.to_string()));
@@ -190,7 +204,18 @@ pub fn start(
             });
             let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
             // The hook runs inside this wait.
-            while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {}
+            unsafe { SetTimer(None, 0, REHOOK_MS, None) };
+            while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+                if message.message == WM_TIMER && let Ok(hook) = set_hook() {
+                    CAPTURE.with_borrow_mut(|capture| {
+                        let old = match capture {
+                            Some(capture) => std::mem::replace(&mut capture.hook, hook),
+                            None => hook,
+                        };
+                        let _ = unsafe { UnhookWindowsHookEx(old) };
+                    });
+                }
+            }
             // Unhooks and releases any key still held on the host.
             CAPTURE.with_borrow_mut(|capture| {
                 capture.take();

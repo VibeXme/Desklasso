@@ -799,7 +799,6 @@ export function StreamViewer({
     if (!shortcutCaptureClient || !connected || inputBlocked || keyboardCaptured.current) return;
     const shortcutScan = keyboardCodeToAtScancode(releaseKey);
     if (shortcutScan === null) return;
-    setCaptureError("");
     const request = ++nextKeyboardCaptureId;
     captureRequest.current = request;
     keyboardCaptured.current = true;
@@ -821,6 +820,7 @@ export function StreamViewer({
         }
         return;
       }
+      setCaptureError("");
       setKeyboardCapture(true);
       if (!captureHinted.current) {
         captureHinted.current = true;
@@ -829,29 +829,39 @@ export function StreamViewer({
     } catch (error) {
       if (request !== captureRequest.current) return;
       keyboardCaptured.current = false;
-      setCaptureError(String(error));
+      if (!String(error).includes("not in front")) setCaptureError(String(error));
     }
   };
 
   const captureLatest = useRef(captureShortcuts);
   captureLatest.current = captureShortcuts;
+  const overlayVisibleRef = useRef(overlayVisible);
+  overlayVisibleRef.current = overlayVisible;
   // Shortcuts belong to the host from the first picture on, and again whenever the window comes
   // back to the front, until the user takes them back. Typing in a panel keeps them here.
+  // The timer turns them on again after a reconnect, or when the window is in front but the page
+  // never heard that it got the focus. On Windows the app itself checks that it is in front.
   useEffect(() => {
     if (!shortcutCaptureClient || !connected || !hasFirstFrame || inputBlocked || touchFirst) return;
     const capture = () => {
-      if (!keptByUser.current && document.hasFocus() && !document.activeElement?.closest("[data-stream-controls]"))
+      if (!keptByUser.current && !overlayVisibleRef.current && (windowsClient || document.hasFocus()) && !document.activeElement?.closest(".stream-social, [data-stream-controls] :is(input, textarea, select)"))
         void captureLatest.current();
     };
     const typing = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.matches("input, textarea, select") && event.target.closest("[data-stream-controls]"))
         releaseKeyboardCapture();
     };
+    const focused = () => {
+      keptByUser.current = false;
+      capture();
+    };
     capture();
-    window.addEventListener("focus", capture);
+    const timer = window.setInterval(capture, 500);
+    window.addEventListener("focus", focused);
     document.addEventListener("focusin", typing);
     return () => {
-      window.removeEventListener("focus", capture);
+      window.clearInterval(timer);
+      window.removeEventListener("focus", focused);
       document.removeEventListener("focusin", typing);
     };
   }, [shortcutCaptureClient, connected, hasFirstFrame, inputBlocked, touchFirst, socialOpen, releaseKeyboardCapture]);
@@ -1069,19 +1079,6 @@ export function StreamViewer({
       void captureShortcuts();
     }
   }, [overlayVisible]);
-
-  // A PC's keyboard belongs to the host while the picture is in front: Alt+Tab needs no click first.
-  const overlayVisibleRef = useRef(overlayVisible);
-  overlayVisibleRef.current = overlayVisible;
-  useEffect(() => {
-    if (!hasFirstFrame || touchFirst) return;
-    const capture = () => {
-      if (!overlayVisibleRef.current) void captureShortcuts();
-    };
-    if (document.hasFocus()) capture();
-    window.addEventListener("focus", capture);
-    return () => window.removeEventListener("focus", capture);
-  }, [connected, hasFirstFrame, inputBlocked, touchFirst, releaseKey]);
 
   // Android's Back would leave the app in the middle of a stream.
   useEffect(() => {

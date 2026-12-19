@@ -1,3 +1,11 @@
+## VmaX 7.8.2
+
+**Streaming**
+- On a connection with a long delay the host no longer pauses the picture again and again. Update the host for this.
+
+**Keyboard**
+- Alt+Tab and Win go to the host again by themselves after a connection drop or when the window comes back to the front. Update the viewer for this.
+
 ## VmaX 7.8.1
 
 **Joining**

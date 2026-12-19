@@ -1403,6 +1403,9 @@ impl SentHistory {
 pub struct DrainGate {
     since: Option<Instant>,
     high: u8,
+    /// When a pause ended with round trips still long. Until one is short again the delay may
+    /// be other traffic's, which no pause of ours empties.
+    unproven: Option<Instant>,
 }
 
 /// A queue this long already makes new frames late.
@@ -1413,11 +1416,17 @@ pub const DRAIN_CLEAR: Duration = Duration::from_millis(80);
 pub const MAX_BLIND_DRAIN: Duration = Duration::from_secs(2);
 /// Longest pause while reports show the queue still emptying.
 pub const MAX_DRAIN: Duration = Duration::from_secs(6);
+/// Shortest time between pauses while the last one did not shorten the round trip.
+const UNPROVEN_WAIT: Duration = Duration::from_secs(10);
 
 impl DrainGate {
     /// `estimate` is the queue from [`QueueEstimate`]; `probe` is a new round-trip sample
     /// and when its probe left. Returns whether video should stay paused.
     pub fn update(&mut self, now: Instant, estimate: Option<Duration>, probe: Option<(Duration, Instant)>) -> bool {
+        let short_probe = probe.is_some_and(|(queue, _)| queue <= DRAIN_CLEAR);
+        if short_probe {
+            self.unproven = None;
+        }
         if let Some(since) = self.since {
             let paused = now.saturating_duration_since(since);
             // Only a probe sent after the pause started can show the queue is gone.
@@ -1427,6 +1436,7 @@ impl DrainGate {
             if cleared || paused >= limit {
                 self.since = None;
                 self.high = 0;
+                self.unproven = (!short_probe).then_some(now);
                 return false;
             }
             return true;
@@ -1435,7 +1445,13 @@ impl DrainGate {
         if let Some(long) = long_probe {
             self.high = if long { self.high.saturating_add(1) } else { 0 };
         }
-        if estimate.is_some_and(|queue| queue >= DRAIN_QUEUE) || self.high >= 2 {
+        let pause = match self.unproven {
+            // Only video counted as missing on the way, not the round trip, and not too often.
+            Some(ended) => estimate.is_some_and(|queue| queue >= DRAIN_QUEUE)
+                && now.saturating_duration_since(ended) >= UNPROVEN_WAIT,
+            None => estimate.is_some_and(|queue| queue >= DRAIN_QUEUE) || self.high >= 2,
+        };
+        if pause {
             self.since = Some(now);
             return true;
         }
@@ -1450,6 +1466,37 @@ impl DrainGate {
 #[cfg(test)]
 mod brake_tests {
     use super::*;
+
+    /// A viewer's report: 1200 ms round trips at 1 Mbps, "No data, 1 s" over and over. The
+    /// delay came from other traffic, so each pause emptied nothing and led to the next one.
+    #[test]
+    fn a_delay_that_is_not_our_video_does_not_pause_the_stream_again_and_again() {
+        let start = Instant::now();
+        let tick = Duration::from_millis(200);
+        let (mut estimate, mut gate) = (QueueEstimate::default(), DrainGate::default());
+        let (mut paused, mut pauses) = (false, 0);
+        for n in 0..300u32 {
+            let now = start + tick * n;
+            let rate = if paused { 0 } else { 1_000_000 };
+            let report = LinkReport {
+                rtt: Duration::from_millis(1200),
+                base_rtt: Duration::from_millis(60),
+                received_bps: Some(rate),
+                sent_bps: Some(rate),
+            };
+            let queue = estimate.update(tick, &report);
+            let probe = (Duration::from_millis(1140), now.checked_sub(Duration::from_millis(1200)).unwrap_or(now));
+            let pause = gate.update(now, queue, Some(probe));
+            pauses += u32::from(pause && !paused);
+            paused = pause;
+        }
+        assert!(pauses <= 1, "paused {pauses} times in a minute");
+        // Once the delay is gone, a new queue pauses as before.
+        let later = start + tick * 301;
+        assert!(!gate.update(later, Some(Duration::ZERO), Some((Duration::ZERO, later))));
+        assert!(!gate.update(later, Some(Duration::ZERO), Some((DRAIN_QUEUE, later))));
+        assert!(gate.update(later, Some(Duration::ZERO), Some((DRAIN_QUEUE, later))));
+    }
 
     #[test]
     fn sent_history_lines_up_with_the_window_a_report_covers() {
