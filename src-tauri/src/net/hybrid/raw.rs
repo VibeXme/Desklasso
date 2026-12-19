@@ -84,6 +84,7 @@ const RESEND_HISTORY: usize = 4096;
 const MAX_QUEUED_RESENDS: usize = 512;
 
 struct Datagram {
+    from: SocketAddr,
     bytes: [u8; 1500],
     len: usize,
 }
@@ -114,11 +115,11 @@ impl ReceiveRing {
                     let result = tokio::select! {
                         biased;
                         _ = &mut stopped => break,
-                        result = socket.recv(&mut bytes) => result,
+                        result = socket.recv_from(&mut bytes) => result,
                     };
                     match result {
-                        Ok(len) => {
-                            if worker_ring.packets.push(Datagram { bytes, len }).is_err() {
+                        Ok((len, from)) => {
+                            if worker_ring.packets.push(Datagram { from, bytes, len }).is_err() {
                                 worker_ring.drops.fetch_add(1, Ordering::Relaxed);
                             }
                             worker_ring.ready.notify_one();
@@ -166,7 +167,12 @@ pub(super) struct RawLink {
     socket: UdpSocket,
     receive: Arc<ReceiveRing>,
     _stop_receive: oneshot::Sender<()>,
+    /// The peer's first address. ENet knows it by this one for the whole session.
     peer_addr: SocketAddr,
+    /// Where the peer's newest packet came from. A phone that moves from Wi-Fi to 5G, or a
+    /// router that picks another port, changes it, and the stream follows.
+    /// The socket stays unconnected: the system then picks the network for every packet.
+    route: SocketAddr,
     enet: Host<EnetSocket>,
     peer: Option<PeerID>,
     cipher: Cipher,
@@ -226,9 +232,7 @@ impl RawLink {
         let sock = socket2::SockRef::from(&socket);
         let _ = sock.set_recv_buffer_size(VIDEO_RECEIVE_BUFFER);
         let _ = sock.set_send_buffer_size(VIDEO_SEND_BUFFER);
-        socket
-            .connect(socket_target(peer_addr, socket.local_addr()?.is_ipv6()))
-            .await?;
+        let route = socket_target(peer_addr, socket.local_addr()?.is_ipv6());
         let mut enet = Host::new(
             EnetSocket::default(),
             HostSettings {
@@ -250,6 +254,7 @@ impl RawLink {
             receive,
             _stop_receive: stop_receive,
             peer_addr,
+            route,
             enet,
             peer: None,
             cipher: Cipher::new(send_key, recv_key)?,
@@ -290,7 +295,7 @@ impl RawLink {
     async fn packet(&mut self, bytes: &[u8]) -> Result<()> {
         let sealed = self.seal_packet(bytes)?;
         // A failed send is a lost datagram: Wi-Fi can drop for a second. ENet ends a lasting outage.
-        let _ = tokio::time::timeout(SEND_WAIT, self.socket.send(&sealed)).await;
+        let _ = tokio::time::timeout(SEND_WAIT, self.socket.send_to(&sealed, self.route)).await;
         Ok(())
     }
 
@@ -320,7 +325,7 @@ impl RawLink {
                 break;
             }
             let sealed = self.seal_packet(&packet)?;
-            match self.socket.try_send(&sealed) {
+            match self.socket.try_send_to(&sealed, self.route) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     self.next_video_slot = now + Duration::from_millis(1);
                     break;
@@ -403,7 +408,7 @@ impl RawLink {
             let shard = video.shards.as_slice()[0].clone();
             let sealed = self.seal_packet(&shard)?;
             let video = self.video.front_mut().unwrap();
-            match self.socket.try_send(&sealed) {
+            match self.socket.try_send_to(&sealed, self.route) {
                 Ok(_) => self.sent_packets += 1,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     video.blocked_until = now + Duration::from_millis(1);
@@ -513,7 +518,7 @@ impl RawLink {
             _ = self.receive.wait() => {
                 for _ in 0..RECEIVE_DRAIN_LIMIT {
                     let Ok(mut packet) = self.receive.packets.pop() else { break };
-                    self.consume_datagram(&mut packet.bytes[..packet.len])?;
+                    self.consume_datagram(packet.from, &mut packet.bytes[..packet.len])?;
                 }
                 ensure!(!self.receive.packets.is_closed(), "Raw UDP receive worker stopped");
             }
@@ -617,8 +622,15 @@ impl RawLink {
         note_loss(&mut self.loss, frame);
     }
 
-    fn consume_datagram(&mut self, buffer: &mut [u8]) -> Result<()> {
+    fn consume_datagram(&mut self, from: SocketAddr, buffer: &mut [u8]) -> Result<()> {
+        let newest = self.cipher.highest;
         let Some(bytes) = self.cipher.open(buffer) else { return Ok(()) };
+        // Only the peer can seal a packet, and only its newest one counts: a late or repeated
+        // packet from the old address must not turn the stream back.
+        if self.cipher.highest > newest && from != self.route {
+            tracing::info!("the peer's address changed; the stream follows");
+            self.route = from;
+        }
         match bytes.first().copied() {
             Some(ENET) if bytes.len() <= MTU_MAX + 1 => {
                 self.enet.socket_mut().incoming.push_back((self.peer_addr, Bytes::copy_from_slice(&bytes[1..])));
@@ -765,7 +777,8 @@ impl StreamTransport for RawLink {
 
     fn path(&self) -> Path {
         let rtt = self.rtt();
-        let lan = match self.peer_addr.ip() {
+        let address = SocketAddr::new(self.route.ip().to_canonical(), self.route.port());
+        let lan = match address.ip() {
             std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
             std::net::IpAddr::V6(ip) => {
                 ip.is_unique_local() || ip.is_loopback() || ip.is_unicast_link_local()
@@ -777,7 +790,7 @@ impl StreamTransport for RawLink {
             } else {
                 ConnectionPath::DirectRawUdp
             },
-            address: Some(self.peer_addr),
+            address: Some(address),
             rtt,
             loss: self.loss,
             estimate: None,
@@ -799,9 +812,15 @@ impl StreamTransport for RawLink {
             return Ok(false);
         }
         let lossy = self.lossy();
-        let mut wire_rate = crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }).max(1);
+        let (id, keyframe, fps) = (frame.frame_id, frame.is_keyframe, frame.fps);
+        let shards = shards_in(frame, lossy, self.balanced_groups)?;
+        let mut wire_rate = if keyframe {
+            crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }).max(1)
+        } else {
+            delta_wire_rate(rate, lossy, shards.len(), fps)
+        };
         let path = self.path();
-        if !frame.is_keyframe
+        if !keyframe
             && matches!(path.kind, ConnectionPath::LanRawUdp)
             && !path.rtt.is_zero()
             && path.rtt <= Duration::from_millis(6)
@@ -814,8 +833,6 @@ impl StreamTransport for RawLink {
         }
         let spacing = Duration::from_secs_f64(1160.0 * 8.0 / f64::from(wire_rate));
         self.spacing = spacing;
-        let (id, keyframe) = (frame.frame_id, frame.is_keyframe);
-        let shards = shards_in(frame, lossy, self.balanced_groups)?;
         let age = if keyframe {
             // Include every FEC shard in the time budget while retaining the
             // configured wire rate. Reject frames that cannot finish in time.
@@ -1038,6 +1055,33 @@ fn parity(data: usize) -> usize {
     data.div_ceil(8)
 }
 
+/// Repair packets for a group of `data` packets. Four on every group of a lossy link doubled
+/// what a 2 Mbps stream sends, as its frames are only four packets long: the repair filled the
+/// slow link it was meant to help.
+fn parity_for(data: usize, lossy: bool) -> usize {
+    if lossy { (data.div_ceil(4) + 1).min(MAX_PARITY) } else { parity(data) }
+}
+
+/// Wire bits per second a delta of `packets` is sent at. Never so slow that it takes longer
+/// than its own frame time, or every later frame waits behind it: at low bitrates the headers
+/// and repair packets weigh far more than the share `paced_wire_rate` allows for.
+fn delta_wire_rate(rate: u32, lossy: bool, packets: usize, fps: u16) -> u32 {
+    let needed = packets as u64 * 1160 * 8 * u64::from(fps.max(1)) * 5 / 4;
+    crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }).max(needed.min(u64::from(u32::MAX)) as u32)
+}
+
+/// How many packets a frame of `data` packets takes and the time between them.
+#[cfg(test)]
+pub(crate) fn plan(data: usize, lossy: bool, rate: u32, fps: Option<u16>) -> (usize, Duration) {
+    let groups = data.div_ceil(GROUP);
+    let count = data + (0..groups).map(|group| parity_for(group_len(data, group, true), lossy)).sum::<usize>();
+    let wire_rate = match fps {
+        Some(fps) => delta_wire_rate(rate, lossy, count, fps),
+        None => crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }),
+    };
+    (count, Duration::from_secs_f64(1160.0 * 8.0 / f64::from(wire_rate.max(1))))
+}
+
 /// Data packets in `group` of a frame of `data` packets.
 ///
 /// Fixed groups fill 16 packets and leave the rest: a frame of 18 packets became 16 + 2, and
@@ -1097,7 +1141,7 @@ fn shards_in(frame: OutboundVideoFrame, lossy: bool, balanced: bool) -> Result<V
         start += count;
         let mut pieces: Vec<_> = chunk.chunks(BODY).map(<[u8]>::to_vec).collect();
         // Deltas need two parity shards too: one loss repair per group failed ~6% of 5G frames.
-        let parity_shards = if lossy { MAX_PARITY } else { parity(count) };
+        let parity_shards = parity_for(count, lossy);
         pieces.resize_with(count + parity_shards, || vec![0; BODY]);
         coder(count, parity_shards).encode(&mut pieces)?;
         for (index, piece) in pieces.iter().enumerate() {
@@ -1157,6 +1201,72 @@ mod tests {
             RawLink::new(sender, receiver_addr, [1; 32], [2; 32], true),
             RawLink::new(receiver, sender_addr, [2; 32], [1; 32], false),
         )
+    }
+
+    /// The viewer's address changes, as when a phone moves from Wi-Fi to 5G: the host follows
+    /// it. A stranger, or a copy of an old packet, can't take the stream over.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_stream_follows_a_viewer_whose_address_changes() -> Result<()> {
+        let (host, viewer) = (UdpSocket::bind("127.0.0.1:0").await?, UdpSocket::bind("127.0.0.1:0").await?);
+        let wifi = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
+        let mobile = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
+        let (host_addr, viewer_addr) = (host.local_addr()?, viewer.local_addr()?);
+        let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
+        let (front_addr, wifi_addr) = (front.local_addr()?, wifi.local_addr()?);
+        let moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let last = Arc::new(std::sync::Mutex::new(vec![]));
+        // viewer -> front -> (wifi or mobile) -> host, and back through either.
+        for network in [Arc::clone(&wifi), Arc::clone(&mobile)] {
+            let front = Arc::clone(&front);
+            tokio::spawn(async move {
+                let mut bytes = [0; 1500];
+                while let Ok(len) = network.recv(&mut bytes).await {
+                    let _ = front.send_to(&bytes[..len], viewer_addr).await;
+                }
+            });
+        }
+        let (networks, flag, seen) = ([Arc::clone(&wifi), Arc::clone(&mobile)], Arc::clone(&moved), Arc::clone(&last));
+        tokio::spawn(async move {
+            let mut bytes = [0; 1500];
+            while let Ok(len) = front.recv(&mut bytes).await {
+                *seen.lock().unwrap() = bytes[..len].to_vec();
+                let _ = networks[usize::from(flag.load(Ordering::Acquire))].send_to(&bytes[..len], host_addr).await;
+            }
+        });
+        let (mut host, mut viewer) = tokio::try_join!(
+            RawLink::new(host, wifi_addr, [1; 32], [2; 32], true),
+            RawLink::new(viewer, front_addr, [2; 32], [1; 32], false),
+        )?;
+        let settle = async |host: &mut RawLink, viewer: &mut RawLink, ms| {
+            let _ = tokio::time::timeout(Duration::from_millis(ms), async {
+                loop {
+                    tokio::select! { _ = host.next() => {}, _ = viewer.next() => {} }
+                }
+            }).await;
+        };
+        assert_eq!(host.route, wifi_addr);
+        moved.store(true, Ordering::Release);
+        viewer.send(Bytes::from_static(&[ChannelId::Audio as u8, 1])).await?;
+        settle(&mut host, &mut viewer, 300).await;
+        assert_eq!(host.route, mobile.local_addr()?);
+        // Both ways still work, and neither a copy nor junk from elsewhere moves it.
+        let copy = last.lock().unwrap().clone();
+        let stranger = UdpSocket::bind("127.0.0.1:0").await?;
+        stranger.send_to(&copy, host_addr).await?;
+        stranger.send_to(&[5; 200], host_addr).await?;
+        settle(&mut host, &mut viewer, 100).await;
+        assert_eq!(host.route, mobile.local_addr()?);
+        host.send(Bytes::from_static(&[ChannelId::Audio as u8, 2])).await?;
+        let reply = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                tokio::select! {
+                    result = host.next() => { result?; }
+                    message = viewer.next() => if let Incoming::Packet(bytes) = message? { return Ok::<_, anyhow::Error>(bytes); }
+                }
+            }
+        }).await??;
+        assert_eq!(&reply[..], [ChannelId::Audio as u8, 2]);
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1706,21 +1816,19 @@ mod tests {
                 is_keyframe: false,
                 payload: payload.clone(),
             };
-            let fixed = shards(frame(1), true)?;
             let balanced = shards_in(frame(1), true, true)?;
-            // No more packets than before, except where fixed groups padded the frame.
-            assert!(balanced.len() <= fixed.len(), "{data} packets: {} against {}", balanced.len(), fixed.len());
+            assert!(balanced.len() <= data + data.div_ceil(GROUP) * MAX_PARITY, "{data} packets: {}", balanced.len());
             let groups = data.div_ceil(GROUP);
             let sizes: Vec<_> = (0..groups).map(|group| group_len(data, group, true)).collect();
             assert_eq!(sizes.iter().sum::<usize>(), data);
             assert!(sizes.iter().max().unwrap() - sizes.iter().min().unwrap() <= 1);
-            // Losing the first MAX_PARITY packets of every group is still repaired.
+            // Losing as many packets of every group as it has repair packets is still repaired.
             let mut frame = Assembly::new(data, false);
             frame.balanced = true;
             for datagram in &balanced {
                 let group = usize::from(u16::from_be_bytes(datagram[6..8].try_into()?));
                 let shard = usize::from(u16::from_be_bytes(datagram[8..10].try_into()?));
-                if shard < MAX_PARITY.min(group_len(data, group, true)) {
+                if shard < parity_for(group_len(data, group, true), true) {
                     continue;
                 }
                 frame.put(group, group_len(data, group, true), shard, &datagram[HEADER..])?;

@@ -53,7 +53,7 @@ const themeOf = (id?: BaseTheme) => BASE_THEMES.find((theme) => theme.id === id)
 /** A small VmaX window drawn in a look's own colours, so a tile shows what you get. */
 function LookThumbnail({ base, accent, backdrop, radius }: { base: BaseTheme; accent: string; backdrop: BackdropKind; radius: number }) {
   const { colors } = themeOf(base);
-  const { image, size } = backdropStyle(backdrop);
+  const { image, size } = backdropStyle(backdrop, colors.text);
   return (
     <span className="vmax-thumb" aria-hidden="true" style={{
       "--vmax-text": colors.text, "--vmax-muted": colors.muted, "--vmax-card": colors.card, "--vmax-surface": colors.surface,
@@ -249,7 +249,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
   }
 
   const backdropTile = (id: BackdropKind, label: string) => {
-    const { image, size } = backdropStyle(id);
+    const { image, size } = backdropStyle(id, themeOf(appearance.base).colors.text);
     return (
       <button key={id} type="button" className="vmax-backdrop-choice" aria-pressed={appearance.backdrop === id} onClick={() => set({ backdrop: id })}>
         <span className="vmax-backdrop-swatch" aria-hidden="true" style={id === "wallpaper"
@@ -415,6 +415,26 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
           <span><strong>Compact spacing</strong></span>
           <input type="checkbox" role="switch" checked={appearance.compact} onChange={(event) => set({ compact: event.target.checked }, true)} />
         </label>
+        <label className="vmax-row-tight">
+          <span><strong>Stronger contrast</strong></span>
+          <input type="checkbox" role="switch" checked={appearance.contrast} onChange={(event) => set({ contrast: event.target.checked }, true)} />
+        </label>
+        <div className="vmax-row-tight">
+          <span><strong>Buttons</strong></span>
+          <div className="vmax-switch vmax-switch-small" role="group" aria-label="Buttons">
+            {([["flat", "Flat"], ["normal", "Normal"], ["deep", "Deep"]] as const).map(([keys, label]) => (
+              <button key={keys} type="button" aria-pressed={appearance.keys === keys} onClick={() => set({ keys }, true)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="vmax-row-tight">
+          <span><strong>Stream controls</strong></span>
+          <div className="vmax-switch vmax-switch-small" role="group" aria-label="Side for the stream controls">
+            {([["left", "Left"], ["right", "Right"]] as const).map(([overlaySide, label]) => (
+              <button key={overlaySide} type="button" aria-pressed={appearance.overlaySide === overlaySide} onClick={() => set({ overlaySide }, true)}>{label}</button>
+            ))}
+          </div>
+        </div>
       </section>
       )}
 

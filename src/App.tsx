@@ -56,6 +56,7 @@ import {
 import { declineKnock, grantKnock, type Knock, type MyComputer } from "./lib/friends";
 import { updateProfileAvatar } from "./lib/friends";
 import { useFriends } from "./lib/useFriends";
+import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
 import { useSocial } from "./lib/useSocial";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
@@ -332,6 +333,14 @@ export function App() {
     storeFlag("vmax.everyoneControls", !exclusiveInput);
   }, [hostOnlyInput, guestControllerOnly, exclusiveInput]);
   const [viewerRequest, setViewerRequest] = useState(false);
+  /** Guests waiting for a yes to change the shown screen, and guests that have it. */
+  const [screenRequests, setScreenRequests] = useState<number[]>([]);
+  const [screenSlots, setScreenSlots] = useState<Record<number, boolean>>({});
+  async function allowScreens(slot: number, allowed: boolean) {
+    await invoke("set_guest_screens", { slot, allowed });
+    setScreenRequests((waiting) => waiting.filter((other) => other !== slot));
+    setScreenSlots((now) => ({ ...now, [slot]: allowed }));
+  }
   const [displayError, setDisplayError] = useState("");
 
   async function refreshDisplays() {
@@ -363,6 +372,9 @@ export function App() {
   const notify = useCallback((text: string) => {
     const notice = { id: nextNotice.current++, text, expires: Date.now() + 4_000 };
     setPlayerNotices((previous) => [...previous.slice(-7), notice]);
+  }, []);
+  useEffect(() => {
+    if (hasTauriRuntime()) void applySoundChoice(loadSoundChoice()).catch(() => {});
   }, []);
   const social = useSocial(telemetry.phase === "connected", notify);
   const [uiError, setUiError] = useState<string | null>(null);
@@ -595,7 +607,11 @@ export function App() {
     const unlistenPresence = listen<{ slot: number; joined: boolean }>("vmax://player-presence", ({ payload }) => {
       notify(`Player ${payload.slot + 1} ${payload.joined ? "joined" : "left"}`);
       if (!payload.joined && payload.slot === 0) setViewerRequest(false);
+      setScreenRequests((waiting) => waiting.filter((slot) => slot !== payload.slot));
+      setScreenSlots((now) => ({ ...now, [payload.slot]: false }));
     });
+    const unlistenScreens = listen<number>("vmax://screen-request", ({ payload }) =>
+      setScreenRequests((waiting) => waiting.includes(payload) ? waiting : [...waiting, payload]));
     const unlistenJoin = listen("vmax://join-request", () => setViewerRequest(true));
 
     const unlistenTel = listen<NetworkTelemetry>("vmax://telemetry", (event) => {
@@ -668,6 +684,7 @@ export function App() {
     return () => {
       unlistenPresence.then((f) => f()).catch(() => {});
       unlistenJoin.then((f) => f()).catch(() => {});
+      unlistenScreens.then((f) => f()).catch(() => {});
       unlistenTel.then((f) => f()).catch(() => {});
       unlistenHw.then((f) => f()).catch(() => {});
       unlistenLog.then((f) => f()).catch(() => {});
@@ -1434,6 +1451,16 @@ export function App() {
           </div>
         </aside>
       )}
+      {isConnected && view === "hosting" && screenRequests.length > 0 && (
+        <aside role="alertdialog" aria-label="Guest wants to change the screen" className="fixed z-[90] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
+          <h2 className="font-semibold">{telemetry.guests?.find((guest) => guest.slot === screenRequests[0])?.name ?? `Player ${screenRequests[0] + 1}`} wants to change the screen</h2>
+          <p>They can then switch between this PC’s screens until they leave.</p>
+          <div className="vmax-chip-row">
+            <button type="button" className="vmax-primary" onClick={() => void allowScreens(screenRequests[0], true).catch((error) => setUiError(String(error)))}>Allow</button>
+            <button type="button" className="vmax-secondary" onClick={() => void allowScreens(screenRequests[0], false).catch((error) => setUiError(String(error)))}>Don’t allow</button>
+          </div>
+        </aside>
+      )}
       {canHost && friendRequests.length > 0 && (
         <aside aria-label="Friend requests" className="fixed z-[70] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-2 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">Join requests</h2>
@@ -1550,6 +1577,8 @@ export function App() {
                   await invoke("set_guest_slot_permissions", { slot, ...permissions });
                   friendsState.setSlotPermissions((previous) => ({ ...previous, [slot]: permissions }));
                 }}
+                screenSlots={screenSlots}
+                onScreenSlot={allowScreens}
                 onRemoveGuest={async (slot) => { await invoke("remove_guest", { slot }); }}
                 friendSlots={friendsState.friendSlots}
                 friends={friendsState.friends}

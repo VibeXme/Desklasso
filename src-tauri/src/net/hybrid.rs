@@ -1,6 +1,6 @@
 //! Persistent, authenticated room with separate transport and queues per viewer.
 pub(crate) mod motion;
-mod raw;
+pub(crate) mod raw;
 mod rtc;
 mod setup;
 

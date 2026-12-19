@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /*
- * One flat surface per level, one accent, hairline borders. Depth comes from
- * the three surface steps, not from shadows or glows.
+ * One surface per level, one accent. Panels take their material from the theme
+ * ("Each theme is made of something"); buttons are keys you can press.
  */
 :root {
   color-scheme: dark;
@@ -736,7 +736,7 @@ label.vmax-row-tight { cursor: pointer; }
 .vmax-my-look { position: relative; display: grid; }
 .vmax-my-look > .vmax-icon-button { position: absolute; top: 8px; right: 8px; }
 .vmax-look:hover { border-color: color-mix(in srgb, var(--vmax-control-border), var(--vmax-text) 25%); }
-.vmax-look[aria-pressed="true"] { border-color: var(--vmax-accent); box-shadow: 0 0 0 1px var(--vmax-accent); }
+.vmax-look[aria-pressed="true"] { border-color: var(--vmax-accent); }
 .vmax-look > strong { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; padding-inline: 3px; font-size: 13px; font-weight: 600; }
 .vmax-look > strong svg { flex: none; color: var(--vmax-accent); }
 .vmax-look > small { padding-inline: 3px; color: var(--vmax-muted); font-size: 11.5px; line-height: 1.35; }
@@ -885,13 +885,13 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 
 /* ---------- Chat, files and voice ---------- */
 
-.vmax-social { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; gap: 8px; min-height: 0; height: 100%; color: var(--vmax-text); font-size: 13px; }
+.vmax-social { display: flex; flex-direction: column; gap: 8px; min-height: 0; height: 100%; color: var(--vmax-text); font-size: 13px; }
 .vmax-social header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .vmax-people { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .vmax-people li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border: 1px solid var(--vmax-line); border-radius: 9999px; color: var(--vmax-muted); font-size: 12px; overflow-wrap: anywhere; }
 .vmax-people li[data-voice="true"] { color: var(--vmax-text); }
 .vmax-people li[data-speaking="true"] { border-color: var(--vmax-ok); box-shadow: 0 0 0 1px var(--vmax-ok); }
-.vmax-chat { display: flex; flex-direction: column; gap: 8px; min-height: 0; margin: 0; padding: 2px 4px 2px 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; user-select: text; }
+.vmax-chat { flex: 1 1 0; display: flex; flex-direction: column; gap: 8px; min-height: 0; margin: 0; padding: 2px 4px 2px 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; user-select: text; }
 .vmax-chat > li { max-width: 90%; align-self: flex-start; }
 .vmax-chat > li[data-mine="true"] { align-self: flex-end; }
 .vmax-chat small { display: block; color: var(--vmax-muted); font-size: 11.5px; }
@@ -902,7 +902,16 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-chat-file svg { flex: none; }
 .vmax-social form { display: flex; gap: 6px; }
 .vmax-social form input:not([type="file"]) { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
+.vmax-chat a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.vmax-chat time { font-variant-numeric: tabular-nums; }
+/* More lines by the same person sit closer together. */
+.vmax-chat > li:not(:first-child):not(:has(> small)) { margin-top: -5px; }
+.vmax-voice-options, .vmax-sound-devices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.vmax-voice-options { max-height: 14rem; padding: 10px; overflow-y: auto; border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius); background: var(--vmax-card); }
+.vmax-sound-devices .stream-setting { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); }
+.vmax-sound-devices select { width: 100%; max-width: none; background: var(--vmax-base); text-overflow: ellipsis; }
 .vmax-host-social { height: 22rem; }
+.vmax-host-social:has(.vmax-voice-options) { height: 34rem; }
 /* Solid, like the stats bar: anything see-through shows black over native video. */
 .stream-social {
   position: absolute; top: 4px; right: 12px; bottom: 12px; z-index: 40;
@@ -931,46 +940,187 @@ html[data-surface="light"] .vmax-nav button[aria-pressed="true"] {
   box-shadow: 0 1px 3px rgb(15 23 42 / 7%);
 }
 
-html:not(.vmax-streaming)[data-base="paper"] .vmax-glass-card,
-html:not(.vmax-streaming)[data-base="paper"] .vmax-group,
-html:not(.vmax-streaming)[data-base="paper"] .vmax-list,
-html:not(.vmax-streaming)[data-base="paper"] .vmax-settings-panel {
-  border-color: color-mix(in srgb, #9a4a2e 16%, var(--vmax-line));
-  box-shadow: 0 2px 10px rgb(68 48 24 / 8%), inset 0 1px 0 rgb(255 253 248 / 75%);
+/*
+ * Buttons are keys: a visible edge below, a short way down, and a toggle that is on stays down.
+ * `translate` is used because some buttons are already placed with `transform`.
+ */
+:root {
+  --key-depth: 3px;
+  /* Lighter than the key on dark looks: a darker edge would vanish into the background. */
+  --key-edge: color-mix(in srgb, var(--vmax-card), var(--vmax-text) 26%);
+  --key-shine: inset 0 1px 0 rgb(255 255 255 / 13%);
+  --key-ring: 0 0 0 0 transparent;
 }
-html:not(.vmax-streaming)[data-base="paper"] .vmax-primary:not(:disabled) {
-  box-shadow: 0 2px 0 color-mix(in srgb, #9a4a2e 55%, #000);
+html[data-surface="light"] { --key-edge: color-mix(in srgb, var(--vmax-card), var(--vmax-text) 42%); --key-shine: inset 0 1px 0 rgb(255 255 255 / 75%); }
+html[data-keys="flat"] { --key-depth: 0px !important; --key-shine: inset 0 0 0 0 transparent !important; }
+html[data-keys="deep"] { --key-depth: 6px !important; }
+.vmax-stream-page { --key-depth: 0px; } /* An edge would stick out over the video. */
+:where(button, summary, [role="button"], label.vmax-secondary):not(:disabled, [aria-disabled="true"], .touch-gamepad-control) {
+  transition: translate .16s cubic-bezier(.3, 1.7, .5, 1), box-shadow .16s ease-out, background-color .12s, border-color .12s, color .12s, filter .12s;
+}
+:where(button, summary, [role="button"], label.vmax-secondary):not(:disabled, [aria-disabled="true"], .touch-gamepad-control):active {
+  translate: 0 1px;
+  filter: brightness(.9);
+  transition-duration: .04s;
+}
+:is(.vmax-primary, .vmax-secondary, .vmax-tile, .vmax-device, .vmax-icon-button, .vmax-look, .vmax-theme):not(:disabled) {
+  box-shadow: var(--key-shine), var(--key-ring), 0 var(--key-depth) 0 var(--key-edge);
+}
+:is(.vmax-primary, .vmax-tile-primary):not(:disabled) { --key-edge: color-mix(in srgb, var(--vmax-accent), #000 48%); }
+.vmax-look[aria-pressed="true"] { --key-ring: 0 0 0 1px var(--vmax-accent); }
+:is(.vmax-secondary, .vmax-icon-button, .vmax-theme)[aria-pressed="true"]:not(:disabled) {
+  translate: 0 calc(var(--key-depth) - 1px);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 28%), 0 1px 0 var(--key-edge);
+}
+:is(.vmax-primary, .vmax-secondary, .vmax-tile, .vmax-device, .vmax-icon-button, .vmax-look, .vmax-theme):not(:disabled):active {
+  translate: 0 max(var(--key-depth), 1px);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 38%), var(--key-ring), 0 0 0 var(--key-edge);
+}
+/* Rows of a list have no edge of their own; they only sink. */
+.vmax-list .vmax-device:not(:disabled) { box-shadow: none; }
+.vmax-list .vmax-device:not(:disabled):active,
+:is(.vmax-nav, .vmax-switch, .vmax-seg) button:not(:disabled):active { translate: 0 1px; box-shadow: inset 0 2px 6px rgb(0 0 0 / 34%); }
+@media (prefers-reduced-motion: reduce) {
+  :is(button, summary, [role="button"], label.vmax-secondary) { translate: none !important; transition: none !important; }
 }
 
-html:not(.vmax-streaming)[data-base="retro"] .vmax-glass-card,
-html:not(.vmax-streaming)[data-base="retro"] .vmax-settings-panel {
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--vmax-accent) 26%, transparent),
-    0 10px 28px rgb(10 4 28 / 38%);
+/*
+ * Each theme is made of something. Gradients go while a stream runs; flat ink lines cost nothing and stay.
+ */
+html:not(.vmax-streaming)[data-base="obsidian"] .vmax-glass-card { /* A cut face on black glass. */
+  background-image: linear-gradient(118deg, color-mix(in srgb, var(--vmax-accent) 9%, transparent) 0 17%, rgb(255 255 255 / 2.5%) 17.1% 29%, transparent 29.1%);
 }
-@media (min-width: 761px) and (pointer: fine) {
-  html:not(.vmax-streaming)[data-base="retro"] .vmax-nav button[aria-pressed="true"] {
-    box-shadow: inset 3px 0 0 var(--vmax-accent);
-  }
+html:not(.vmax-streaming)[data-base="midnight"] .vmax-glass-card { /* Corner brackets of a cockpit display. */
+  --bracket: color-mix(in srgb, var(--vmax-accent), transparent 25%);
+  border-radius: min(var(--vmax-radius-lg), 5px);
+  background-image:
+    conic-gradient(from 90deg at 2px 2px, transparent 90deg, var(--bracket) 0),
+    conic-gradient(from 180deg at calc(100% - 2px) 2px, transparent 90deg, var(--bracket) 0),
+    conic-gradient(from 0deg at 2px calc(100% - 2px), transparent 90deg, var(--bracket) 0),
+    conic-gradient(from 270deg at calc(100% - 2px) calc(100% - 2px), transparent 90deg, var(--bracket) 0);
+  background-size: 16px 16px;
+  background-position: 0 0, 100% 0, 0 100%, 100% 100%;
+  background-repeat: no-repeat;
 }
-
-html:not(.vmax-streaming)[data-base="ink"] .vmax-glass-card,
-html:not(.vmax-streaming)[data-base="ink"] .vmax-group,
-html:not(.vmax-streaming)[data-base="ink"] .vmax-list,
-html:not(.vmax-streaming)[data-base="ink"] .vmax-settings-panel {
-  border-width: 1.5px;
-  border-color: #20201f;
-  box-shadow: 2px 2px 0 color-mix(in srgb, #0e0e0e, transparent 78%);
+html:not(.vmax-streaming)[data-base="graphite"] .vmax-glass-card { /* A machined plate with a painted stripe. */
+  background-image:
+    linear-gradient(100deg, var(--vmax-accent) 0 34px, transparent 34.5px 39px, var(--vmax-accent) 39.5px 44px, transparent 44.5px),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 1.6%) 0 1px, transparent 1px 3px);
+  background-size: 100% 3px, auto;
+  background-repeat: no-repeat, repeat;
 }
-html:not(.vmax-streaming)[data-base="ink"] .vmax-primary:not(:disabled) {
-  box-shadow: 2px 2px 0 color-mix(in srgb, #0e0e0e, transparent 58%);
+html:not(.vmax-streaming)[data-base="umber"] :is(.vmax-glass-card, .vmax-group) { /* Stitched leather. */
+  outline: 1.5px dashed color-mix(in srgb, var(--vmax-accent), transparent 58%);
+  outline-offset: -6px;
 }
-
-html:not(.vmax-streaming)[data-base="frost"] .vmax-glass-card {
+html:not(.vmax-streaming)[data-base="evergreen"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-look, .vmax-primary) { /* Leaves. */
+  border-radius: calc(var(--vmax-radius-lg) * 1.9) 4px;
+}
+html:not(.vmax-streaming)[data-base="plum"] :is(.vmax-primary, .vmax-secondary, .vmax-icon-button) { border-radius: 9999px; } /* Petals. */
+html:not(.vmax-streaming)[data-base="plum"] .vmax-glass-card {
+  border-radius: calc(var(--vmax-radius-lg) * 1.8) calc(var(--vmax-radius-lg) * 1.8) calc(var(--vmax-radius-lg) * 1.8) 4px;
+  background-image: radial-gradient(90px 70px at 100% 0, color-mix(in srgb, var(--vmax-accent) 20%, transparent), transparent);
+}
+html:not(.vmax-streaming)[data-base="retro"] :is(.vmax-glass-card, .vmax-settings-panel) { /* Cel paint and a neon edge. */
+  border-color: color-mix(in srgb, var(--vmax-accent), transparent 45%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--vmax-accent) 40%, transparent), 4px 4px 0 color-mix(in srgb, #5ad7ff, transparent 62%);
+}
+html:not(.vmax-streaming)[data-base="retro"] :is(.vmax-primary, .vmax-tile-primary):not(:disabled) {
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--vmax-accent), #ffb469 55%) 0 48%, var(--vmax-accent) 48.5%);
+}
+html:not(.vmax-streaming)[data-base="retro"] .vmax-nav button[aria-pressed="true"] { background: linear-gradient(90deg, color-mix(in srgb, var(--vmax-accent), transparent 62%), transparent); }
+html:not(.vmax-streaming)[data-base="frost"] .vmax-glass-card { /* A thick pane of ice. */
   background: color-mix(in srgb, var(--vmax-card) var(--vmax-glass-alpha), rgb(255 255 255 / 40%));
+  box-shadow: inset 0 0 0 3px rgb(255 255 255 / 60%), inset 0 0 18px color-mix(in srgb, var(--vmax-accent) 12%, transparent), 0 4px 14px rgb(15 23 42 / 8%);
 }
+html:not(.vmax-streaming)[data-base="paper"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-settings-panel) { /* Sheets from a notebook. */
+  border-color: color-mix(in srgb, #9a4a2e 16%, var(--vmax-line));
+  box-shadow: 0 1px 0 var(--vmax-card), 0 2px 0 var(--vmax-line), 0 3px 0 var(--vmax-card), 0 4px 0 var(--vmax-line), 0 8px 14px rgb(68 48 24 / 10%);
+}
+html:not(.vmax-streaming)[data-base="paper"] .vmax-glass-card { background-image: linear-gradient(90deg, transparent 7px, rgb(196 68 54 / 38%) 7px 8px, transparent 8px); }
 
-html.vmax-streaming :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-primary, .vmax-nav button, .vmax-settings-panel) {
+/* Blueprint: drawn, not filled. */
+html[data-base="blueprint"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-settings-panel) {
+  border-color: color-mix(in srgb, var(--vmax-text), transparent 30%);
+  box-shadow: inset 0 0 0 3px var(--vmax-surface), inset 0 0 0 4px color-mix(in srgb, var(--vmax-text), transparent 68%);
+}
+html[data-base="blueprint"] :is(.vmax-secondary, .vmax-icon-button, .vmax-look) { border-style: dashed; border-color: color-mix(in srgb, var(--vmax-text), transparent 45%); }
+html[data-base="blueprint"] :is(h1, h2, .vmax-section-title) { font-family: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; letter-spacing: .04em; text-transform: uppercase; }
+
+/* Pocket: hard pixels, four greens. */
+html[data-base="pocket"] { --key-edge: var(--vmax-text); --key-shine: inset 0 0 0 0 transparent; }
+html[data-base="pocket"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-settings-panel, .vmax-tiles > div) {
+  border: 3px solid var(--vmax-text); border-radius: 0; box-shadow: 4px 4px 0 color-mix(in srgb, var(--vmax-text), transparent 55%);
+}
+html[data-base="pocket"] :is(.vmax-primary, .vmax-secondary, .vmax-icon-button, .vmax-tile, .vmax-look, .vmax-theme, .vmax-chip, .vmax-badge, .vmax-nav-badge, .vmax-nav button, .vmax-switch, .vmax-switch button) { border-radius: 0; }
+html[data-base="pocket"] :is(.vmax-primary, .vmax-secondary, .vmax-icon-button, .vmax-look, .vmax-theme) { border: 2px solid var(--vmax-text); }
+html[data-base="pocket"] :is(h1, h2, .vmax-section-title, .vmax-nav button, .vmax-primary, .vmax-secondary) { font-family: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; font-weight: 700; }
+html[data-base="pocket"] .vmax-nav button[aria-pressed="true"] { background: var(--vmax-text); color: var(--vmax-card); }
+html[data-base="pocket"] .vmax-nav button[aria-pressed="true"] svg { color: inherit; }
+
+/*
+ * Manga Ink: a printed page. Thick panel frames, screentone, black caption boxes, lettered
+ * headings with a misprinted red plate, speech bubbles. No gradients, no blur, no soft shadows.
+ */
+html[data-base="ink"] {
+  --ink-red: #c22f22;
+  --ink-tone: radial-gradient(circle, color-mix(in srgb, var(--vmax-text) 34%, transparent) 1.1px, transparent 1.6px) 0 0 / 5px 5px;
+  --ink-letters: Impact, Haettenschweiler, "Arial Black", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --key-depth: 4px;
+  --key-edge: var(--vmax-text);
+  --key-shine: inset 0 0 0 0 transparent;
+}
+html[data-base="ink"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-this-computer, .vmax-settings-panel, .vmax-knocks, .vmax-tiles > div) {
+  border: 3px solid var(--vmax-text);
+  border-radius: 2px;
+  background: var(--vmax-card);
+  box-shadow: 5px 5px 0 var(--vmax-text);
+}
+html[data-base="ink"] .vmax-nav { border-color: var(--vmax-text); border-right-width: 3px; background: var(--ink-tone), var(--vmax-surface); }
+html[data-base="ink"] .vmax-titlebar { border-bottom: 3px solid var(--vmax-text); background: var(--vmax-card); }
+html[data-base="ink"] .vmax-nav button { border: 2px solid transparent; border-radius: 0; color: var(--vmax-text); font-weight: 700; }
+html[data-base="ink"] .vmax-nav button:hover { border-color: var(--vmax-text); background: var(--vmax-card); }
+html[data-base="ink"] .vmax-nav button[aria-pressed="true"] { background: var(--vmax-text); color: var(--vmax-card); box-shadow: 3px 3px 0 var(--ink-red); }
+html[data-base="ink"] .vmax-nav button[aria-pressed="true"] svg { color: inherit; }
+html[data-base="ink"] h1 {
+  font-family: var(--ink-letters); font-size: 34px; font-style: italic; font-weight: 400; letter-spacing: .02em; line-height: 1.1; text-transform: uppercase;
+  text-shadow: 2px 2px 0 var(--vmax-base), 4px 4px 0 var(--ink-red);
+}
+/* The page inside its frame: text never sits on the speed lines. */
+html[data-base="ink"] .vmax-workspace .vmax-panel {
+  --page: clamp(8px, 2vw, 20px);
+  background: var(--vmax-base); box-shadow: 0 0 0 var(--page) var(--vmax-base); outline: 3px solid var(--vmax-text); outline-offset: var(--page);
+}
+html[data-base="ink"] .vmax-workspace .vmax-panel .vmax-panel { box-shadow: none; outline: none; }
+html[data-base="ink"] :is(.vmax-panel, .vmax-settings-panel) h2:not(.vmax-section-title) { font-family: var(--ink-letters); font-size: 18px; font-weight: 400; letter-spacing: .03em; }
+html[data-base="ink"] .vmax-section-title { justify-self: start; width: fit-content; padding: 2px 10px 3px; background: var(--vmax-text); color: var(--vmax-card) !important; }
+html[data-base="ink"] .vmax-kicker { color: var(--ink-red) !important; }
+html[data-base="ink"] :is(.vmax-primary, .vmax-secondary, .vmax-tile, .vmax-icon-button, .vmax-look, .vmax-theme) {
+  border: 2px solid var(--vmax-text); border-radius: 2px;
+}
+html[data-base="ink"] :is(.vmax-primary, .vmax-secondary, .vmax-tile, .vmax-icon-button, .vmax-look, .vmax-theme):not(:disabled) { color: var(--vmax-text); box-shadow: var(--key-depth) var(--key-depth) 0 var(--key-edge); }
+html[data-base="ink"] :is(.vmax-primary, .vmax-tile-primary):not(:disabled) { --key-edge: var(--ink-red); color: var(--vmax-accent-text); font-weight: 750; letter-spacing: .02em; }
+html[data-base="ink"] :is(.vmax-secondary, .vmax-tile:not(.vmax-tile-primary), .vmax-icon-button):hover:not(:disabled) { border-color: var(--vmax-text); background: var(--ink-tone), var(--vmax-card); }
+html[data-base="ink"] .vmax-danger-button:not(:disabled) { color: var(--ink-red); }
+html[data-base="ink"] :is(.vmax-secondary, .vmax-icon-button, .vmax-theme)[aria-pressed="true"]:not(:disabled) { translate: max(var(--key-depth) - 1px, 0px) max(var(--key-depth) - 1px, 0px); background: var(--vmax-text); color: var(--vmax-card); box-shadow: 1px 1px 0 var(--key-edge); }
+html[data-base="ink"] .vmax-look[aria-pressed="true"] { --key-edge: var(--ink-red); }
+html[data-base="ink"] :is(.vmax-primary, .vmax-secondary, .vmax-tile, .vmax-icon-button, .vmax-look, .vmax-theme):not(:disabled):active { translate: var(--key-depth) var(--key-depth); box-shadow: 0 0 0 var(--key-edge); filter: none; }
+html[data-base="ink"] :is(.vmax-switch, .vmax-seg) { border: 2px solid var(--vmax-text); border-radius: 2px; background: var(--vmax-card); }
+html[data-base="ink"] :is(.vmax-switch, .vmax-seg) button { border-radius: 0; color: var(--vmax-text); }
+html[data-base="ink"] :is(.vmax-switch, .vmax-seg) button[aria-pressed="true"] { background: var(--vmax-text); color: var(--vmax-card); box-shadow: none; }
+html[data-base="ink"] .vmax-chip { border: 2px solid var(--vmax-text); background: var(--vmax-card); color: var(--vmax-text); }
+html[data-base="ink"] :is(.vmax-badge, .vmax-nav-badge) { border-radius: 0; background: var(--ink-red); color: #fff; }
+html[data-base="ink"] :is(.vmax-form, .vmax-row, .vmax-shell, .vmax-account-panel) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) { border: 2px solid var(--vmax-text); border-radius: 2px; }
+html[data-base="ink"] :focus-visible { outline-color: #c22f22; }
+html[data-base="ink"] :is(.vmax-chat p, .vmax-chat-file) { position: relative; margin-bottom: 7px; border: 2px solid var(--vmax-text); border-radius: 18px; background: var(--vmax-card); }
+html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file) { background: var(--vmax-text); color: var(--vmax-card); }
+html[data-base="ink"] .vmax-chat :is(p, .vmax-chat-file)::after { /* The tail of the bubble. */
+  content: ""; position: absolute; left: 18px; bottom: -9px; width: 14px; height: 9px;
+  background: var(--vmax-text); clip-path: polygon(0 0, 100% 0, 10% 100%);
+}
+html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file)::after { left: auto; right: 18px; transform: scaleX(-1); }
+
+.vmax-stream-page :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-primary, .vmax-settings-panel) {
   box-shadow: none !important;
 }
 
@@ -1030,3 +1180,20 @@ html.vmax-streaming :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-primary
 .vmax-preview-menu span { padding: 6px 10px; border-radius: 8px; background: #ffffff12; }
 @media (max-width: 640px) { .vmax-preview-frame[data-device="phone"] { aspect-ratio: 19.5 / 9; border-width: 4px; border-radius: 18px; } }
 .vmax-preview-frame[data-device="phone"] .vmax-preview-tag { left: 50%; transform: translateX(-50%); bottom: 12px; }
+
+/* ---------- Other devices ---------- */
+
+/* The dropdown list of a select is drawn by the system: give it the theme's own colours. */
+select option { background-color: var(--vmax-surface); color: var(--vmax-text); }
+/* WebViews from before 2023 can't mix colours, and panels would turn see-through. */
+@supports not (color: color-mix(in srgb, red, blue)) {
+  :root {
+    --vmax-control-border: var(--vmax-line);
+    --vmax-glass: var(--vmax-surface);
+    --vmax-glass-strong: var(--vmax-card);
+    --vmax-glass-edge: var(--vmax-line);
+    --key-edge: var(--vmax-line);
+  }
+}
+html[data-overlay-side="right"] [data-native-video-group] { left: auto; right: .75rem; grid-template-columns: 1fr auto auto; justify-items: end; }
+html[data-overlay-side="right"] .stream-social { right: auto; left: 12px; }

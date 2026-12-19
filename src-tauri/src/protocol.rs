@@ -669,6 +669,9 @@ pub enum ControlMessage {
         current: Option<String>,
         /// False while the host keeps control to itself; the viewer then only sees the list.
         can_switch: bool,
+        /// This viewer may ask for another screen; the host's owner then says yes or no.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_ask: bool,
     },
     /// Show another of the host's screens. `None` goes back to Automatic.
     SwitchDisplay {
@@ -1846,8 +1849,9 @@ mod display_switch_tests {
             ],
             current: Some(r"\\.\DISPLAY2".into()),
             can_switch: true,
+            can_ask: false,
         };
-        let ControlMessage::HostDisplays { displays, current, can_switch } = round_trip(&list) else {
+        let ControlMessage::HostDisplays { displays, current, can_switch, .. } = round_trip(&list) else {
             panic!("wrong message");
         };
         assert_eq!(displays.len(), 2);

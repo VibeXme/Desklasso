@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { diagnose, recordProblem, type StreamSample } from "../src/lib/streamHealth.ts";
+import { addSecond, diagnose, NEW_SESSION, recordProblem, sessionReport, type StreamSample } from "../src/lib/streamHealth.ts";
 
 const good: StreamSample = { captureFps: 60, receivedFps: 58, usualFps: 58, drawnFps: 58, lostFrames: 0, lossPct: 0, pingMs: 18, jitterMs: 1, encodeMs: 7, relayed: false };
 
@@ -25,4 +25,13 @@ test("a swinging ping that costs frames is still an unstable network", () => {
 test("an encoder that takes 119 ms a frame is the host's problem, not the network's", () => {
   const health = diagnose({ ...good, captureFps: 6, receivedFps: 6, usualFps: 7, drawnFps: 6, encodeMs: 118.75, jitterMs: 35 });
   assert.deepEqual([health.level, health.label], ["poor", "Host is busy"]);
+});
+
+test("the session summary counts stretches of trouble, not seconds", () => {
+  const bad = diagnose({ ...good, receivedFps: 40, drawnFps: 40, jitterMs: 35 });
+  const seconds = [good, good, bad, bad, good, bad].map((item) => ("level" in item ? item : diagnose(item)));
+  const total = seconds.reduce((sum, health, index) => addSecond(sum, health, 20 + index * 2), NEW_SESSION);
+  assert.deepEqual([total.seconds, total.stretches, total.longest, total.causes["Unstable network"], total.pingMax], [6, 2, 2, 3, 30]);
+  assert.match(sessionReport(total), /50\.0 % without trouble[\s\S]*20\.0 times a minute, longest 2 s[\s\S]*25 ms average/);
+  assert.match(sessionReport(NEW_SESSION), /nothing measured/);
 });

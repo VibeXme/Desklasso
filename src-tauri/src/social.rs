@@ -539,6 +539,28 @@ pub async fn set_voice(
     Ok(problem)
 }
 
+/// How loud one person is for me, 0 to 200%.
+#[tauri::command]
+pub fn set_person_volume(state: State<'_, AppState>, who: u8, percent: u16) -> Result<(), String> {
+    if let Some(voice) = state.voice.lock().map_err(|e| e.to_string())?.as_ref() {
+        voice.set_volume(who, percent);
+    }
+    Ok(())
+}
+
+/// The microphones and speakers of this device.
+#[tauri::command]
+pub async fn sound_devices() -> Result<serde_json::Value, String> {
+    let (inputs, outputs) = tauri::async_runtime::spawn_blocking(crate::audio::sound_devices).await.map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "inputs": inputs, "outputs": outputs }))
+}
+
+/// The microphone for voice and the speaker for voice and the stream. Takes effect at once.
+#[tauri::command]
+pub fn set_sound_devices(input: Option<String>, output: Option<String>) {
+    crate::audio::choose_sound_devices(input, output);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,7 +4,7 @@
  * blur and backdrop off (see App.css), so the look never costs a frame.
  */
 
-export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost" | "paper" | "retro" | "ink" | "evergreen" | "plum" | "umber";
+export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost" | "paper" | "retro" | "ink" | "evergreen" | "plum" | "umber" | "blueprint" | "pocket";
 export type AccentMode = "auto" | "swatch" | "custom";
 export type BackdropKind =
   | "aurora"
@@ -19,6 +19,9 @@ export type BackdropKind =
   | "cyber"
   | "paper"
   | "halftone"
+  | "manga"
+  | "blueprint"
+  | "lcd"
   | "bokeh"
   | "carbon"
   | "horizon"
@@ -57,9 +60,18 @@ export interface Appearance {
   compact: boolean;
   /** How strongly the backdrop shows in %, 0 to 100. */
   backdropStrength: number;
+  /** How far buttons stand out. */
+  keys: KeyDepth;
+  /** Stronger text, lines and edges. */
+  contrast: boolean;
+  /** The corner the stream's stats bar sits in; chat takes the other one. */
+  overlaySide: OverlaySide;
   customCss: string;
   customCssOn: boolean;
 }
+
+export type KeyDepth = "flat" | "normal" | "deep";
+export type OverlaySide = "left" | "right";
 
 export const BASE_THEMES: { id: BaseTheme; name: string; light: boolean; colors: Record<string, string> }[] = [
   { id: "obsidian", name: "Obsidian", light: false, colors: { base: "#0a0e11", surface: "#10171b", card: "#19242a", line: "#2a3a43", text: "#eaf0f2", muted: "#b1bcc2", soft: "#c0cacf", softer: "#d0d8dc" } },
@@ -69,9 +81,11 @@ export const BASE_THEMES: { id: BaseTheme; name: string; light: boolean; colors:
   { id: "evergreen", name: "Evergreen", light: false, colors: { base: "#07120e", surface: "#0d1d17", card: "#152f25", line: "#284b3c", text: "#e9f5ef", muted: "#adc9bc", soft: "#bdd6ca", softer: "#cde3d9" } },
   { id: "plum", name: "Plum", light: false, colors: { base: "#140c17", surface: "#1d1323", card: "#2c1d34", line: "#4a3155", text: "#f9eef6", muted: "#cfb9d5", soft: "#dbc8e0", softer: "#e7d8eb" } },
   { id: "retro", name: "Violet Night", light: false, colors: { base: "#110a2a", surface: "#1a113e", card: "#281b58", line: "#463486", text: "#f7efff", muted: "#cbbeea", soft: "#d8ccf2", softer: "#e4daf9" } },
+  { id: "blueprint", name: "Blueprint", light: false, colors: { base: "#0d2c5c", surface: "#113567", card: "#17407a", line: "#5f8bc9", text: "#f2f7ff", muted: "#c6d8f3", soft: "#d3e1f6", softer: "#e0eafa" } },
   { id: "frost", name: "Frost", light: true, colors: { base: "#e8eef3", surface: "#f5f8fa", card: "#ffffff", line: "#cdd8e0", text: "#12181c", muted: "#3d4951", soft: "#364248", softer: "#293238" } },
   { id: "paper", name: "Paper", light: true, colors: { base: "#efe6d4", surface: "#f8f1e4", card: "#fffaf0", line: "#d5c6ab", text: "#2a2116", muted: "#594c3a", soft: "#4a3e2f", softer: "#3b3124" } },
-  { id: "ink", name: "Ink", light: true, colors: { base: "#f3f3f0", surface: "#fafaf8", card: "#ffffff", line: "#bdbdb7", text: "#0e0e0e", muted: "#3e3e3c", soft: "#2e2e2d", softer: "#1f1f1e" } },
+  { id: "ink", name: "Ink", light: true, colors: { base: "#e9dfc8", surface: "#f6efdd", card: "#fdf8ea", line: "#8d8470", text: "#15120d", muted: "#453e32", soft: "#383227", softer: "#28231b" } },
+  { id: "pocket", name: "Pocket", light: true, colors: { base: "#a9b673", surface: "#c0cb90", card: "#ced8a5", line: "#66763f", text: "#13200c", muted: "#2d401d", soft: "#263718", softer: "#1c2b12" } },
 ];
 
 export const ACCENT_SWATCHES = ["#2ad3e0", "#4c8dff", "#8b7bff", "#ff6fae", "#f2a541", "#5fd38d", "#e6e7ea"];
@@ -95,6 +109,9 @@ export const DEFAULT_APPEARANCE: Appearance = {
   font: "default",
   compact: false,
   backdropStrength: 100,
+  keys: "normal",
+  contrast: false,
+  overlaySide: "left",
   customCss: "",
   customCssOn: false,
 };
@@ -107,7 +124,9 @@ export const PRESETS: { id: string; name: string; note: string; values: Partial<
   { id: "daylight-frost", name: "Daylight Frost", note: "Light surfaces for bright rooms", values: { base: "frost", accentMode: "swatch", accent: "#0b6f78", blur: 18, opacity: 78, saturation: 120, radius: 12, backdrop: "aurora" } },
   { id: "paper", name: "Paper", note: "Warm cream, ink text, no blur", values: { base: "paper", accentMode: "swatch", accent: "#9a4a2e", blur: 0, opacity: 100, saturation: 100, radius: 10, backdrop: "paper" } },
   { id: "retro-anime", name: "Retro Anime", note: "90s sunset, neon pink", values: { base: "retro", accentMode: "swatch", accent: "#ff5fa2", blur: 14, opacity: 82, saturation: 152, radius: 16, backdrop: "sunset" } },
-  { id: "manga-ink", name: "Manga Ink", note: "Black and white, sharp corners", values: { base: "ink", accentMode: "swatch", accent: "#141414", blur: 0, opacity: 100, saturation: 100, radius: 4, backdrop: "halftone" } },
+  { id: "manga-ink", name: "Manga Ink", note: "A printed 80s manga page", values: { base: "ink", accentMode: "swatch", accent: "#15120d", blur: 0, opacity: 100, saturation: 100, radius: 4, backdrop: "manga" } },
+  { id: "pocket-89", name: "Pocket ’89", note: "Four greens on an old handheld", values: { base: "pocket", accentMode: "swatch", accent: "#2a441b", blur: 0, opacity: 100, saturation: 100, radius: 4, backdrop: "lcd" } },
+  { id: "blueprint", name: "Blueprint", note: "White lines, yellow pencil", values: { base: "blueprint", accentMode: "swatch", accent: "#ffd84d", blur: 0, opacity: 96, saturation: 100, radius: 4, backdrop: "blueprint" } },
   { id: "sakura-glass", name: "Sakura Glass", note: "Warm plum, soft blossom glow", values: { base: "plum", accentMode: "swatch", accent: "#ff86bf", blur: 20, opacity: 74, saturation: 145, radius: 14, backdrop: "sakura" } },
   { id: "forest-mist", name: "Forest Mist", note: "Evergreen slate, calm emerald", values: { base: "evergreen", accentMode: "swatch", accent: "#45d694", blur: 18, opacity: 76, saturation: 138, radius: 12, backdrop: "forest" } },
   { id: "city-lights", name: "City Lights", note: "Soft bokeh, warm gold", values: { base: "graphite", accentMode: "swatch", accent: "#ffc46b", blur: 24, opacity: 70, saturation: 150, radius: 16, backdrop: "bokeh" } },
@@ -141,6 +160,10 @@ const oneOf = <T extends string>(value: unknown, options: readonly T[], fallback
 export function parseAppearance(raw: unknown): Appearance {
   const value = (raw && typeof raw === "object" ? raw : {}) as Partial<Record<keyof Appearance, unknown>>;
   const d = DEFAULT_APPEARANCE;
+  // Manga Ink was redrawn in 7.8; the preset goes away as soon as its backdrop is changed.
+  if (value.preset === "manga-ink" && value.backdrop === "halftone") {
+    return parseAppearance({ ...value, ...PRESETS.find((preset) => preset.id === "manga-ink")?.values });
+  }
   return {
     preset: typeof value.preset === "string" && PRESETS.some((preset) => preset.id === value.preset) ? value.preset : null,
     base: oneOf(value.base, BASE_THEMES.map((theme) => theme.id), d.base),
@@ -160,6 +183,9 @@ export function parseAppearance(raw: unknown): Appearance {
     font: oneOf(value.font, FONTS.map((font) => font.id), d.font),
     compact: value.compact === true,
     backdropStrength: clamp(value.backdropStrength, 0, 100, d.backdropStrength),
+    keys: oneOf(value.keys, ["flat", "normal", "deep"] as const, d.keys),
+    contrast: value.contrast === true,
+    overlaySide: oneOf(value.overlaySide, ["left", "right"] as const, d.overlaySide),
     customCss: typeof value.customCss === "string" ? value.customCss.slice(0, 20_000) : "",
     customCssOn: value.customCssOn === true,
   };
@@ -347,6 +373,28 @@ const dots = (color: string, strength: number, radius: number) =>
 const line = (direction: string, color: string, strength: number) =>
   `linear-gradient(${direction}, color-mix(in srgb, ${color} ${strength}%, transparent) 1px, transparent 1px)`;
 
+/**
+ * A manga page: speed lines racing out of the top right, and screentone dots that shrink as
+ * they rise from the bottom. Drawn in INK, which becomes the theme's text colour.
+ */
+function mangaPage(): string {
+  const random = (seed: number) => Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1;
+  const at = (angle: number, radius: number) => `${Math.round(1180 + Math.cos(angle) * radius)} ${Math.round(230 + Math.sin(angle) * radius)}`;
+  let rays = "";
+  for (let i = 0; i < 110; i++) {
+    const angle = ((i + random(i)) / 110) * Math.PI * 2;
+    const half = 0.003 + random(i + 200) * 0.011;
+    rays += `M${at(angle - half, 1700)}L${at(angle, 360 + random(i + 400) * 420)}L${at(angle + half, 1700)}Z`;
+  }
+  let tone = "";
+  for (let row = 0; row < 26; row++) {
+    // A round-capped line of zero-length dashes is a row of dots.
+    tone += `<path d="M${row % 2 ? 8 : 0} ${900 - row * 9}H1600" stroke-width="${(12 * (1 - row / 26)).toFixed(1)}"/>`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMaxYMax slice"><path d="${rays}" fill="INK" opacity=".5"/><g stroke="INK" stroke-linecap="round" stroke-dasharray="0 16" opacity=".55">${tone}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
 export interface Backdrop {
   id: Exclude<BackdropKind, "wallpaper">;
   name: string;
@@ -406,6 +454,13 @@ export const BACKDROPS: Backdrop[] = [
   { id: "halftone", name: "Halftone", colors: [], sizes: ["12px 12px"], layers: [
     dots("var(--vmax-text)", 17, 1.6), glow(100, 100, 80, 80, "var(--vmax-text)", 18),
   ] },
+  { id: "manga", name: "Manga page", colors: [], layers: [mangaPage()] },
+  { id: "blueprint", name: "Blueprint", colors: ["#ffd84d", "#8fb8f5"], sizes: ["120px 120px", "120px 120px", "24px 24px", "24px 24px"], layers: [
+    line("to right", "var(--vmax-text)", 20), line("to bottom", "var(--vmax-text)", 20), line("to right", "var(--vmax-text)", 8), line("to bottom", "var(--vmax-text)", 8),
+  ] },
+  { id: "lcd", name: "LCD", colors: [], sizes: ["4px 4px", "4px 4px"], layers: [
+    line("to right", "var(--vmax-text)", 9), line("to bottom", "var(--vmax-text)", 9), glow(100, 100, 90, 90, "var(--vmax-text)", 16),
+  ] },
   { id: "bokeh", name: "City Lights", colors: ["#ffc46b", "#ff7f6b", "#6bb8ff"], layers: [
     shape(12, 78, 8, 13, "#ffc46b", 16), shape(26, 92, 11, 18, "#ff7f6b", 13), shape(84, 84, 10, 16, "#6bb8ff", 13), shape(70, 94, 7, 11, "#ffc46b", 18),
     shape(93, 62, 5, 8, "#ff7f6b", 17), shape(45, 88, 6, 10, "#6bb8ff", 12), glow(50, 108, 100, 60, "#ffc46b", 20),
@@ -426,12 +481,12 @@ export const BACKDROPS: Backdrop[] = [
   { id: "plain", name: "Plain", colors: [], layers: [] },
 ];
 
-/** CSS background-image and background-size for a built-in backdrop. */
-export function backdropStyle(id: BackdropKind): { image: string; size: string } {
+/** CSS background-image and background-size for a built-in backdrop, on a theme with this text colour. */
+export function backdropStyle(id: BackdropKind, ink: string): { image: string; size: string } {
   const backdrop = BACKDROPS.find((item) => item.id === id);
   if (!backdrop?.layers.length) return { image: "none", size: "auto" };
   return {
-    image: backdrop.layers.join(", "),
+    image: backdrop.layers.join(", ").replace(/INK/g, encodeURIComponent(ink)),
     size: backdrop.layers.map((_, index) => backdrop.sizes?.[index] ?? "100% 100%").join(", "),
   };
 }
@@ -465,9 +520,9 @@ export function applyAppearance(appearance: Appearance, wallpaper: string | null
     "--vmax-base": c.base,
     "--vmax-surface": c.surface,
     "--vmax-card": c.card,
-    "--vmax-line": c.line,
+    "--vmax-line": appearance.contrast ? c.muted : c.line,
     "--vmax-text": c.text,
-    "--vmax-muted": c.muted,
+    "--vmax-muted": appearance.contrast ? c.softer : c.muted,
     "--color-zinc-400": c.soft,
     "--color-zinc-300": c.softer,
     "--color-zinc-200": c.text,
@@ -485,7 +540,7 @@ export function applyAppearance(appearance: Appearance, wallpaper: string | null
   };
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
   root.style.setProperty("--vmax-wallpaper", appearance.backdrop === "wallpaper" && wallpaper ? `url("${wallpaper}")` : "none");
-  const backdrop = backdropStyle(appearance.backdrop);
+  const backdrop = backdropStyle(appearance.backdrop, c.text);
   if (appearance.backdrop === "wallpaper") {
     // App.css draws the picture, its dimming and its framing.
     root.style.removeProperty("--vmax-backdrop-image");
@@ -499,6 +554,8 @@ export function applyAppearance(appearance: Appearance, wallpaper: string | null
   if (font) root.style.setProperty("--vmax-font", font);
   else root.style.removeProperty("--vmax-font");
   root.classList.toggle("vmax-compact", appearance.compact);
+  root.dataset.keys = appearance.keys;
+  root.dataset.overlaySide = appearance.overlaySide;
   root.dataset.base = theme.id;
   root.dataset.look = appearance.preset ?? "";
   root.dataset.surface = theme.light ? "light" : "dark";

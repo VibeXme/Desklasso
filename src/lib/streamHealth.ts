@@ -85,6 +85,37 @@ export function diagnose(sample: StreamSample): StreamHealth {
   return GOOD;
 }
 
+/** The whole session in numbers, for the copied diagnostics. */
+export interface SessionTotals { seconds: number; stretches: number; longest: number; run: number; causes: Record<string, number>; pingSum: number; pingMax: number }
+export const NEW_SESSION: SessionTotals = { seconds: 0, stretches: 0, longest: 0, run: 0, causes: {}, pingSum: 0, pingMax: 0 };
+
+/** Adds one watched second. Only seconds that hurt the picture ("poor") count as trouble. */
+export function addSecond(total: SessionTotals, health: StreamHealth, pingMs: number): SessionTotals {
+  const bad = health.level === "poor";
+  const run = bad ? total.run + 1 : 0;
+  return {
+    seconds: total.seconds + 1,
+    stretches: total.stretches + (run === 1 ? 1 : 0),
+    longest: Math.max(total.longest, run),
+    run,
+    causes: bad ? { ...total.causes, [health.label]: (total.causes[health.label] ?? 0) + 1 } : total.causes,
+    pingSum: total.pingSum + pingMs,
+    pingMax: Math.max(total.pingMax, pingMs),
+  };
+}
+
+export function sessionReport(total: SessionTotals): string {
+  if (!total.seconds) return "  nothing measured yet";
+  const bad = Object.values(total.causes).reduce((sum, seconds) => sum + seconds, 0);
+  const causes = Object.entries(total.causes).sort((a, b) => b[1] - a[1]).map(([label, seconds]) => `${label} ${seconds} s`);
+  return [
+    `  watched    ${Math.floor(total.seconds / 60)} min ${total.seconds % 60} s, ${(100 * (1 - bad / total.seconds)).toFixed(1)} % without trouble`,
+    `  trouble    ${(total.stretches * 60 / total.seconds).toFixed(1)} times a minute, longest ${total.longest} s`,
+    `  causes     ${causes.join(", ") || "none"}`,
+    `  ping       ${Math.round(total.pingSum / total.seconds)} ms average, ${Math.round(total.pingMax)} ms at worst`,
+  ].join("\n");
+}
+
 /** One stretch of trouble, shown under "Recent problems". */
 export interface HealthEvent { at: Date; label: string; text: string; seconds: number }
 

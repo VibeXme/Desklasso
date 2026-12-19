@@ -674,6 +674,13 @@ pub mod win {
         pub(crate) static TEST_GDI_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
+    /// Windows lets a program capture a screen once at a time; tests that do take turns.
+    #[cfg(test)]
+    pub(crate) fn test_screen() -> std::sync::MutexGuard<'static, ()> {
+        static SCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        SCREEN.lock().unwrap_or_else(|failed| failed.into_inner())
+    }
+
     #[cfg(test)]
     thread_local! {
         /// Lets a test act as an older graphics card.
@@ -959,6 +966,7 @@ pub mod win {
     #[cfg(test)]
     #[test]
     fn the_desktop_is_duplicated_in_its_own_format() {
+        let _screen = test_screen();
         let Ok(mut capturer) = DxgiCapturer::new(1280, 720, None) else {
             eprintln!("no capturable display; skipping");
             return;
@@ -984,6 +992,7 @@ pub mod win {
     #[test]
     fn a_directx_10_graphics_card_can_share_the_screen() {
         const DX10: [D3D_FEATURE_LEVEL; 1] = [D3D_FEATURE_LEVEL_10_0];
+        let _screen = test_screen();
         let usual = DxgiCapturer::new(1280, 720, None).is_ok();
         TEST_FEATURE_LEVELS.with(|levels| levels.set(Some(&DX10)));
         let old = DxgiCapturer::new(1280, 720, None);
@@ -1012,6 +1021,7 @@ pub mod win {
     #[test]
     fn a_screen_without_desktop_duplication_comes_through_gdi() {
         TEST_GDI_CAPTURE.with(|gdi| gdi.set(true));
+        let _screen = test_screen();
         let capturer = DxgiCapturer::new(1280, 720, None);
         TEST_GDI_CAPTURE.with(|gdi| gdi.set(false));
         let Ok(mut capturer) = capturer else {

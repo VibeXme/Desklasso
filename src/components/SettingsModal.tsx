@@ -46,6 +46,7 @@ interface RelaySecretsStatus {
 }
 
 import { AdminPrompts } from "./AdminPrompts";
+import { SoundDevices } from "./SoundDevices";
 
 interface SettingsModalProps {
   initialTab: SettingsTab;
@@ -94,7 +95,7 @@ const CATEGORY_GROUPS: readonly {
   { title: "Streaming", items: [
     { id: "video", label: "Video", about: "What this device sends when it hosts.", icon: Monitor },
     { id: "client", label: "Viewer", about: "How this device shows a stream it watches.", icon: Eye },
-    { id: "audio", label: "Audio", about: "The sound a host sends.", icon: Volume2 },
+    { id: "audio", label: "Audio", about: "Your microphone and speaker, and the sound a host sends.", icon: Volume2 },
     { id: "controller", label: "Controller", about: "Touch buttons and vibration.", icon: Gamepad2 },
   ] },
   { title: "Connection", items: [
@@ -949,6 +950,11 @@ export function SettingsModal({
             )}
             {activeTab === "audio" && (
               <>
+                {!/Android/i.test(navigator.userAgent) && hasTauriRuntime() && (
+                  <SettingGroup title="Microphone and speaker">
+                    <div className="p-3"><SoundDevices /></div>
+                  </SettingGroup>
+                )}
                 <SettingGroup title="Sound">
                   <SettingRow title="Stream computer audio" hint="Capture playback in the next hosted session.">
                     <ToggleSwitch

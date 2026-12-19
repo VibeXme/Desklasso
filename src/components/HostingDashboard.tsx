@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MousePointer2, Square, UserX, Users, Wifi } from "lucide-react";
+import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MonitorCog, MousePointer2, Square, UserX, Users, Wifi } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { QRCodeSVG } from "qrcode.react";
 import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
@@ -37,6 +37,9 @@ interface HostingDashboardProps {
   /** Limits set for one guest, by player slot (missing = what every guest starts with). */
   slotPermissions: Record<number, GuestPermissions>;
   onSlotPermissions: (slot: number, permissions: GuestPermissions) => Promise<void>;
+  /** Guests that may change which screen everyone sees. */
+  screenSlots: Record<number, boolean>;
+  onScreenSlot: (slot: number, allowed: boolean) => Promise<void>;
   onRemoveGuest: (slot: number) => Promise<void>;
   /** Guests recognised as friends, by slot. */
   friendSlots: Record<number, string>;
@@ -69,7 +72,7 @@ const INPUTS = [
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, social, slotPermissions, onSlotPermissions, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   const connected = telemetry.phase === "connected";
   const [inputError, setInputError] = useState("");
@@ -213,6 +216,11 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                               void onSlotPermissions(guest.slot, { ...mine, [device]: !mine[device] }).catch((err) => setInputError(String(err)));
                             }}><Icon size={15} /></button>
                         ))}
+                        <button type="button" className="vmax-icon-button" aria-label={`${name} may change screens`} title="May change screens" aria-pressed={!!screenSlots[guest.slot]}
+                          onClick={() => {
+                            setInputError("");
+                            void onScreenSlot(guest.slot, !screenSlots[guest.slot]).catch((err) => setInputError(String(err)));
+                          }}><MonitorCog size={15} /></button>
                         {auto && <button type="button" className="vmax-icon-button vmax-danger-button" aria-label={`Remove ${name}`} title="Remove" disabled={removing === guest.slot}
                           onClick={() => {
                             setRemoving(guest.slot);

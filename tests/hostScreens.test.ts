@@ -8,7 +8,7 @@ const two = [
 ];
 
 test("Ctrl+Shift+D goes Automatic, each screen, then back to Automatic", () => {
-  const menu = { displays: two, current: null as string | null, can_switch: true };
+  const menu = { displays: two, current: null as string | null, can_switch: true, can_ask: false };
   menu.current = nextScreen(menu);
   assert.equal(menu.current, two[0].id);
   menu.current = nextScreen(menu);
@@ -25,5 +25,6 @@ test("a host message with a missing or unknown screen falls back safely", () => 
   assert.equal(parseHostScreens(null), null);
   assert.equal(parseHostScreens({ displays: "x" }), null);
   const parsed = parseHostScreens({ displays: [two[0], { id: 3 }], current: "gone", can_switch: true });
-  assert.deepEqual(parsed, { displays: [two[0]], current: null, can_switch: false });
+  assert.deepEqual(parsed, { displays: [two[0]], current: null, can_switch: false, can_ask: false });
+  assert.equal(parseHostScreens({ displays: two, can_ask: true })?.can_ask, true);
 });

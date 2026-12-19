@@ -853,7 +853,16 @@ pub struct StreamRate {
     backoff: Option<Duration>,
     /// When a brake last found the link carrying less than `SOFT_FLOOR` while more was sent.
     under_floor: Option<Instant>,
+    /// The rates recent brakes dropped to.
+    brakes: std::collections::VecDeque<(Instant, u32)>,
 }
+
+/// This many brakes within the window mean the link's speed keeps falling under the rate. The
+/// rate then stays below the lowest one that worked: a stable frame rate beats a sharper
+/// picture that stutters at every climb. Fewer are the odd dip of a good 5G link.
+const UNSTEADY_BRAKES: usize = 4;
+const UNSTEADY_WINDOW: Duration = Duration::from_secs(90);
+const UNSTEADY_PERCENT: u64 = 90;
 
 /// The rate stays at or above this unless the link has shown, twice within
 /// `UNDER_FLOOR_WINDOW`, that it can't carry it. Jitter, a stall or a calm screen never
@@ -969,6 +978,7 @@ impl StreamRate {
         let base = if slow_link { crate::congestion::DEFAULT_MIN_BITRATE_BPS } else { SOFT_FLOOR };
         let floor = base.min(ceiling).min(current.max(MIN_VIDEO_BITRATE_BPS));
         let current = current.clamp(MIN_VIDEO_BITRATE_BPS.min(ceiling), ceiling);
+        let ceiling = ceiling.min(self.steady_limit(now).max(current));
         let last_step = *self.last_step.get_or_insert(now);
         self.recent
             .retain(|(at, _)| now.saturating_duration_since(*at) < Duration::from_secs(1));
@@ -1044,6 +1054,16 @@ impl StreamRate {
             65
         } else if step_down { 85 } else if low { 150 } else if current < ceiling / 2 { 125 } else { 110 };
         (u64::from(current) * percent / 100).clamp(u64::from(floor), u64::from(ceiling)) as u32
+    }
+
+    /// The highest rate to climb to while the link is unsteady.
+    fn steady_limit(&mut self, now: Instant) -> u32 {
+        self.brakes.retain(|(at, _)| now.saturating_duration_since(*at) < UNSTEADY_WINDOW);
+        if self.brakes.len() < UNSTEADY_BRAKES {
+            return u32::MAX;
+        }
+        let lowest = self.brakes.iter().map(|(_, rate)| *rate).min().unwrap_or(u32::MAX);
+        (u64::from(lowest) * UNSTEADY_PERCENT / 100) as u32
     }
 
     /// Congestion soon after jumping back to `good`: the link no longer carries it. Climb in
@@ -1150,6 +1170,7 @@ impl StreamRate {
         self.last_congested = Some(now);
         self.proving = None;
         self.recent.clear();
+        self.brakes.push_back((now, next));
         Some(next)
     }
 }
@@ -2120,6 +2141,168 @@ mod moving_screen_tests {
             // It starts at the 30 Mbps ceiling, so ending under the link proves it came down.
             assert!(f64::from(end) <= capacity, "{capacity}: still sending {end}");
             assert!(longest < 1.5, "{capacity}: a {longest} s queue");
+        }
+    }
+}
+
+/// The real rate rules and viewer smoothing over Wi-Fi that carries less than the stream wants.
+#[cfg(test)]
+mod slow_wifi_tests {
+    use super::*;
+    use crate::presenter::screen_sim::Rng;
+
+    #[derive(Debug, Default)]
+    struct Seen {
+        hitches_per_min: f64,
+        frozen_ms_per_min: f64,
+        smoothing_ms: f64,
+        /// Mean time a picture spends in the network.
+        late_ms: f64,
+        pauses_per_min: f64,
+        mean_mbps: f64,
+    }
+
+    /// `speeds` is the range the link's speed moves in, `every` how long each speed lasts.
+    fn watch(speeds: (f64, f64), every: f64, buffer_bytes: f64, seed: u64) -> Seen {
+        const SECONDS: f64 = 60.0;
+        const PACKET: f64 = 1188.0 * 8.0;
+        const BASE: f64 = 0.012;
+        const CEILING: u32 = 20_000_000;
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let steps: Vec<f64> = (0..(SECONDS / every) as usize + 400)
+            .map(|_| speeds.0 * (speeds.1 / speeds.0).powf(rng.unit()))
+            .collect();
+        let speed = |t: f64| steps[((t / every) as usize).min(steps.len() - 1)];
+        let start = Instant::now();
+        let at = |t: f64| start + Duration::from_secs_f64(t);
+        let (mut abr, mut estimate, mut gate, mut history, mut probe_loss) = (
+            StreamRate::default(), QueueEstimate::default(), DrainGate::default(), SentHistory::default(), LossProbe::default(),
+        );
+        let (mut rate, mut free_at, mut paced_at) = (CEILING, 0.0f64, 0.0f64);
+        let (mut arrived, mut shown): (Vec<(f64, f64)>, Vec<(Instant, u64)>) = (vec![], vec![]);
+        let (mut tick_video, mut lost, mut offered) = (0.0, 0.0f64, 0.0f64);
+        let mut left: Vec<f64> = vec![];
+        let mut lossy_until = 0.0f64;
+        let (mut draining, mut keyframe_from, mut pauses, mut last_whole) = (false, Some(0.0f64), 0u32, 0.0f64);
+        let mut probes: Vec<(f64, f64)> = vec![];
+        let (mut min_rtt, mut late, mut mean) = (f64::MAX, 0.0, 0.0);
+        let total = (SECONDS * 60.0) as usize;
+        for n in 0..total {
+            let t = n as f64 / 60.0;
+            mean += f64::from(rate) / 1e6 / total as f64;
+            let keyframe = keyframe_from.is_some_and(|from| t >= from);
+            // The sender holds 12 frames; one more is refused and the stream needs a keyframe.
+            if !draining && keyframe_from.is_none() && paced_at - t > 0.2 {
+                keyframe_from = Some(t + 0.03);
+            } else if !draining && (keyframe_from.is_none() || keyframe) {
+                if keyframe {
+                    paced_at = t;
+                }
+                keyframe_from = None;
+                let bits = f64::from(rate) / 60.0 * if keyframe { 2.0 } else { 0.8 + 0.4 * rng.unit() };
+                let data = (bits / (1124.0 * 8.0)).ceil();
+                let lossy = t < lossy_until;
+                let (count, spacing) = crate::net::hybrid::raw::plan(data as usize, lossy, rate, (!keyframe).then_some(60));
+                let (packets, spacing) = (count as f64, spacing.as_secs_f64());
+                let mut missing = 0.0;
+                let mut whole = t;
+                for _ in 0..packets as usize {
+                    paced_at = paced_at.max(t) + spacing;
+                    offered += 1.0;
+                    left.push(paced_at);
+                    // Full buffer: the router drops it.
+                    if (free_at - paced_at) * speed(paced_at) > buffer_bytes * 8.0 {
+                        missing += 1.0;
+                        lost += 1.0;
+                        continue;
+                    }
+                    let begin = free_at.max(paced_at);
+                    free_at = begin + PACKET / speed(begin);
+                    whole = free_at;
+                    arrived.push((free_at + BASE / 2.0, PACKET));
+                }
+                tick_video += bits;
+                // Too many gone for the repair packets: they are asked for and sent again.
+                if missing > 0.0 {
+                    lossy_until = t + 10.0;
+                }
+                if missing > packets - data {
+                    for _ in 0..missing as usize {
+                        free_at = free_at.max(whole + BASE) + PACKET / speed(free_at);
+                    }
+                    whole = free_at;
+                }
+                last_whole = last_whole.max(whole + BASE / 2.0);
+                late += last_whole - t;
+                shown.push((at(last_whole), (t * 1e6) as u64));
+            }
+            if n % 12 != 11 {
+                continue;
+            }
+            let tick = Duration::from_millis(200);
+            probes.push((t, t + BASE + (free_at - t).max(0.0)));
+            let back = probes.iter().rev().find(|(_, back)| *back <= t).copied();
+            let waiting = probes.iter().find(|(_, back)| *back > t).map_or(0.0, |(left, _)| t - left);
+            let rtt = back.map_or(BASE, |(left, back)| back - left).max(waiting);
+            min_rtt = min_rtt.min(rtt);
+            history.push(at(t), tick, (left.iter().filter(|sent| **sent <= t).count() as f64 * PACKET) as u64);
+            left.retain(|sent| *sent > t);
+            let received: f64 = arrived.iter().filter(|(a, _)| *a > t - 0.2 && *a <= t).map(|(_, bits)| bits).sum();
+            arrived.retain(|(a, _)| *a > t - 0.2);
+            let report = LinkReport {
+                rtt: Duration::from_secs_f64(rtt),
+                base_rtt: Duration::from_secs_f64(min_rtt),
+                received_bps: Some((received / 0.2) as u32),
+                sent_bps: Some(history.rate(at(t), tick, Duration::from_secs_f64(min_rtt))),
+            };
+            let queue = estimate.update(tick, &report);
+            let pause = gate.update(at(t), queue, back.map(|(left, back)| (Duration::from_secs_f64(back - left - min_rtt), at(left))));
+            if pause && !draining {
+                pauses += 1;
+                paced_at = t;
+                left.clear();
+            }
+            if draining && !pause {
+                keyframe_from = Some(t + 0.03);
+            }
+            draining = pause;
+            let loss_pct = 100.0 * lost / offered.max(1.0);
+            let ceiling = probe_loss.cap(at(t), loss_pct, rate, tick_video as u64).map_or(CEILING, |cap| cap.min(CEILING));
+            let congested = loss_pct > 8.0 || report.congested(queue);
+            rate = abr
+                .brake(at(t), rate, ceiling, Some(report), queue)
+                .unwrap_or_else(|| abr.update(at(t), rate, ceiling, tick_video as u64, congested));
+            (tick_video, lost, offered) = (0.0, 0.0, 0.0);
+        }
+        let (hitches, delay) = crate::presenter::replay_playout(&shown, Duration::from_secs_f64(1.0 / 60.0));
+        let minutes = SECONDS / 60.0;
+        let frozen: f64 = shown.windows(2).map(|w| (w[1].0 - w[0].0).as_secs_f64() * 1000.0).filter(|gap| *gap > 42.0).sum();
+        Seen {
+            hitches_per_min: f64::from(hitches) / minutes,
+            frozen_ms_per_min: frozen / minutes,
+            smoothing_ms: delay.as_secs_f64() * 1000.0,
+            late_ms: late * 1000.0 / shown.len() as f64,
+            pauses_per_min: f64::from(pauses) / minutes,
+            mean_mbps: mean,
+        }
+    }
+
+    /// Run with --nocapture to see the numbers. Before 7.8 the small buffer gave 560 to 850
+    /// stutters a minute at 1 Mbps: the repair packets of small frames outgrew the sender's pace.
+    #[test]
+    fn slow_wifi_keeps_a_stable_frame_rate() {
+        let fast = watch((60e6, 60e6), 1.5, 100_000.0, 1);
+        println!("60 Mbps: {fast:?}");
+        assert!(fast.hitches_per_min == 0.0 && fast.pauses_per_min == 0.0 && fast.mean_mbps > 19.0, "{fast:?}");
+        for (speeds, buffer, most) in [
+            ((10e6, 10e6), 100_000.0, 120.0),
+            ((5e6, 20e6), 1_000_000.0, 90.0),
+            ((3e6, 10e6), 100_000.0, 100.0),
+        ] {
+            let seen = watch(speeds, 1.5, buffer, 1);
+            println!("{speeds:?} {buffer}: {seen:?}");
+            assert!(seen.hitches_per_min < most, "{speeds:?}, {buffer} byte buffer: {seen:?}");
+            assert!(seen.mean_mbps > 1.5, "{speeds:?}, {buffer} byte buffer: {seen:?}");
         }
     }
 }

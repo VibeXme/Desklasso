@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, FileIcon, Headphones, HeadphoneOff, Mic, MicOff, Paperclip, PhoneOff, Send, X } from "lucide-react";
-import { HOST_ID, fileSize, personName, transferLabel, type ChatItem } from "../lib/social";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Download, FileIcon, Headphones, HeadphoneOff, Mic, MicOff, Paperclip, PhoneOff, Send, SlidersHorizontal, X } from "lucide-react";
+import { HOST_ID, fileSize, messageParts, personName, startsTurn, transferLabel, type ChatItem } from "../lib/social";
 import type { Social } from "../lib/useSocial";
+import { SoundDevices } from "./SoundDevices";
+
+const PHONE = /Android/i.test(navigator.userAgent);
+
+function MessageText({ text }: { text: string }) {
+  return <p>{messageParts(text).map((part, index) => part.link
+    ? <a key={index} href={part.text} onClick={(event) => { event.preventDefault(); void openUrl(part.text).catch(() => {}); }}>{part.text}</a>
+    : part.text)}</p>;
+}
 
 function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>; social: Social }) {
   const peers = Object.entries(item.sent);
@@ -31,9 +41,11 @@ function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>;
 /** Voice, chat and files for everyone in the stream. */
 export function SocialPanel({ social, onClose }: { social: Social; onClose?: () => void }) {
   const [text, setText] = useState("");
+  const [options, setOptions] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const { voice, setVoice, setVisible, items, people, me } = social;
+  const others = people.filter((person) => person.voice && person.id !== me);
   const alone = !people.some((person) => person.id !== me && person.social);
 
   useEffect(() => {
@@ -57,9 +69,26 @@ export function SocialPanel({ social, onClose }: { social: Social; onClose?: () 
             <button type="button" className="vmax-secondary" disabled={social.voiceBusy} title="Headphones stop echo"
               onClick={() => void setVoice({ joined: true, muted: false, deafened: false })}><Mic size={15} /> Join voice</button>
           )}
+          {/* A phone picks its own microphone and speaker, so there it only has volumes. */}
+          {(!PHONE || (voice.joined && others.length > 0)) && (
+            <button type="button" className="vmax-icon-button" aria-label="Voice settings" title="Voice settings" aria-expanded={options} aria-pressed={options}
+              onClick={() => setOptions(!options)}><SlidersHorizontal size={16} /></button>
+          )}
         </div>
         {onClose && <button type="button" className="vmax-icon-button" aria-label="Close chat" onClick={onClose}><X size={16} /></button>}
       </header>
+      {options && (
+        <div className="vmax-voice-options" role="group" aria-label="Voice settings">
+          {!PHONE && <SoundDevices />}
+          {voice.joined && others.map((person) => (
+            <label key={person.id} className="vmax-slider">
+              <span>{personName(people, person.id)}<b>{social.volumes[person.id] ?? 100}%</b></span>
+              <input type="range" min={0} max={200} step={5} value={social.volumes[person.id] ?? 100}
+                onChange={(event) => social.setVolume(person.id, Number(event.target.value))} />
+            </label>
+          ))}
+        </div>
+      )}
       <ul className="vmax-people" aria-label="People">
         {people.map((person) => (
           <li key={person.id} data-voice={person.voice} data-speaking={social.speaking.has(person.id)}
@@ -71,10 +100,12 @@ export function SocialPanel({ social, onClose }: { social: Social; onClose?: () 
       </ul>
       <ul ref={list} className="vmax-chat" aria-label="Messages" aria-live="polite">
         {items.length === 0 && <li className="vmax-status">{alone ? "Nobody else is here yet." : "Say hi or send a file."}</li>}
-        {items.map((item) => (
+        {items.map((item, index) => (
           <li key={item.key} data-mine={item.mine}>
-            {!item.mine && <small>{item.name}</small>}
-            {item.kind === "text" ? <p>{item.text}</p> : <FileLine item={item} social={social} />}
+            {startsTurn(items, index) && (
+              <small>{!item.mine && <b>{item.name}</b>} <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></small>
+            )}
+            {item.kind === "text" ? <MessageText text={item.text} /> : <FileLine item={item} social={social} />}
           </li>
         ))}
       </ul>

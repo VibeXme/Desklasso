@@ -32,11 +32,15 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unread, setUnread] = useState(0);
+  /** How loud each person is here, in percent; missing means 100. */
+  const [volumes, setVolumes] = useState<Record<number, number>>({});
   const [speaking, setSpeaking] = useState<ReadonlySet<number>>(new Set());
   const current = useRef(state);
   const visible = useRef(false);
   const voiceOn = useRef(false);
   voiceOn.current = voice.joined;
+  const volumesNow = useRef(volumes);
+  volumesNow.current = volumes;
   const notice = useRef(onNotice);
   notice.current = onNotice;
   const files = useRef(new Map<number, File>());
@@ -115,7 +119,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
     }
   }, []);
 
-  const mine = () => ({ key: String(nextKey.current++), from: current.current.me ?? 0, name: "You", mine: true });
+  const mine = () => ({ key: String(nextKey.current++), from: current.current.me ?? 0, name: "You", mine: true, at: Date.now() });
 
   const say = useCallback((text: string) => attempt(async () => {
     const sent = await invoke<string>("send_chat", { text });
@@ -147,18 +151,35 @@ export function useSocial(active: boolean, onNotice: (text: string) => void) {
     await attempt(async () => {
       if (next.joined) await askForMicrophone().catch(() => {});
       const problem = await invoke<string | null>("set_voice", next);
+      // Voice that just started has everyone at 100%.
+      if (next.joined && !voiceOn.current) for (const [who, percent] of Object.entries(volumesNow.current)) {
+        void invoke("set_person_volume", { who: Number(who), percent }).catch(() => {});
+      }
       setVoiceState(next);
       if (problem) setError(`${problem} You can still listen.`);
     });
     setVoiceBusy(false);
   }, [attempt]);
 
+  const setVolume = useCallback((who: number, percent: number) => {
+    setVolumes((now) => ({ ...now, [who]: percent }));
+    void invoke("set_person_volume", { who, percent }).catch(() => {});
+  }, []);
+  // The next guest with the same number starts at the usual loudness.
+  useEffect(() => {
+    for (const who of Object.keys(volumes).map(Number)) {
+      if (state.people.some((person) => person.id === who)) continue;
+      setVolumes(({ [who]: _, ...rest }) => rest);
+      void invoke("set_person_volume", { who, percent: 100 }).catch(() => {});
+    }
+  }, [state.people, volumes]);
+
   const setVisible = useCallback((shown: boolean) => {
     visible.current = shown;
     if (shown) setUnread(0);
   }, []);
 
-  return { ...state, voice, voiceBusy, error, unread, speaking, say, offer, answer, cancel, setVoice, setVisible };
+  return { ...state, voice, voiceBusy, error, unread, speaking, volumes, setVolume, say, offer, answer, cancel, setVoice, setVisible };
 }
 
 export type Social = ReturnType<typeof useSocial>;

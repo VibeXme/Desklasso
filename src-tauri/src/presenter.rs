@@ -38,9 +38,8 @@ impl Playout {
     /// Links this steady play with no added delay, for the lowest latency.
     const CLEAN_US: u32 = 2_000;
     /// Most delay added on a bad link; beyond this the latency costs more than a hitch.
-    /// A lost packet's resend lands 65 to 90 ms late on crowded 2.4 GHz Wi-Fi: 80 ms instead
-    /// of 50 left 50 hitches a minute there instead of 124 (`freezes_on_wifi`).
-    pub(crate) const MAX_DELAY_US: u32 = 80_000;
+    /// A lost packet's resend lands 65 to 90 ms late on crowded 2.4 GHz Wi-Fi (`freezes_on_wifi`).
+    pub(crate) const MAX_DELAY_US: u32 = 100_000;
     /// Frames remembered for the percentile: ~8 s at 60 FPS.
     const WINDOW: usize = 512;
     /// Stalls are counted per second of host time, so 120 FPS sees the same ones as 60.
@@ -119,8 +118,10 @@ impl Playout {
 
     /// Buffer to add: the 95th-percentile lateness, zero on a clean link. Wi-Fi stalls
     /// hit too few frames to move a percentile but each is a visible hitch, so the buffer
-    /// also covers stalls seen in at least half of the last ~8 seconds. Rarer ones would
-    /// cost constant latency to hide a single hitch (see `repair_sim`).
+    /// also covers stalls seen in two of the last ~8 seconds. Against half of them, that and the
+    /// 100 ms limit left 16 hitches a minute instead of 34 on simulated 5G and 29 instead of 50
+    /// on crowded 2.4 GHz, for 13 to 20 ms more delay there and none on a clean link.
+    /// A single stall still costs nothing.
     pub(crate) fn delay_us(&self) -> u32 {
         if self.filled < 16 {
             return 0;
@@ -131,7 +132,7 @@ impl Playout {
         let p95 = recent[(self.filled * 95).div_ceil(100) - 1];
         let mut peaks = self.peaks;
         peaks.sort_unstable_by(|a, b| b.cmp(a));
-        let recurring = peaks[peaks.len() / 2 - 1];
+        let recurring = peaks[1];
         if recurring > Self::VISIBLE_US {
             return recurring.min(Self::MAX_DELAY_US);
         }

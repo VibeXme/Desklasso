@@ -16,7 +16,7 @@ export interface Person {
 /** Bytes that arrived, or how it ended. */
 export type Transfer = number | "done" | "stopped";
 
-export type ChatItem = { key: string; from: number; name: string; mine: boolean } & (
+export type ChatItem = { key: string; from: number; name: string; mine: boolean; at: number } & (
   | { kind: "text"; text: string }
   | {
     kind: "file"; id: number; file: string; size: number;
@@ -70,11 +70,11 @@ export function setTransfer(state: SocialState, peer: number, id: number, next: 
   };
 }
 
-export function applySocial(state: SocialState, event: SocialEvent, key: string): SocialState {
+export function applySocial(state: SocialState, event: SocialEvent, key: string, at = Date.now()): SocialState {
   const { from } = event;
   if (!("message" in event)) return setTransfer(state, from, event.id, event.path ? "done" : event.received);
   const { message } = event;
-  const about = { key, from, name: personName(state.people, from), mine: false };
+  const about = { key, from, name: personName(state.people, from), mine: false, at };
   switch (message.type) {
     case "roster": {
       const here = new Set(message.people.map((person) => person.id));
@@ -97,6 +97,19 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string)
     default:
       return state;
   }
+}
+
+/** Lines by the same person within this time share one name. */
+const SAME_TURN_MS = 5 * 60_000;
+
+export function startsTurn(items: readonly ChatItem[], index: number): boolean {
+  const [before, item] = [items[index - 1], items[index]];
+  return !before || before.from !== item.from || item.at - before.at > SAME_TURN_MS;
+}
+
+/** Splits a message into text and web links. */
+export function messageParts(text: string): { text: string; link: boolean }[] {
+  return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/i).map((part, index) => ({ text: part, link: index % 2 === 1 })).filter((part) => part.text);
 }
 
 export function fileSize(bytes: number): string {

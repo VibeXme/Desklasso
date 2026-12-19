@@ -32,6 +32,8 @@ test("a saved look with odd values falls back to safe ones", () => {
   assert.equal(look.accent, DEFAULT_APPEARANCE.accent);
   assert.equal(look.preset, null);
   assert.equal(look.customCssOn, false);
+  const odd = parseAppearance({ keys: "spiky", overlaySide: "top", contrast: "yes" });
+  assert.deepEqual([odd.keys, odd.overlaySide, odd.contrast], ["normal", "left", false]);
 });
 
 test("a shared look arrives whole, without CSS, and a bad code is refused", () => {
@@ -78,8 +80,16 @@ test("every base theme and look preset meets readable contrast", () => {
   }
   for (const { id } of BACKDROPS) {
     assert.equal(parseAppearance({ backdrop: id }).backdrop, id);
-    assert.doesNotMatch(backdropStyle(id).image, /url\(|undefined|NaN/);
+    // Drawn pages are part of the app; nothing may be fetched.
+    assert.doesNotMatch(backdropStyle(id, "#15120d").image, /url\((?!"data:image\/svg)|undefined|NaN|INK/);
   }
+});
+
+test("a saved Manga Ink gets the new page, one with another backdrop keeps it", () => {
+  const old = { preset: "manga-ink", base: "ink", accent: "#141414", backdrop: "halftone", scale: 110 };
+  const look = parseAppearance(old);
+  assert.deepEqual([look.backdrop, look.preset, look.scale], ["manga", "manga-ink", 110]);
+  assert.equal(parseAppearance({ ...old, preset: null }).backdrop, "halftone");
 });
 
 test("wallpaper options are clamped and validated", () => {

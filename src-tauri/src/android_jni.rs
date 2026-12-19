@@ -394,6 +394,69 @@ fn reset_surface_decoder() {
     call_decoder("resetSession");
 }
 
+/// Records the microphone the way phone calls do, as 48 kHz mono blocks, until `stop`.
+///
+/// cpal can only open Android's plain microphone, which also hears the game and the other
+/// people from the phone's own speaker and sends it all back to them.
+pub fn record_voice(stop: &AtomicBool, started: impl FnOnce(), mut samples: impl FnMut(&[f32])) -> Result<(), String> {
+    const VOICE_COMMUNICATION: i32 = 7;
+    const RATE: i32 = 48_000;
+    const MONO: i32 = 16;
+    const PCM_16: i32 = 2;
+    const BLOCK: usize = 480; // 10 ms
+    let target = lock(&TARGET).clone().ok_or("The microphone isn't ready yet. Try again.")?;
+    let mut env = target.vm.attach_current_thread().map_err(|error| error.to_string())?;
+    let result = (|| -> jni::errors::Result<Result<(), String>> {
+        let sizes = [JValue::Int(RATE), JValue::Int(MONO), JValue::Int(PCM_16)];
+        let least = env.call_static_method("android/media/AudioRecord", "getMinBufferSize", "(III)I", &sizes)?.i()?;
+        let recorder = env.new_object("android/media/AudioRecord", "(IIIII)V", &[
+            JValue::Int(VOICE_COMMUNICATION), JValue::Int(RATE), JValue::Int(MONO), JValue::Int(PCM_16),
+            JValue::Int(least.max(BLOCK as i32 * 2 * 4)),
+        ])?;
+        // 1 is STATE_INITIALIZED; anything else means no permission or a busy microphone.
+        if env.call_method(&recorder, "getState", "()I", &[])?.i()? != 1 {
+            env.call_method(&recorder, "release", "()V", &[])?;
+            return Ok(Err("The microphone can't be opened. Allow it for VmaX in Android settings.".into()));
+        }
+        let session = env.call_method(&recorder, "getAudioSessionId", "()I", &[])?.i()?;
+        // Phones without an echo canceller return null; voice.rs holds back echo there.
+        let canceller = env.call_static_method(
+            "android/media/audiofx/AcousticEchoCanceler", "create",
+            "(I)Landroid/media/audiofx/AcousticEchoCanceler;", &[JValue::Int(session)],
+        )?.l()?;
+        if !canceller.is_null() {
+            env.call_method(&canceller, "setEnabled", "(Z)I", &[JValue::Bool(1)])?;
+        }
+        env.call_method(&recorder, "startRecording", "()V", &[])?;
+        started();
+        let block = env.new_short_array(BLOCK as i32)?;
+        let (mut pcm, mut floats) = ([0i16; BLOCK], [0f32; BLOCK]);
+        let mut ended = Ok(());
+        while !stop.load(Ordering::Relaxed) {
+            let read = env.call_method(&recorder, "read", "([SII)I", &[JValue::Object(&block), JValue::Int(0), JValue::Int(BLOCK as i32)])?.i()?;
+            if read <= 0 {
+                ended = Err("the microphone disconnected".to_string());
+                break;
+            }
+            let read = (read as usize).min(BLOCK);
+            env.get_short_array_region(&block, 0, &mut pcm[..read])?;
+            for (float, sample) in floats.iter_mut().zip(&pcm[..read]) {
+                *float = f32::from(*sample) / 32_768.0;
+            }
+            samples(&floats[..read]);
+        }
+        if !canceller.is_null() {
+            env.call_method(&canceller, "release", "()V", &[])?;
+        }
+        env.call_method(&recorder, "release", "()V", &[])?;
+        Ok(ended)
+    })();
+    result.unwrap_or_else(|error| {
+        let _ = env.exception_clear();
+        Err(format!("The microphone can't be opened: {error}"))
+    })
+}
+
 fn call_decoder(method: &str) {
     let Some(target) = lock(&TARGET).clone() else {
         return;

@@ -1,14 +1,14 @@
 //! Voice chat: the microphone as Opus, and one player per person who speaks.
-use crate::audio::{AudioCaptureHandle, AudioPlaybackHandle, start_microphone, start_playback};
+use crate::audio::{AudioCaptureHandle, AudioPlaybackHandle, start_microphone, start_playback, take_levels};
 use crate::protocol::{AudioCodec, AudioPacket, AudioPacketHeader, ChannelId, audio_flags};
 use crate::social;
 use bytes::{BufMut, Bytes, BytesMut};
 use opus1::{Application, Bitrate, Channels, OpusDecoder, OpusEncoder, SampleRate};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     num::NonZeroU32,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
@@ -26,10 +26,14 @@ const PREFILL_MS: usize = 40;
 /// How often the page hears that someone is speaking.
 const SPEAKING_EVERY: Duration = Duration::from_millis(200);
 
+/// How loud each person is here, 1 being as sent. Missing means 1.
+type Volumes = Arc<Mutex<HashMap<u8, f32>>>;
+
 pub struct Voice {
     incoming: SyncSender<(u8, AudioPacket)>,
     muted: Arc<AtomicBool>,
     deafened: Arc<AtomicBool>,
+    volumes: Volumes,
     /// Dropped with this, which ends the sending thread too.
     _microphone: Option<AudioCaptureHandle>,
 }
@@ -44,8 +48,9 @@ impl Voice {
         let (incoming, packets) = sync_channel(64);
         let deafened = Arc::<AtomicBool>::default();
         let muted = Arc::<AtomicBool>::default();
-        let heard = speaking.clone();
-        let _ = std::thread::Builder::new().name("vmax-voice-out".into()).spawn(move || play(&packets, heard));
+        let volumes = Volumes::default();
+        let (heard, loudness) = (speaking.clone(), Arc::clone(&volumes));
+        let _ = std::thread::Builder::new().name("vmax-voice-out".into()).spawn(move || play(&packets, &loudness, heard));
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let (microphone, problem) = match start_microphone(tx) {
             Ok(handle) => {
@@ -55,12 +60,18 @@ impl Voice {
             }
             Err(error) => (None, Some(error)),
         };
-        (Self { incoming, muted, deafened, _microphone: microphone }, problem)
+        (Self { incoming, muted, deafened, volumes, _microphone: microphone }, problem)
     }
 
     pub fn set(&self, muted: bool, deafened: bool) {
         self.muted.store(muted || deafened, Ordering::Relaxed);
         self.deafened.store(deafened, Ordering::Relaxed);
+    }
+
+    pub fn set_volume(&self, who: u8, percent: u16) {
+        if let Ok(mut volumes) = self.volumes.lock() {
+            volumes.insert(who, f32::from(percent.min(200)) / 100.0);
+        }
     }
 
     pub fn receive(&self, bytes: &[u8]) {
@@ -100,6 +111,45 @@ impl Gate {
     }
 }
 
+/// Tells the speaker's own sound, picked up by the microphone, from a person talking.
+///
+/// How much of it the microphone hears depends on the device, so that is learned: while
+/// something plays, the quiet moments between words show the echo alone. With headphones
+/// they show almost nothing, and nobody is held back.
+/// shortcut: holds echo back, it does not subtract it; a quiet voice under a loud game is cut.
+/// Add a real echo canceller if people without headphones complain.
+#[derive(Default)]
+struct EchoGuard {
+    played: VecDeque<f32>,
+    shares: VecDeque<f32>,
+}
+
+impl EchoGuard {
+    /// Sound reaches the microphone this many 20 ms frames after it was played, at most.
+    const DELAY: usize = 12;
+    /// 5 s of frames.
+    const MEMORY: usize = 250;
+    const PLAYING: f32 = 0.005;
+
+    fn is_echo(&mut self, played: f32, heard: f32) -> bool {
+        self.played.push_back(played);
+        if self.played.len() > Self::DELAY {
+            self.played.pop_front();
+        }
+        let played = self.played.iter().copied().fold(0.0, f32::max);
+        if played < Self::PLAYING {
+            return false;
+        }
+        self.shares.push_back(heard / played);
+        if self.shares.len() > Self::MEMORY {
+            self.shares.pop_front();
+        }
+        let mut sorted: Vec<f32> = self.shares.iter().copied().collect();
+        sorted.sort_by(f32::total_cmp);
+        heard < sorted[sorted.len() / 10] * played * 4.0
+    }
+}
+
 fn talk(
     mut microphone: tokio::sync::mpsc::Receiver<AudioPacket>,
     muted: &AtomicBool,
@@ -116,6 +166,7 @@ fn talk(
     let mut samples: Vec<f32> = Vec::with_capacity(FRAME * 2);
     let mut out = [0u8; 1_000];
     let mut gate = Gate::default();
+    let mut echo = EchoGuard::default();
     let mut told: Option<Instant> = None;
     while let Some(packet) = microphone.blocking_recv() {
         if muted.load(Ordering::Relaxed) {
@@ -127,7 +178,9 @@ fn talk(
         while samples.len() >= FRAME {
             let frame: Vec<f32> = samples.drain(..FRAME).collect();
             let now = Instant::now();
-            if !gate.open(&frame, now) {
+            let (played, heard) = take_levels();
+            let voice: &[f32] = if echo.is_echo(played, heard) { &[] } else { &frame };
+            if !gate.open(voice, now) {
                 continue;
             }
             let Ok(len) = encoder.encode(&frame, FRAME, &mut out) else { continue };
@@ -158,7 +211,7 @@ struct Speaker {
     told: Option<Instant>,
 }
 
-fn play(packets: &Receiver<(u8, AudioPacket)>, speaking: impl Fn(Option<u8>)) {
+fn play(packets: &Receiver<(u8, AudioPacket)>, volumes: &Mutex<HashMap<u8, f32>>, speaking: impl Fn(Option<u8>)) {
     let mut speakers: HashMap<u8, Speaker> = HashMap::new();
     while let Ok((from, mut packet)) = packets.recv() {
         let speaker = match speakers.entry(from) {
@@ -179,8 +232,9 @@ fn play(packets: &Receiver<(u8, AudioPacket)>, speaking: impl Fn(Option<u8>)) {
         let mut pcm = [0f32; FRAME * 6]; // the longest Opus packet, 120 ms
         let Ok(len) = speaker.decoder.decode(&packet.payload, FRAME * 6, &mut pcm) else { continue };
         let mut payload = BytesMut::with_capacity(len * 2);
+        let volume = volumes.lock().ok().and_then(|volumes| volumes.get(&from).copied()).unwrap_or(1.0);
         for sample in &pcm[..len] {
-            payload.put_i16_le((sample * 32_767.0).clamp(-32_768.0, 32_767.0) as i16);
+            payload.put_i16_le((sample * volume * 32_767.0).clamp(-32_768.0, 32_767.0) as i16);
         }
         packet.header.codec = AudioCodec::PcmI16 as u8;
         packet.payload = payload.freeze();
@@ -206,6 +260,33 @@ mod tests {
         assert!(gate.open(&[0.1; FRAME], start));
         assert!(gate.open(&[0.0; FRAME], start + Duration::from_millis(200)));
         assert!(!gate.open(&[0.0; FRAME], start + Duration::from_millis(400)));
+    }
+
+    #[test]
+    fn the_speakers_own_sound_is_held_back_and_a_person_is_not() {
+        // `share` is how much of the speaker the microphone hears. Returns how much of the
+        // echo alone, and of someone talking over it, is taken for echo.
+        let held = |share: f32| {
+            let mut guard = EchoGuard::default();
+            let (mut quiet, mut talking) = ((0, 0), (0, 0));
+            for i in 0..1_500 {
+                let played = 0.1 + 0.05 * (i as f32 * 0.7).sin();
+                let speaks = i % 100 >= 50 && i % 5 != 0;
+                let heard = played * share + 0.001 + if speaks { 0.15 } else { 0.0 };
+                let echo = guard.is_echo(played, heard);
+                if i > 250 {
+                    let count = if speaks { &mut talking } else { &mut quiet };
+                    count.0 += u32::from(echo);
+                    count.1 += 1;
+                }
+            }
+            (quiet.0 * 100 / quiet.1, talking.0 * 100 / talking.1)
+        };
+        let (echo, voice) = held(0.2);
+        assert!(echo >= 95 && voice <= 5, "speaker: {echo}% of echo and {voice}% of speech held back");
+        let (_, voice) = held(0.0);
+        assert!(voice == 0, "headphones: {voice}% of speech held back");
+        assert!(!EchoGuard::default().is_echo(0.0, 0.1), "nothing plays, so nothing echoes");
     }
 
     #[test]

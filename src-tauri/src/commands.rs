@@ -640,9 +640,17 @@ struct HostRuntimeControls {
     screens: Arc<StdMutex<HostScreens>>,
     /// A viewer's choice of screen, waiting for the capture loop. `Some(None)` is Automatic.
     switch_display: Arc<StdMutex<Option<Option<String>>>>,
-    /// The viewer is signed in to the host's own account. Only then may it change screens.
+    /// The viewer is signed in to the host's own account, so it changes screens without asking.
     owner_viewer: bool,
+    /// Whether each other guest may change screens: [`SCREENS_ASK`], `_ALLOWED` or `_REFUSED`.
+    screen_rights: Arc<[AtomicU8; crate::net::host::MAX_PLAYERS]>,
+    /// The screen each guest asked for while the host decides.
+    screen_requests: Arc<StdMutex<std::collections::HashMap<usize, Option<String>>>>,
 }
+
+const SCREENS_ASK: u8 = 0;
+const SCREENS_ALLOWED: u8 = 1;
+const SCREENS_REFUSED: u8 = 2;
 
 /// The host's screens as viewers pick them.
 #[derive(Default)]
@@ -673,31 +681,71 @@ impl HostRuntimeControls {
         }
     }
 
-    /// Only the viewer at the keyboard and mouse may move the picture to another screen.
-    fn may_switch_display(&self) -> bool {
-        self.owner_viewer && self.slot_guest_input(None) & (GUEST_KEYBOARD | GUEST_MOUSE) != 0
-    }
-
-    /// The menu a viewer shows, and the version it reflects.
-    fn screens_message(&self) -> (u32, ControlMessage) {
-        let can_switch = self.may_switch_display();
-        let screens = self.screens.lock().unwrap_or_else(|e| e.into_inner());
-        (
-            // Permission changes reach viewers too.
-            screens.version.wrapping_mul(2) | u32::from(can_switch),
-            ControlMessage::HostDisplays {
-                displays: screens.list.clone(),
-                current: screens.current.clone(),
-                can_switch: can_switch && screens.list.len() > 1,
-            },
-        )
-    }
-
-    /// Queues a viewer's choice. Refuses screens the host does not have.
-    fn request_display(&self, id: Option<String>) -> bool {
-        if !self.may_switch_display() {
-            return false;
+    fn screen_right(&self, slot: usize) -> u8 {
+        if !self.viewer_allowed.load(Ordering::Acquire) {
+            return SCREENS_REFUSED;
         }
+        // An approved request from the host's own account has the session to itself.
+        if self.owner_viewer && slot == 0 {
+            return SCREENS_ALLOWED;
+        }
+        self.screen_rights.get(slot).map_or(SCREENS_REFUSED, |right| right.load(Ordering::Acquire))
+    }
+
+    /// Changes whenever any viewer's menu does.
+    fn screens_key(&self) -> (u32, [u8; crate::net::host::MAX_PLAYERS]) {
+        let version = self.screens.lock().unwrap_or_else(|e| e.into_inner()).version;
+        (version, std::array::from_fn(|slot| self.screen_right(slot)))
+    }
+
+    /// The screen menu as the viewer in `slot` sees it.
+    fn screens_message(&self, slot: usize) -> ControlMessage {
+        let right = self.screen_right(slot);
+        let screens = self.screens.lock().unwrap_or_else(|e| e.into_inner());
+        let choice = screens.list.len() > 1;
+        ControlMessage::HostDisplays {
+            displays: screens.list.clone(),
+            current: screens.current.clone(),
+            can_switch: choice && right == SCREENS_ALLOWED,
+            can_ask: choice && right == SCREENS_ASK,
+        }
+    }
+
+    /// A viewer picked a screen. True when the host's owner has to be asked first.
+    fn viewer_picked_display(&self, slot: usize, id: Option<String>) -> bool {
+        match self.screen_right(slot) {
+            SCREENS_ALLOWED => {
+                self.request_display(id);
+                false
+            }
+            // Clicking again only changes what is asked for; one question is enough.
+            SCREENS_ASK => self.screen_requests.lock().is_ok_and(|mut waiting| waiting.insert(slot, id).is_none()),
+            _ => false,
+        }
+    }
+
+    /// The host lets a guest change screens, or not. Yes also shows what the guest asked for.
+    fn answer_screens(&self, slot: usize, allowed: bool) {
+        let Some(right) = self.screen_rights.get(slot) else { return };
+        right.store(if allowed { SCREENS_ALLOWED } else { SCREENS_REFUSED }, Ordering::Release);
+        let wanted = self.screen_requests.lock().ok().and_then(|mut waiting| waiting.remove(&slot));
+        if let Some(id) = wanted.filter(|_| allowed) {
+            self.request_display(id);
+        }
+    }
+
+    /// Whoever takes the seat next has to ask again.
+    fn forget_screens(&self, slot: usize) {
+        if let Some(right) = self.screen_rights.get(slot) {
+            right.store(SCREENS_ASK, Ordering::Release);
+        }
+        if let Ok(mut waiting) = self.screen_requests.lock() {
+            waiting.remove(&slot);
+        }
+    }
+
+    /// Queues a screen to show. Refuses screens the host does not have.
+    fn request_display(&self, id: Option<String>) -> bool {
         let known = self.screens.lock().is_ok_and(|screens| {
             id.as_ref().is_none_or(|id| screens.list.iter().any(|screen| &screen.id == id))
         });
@@ -2267,11 +2315,10 @@ fn register_session<'a>(
             let mut shown_turn: Option<usize> = None;
             #[cfg(target_os = "windows")]
             let _host_activity = (ctx.role == SessionRole::Host).then(crate::input::host_activity::Watch::start);
-            let mut seats = [false; crate::net::host::MAX_PLAYERS];
             // Viewers that show a menu of the host's screens, and the menu they last got.
             let mut screen_viewers = [false; crate::net::host::MAX_PLAYERS];
             let mut legacy_screen_viewer = false;
-            let mut screens_sent: Option<(u32, Option<usize>)> = None;
+            let mut screens_sent = None;
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut last_input_rejection: Option<Instant> = None;
             #[cfg(target_os = "windows")]
@@ -2348,16 +2395,15 @@ fn register_session<'a>(
                         if let Some(host) = ctx.host_controls.as_ref()
                             && (legacy_screen_viewer || screen_viewers.contains(&true))
                         {
-                            let (key, menu) = host.screens_message();
-                            let owner = desktop_seat(&seats);
-                            if screens_sent != Some((key, owner)) {
-                                screens_sent = Some((key, owner));
+                            let key = host.screens_key();
+                            if screens_sent != Some(key) {
+                                screens_sent = Some(key);
                                 if let Some(group) = session_tx.hybrid.as_ref() {
                                     for slot in (0..screen_viewers.len()).filter(|slot| screen_viewers[*slot]) {
-                                        group.control(slot, screens_for(&menu, owner == Some(slot)));
+                                        group.control(slot, host.screens_message(slot));
                                     }
                                 } else if legacy_screen_viewer {
-                                    let _ = session_tx.control_tx.try_send(menu);
+                                    let _ = session_tx.control_tx.try_send(host.screens_message(0));
                                 }
                             }
                         }
@@ -2636,10 +2682,10 @@ fn register_session<'a>(
                     }
                     NetworkEvent::PlayerPresence(presence) => {
                         let _ = ctx.app.emit(crate::net::host::PLAYER_PRESENCE_EVENT, presence);
-                        seats[presence.slot] = presence.joined;
                         // Whoever takes the seat next starts without the last guest's limits.
                         if let Some(host) = ctx.host_controls.as_ref() {
                             host.slot_input_blocked[presence.slot].store(host.default_blocked, Ordering::Release);
+                            host.forget_screens(presence.slot);
                         }
                         if !presence.joined {
                             screen_viewers[presence.slot] = false;
@@ -2663,16 +2709,14 @@ fn register_session<'a>(
                             && let Some(wanted) = screen_viewers.get_mut(slot)
                         {
                             *wanted = true;
-                            group.control(slot, screens_for(&host.screens_message().1, desktop_seat(&seats) == Some(slot)));
+                            group.control(slot, host.screens_message(slot));
                         }
                     }
                     NetworkEvent::PlayerControl { slot, message: ControlMessage::SwitchDisplay { id } } => {
-                        // Only the viewer at the keyboard and mouse moves the picture.
                         if let Some(host) = ctx.host_controls.as_ref()
-                            && desktop_seat(&seats) == Some(slot)
-                            && !host.request_display(id)
+                            && host.viewer_picked_display(slot, id)
                         {
-                            screens_sent = None;
+                            let _ = ctx.app.emit("vmax://screen-request", slot);
                         }
                     }
                     NetworkEvent::PlayerControl { slot, message } => {
@@ -3181,8 +3225,8 @@ fn register_session<'a>(
                                     screens_sent = None;
                                 }
                                 ControlMessage::SwitchDisplay { id } if legacy_screen_viewer => {
-                                    if !host.request_display(id.clone()) {
-                                        screens_sent = None;
+                                    if host.viewer_picked_display(0, id.clone()) {
+                                        let _ = ctx.app.emit("vmax://screen-request", 0);
                                     }
                                 }
                                 _ => {}
@@ -3226,11 +3270,11 @@ fn register_session<'a>(
                                 .emit("vmax://host-encode-ms", f64::from(round_2dp(smooth_ms)));
                         }
                         if ctx.role == SessionRole::Client
-                            && let ControlMessage::HostDisplays { displays, current, can_switch } = &msg
+                            && let ControlMessage::HostDisplays { displays, current, can_switch, can_ask } = &msg
                         {
                             let _ = ctx.app.emit(
                                 "vmax://host-displays",
-                                serde_json::json!({ "displays": displays, "current": current, "can_switch": can_switch }),
+                                serde_json::json!({ "displays": displays, "current": current, "can_switch": can_switch, "can_ask": can_ask }),
                             );
                         }
                         if let ControlMessage::ClientBitrateLimit { mbps } = &msg
@@ -3796,6 +3840,8 @@ async fn start_host_session_internal(
         switch_display: Arc::default(),
         // Only an approved request from the host's own account carries this.
         owner_viewer: owner_viewer && invited_client.is_some(),
+        screen_rights: Arc::default(),
+        screen_requests: Arc::default(),
     };
 
     let capture_thread = match spawn_host_capture_thread(
@@ -4791,6 +4837,18 @@ pub fn set_guest_slot_permissions(
     Ok(())
 }
 
+/// Lets one guest change which screen everyone sees, or stops it.
+#[tauri::command]
+pub fn set_guest_screens(state: State<'_, AppState>, slot: usize, allowed: bool) -> Result<(), String> {
+    let pipeline = state.active_pipeline.lock().map_err(|err| err.to_string())?;
+    pipeline
+        .as_ref()
+        .and_then(|pipeline| pipeline.host_controls.as_ref())
+        .ok_or_else(|| "Start hosting before changing guest permissions.".to_string())?
+        .answer_screens(slot, allowed);
+    Ok(())
+}
+
 fn slot_block_mask(keyboard: bool, mouse: bool, controller: bool) -> u8 {
     GUEST_ALL & !(u8::from(keyboard) * GUEST_KEYBOARD | u8::from(mouse) * GUEST_MOUSE | u8::from(controller) * GUEST_CONTROLLER)
 }
@@ -5403,17 +5461,41 @@ pub async fn clear_crash_log() -> Result<(), String> {
 
 #[cfg(test)]
 #[test]
-fn only_the_hosts_own_account_switches_screens() {
+fn a_guest_asks_before_changing_screens_and_the_hosts_own_account_does_not() {
     let mut host = HostRuntimeControls::default();
+    assert!(!host.viewer_picked_display(0, None), "not even let in yet");
     host.viewer_allowed.store(true, Ordering::Release);
     host.publish_screens(Some(vec![
         crate::protocol::HostDisplay { id: "a".into(), width: 1920, height: 1080, main: true },
         crate::protocol::HostDisplay { id: "b".into(), width: 1920, height: 1080, main: false },
     ]), None);
-    assert!(!host.request_display(Some("b".into())));
+    let menu = |host: &HostRuntimeControls, slot| match host.screens_message(slot) {
+        ControlMessage::HostDisplays { can_switch, can_ask, .. } => (can_switch, can_ask),
+        _ => unreachable!(),
+    };
+    assert_eq!(menu(&host, 1), (false, true));
+    assert!(host.viewer_picked_display(1, Some("a".into())), "the owner is asked");
+    assert!(!host.viewer_picked_display(1, Some("b".into())), "only once");
     assert!(host.take_display_switch().is_none());
+    let before = host.screens_key();
+    host.answer_screens(1, true);
+    assert_ne!(host.screens_key(), before, "the guest hears about it");
+    assert_eq!(host.take_display_switch(), Some(Some("b".into())), "yes shows the last pick");
+    assert_eq!(menu(&host, 1), (true, false));
+    assert!(!host.viewer_picked_display(1, Some("a".into())));
+    assert_eq!(host.take_display_switch(), Some(Some("a".into())));
+    assert_eq!(menu(&host, 2), (false, true), "the others still ask");
+    host.answer_screens(1, false);
+    assert_eq!(menu(&host, 1), (false, false));
+    assert!(!host.viewer_picked_display(1, Some("b".into())));
+    assert!(host.take_display_switch().is_none());
+    host.forget_screens(1);
+    assert_eq!(menu(&host, 1), (false, true), "the next guest in the seat asks again");
     host.owner_viewer = true;
-    assert!(host.request_display(Some("b".into())));
+    assert_eq!(menu(&host, 0), (true, false));
+    assert!(!host.viewer_picked_display(0, Some("gone".into())));
+    assert!(host.take_display_switch().is_none(), "a screen the host does not have");
+    assert!(!host.viewer_picked_display(0, Some("b".into())));
     assert_eq!(host.take_display_switch(), Some(Some("b".into())));
 }
 
@@ -5445,18 +5527,6 @@ fn unapproved_viewer_gets_no_input() {
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn next_frame_due(due: Instant, started: Instant, interval: Duration) -> Instant {
     due.max(started) + interval.mul_f64(0.998)
-}
-
-/// The screen menu as one viewer sees it: only the viewer at the keyboard and mouse may switch.
-fn screens_for(menu: &ControlMessage, owner: bool) -> ControlMessage {
-    match menu {
-        ControlMessage::HostDisplays { displays, current, can_switch } => ControlMessage::HostDisplays {
-            displays: displays.clone(),
-            current: current.clone(),
-            can_switch: *can_switch && owner,
-        },
-        other => other.clone(),
-    }
 }
 
 /// The name this viewer chose to show hosts (its VmaX friend name), if any.
@@ -5494,13 +5564,8 @@ fn last_host_input() -> Option<Instant> {
     None
 }
 
-/// The seat that may move the picture to another screen: the lowest one taken.
-fn desktop_seat(seats: &[bool]) -> Option<usize> {
-    seats.iter().position(|taken| *taken)
-}
-
 #[cfg(test)]
-mod pacing_and_seat_tests {
+mod pacing_tests {
     use super::*;
 
     #[test]
@@ -5520,13 +5585,5 @@ mod pacing_and_seat_tests {
             }
             assert!((590..=603).contains(&encoded), "{hz} Hz desktop: {encoded} frames in 10 s");
         }
-    }
-
-    #[test]
-    fn keyboard_and_mouse_follow_the_lowest_taken_seat() {
-        assert_eq!(desktop_seat(&[true, true, false, false]), Some(0));
-        // The dead first seat timed out: the rejoined viewer gets control.
-        assert_eq!(desktop_seat(&[false, true, false, false]), Some(1));
-        assert_eq!(desktop_seat(&[false; 4]), None);
     }
 }

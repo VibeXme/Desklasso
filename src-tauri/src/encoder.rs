@@ -1494,6 +1494,7 @@ pub mod win {
         /// GPU NV12 must match the CPU BT.709 converter it replaces, within rounding.
         #[test]
         fn gpu_nv12_matches_cpu_converter() {
+            let _screen = crate::capture::win::test_screen();
             let Ok(mut capturer) = DxgiCapturer::new(1280, 720, None) else {
                 eprintln!("no capturable display; skipping");
                 return;
@@ -1530,6 +1531,7 @@ pub mod win {
         #[test]
         #[ignore]
         fn late_gpu_outputs_do_not_pile_up() {
+            let _screen = crate::capture::win::test_screen();
             let Ok(mut capturer) = DxgiCapturer::new(1920, 1080, None) else {
                 eprintln!("no capturable display; skipping");
                 return;
@@ -1564,6 +1566,7 @@ pub mod win {
             use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0};
             const DX10: [D3D_FEATURE_LEVEL; 1] = [D3D_FEATURE_LEVEL_10_0];
             crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(Some(&DX10)));
+            let _screen = crate::capture::win::test_screen();
             let capturer = DxgiCapturer::new(1280, 720, None);
             crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(None));
             let Ok(mut capturer) = capturer else {
@@ -1602,6 +1605,7 @@ pub mod win {
             const DX10_1: [D3D_FEATURE_LEVEL; 1] = [D3D_FEATURE_LEVEL_10_1];
             crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(Some(&DX10_1)));
             crate::capture::win::TEST_GDI_CAPTURE.with(|gdi| gdi.set(true));
+            let _screen = crate::capture::win::test_screen();
             let capturer = DxgiCapturer::new(1280, 720, None);
             crate::capture::win::TEST_GDI_CAPTURE.with(|gdi| gdi.set(false));
             crate::capture::win::TEST_FEATURE_LEVELS.with(|levels| levels.set(None));

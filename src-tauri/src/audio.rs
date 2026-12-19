@@ -25,6 +25,22 @@ const PACKET_FRAME_COUNT_STEREO: usize = 240; // 5 ms stereo i16 = 960 B + 16B h
 const PLAYBACK_PREFILL_MS: usize = 20;
 const PLAYBACK_MAX_BUFFER_MS: usize = 95;
 
+/// The loudest this device played and its microphone heard (RMS, as `f32` bits) since last
+/// asked, so voice chat can tell a person from the speaker's own sound.
+static PLAYED: AtomicU32 = AtomicU32::new(0);
+static HEARD: AtomicU32 = AtomicU32::new(0);
+
+/// Bits of positive floats sort like the floats themselves, so `fetch_max` works on them.
+fn note_level(level: &AtomicU32, power: f32, samples: usize) {
+    level.fetch_max((power / samples.max(1) as f32).sqrt().to_bits(), Ordering::Relaxed);
+}
+
+/// What was played and heard since the last call.
+pub fn take_levels() -> (f32, f32) {
+    let take = |level: &AtomicU32| f32::from_bits(level.swap(0, Ordering::Relaxed));
+    (take(&PLAYED), take(&HEARD))
+}
+
 struct PlaybackBuffer {
     samples: VecDeque<f32>,
     last_seq: Option<u32>,
@@ -186,6 +202,7 @@ impl PlaybackBuffer {
         let desired_rate = 1.0 + (error * 0.008).clamp(-0.005, 0.005);
         self.rate += (desired_rate - self.rate) * 0.02;
 
+        let mut power = 0.0;
         for frame in out.chunks_exact_mut(channels) {
             if self.samples.len() < channels {
                 // Buffer briefly ran dry mid-callback: decay smoothly without resetting `playing`
@@ -208,6 +225,7 @@ impl PlaybackBuffer {
                 if channel < self.last_frame.len() {
                     self.last_frame[channel] = sample;
                 }
+                power += sample * sample;
                 *slot = T::from_sample(sample);
             }
             self.phase += self.rate;
@@ -216,6 +234,7 @@ impl PlaybackBuffer {
             let drain_count = (consumed * channels).min(self.samples.len());
             self.samples.drain(..drain_count);
         }
+        note_level(&PLAYED, power, out.len());
 
         if self.samples.is_empty() {
             self.playing = false;
@@ -444,6 +463,60 @@ impl CubicResampler {
 pub struct AudioOutput {
     id: String,
     name: String,
+}
+
+/// The microphone and the speaker picked in VmaX; `None` follows the system.
+static CHOSEN: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
+/// Counts changes to [`CHOSEN`], so open streams move to the new device.
+static CHOSEN_VERSION: AtomicU32 = AtomicU32::new(0);
+
+/// Everything the system can record from or play on.
+pub fn sound_devices() -> (Vec<AudioOutput>, Vec<AudioOutput>) {
+    fn named(devices: impl Iterator<Item = cpal::Device>) -> Vec<AudioOutput> {
+        devices
+            .filter_map(|device| {
+                Some(AudioOutput { id: device.id().ok()?.to_string(), name: device.description().ok()?.name().to_owned() })
+            })
+            .collect()
+    }
+    let host = cpal::default_host();
+    (
+        host.input_devices().map(named).unwrap_or_default(),
+        host.output_devices().map(named).unwrap_or_default(),
+    )
+}
+
+pub fn choose_sound_devices(input: Option<String>, output: Option<String>) {
+    if let Ok(mut chosen) = CHOSEN.lock()
+        && *chosen != (input.clone(), output.clone())
+    {
+        *chosen = (input, output);
+        CHOSEN_VERSION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The chosen device while it is there, else the system's.
+fn pick(
+    chosen: Option<String>,
+    devices: impl FnOnce() -> Option<Vec<cpal::Device>>,
+    usual: impl FnOnce() -> Option<cpal::Device>,
+) -> Option<cpal::Device> {
+    chosen
+        .and_then(|id| devices()?.into_iter().find(|device| device.id().is_ok_and(|found| found.to_string() == id)))
+        .or_else(usual)
+}
+
+#[cfg(not(target_os = "android"))]
+fn chosen_input() -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    let chosen = CHOSEN.lock().ok().and_then(|chosen| chosen.0.clone());
+    pick(chosen, || Some(host.input_devices().ok()?.collect()), || host.default_input_device())
+}
+
+fn chosen_output() -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    let chosen = CHOSEN.lock().ok().and_then(|chosen| chosen.1.clone());
+    pick(chosen, || Some(host.output_devices().ok()?.collect()), || host.default_output_device())
 }
 
 pub fn list_audio_outputs() -> Result<Vec<AudioOutput>, String> {
@@ -846,10 +919,19 @@ pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCapt
         .name("vmax-microphone".to_string())
         .spawn(move || {
             let sequence = Arc::new(AtomicU32::new(1));
+            #[cfg(target_os = "android")]
             keep_capturing(&stop_worker, &init_tx, || {
-                let device = cpal::default_host()
-                    .default_input_device()
-                    .ok_or("No microphone was found.")?;
+                let mut processor = HostAudioProcessor::new(RNNOISE_SAMPLE_RATE, 1, 1, false);
+                crate::android_jni::record_voice(
+                    &stop_worker,
+                    || { let _ = init_tx.send(Ok(())); },
+                    |samples| processor.push_and_emit(samples, true, &sequence, &audio_tx),
+                )
+            });
+            #[cfg(not(target_os = "android"))]
+            keep_capturing(&stop_worker, &init_tx, || {
+                let version = CHOSEN_VERSION.load(Ordering::Relaxed);
+                let device = chosen_input().ok_or("No microphone was found.")?;
                 let config = device
                     .default_input_config()
                     .map_err(|e| format!("The microphone can't be opened: {e}"))?;
@@ -897,6 +979,9 @@ pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCapt
                     if lost.load(Ordering::Relaxed) {
                         return Err("the microphone disconnected".to_string());
                     }
+                    if CHOSEN_VERSION.load(Ordering::Relaxed) != version {
+                        return Ok(()); // opens the newly chosen one
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(25));
                 }
                 Ok(())
@@ -928,8 +1013,8 @@ pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> 
     let thread = std::thread::Builder::new()
         .name("vmax-audio-playback".to_string())
         .spawn(move || {
-            let host = cpal::default_host();
-            let Some(device) = host.default_output_device() else {
+            let version = CHOSEN_VERSION.load(Ordering::Relaxed);
+            let Some(device) = chosen_output() else {
                 let _ = init_tx.send(Err("no audio output device found".to_string()));
                 return;
             };
@@ -948,6 +1033,7 @@ pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> 
             let prefill =
                 (target_rate as usize * prefill_ms / 1_000) * usize::from(target_channels);
 
+            let moved = Arc::clone(&failed_worker);
             let err_cb = move |err: cpal::Error| {
                 debug!(error = %err, "client audio playback stream error");
                 if matches!(err.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated) {
@@ -997,6 +1083,9 @@ pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> 
             let _ = init_tx.send(Ok((target_rate, target_channels)));
 
             while !stop_worker.load(Ordering::Relaxed) {
+                if CHOSEN_VERSION.load(Ordering::Relaxed) != version {
+                    moved.store(true, Ordering::Relaxed); // opened again on the chosen one
+                }
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
             drop(stream);
@@ -1068,6 +1157,8 @@ impl HostAudioProcessor {
         seq_counter: &AtomicU32,
         audio_tx: &mpsc::Sender<AudioPacket>,
     ) {
+        let power = interleaved.iter().map(|sample| sample * sample).sum();
+        note_level(if self.source_is_loopback { &PLAYED } else { &HEARD }, power, interleaved.len());
         let remixed = remix_channels(interleaved, self.src_channels, self.dst_channels);
         let at_48k = self.resampler.process(
             &remixed,

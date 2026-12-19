@@ -93,7 +93,7 @@ object VmaxLowLatencyDecoder {
     /**
      * Adaptive playout, the same rule as the Windows viewer (`Playout` in native_client.rs):
      * show each frame at host time + fastest transit seen + the 95th-percentile lateness,
-     * or enough to cover visible stalls that hit at least half of the last ~8 seconds.
+     * or enough to cover visible stalls seen in two of the last ~8 seconds.
      * A clean link adds nothing. Wi-Fi that bunches frames up gets up to 50 ms, so a late
      * frame and the one after it are not shown back to back (a stutter), or dropped.
      * Lateness is measured after decode, so decoder hiccups are smoothed as well.
@@ -181,7 +181,7 @@ object VmaxLowLatencyDecoder {
             val p95 = recent[(filled * 95 + 99) / 100 - 1]
             val worst = peaks.copyOf()
             worst.sort()
-            val recurring = worst[worst.size / 2]
+            val recurring = worst[worst.size - 2]
             if (recurring > VISIBLE_NS) return minOf(recurring, MAX_DELAY_NS)
             return if (p95 <= CLEAN_NS) 0 else minOf(p95, MAX_DELAY_NS)
         }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { EMPTY_SOCIAL, HOST_ID, addItem, applySocial, personName, setTransfer, transferLabel, type Person } from "../src/lib/social.ts";
+import { EMPTY_SOCIAL, HOST_ID, addItem, applySocial, messageParts, personName, setTransfer, startsTurn, transferLabel, type Person } from "../src/lib/social.ts";
 
 const person = (id: number, name: string | null = null): Person => ({ id, name, social: true, voice: false, muted: false });
 const roster = (...people: Person[]) => ({ from: HOST_ID, message: { type: "roster" as const, you: 0, people } });
@@ -37,4 +37,17 @@ test("my file tracks each person apart", () => {
   state = applySocial(state, { from: 2, message: { type: "file_cancel", id: 9 } }, "2");
   const item = state.items[0];
   assert.deepEqual(item.kind === "file" && item.sent, { 1: 4, 2: "stopped" });
+});
+
+test("only web links in a message can be clicked, without the full stop after them", () => {
+  assert.deepEqual(messageParts("see https://a.example/x?y=1. ok"), [
+    { text: "see ", link: false }, { text: "https://a.example/x?y=1", link: true }, { text: ". ok", link: false },
+  ]);
+  assert.deepEqual(messageParts("javascript:alert(1) file:///c:/x"), [{ text: "javascript:alert(1) file:///c:/x", link: false }]);
+});
+
+test("a name is shown again after a pause or when someone else writes", () => {
+  const say = (from: number, at: number) => ({ key: String(at), from, name: "x", mine: false, at, kind: "text" as const, text: "hi" });
+  const items = [say(0, 0), say(0, 1_000), say(1, 2_000), say(1, 400_000)];
+  assert.deepEqual(items.map((_, index) => startsTurn(items, index)), [true, false, true, true]);
 });

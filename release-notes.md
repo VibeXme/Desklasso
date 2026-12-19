@@ -1,3 +1,25 @@
+## VmaX 7.8.0
+
+**Steadier on slow Wi-Fi**
+- The frame rate comes before sharpness: VmaX stops filling a slow connection with repair packets and stops climbing back to a bitrate that just failed.
+- Short stalls on Wi-Fi and 5G are smoothed out, and a direct stream keeps going when a phone changes from Wi-Fi to mobile data.
+
+**Host screens** (host and guest need 7.8.0)
+- Guests can ask to change the screen you share. You allow it or not, for each guest. Your own account switches freely.
+
+**Chat and voice**
+- Choose your microphone and speaker, and how loud each person is.
+- Messages show the time, and web links can be opened.
+- Fixes for the noisy microphone on Android.
+
+**Stream controls**
+- The panel has three tabs: Performance, Stream and Controls. Put it on the left or the right.
+
+**Look**
+- Manga Ink is redrawn as a printed page, there are more looks, and buttons press down.
+- New: button depth and stronger contrast.
+- On phones the stats are no longer cut off and the buttons fit on one row.
+
 ## VmaX 7.7.0
 
 **Talk and share in the stream** (everyone needs 7.7.0)

@@ -908,8 +908,9 @@ mod nat_prediction_tests {
         let mut direct = vec![addr("127.0.0.1:9")];
         direct.extend(predicted_targets(stun_saw, &[second_saw]));
         assert!(direct.contains(&client.local_addr().unwrap()));
-        let host_c = candidates(vec![host.local_addr().unwrap()], 1);
-        let client_c = candidates(direct, 2);
+        // Keys of its own: the probe tries neighbouring ports, where other tests listen.
+        let host_c = candidates(vec![host.local_addr().unwrap()], 71);
+        let client_c = candidates(direct, 72);
         let (host_seen, client_seen) = Default::default();
         let (host_s, client_s) = (plain(&host), plain(&client));
         let selected = tokio::select! {
