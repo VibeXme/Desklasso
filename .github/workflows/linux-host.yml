@@ -106,8 +106,8 @@ jobs:
           dpkg-deb -I deb/*.deb | grep -i recommends
           dpkg-deb -c deb/*.deb | grep 60-vmax-uinput.rules
           rpm -qlp rpm/*.rpm | grep 60-vmax-uinput.rules
-          dpkg-deb --fsys-tarfile deb/*.deb | tar -xO --wildcards '*/applications/*.desktop' | grep -x 'Name=Rigloop'
-          (cd "$(mktemp -d)" && "$OLDPWD"/appimage/*.AppImage --appimage-extract '*.desktop' >/dev/null && grep -rqx 'Name=Rigloop' squashfs-root)
+          dpkg-deb --fsys-tarfile deb/*.deb | tar -xO --wildcards '*/applications/*.desktop' | grep -x 'Name=Rigloop' || { echo '::error::The deb menu entry is not called Rigloop'; exit 1; }
+          (cd "$(mktemp -d)" && "$OLDPWD"/appimage/*.AppImage --appimage-extract 'usr/share/applications/*' >/dev/null && grep -x 'Name=Rigloop' squashfs-root/usr/share/applications/*.desktop) || { echo '::error::The AppImage menu entry is not called Rigloop'; exit 1; }
           sudo apt-get install -y ./deb/*.deb
           ls -l /dev/uinput
       - uses: actions/upload-artifact@v4
