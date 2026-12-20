@@ -88,9 +88,9 @@ const CATEGORY_GROUPS: readonly {
   title: string;
   items: readonly { id: SettingsTab; label: string; about: string; icon: typeof Monitor }[];
 }[] = [
-  { title: "VmaX", items: [
-    { id: "general", label: "General", about: "Updates and how VmaX starts.", icon: Settings },
-    { id: "customization", label: "Appearance", about: "Pick a look for VmaX.", icon: Palette },
+  { title: "Rigloop", items: [
+    { id: "general", label: "General", about: "Updates and how Rigloop starts.", icon: Settings },
+    { id: "customization", label: "Appearance", about: "Pick a look for Rigloop.", icon: Palette },
     { id: "account", label: "Account", about: "Sign in to find your own devices.", icon: CircleUser },
   ] },
   { title: "Streaming", items: [
@@ -495,11 +495,11 @@ export function SettingsModal({
                 id="vmax-settings-title"
                 className="text-sm font-semibold tracking-wide text-[var(--vmax-text)]"
               >
-                VmaX Settings
+                Rigloop Settings
               </h2>
               {buildVersion && (
                 <p className="mt-0.5 text-[11px] leading-tight text-[var(--vmax-muted)]">
-                  VmaX {buildVersion}
+                  Rigloop {buildVersion}
                 </p>
               )}
             </div>
@@ -885,8 +885,8 @@ export function SettingsModal({
                     <SettingRow
                       title="Viewer graphics"
                       hint={graphicsCaps
-                        ? `Drawing with ${graphicsCaps.viewer} now. ${graphicsCaps.d3d11 ? "" : "Direct3D 11 isn't working on this PC, so Auto uses OpenGL. "}Applies next time you open VmaX.`
-                        : "Applies next time you open VmaX."}
+                        ? `Drawing with ${graphicsCaps.viewer} now. ${graphicsCaps.d3d11 ? "" : "Direct3D 11 isn't working on this PC, so Auto uses OpenGL. "}Applies next time you open Rigloop.`
+                        : "Applies next time you open Rigloop."}
                     >
                       <SelectControl
                         id="vmax-viewer-graphics"
@@ -1002,7 +1002,7 @@ export function SettingsModal({
                 {pcHost && (
                   <SettingGroup title="What this PC shares">
                     {pcHost && (
-                      <SettingRow title="Exclude Discord audio" hint="Guests never hear VmaX's own voice chat back.">
+                      <SettingRow title="Exclude Discord audio" hint="Guests never hear Rigloop's own voice chat back.">
                         <ToggleSwitch checked={config.audio.excludeDiscord} ariaLabel="Exclude Discord audio"
                           onToggle={() => onUpdateAudio({ excludeDiscord: !config.audio.excludeDiscord, gameOnly: false })} />
                       </SettingRow>
@@ -1188,7 +1188,7 @@ export function SettingsModal({
 
                   <section className="vmax-preset-panel" aria-label="Free relays, no card">
                     <p className="text-sm font-semibold text-[var(--vmax-text)]">Free relays (no card needed)</p>
-                    <p className="text-xs text-[var(--vmax-muted)]">Add one or more. VmaX tries them in order and uses the first that answers.</p>
+                    <p className="text-xs text-[var(--vmax-muted)]">Add one or more. Rigloop tries them in order and uses the first that answers.</p>
 
                     <p className="mt-3 text-xs font-semibold text-[var(--vmax-text)]">1. ExpressTURN / generic TURN server (1,000 GB/month free)</p>
                     <ol className="mt-1 list-decimal space-y-1 pl-5 text-xs text-[var(--vmax-muted)]">
@@ -1387,7 +1387,7 @@ export function SettingsModal({
                     <SettingGroup title="Startup">
                       <SettingRow
                         title="Start minimized to tray on boot"
-                        hint={autostartError ? autostartError : "VmaX waits in the tray."}
+                        hint={autostartError ? autostartError : "Rigloop waits in the tray."}
                       >
                         <ToggleSwitch
                           checked={autostart}

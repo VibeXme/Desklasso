@@ -13,12 +13,12 @@ Cloudflare's GitHub release and refuses any other bytes. CI runs it before build
 The Windows and x86-64 Linux programs embed the helper and extracts it to app-local data
 on demand, verifying its bytes against the embedded copy before launch (on Linux it is
 made readable and runnable only by the signed-in user).
-Android does not embed or launch it. VmaX owns the helper's process and binds
-its signaling server only to a random loopback port. Closing VmaX stops it.
+Android does not embed or launch it. Rigloop owns the helper's process and binds
+its signaling server only to a random loopback port. Closing Rigloop stops it.
 
 This is a third-party reachability service, not a proprietary NAT bypass.
 Quick Tunnel URLs change after restart, have no uptime guarantee, and are
-intended for testing. Production needs a provisioned public VmaX relay or
+intended for testing. Production needs a provisioned public Rigloop relay or
 named tunnel. Do not hardcode a temporary URL as a shipping default.
 
 `ViGEmBus.exe` is the official 1.22.0 installer from

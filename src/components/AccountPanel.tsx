@@ -124,14 +124,14 @@ export function AccountPanel({
   );
 
   if (!account) return <p className="vmax-status">Couldn’t read the account status. Close Settings and open it again.</p>;
-  if (!account.configured) return <p className="vmax-status">Accounts are turned off in this build. VmaX works fully without one.</p>;
+  if (!account.configured) return <p className="vmax-status">Accounts are turned off in this build. Rigloop works fully without one.</p>;
 
   if (!signedIn) {
     const incomplete = busy || !email.trim() || password.length < 6;
     return (
       <form className="vmax-account-panel grid max-w-md gap-3" onSubmit={(event) => { event.preventDefault(); void signIn(false); }}>
         <div>
-          <h3 className="text-base font-semibold text-[var(--vmax-text)]">Sign in to VmaX</h3>
+          <h3 className="text-base font-semibold text-[var(--vmax-text)]">Sign in to Rigloop</h3>
           <p className="vmax-status">Optional. Your devices find each other without a code.</p>
         </div>
         {account.google && (
@@ -168,7 +168,7 @@ export function AccountPanel({
             <UserAvatar name={profile?.name ?? account.email ?? "V"} avatar={shownAvatar} size="lg" />
             <span className="min-w-0">
               <strong className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--vmax-text)]">
-                <span>{profile?.name || account.email || "Your VmaX account"}</span>
+                <span>{profile?.name || account.email || "Your Rigloop account"}</span>
                 <VipCrown badge={shownBadge} />
                 {isAdmin && <span className="vmax-chip vmax-chip-accent">Admin</span>}
               </strong>

@@ -12,7 +12,7 @@ export function VmaXLogo({
       src={mark}
       width={size}
       height={size}
-      alt="VmaX logo"
+      alt="Rigloop logo"
       className={`vmax-mark ${className}`.trim()}
     />
   );

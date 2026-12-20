@@ -9,7 +9,7 @@
 //! * **Loss.**  Parity is computed per frame from the client's loss estimate:
 //!    2% on a clean link, rising linearly to 25% at 4% loss and above.
 //!
-//! Shards are capped at [`SHARD_BYTES`] (1150) so the 20-byte VmaX video header
+//! Shards are capped at [`SHARD_BYTES`] (1150) so the 20-byte Rigloop video header
 //! plus the QUIC header and AEAD tag still fit inside
 //! [`crate::wan_transport::WAN_DATAGRAM_BUDGET`] (1180).
 //!
@@ -22,7 +22,7 @@
 use bytes::Bytes;
 use std::time::{Duration, Instant};
 
-/// Payload bytes per data shard.  `1150 + 20 (VmaX header) + ~10 (QUIC) = 1180`.
+/// Payload bytes per data shard.  `1150 + 20 (Rigloop header) + ~10 (QUIC) = 1180`.
 pub const SHARD_BYTES: usize = 1150;
 
 /// Fraction of the frame interval used for sending.  The remainder absorbs
@@ -308,7 +308,7 @@ mod tests {
         let payload = vec![7u8; 40_000];
         let shards = split_frame(&payload, SHARD_BYTES);
         assert!(shards.iter().all(|s| s.data.len() <= SHARD_BYTES));
-        // 1150 + 20-byte VmaX header stays inside the 1180 carrier budget.
+        // 1150 + 20-byte Rigloop header stays inside the 1180 carrier budget.
         assert!(SHARD_BYTES + 20 <= crate::wan_transport::WAN_DATAGRAM_BUDGET);
         let total: usize = shards.iter().map(|s| s.data.len()).sum();
         assert_eq!(total, payload.len());

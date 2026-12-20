@@ -48,7 +48,7 @@ export function QrScanner({ onClose, onInvite }: { onClose: () => void; onInvite
       completed.current = true;
       callback.current(invite);
     } else if (code || !live) {
-      setMessage(code ? "Use a VmaX invite QR." : "No QR found in this image.");
+      setMessage(code ? "Use a Rigloop invite QR." : "No QR found in this image.");
     }
   }
 
@@ -87,7 +87,7 @@ export function QrScanner({ onClose, onInvite }: { onClose: () => void; onInvite
         await player.play();
         if (cancelled) return;
         setCameraReady(true);
-        setMessage("Point at a VmaX invite QR.");
+        setMessage("Point at a Rigloop invite QR.");
         void scanFrame();
       } catch (error) {
         stream?.getTracks().forEach((track) => track.stop());

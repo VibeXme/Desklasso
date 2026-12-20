@@ -51,7 +51,7 @@ pub fn talk_key(down: bool) {
     let _ = PUSH.compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed);
 }
 
-/// The keys VmaX hears while a game is in front. False where only the page can listen: on Wayland
+/// The keys Rigloop hears while a game is in front. False where only the page can listen: on Wayland
 /// and phones.
 #[tauri::command]
 pub async fn set_app_keys(app: tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<bool, String> {

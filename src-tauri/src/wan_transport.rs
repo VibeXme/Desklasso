@@ -63,7 +63,7 @@ pub const PUNCH_MAGIC: &[u8; 8] = b"VMAXPNCH";
 
 /// 1200-byte floor keeps every queued datagram valid after a migration.
 pub const WAN_MIN_MTU: u16 = 1200;
-/// 1240-byte ceiling: 1180 payload + VmaX tag + QUIC short header + AEAD tag.
+/// 1240-byte ceiling: 1180 payload + Rigloop tag + QUIC short header + AEAD tag.
 pub const WAN_MAX_MTU: u16 = 1240;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

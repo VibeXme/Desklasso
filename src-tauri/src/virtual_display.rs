@@ -1,6 +1,6 @@
 //! A virtual screen in the viewer's own size, there only while someone watches.
 //!
-//! Windows needs a signed driver for that. VmaX uses the open-source Virtual Display Driver when
+//! Windows needs a signed driver for that. Rigloop uses the open-source Virtual Display Driver when
 //! the user has installed it, and turns it off again afterwards; Windows then goes back to the
 //! layout it remembers for the real screens by itself.
 //! shortcut: beside a real monitor it is a second, empty desktop until the user makes it the main
@@ -83,7 +83,7 @@ mod win {
     fn switch(device: u32, on: bool) -> Result<(), String> {
         match unsafe { if on { CM_Enable_DevNode(device, 0) } else { CM_Disable_DevNode(device, PERSIST) } } {
             CR_SUCCESS => Ok(()),
-            CR_ACCESS_DENIED => Err("The virtual display needs VmaX to run as administrator.".into()),
+            CR_ACCESS_DENIED => Err("The virtual display needs Rigloop to run as administrator.".into()),
             other => Err(format!("Windows could not switch the virtual display ({}).", other.0)),
         }
     }
@@ -136,7 +136,7 @@ mod win {
             .map(|adapter| text(&adapter.DeviceName))
     }
 
-    /// What this run of VmaX changed about the screens, for the next one if this one crashes.
+    /// What this run of Rigloop changed about the screens, for the next one if this one crashes.
     fn note() -> Option<PathBuf> {
         Some(PathBuf::from(std::env::var_os("ProgramData")?).join("VmaX").join("screens-changed.txt"))
     }
@@ -165,7 +165,7 @@ mod win {
         remember(monitor, on);
     }
 
-    /// Puts the screens back when VmaX ended without doing so.
+    /// Puts the screens back when Rigloop ended without doing so.
     pub fn restore_after_crash() {
         let Some(changed) = note().and_then(|path| std::fs::read_to_string(path).ok()) else { return };
         for line in changed.lines() {

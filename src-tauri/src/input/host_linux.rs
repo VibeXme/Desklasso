@@ -21,7 +21,7 @@ struct Devices {
 
 static DEVICES: Mutex<Option<Devices>> = Mutex::new(None);
 
-pub const PERMISSION_HELP: &str = "Viewers can watch but not control this PC: VmaX may not use /dev/uinput. Press \"Install controller driver\" on the Host page, then sign out and back in.";
+pub const PERMISSION_HELP: &str = "Viewers can watch but not control this PC: Rigloop may not use /dev/uinput. Press \"Install controller driver\" on the Host page, then sign out and back in.";
 
 fn open() -> std::io::Result<Devices> {
     let id = |product| InputId::new(BusType::BUS_VIRTUAL, 0x1209, product, 1);

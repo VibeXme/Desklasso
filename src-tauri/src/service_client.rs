@@ -136,9 +136,9 @@ mod win {
                     None,
                 )
             }
-            .map_err(|e| format!("Could not connect to VmaX UAC service: {e}"))?;
+            .map_err(|e| format!("Could not connect to Rigloop UAC service: {e}"))?;
             if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
-                return Err("Could not open VmaX UAC service pipe.".into());
+                return Err("Could not open Rigloop UAC service pipe.".into());
             }
             Ok(Self {
                 handle: PipeHandle(handle),
@@ -207,7 +207,7 @@ mod win {
         if let Ok(last) = LAST_CONNECT_FAIL.lock()
             && last.is_some_and(|at| at.elapsed() < Duration::from_millis(250))
         {
-            return Err("VmaX UAC service pipe recently failed.".into());
+            return Err("Rigloop UAC service pipe recently failed.".into());
         }
         let mut guard = CLIENT.lock().map_err(|_| "Pipe client lock poisoned")?;
         if let Some(conn) = guard.as_mut()
@@ -275,7 +275,7 @@ mod win {
                 Ok((secure_desktop, changed, pixels))
             }
             PipeResponse::Error(err) => Err(err),
-            _ => Err("Unexpected response from VmaX UAC service.".into()),
+            _ => Err("Unexpected response from Rigloop UAC service.".into()),
         }
     }
 
@@ -368,7 +368,7 @@ mod win {
         };
         let exe = match action {
             "install" => bundled_service_exe().ok_or(
-                "VmaXService.exe was not found next to VmaX.exe. Run VmaX-Setup.exe to install the optional UAC service.",
+                "VmaXService.exe was not found next to VmaX.exe. Run Rigloop-Setup.exe to install the optional UAC service.",
             )?,
             _ => installed_service_exe()
                 .or_else(bundled_service_exe)

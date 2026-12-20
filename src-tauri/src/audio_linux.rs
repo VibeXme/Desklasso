@@ -20,7 +20,7 @@ pub(super) enum Choice {
     Output(Option<String>),
     /// One program and the programs it started.
     Game(u32),
-    /// Every program but these (and VmaX itself).
+    /// Every program but these (and Rigloop itself).
     AllBut { apps: Vec<String>, discord: bool },
 }
 

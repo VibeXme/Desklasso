@@ -1,8 +1,8 @@
 [package]
 name = "vmax"
-version = "7.9.1"
-description = "VmaX — Ultra-low-latency P2P remote desktop and game streaming"
-authors = ["VmaX Contributors"]
+version = "7.10.0"
+description = "Rigloop — Ultra-low-latency P2P remote desktop and game streaming"
+authors = ["Rigloop Contributors"]
 edition = "2024"
 default-run = "vmax"
 
@@ -74,7 +74,7 @@ jni = "0.21"
 [target.'cfg(target_os = "linux")'.dependencies]
 gilrs = "0.11"
 libc = "0.2"
-# Opens the user's libpipewire at run time to read screens GStreamer can't, so VmaX starts without it.
+# Opens the user's libpipewire at run time to read screens GStreamer can't, so Rigloop starts without it.
 libloading = "0.9"
 # Asks RealtimeKit for streaming thread priority. Same zbus the portal crate uses.
 zbus = { version = "6.3", default-features = false, features = ["tokio"] }
@@ -88,7 +88,7 @@ webkit2gtk = "2.0"
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"] }
 evdev = "0.13"
 # Typing phone text on X11 in any keyboard layout, seeing when a game hides the pointer, and
-# hearing VmaX's own keys while a game is in front.
+# hearing Rigloop's own keys while a game is in front.
 x11rb = { version = "0.13", features = ["xtest", "xfixes", "xinput"] }
 # Seeing that a password manager marked what it copied. The clipboard plugin already brings it.
 wl-clipboard-rs = "0.9"

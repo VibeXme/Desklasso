@@ -1,8 +1,8 @@
-//! Starts VmaX as administrator by default, through the normal Windows prompt.
+//! Starts Rigloop as administrator by default, through the normal Windows prompt.
 //!
 //! Windows drops input sent to an administrator window (Task Manager, installers) by a
-//! normal process, so a viewer cannot control those windows unless VmaX is elevated.
-//! Declining the prompt, or turning the setting off, runs VmaX normally.
+//! normal process, so a viewer cannot control those windows unless Rigloop is elevated.
+//! Declining the prompt, or turning the setting off, runs Rigloop normally.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -33,7 +33,7 @@ pub fn enabled() -> bool {
 }
 
 pub fn set_enabled(on: bool) -> Result<(), String> {
-    let file = opt_out_file().ok_or("Could not find the VmaX settings folder.")?;
+    let file = opt_out_file().ok_or("Could not find the Rigloop settings folder.")?;
     if on {
         match std::fs::remove_file(file) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
@@ -48,7 +48,7 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
 }
 
 /// True for an administrator account running without administrator rights. Standard accounts
-/// are left alone: their prompt would start VmaX as a different user, without this user's settings.
+/// are left alone: their prompt would start Rigloop as a different user, without this user's settings.
 fn can_elevate() -> bool {
     unsafe {
         let mut token = HANDLE::default();
@@ -70,7 +70,7 @@ fn can_elevate() -> bool {
 }
 
 /// Arguments for the elevated copy. One that could break out of its quotes is dropped,
-/// because an invite link comes from outside VmaX.
+/// because an invite link comes from outside Rigloop.
 fn relaunch_args(args: &[String]) -> String {
     let mut line = format!("{WAIT_ARG}{}", std::process::id());
     for arg in args.iter().filter(|arg| !arg.contains('"') && !arg.ends_with('\\')) {
@@ -101,7 +101,7 @@ fn running_instance() -> Option<HWND> {
     unsafe { FindWindowW(w!("com.vmax.app-sic"), w!("com.vmax.app-siw")) }.ok()
 }
 
-/// Hands this launch (an invite link, or a plain double-click) to the VmaX already open.
+/// Hands this launch (an invite link, or a plain double-click) to the Rigloop already open.
 /// The single-instance plugin cannot do it when only the open copy is elevated.
 fn forward_to(window: HWND, args: &[String]) {
     let mut data = std::env::current_dir().unwrap_or_default().to_string_lossy().into_owned();
@@ -145,13 +145,13 @@ pub fn take_over_startup() -> bool {
     enabled() && relaunch(&args)
 }
 
-/// Lets links opened from a normal browser reach an elevated VmaX. Only this message is allowed.
+/// Lets links opened from a normal browser reach an elevated Rigloop. Only this message is allowed.
 pub fn accept_forwarded_links() {
     if let Some(window) = running_instance()
         && let Err(error) =
             unsafe { ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, None) }
     {
-        tracing::warn!(%error, "links opened while VmaX runs as administrator may not arrive");
+        tracing::warn!(%error, "links opened while Rigloop runs as administrator may not arrive");
     }
 }
 

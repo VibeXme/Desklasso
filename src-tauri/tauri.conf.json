@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VmaX",
-  "version": "7.9.1",
+  "version": "7.10.0",
   "identifier": "com.vmax.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "VmaX — Low-Latency P2P Streaming",
+        "title": "Rigloop — Low-Latency P2P Streaming",
         "width": 1200,
         "height": 820,
         "minWidth": 960,
@@ -39,11 +39,13 @@
         "bundleMediaFramework": true
       },
       "deb": {
+        "desktopTemplate": "linux/main.desktop",
         "recommends": ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-gl", "gstreamer1.0-gtk3", "gstreamer1.0-plugins-bad", "gstreamer1.0-plugins-ugly", "gstreamer1.0-pulseaudio", "gstreamer1.0-pipewire", "xdg-desktop-portal", "pipewire-bin", "rtkit"],
         "files": { "/usr/lib/udev/rules.d/60-vmax-uinput.rules": "linux/60-vmax-uinput.rules" },
         "postInstallScript": "linux/postinstall.sh"
       },
       "rpm": {
+        "desktopTemplate": "linux/main.desktop",
         "depends": ["webkit2gtk4.1", "alsa-lib", "dbus-libs"],
         "recommends": ["gstreamer1-plugin-openh264", "gstreamer1-plugins-good", "gstreamer1-plugins-good-gtk", "gstreamer1-plugins-bad-free", "pipewire-gstreamer", "xdg-desktop-portal", "pipewire-utils", "rtkit"],
         "files": { "/usr/lib/udev/rules.d/60-vmax-uinput.rules": "linux/60-vmax-uinput.rules" },

@@ -1,4 +1,4 @@
-//! Iroh endpoint and invitation setup for the VmaX session transport.
+//! Iroh endpoint and invitation setup for the Rigloop session transport.
 
 pub(crate) mod hybrid;
 pub(crate) mod regional;
@@ -33,7 +33,7 @@ pub(crate) async fn bind_host() -> Result<Endpoint> {
 pub(crate) async fn bind_client() -> Result<Endpoint> {
     Endpoint::bind(presets::N0)
         .await
-        .context("Could not bind the VmaX Iroh endpoint")
+        .context("Could not bind the Rigloop Iroh endpoint")
 }
 
 pub(crate) fn host_ticket(endpoint: &Endpoint) -> String {
@@ -44,5 +44,5 @@ pub(crate) fn parse_host_ticket(invite: &str) -> Result<EndpointTicket> {
     invite
         .trim()
         .parse()
-        .context("Invalid VmaX endpoint ticket")
+        .context("Invalid Rigloop endpoint ticket")
 }

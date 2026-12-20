@@ -254,7 +254,7 @@ pub struct HostGamepad {
     report: Report,
 }
 
-/// True when VmaX may create virtual devices.
+/// True when Rigloop may create virtual devices.
 pub fn driver_ready() -> std::io::Result<()> {
     std::fs::OpenOptions::new().write(true).open("/dev/uinput").map(|_| ())
 }

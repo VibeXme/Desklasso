@@ -1,4 +1,4 @@
-//! Keeps VmaX up to date from its own GitHub releases.
+//! Keeps Rigloop up to date from its own GitHub releases.
 //!
 //! Every download is checked against the SHA-256 GitHub publishes for the file. Windows and
 //! the AppImage are one file, so they swap it themselves for the next start. Android and the
@@ -68,13 +68,13 @@ async fn notify_update(app: &AppHandle, update: &Update) {
         use tauri_plugin_notification::NotificationExt;
         let (title, body) = if update.ready {
             (
-                format!("VmaX {} is ready", update.version),
-                "Restart VmaX when you aren't streaming to finish updating.".to_owned(),
+                format!("Rigloop {} is ready", update.version),
+                "Restart Rigloop when you aren't streaming to finish updating.".to_owned(),
             )
         } else {
             (
-                format!("VmaX {} is available", update.version),
-                "Open VmaX when you're free to install the update.".to_owned(),
+                format!("Rigloop {} is available", update.version),
+                "Open Rigloop when you're free to install the update.".to_owned(),
             )
         };
         let _ = app.notification().builder().title(title).body(body).show();
@@ -112,7 +112,7 @@ fn swap_in(program: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// The release file this copy of VmaX came from, and the program to swap when that is enough.
+/// The release file this copy of Rigloop came from, and the program to swap when that is enough.
 fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
     let _ = app;
     if cfg!(debug_assertions) {
@@ -167,7 +167,7 @@ async fn install_package(_: &tauri::WebviewWindow, file: &Path) -> Result<(), St
     Err(format!("The system could not install the update: {reason}"))
 }
 
-/// Hands the APK to Android's installer and waits for its answer. Android closes VmaX on success.
+/// Hands the APK to Android's installer and waits for its answer. Android closes Rigloop on success.
 #[cfg(target_os = "android")]
 async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(), String> {
     use jni::objects::{JString, JValue};
@@ -214,7 +214,7 @@ async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 async fn install_package(_: &tauri::WebviewWindow, _: &Path) -> Result<(), String> {
-    Err("VmaX updates itself here.".into())
+    Err("Rigloop updates itself here.".into())
 }
 
 /// GitHub's API answers 60 requests an hour per address, which people sharing a mobile
@@ -510,7 +510,7 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
                 *installed = Some((update.clone(), program));
             }
             // A read-only folder: the UI offers the download page instead.
-            Err(error) => tracing::warn!(%error, "could not replace VmaX with the update"),
+            Err(error) => tracing::warn!(%error, "could not replace Rigloop with the update"),
         }
     }
     notify_update(&app, &update).await;
@@ -530,13 +530,13 @@ pub async fn install_update(
         return Ok(update.clone());
     }
     let Some((name, None)) = package(&app) else {
-        return Err("Download this update from the VmaX website.".into());
+        return Err("Download this update from the Rigloop website.".into());
     };
     // Read before installing: afterwards Linux calls the replaced file "(deleted)".
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let clients = clients()?;
     let release = latest(&clients).await?;
-    let version = newer(&release.tag_name, &app.package_info().version).ok_or("VmaX is already up to date.")?;
+    let version = newer(&release.tag_name, &app.package_info().version).ok_or("Rigloop is already up to date.")?;
     let asset = release.assets.iter().find(|asset| asset.name == name).ok_or("This release has no file for this device yet.")?;
     let bytes = download(&clients, asset, Some(state.inner())).await?;
 
@@ -558,12 +558,12 @@ pub async fn install_update(
 pub async fn restart_to_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _lifecycle = state.session_lifecycle.lock().await;
     if state.active_tx.lock().await.is_some() {
-        return Err("End the current session before updating VmaX.".into());
+        return Err("End the current session before updating Rigloop.".into());
     }
     let installed = INSTALLED.lock().await;
     let (_, program) = installed.as_ref().ok_or("No update is ready.")?;
-    // main.rs waits for this process to exit; an administrator VmaX stays one without a new prompt.
-    // Android closes VmaX itself when it installs an update.
+    // main.rs waits for this process to exit; an administrator Rigloop stays one without a new prompt.
+    // Android closes Rigloop itself when it installs an update.
     if !cfg!(target_os = "android") {
         std::process::Command::new(program)
             .arg(format!("--wait-for-vmax={}", std::process::id()))

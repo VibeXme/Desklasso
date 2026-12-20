@@ -1,6 +1,6 @@
 //! Opens a viewer's phone keyboard when a tap lands in a text field on a Linux host, as Windows
 //! does with UI Automation. Linux desktops tell assistive tools which control has keyboard focus
-//! over AT-SPI; VmaX listens there and asks the focused control whether it takes text.
+//! over AT-SPI; Rigloop listens there and asks the focused control whether it takes text.
 use crate::protocol::ControlMessage;
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex};
@@ -47,7 +47,7 @@ pub fn watch_remote_taps(control: mpsc::Sender<ControlMessage>) -> watch::Sender
                 continue;
             };
             let known = focus.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            // A field that had focus before VmaX started listening never reported it, so look.
+            // A field that had focus before Rigloop started listening never reported it, so look.
             let current = match known {
                 Some(known) => Some(known),
                 None => find_focus(&bus).await,

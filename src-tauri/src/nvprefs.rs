@@ -93,7 +93,7 @@ pub fn prefer_max_performance() {
         std::process::Command::new(exe).arg(HELPER_ARG).creation_flags(CREATE_NO_WINDOW).output()
     });
     match output {
-        Ok(out) if out.status.code() == Some(0) => tracing::info!("NVIDIA power mode set to prefer maximum performance for VmaX"),
+        Ok(out) if out.status.code() == Some(0) => tracing::info!("NVIDIA power mode set to prefer maximum performance for Rigloop"),
         Ok(out) if out.status.code() == Some(1) => tracing::debug!("NVIDIA power mode already prefers maximum performance"),
         Ok(out) => tracing::info!(code = ?out.status.code(), error = %String::from_utf8_lossy(&out.stderr).trim(), "NVIDIA power mode not changed"),
         Err(error) => tracing::info!(%error, "NVIDIA power mode helper did not start"),

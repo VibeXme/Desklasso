@@ -1,8 +1,8 @@
 {
   "name": "vmax",
   "private": true,
-  "version": "7.9.1",
-  "description": "VmaX ultra-low-latency P2P remote desktop and game streaming client/host",
+  "version": "7.10.0",
+  "description": "Rigloop ultra-low-latency P2P remote desktop and game streaming client/host",
   "type": "module",
   "scripts": {
     "dev": "vite",

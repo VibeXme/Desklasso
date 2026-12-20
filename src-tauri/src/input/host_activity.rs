@@ -1,6 +1,6 @@
 //! Notices when the person at this PC uses its own keyboard or mouse.
 //!
-//! `GetLastInputInfo` also counts what VmaX types and clicks for guests. Raw input names the
+//! `GetLastInputInfo` also counts what Rigloop types and clicks for guests. Raw input names the
 //! device, and events made by a program have none.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};

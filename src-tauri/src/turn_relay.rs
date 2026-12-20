@@ -10,7 +10,7 @@ use webrtc_util::Conn;
 mod turn_tls;
 
 /// TLS with the bundled Mozilla roots. reqwest's default verifier asks the OS,
-/// and on Android that needs JNI setup VmaX never does: the first HTTPS request
+/// and on Android that needs JNI setup Rigloop never does: the first HTTPS request
 /// aborted the app ("rustls-platform-verifier … android.rs:90").
 pub(crate) fn webpki_tls() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -21,7 +21,7 @@ pub(crate) fn webpki_tls() -> rustls::ClientConfig {
         .with_no_client_auth()
 }
 
-/// Every reqwest client in VmaX goes through this.
+/// Every reqwest client in Rigloop goes through this.
 pub(crate) fn https() -> reqwest::ClientBuilder {
     reqwest::Client::builder().tls_backend_preconfigured(webpki_tls())
 }
@@ -266,11 +266,11 @@ impl TurnRelay {
             match timeout(ALLOCATION_TIMEOUT * 2, crate::vmax_relay_client::VmaxRelayConn::allocate(server, secret)).await {
                 Ok(Ok(conn)) => Some(Self { client: None, allocation: Some(Arc::new(conn)) }),
                 Ok(Err(error)) => {
-                    tracing::warn!(%error, "Custom VmaX relay did not open a port");
+                    tracing::warn!(%error, "Custom Rigloop relay did not open a port");
                     None
                 }
                 Err(_) => {
-                    tracing::warn!("Custom VmaX relay did not answer in time");
+                    tracing::warn!("Custom Rigloop relay did not answer in time");
                     None
                 }
             }

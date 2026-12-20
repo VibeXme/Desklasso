@@ -1,6 +1,6 @@
-# VmaX setup: everything you do by hand
+# Rigloop setup: everything you do by hand
 
-VmaX works with **no setup at all**: install, press Host, send the invite, and your friend presses Join. Everything below is optional and makes far-away or difficult connections better.
+Rigloop works with **no setup at all**: install, press Host, send the invite, and your friend presses Join. Everything below is optional and makes far-away or difficult connections better.
 
 | What | Who | Needed? | Cost |
 |---|---|---|---|
@@ -21,17 +21,17 @@ The relay is only used when a direct connection fails or is bad.
 **ExpressTURN (best: 1,000 GB a month free)**
 1. Go to https://expressturn.com and sign up for the **Free** plan.
 2. In its dashboard, copy the **server address**, **username** and **password**.
-3. In VmaX, open Settings → **Relay** → Free relays → 1. ExpressTURN, and paste the three values. They save as you type.
+3. In Rigloop, open Settings → **Relay** → Free relays → 1. ExpressTURN, and paste the three values. They save as you type.
 
 **Turnix (backup: 10 GB a month free)**
 1. Go to https://turnix.io, sign up, and create an **API token**.
-2. In VmaX, open Settings → Relay → 2. Turnix, paste the token, and press **Save**.
+2. In Rigloop, open Settings → Relay → 2. Turnix, paste the token, and press **Save**.
 
 **Metered (small backup)**
 1. Sign up at https://dashboard.metered.ca/signup and create a TURN app.
-2. In VmaX, open Settings → Relay → 3. Metered. Paste the **app name** (the part before `.metered.live`) and the **API key**, then press **Save**.
+2. In Rigloop, open Settings → Relay → 3. Metered. Paste the **app name** (the part before `.metered.live`) and the **API key**, then press **Save**.
 
-VmaX tries these in order and uses the first one that answers. One hour of 1080p60 relayed at 12 Mbps uses about 5.4 GB.
+Rigloop tries these in order and uses the first one that answers. One hour of 1080p60 relayed at 12 Mbps uses about 5.4 GB.
 
 ---
 
@@ -41,7 +41,7 @@ VmaX tries these in order and uses the first one that answers. One hour of 1080p
 1. Open https://console.firebase.google.com → project **vmax-sync** → ⚙ Project settings → General.
 2. Copy **Web API Key**.
 3. Open `%LOCALAPPDATA%\com.vmax.app\firebase.config.json` in Notepad. Replace `PASTE_WEB_API_KEY_HERE` with the key and save.
-4. Restart VmaX.
+4. Restart Rigloop.
 
 **Use it:**
 1. Open Settings → Account.
@@ -64,7 +64,7 @@ Already set up:
 Left for you, once:
 1. Paste the client's **Client secret** into `googleClientSecret` in `%LOCALAPPDATA%\com.vmax.app\firebase.config.json`. Google says this secret is not confidential for desktop apps.
    - If you closed the dialog without copying it, open https://console.cloud.google.com/auth/clients?project=vmax-sync → VmaX desktop → **Add secret**.
-2. Restart VmaX.
+2. Restart Rigloop.
 
 To recreate it in another project: Google Cloud → Google Auth Platform → Clients → Create client → **Desktop app**. Then safelist the Client ID in Firebase → Authentication → Sign-in method → Google.
 
@@ -74,17 +74,17 @@ To recreate it in another project: Google Cloud → Google Auth Platform → Cli
 
 ## 4. Self-hosted relay (optional)
 
-Run `vmax-relay udp --secret <TOKEN>` on a free VPS. See `deploy/udp-relay/README.md`. Then in VmaX, open Settings → Relay → Self-hosted relay, enter `your-server:3479` and the secret, and press Save.
+Run `vmax-relay udp --secret <TOKEN>` on a free VPS. See `deploy/udp-relay/README.md`. Then in Rigloop, open Settings → Relay → Self-hosted relay, enter `your-server:3479` and the secret, and press Save.
 
 ## 5. Cloudflare TURN (optional, needs a card)
 
-Free up to 1,000 GB a month, but Cloudflare asks for a payment card before turning it on. In VmaX, open Settings → Relay → Cloudflare and follow the 3 steps. VmaX warns you at 800 GB and pauses Cloudflare at 900 GB.
+Free up to 1,000 GB a month, but Cloudflare asks for a payment card before turning it on. In Rigloop, open Settings → Relay → Cloudflare and follow the 3 steps. Rigloop warns you at 800 GB and pauses Cloudflare at 900 GB.
 
 ---
 
 ## Quick test with a friend
 
-1. Both PCs run the same VmaX version.
+1. Both PCs run the same Rigloop version.
 2. The host presses **Host** and sends the invite. The friend pastes it and presses **Join Stream**.
 3. Open the overlay. **Direct IPv6** or **Direct IPv4** is best. **Relay** means the backup is working.
 4. If the host is on 2.4 GHz Wi-Fi: use Ethernet or 5 GHz. A relay can't fix bad Wi-Fi.
@@ -92,8 +92,8 @@ Free up to 1,000 GB a month, but Cloudflare asks for a payment card before turni
 ## Admin Console
 
 1. Publish `firebase/firestore.rules` in Firebase Console → Firestore → Rules (or `firebase deploy --only firestore:rules`).
-2. Sign in to VmaX once, then copy your **User UID** from Firebase Console → Authentication → Users.
+2. Sign in to Rigloop once, then copy your **User UID** from Firebase Console → Authentication → Users.
 3. In Firestore, add a document to the collection `admins` with that UID as its ID and the field `role` = `owner`.
-4. Restart VmaX. **Admin** appears in the menu.
+4. Restart Rigloop. **Admin** appears in the menu.
 
 The owner can make other accounts admins from the console. Admins can block and rename accounts, remove pictures, give VIP and post announcements. A blocked account loses friends, friend requests and shared computers. It can still stream with an invite link, because those connections go straight between two PCs.

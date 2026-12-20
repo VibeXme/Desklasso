@@ -1,3 +1,11 @@
+## Rigloop 7.10.0
+
+**VmaX is now called Rigloop.** It is the same app from the same maker, with the same logo.
+- Updates arrive as before. Your settings, account, friends and invite links keep working.
+- Hosts and guests can mix this version with VmaX 7.9.
+- Files you receive are now saved in Downloads › Rigloop. Older ones stay in Downloads › VmaX.
+- The website and GitHub addresses have not changed.
+
 ## VmaX 7.9.1
 
 - Linux hosts try other ways to read the screen when the first one sends no picture.

@@ -110,7 +110,7 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
           <VmaXLogo size={18} />
         </span>
         <span className="pointer-events-none text-xs font-semibold tracking-wider text-[var(--vmax-text)]">
-          VmaX
+          Rigloop
         </span>
         <span className="vmax-titlebar-status pointer-events-none truncate" aria-label={`Version ${version}, ${status}`}>
           <span className="vmax-live-dot" data-live={live} aria-hidden="true" />v{version} · {status}
@@ -136,7 +136,7 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
             type="button"
             onClick={onOpenAccount}
             title={account.signedIn ? account.name ?? account.email ?? "Your account" : "Sign in"}
-            aria-label={account.signedIn ? `Account: ${account.name ?? account.email ?? "signed in"}` : "Sign in to VmaX"}
+            aria-label={account.signedIn ? `Account: ${account.name ?? account.email ?? "signed in"}` : "Sign in to Rigloop"}
             className={`vmax-titlebar-button flex ${mobile ? "h-11 min-w-11" : "h-7 min-w-8"} items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors cursor-pointer`}
           >
             {account.signedIn ? (

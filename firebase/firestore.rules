@@ -1,5 +1,5 @@
 rules_version = '2';
-// VmaX accounts on your own Firebase project.
+// Rigloop accounts on your own Firebase project.
 //   /users/{uid}: account sync (ciphertext keyed by the Sync PIN, settings, own devices). Owner only.
 //   Friends (VmaX 7.3): profiles, friend IDs, friend requests, presence, shared computers, knocks.
 // Deploy with: firebase deploy --only firestore:rules

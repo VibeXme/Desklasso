@@ -1,4 +1,4 @@
-//! Wire format of the self-hosted VmaX UDP relay (`vmax-relay udp`).
+//! Wire format of the self-hosted Rigloop UDP relay (`vmax-relay udp`).
 //!
 //! Shared by the app (host side) and relay-server through `#[path]`.
 //! A host registers with an HMAC token derived from the relay's shared secret;

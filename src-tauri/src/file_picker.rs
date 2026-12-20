@@ -1,6 +1,6 @@
 //! Opens Windows' own file picker for the page.
 //!
-//! WebView2 can't open its picker while VmaX runs as administrator, which is the default, so
+//! WebView2 can't open its picker while Rigloop runs as administrator, which is the default, so
 //! "Add photo" and "Send a file" did nothing. The page only gets numbers for files the user
 //! picked here, never a path, so it can't read anything else.
 
@@ -157,7 +157,7 @@ mod win {
         use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
         use windows::core::{GUID, HRESULT, Interface, s};
         // A file manager may stand in for the picker of normal programs. An administrator
-        // program, as VmaX usually is, gets Windows' own one, so that is the one to test.
+        // program, as Rigloop usually is, gets Windows' own one, so that is the one to test.
         let picker = std::thread::spawn(|| unsafe {
             type GetClass = unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).unwrap();

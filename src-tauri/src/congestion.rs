@@ -1,4 +1,4 @@
-//! Delay-gradient congestion control (Google Congestion Control style) for VmaX.
+//! Delay-gradient congestion control (Google Congestion Control style) for Rigloop.
 //!
 //! The host never guesses about the last mile.  The Android client measures the
 //! arrival time of every video shard and echoes a compact 16 ms feedback report
@@ -118,7 +118,7 @@ impl FeedbackPacket {
         }
     }
 
-    /// Wire bytes including the one-byte VmaX channel tag.
+    /// Wire bytes including the one-byte Rigloop channel tag.
     pub fn encode_datagram(&self) -> Bytes {
         let mut out = BytesMut::with_capacity(1 + core::mem::size_of::<Self>());
         out.put_u8(ChannelId::Feedback as u8);

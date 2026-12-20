@@ -1,4 +1,4 @@
-//! VmaX's own PipeWire screen reader, for desktops whose screen share GStreamer's `pipewiresrc`
+//! Rigloop's own PipeWire screen reader, for desktops whose screen share GStreamer's `pipewiresrc`
 //! can't take ("no more input formats").
 //!
 //! `pipewiresrc` only knows the 8-bit formats GStreamer has names for, so a screen in 10-bit
@@ -7,7 +7,7 @@
 //! shared memory first and plain (linear) graphics memory second, turns each picture into 8-bit
 //! BGRx and hands it on as a GStreamer sample, so the encoders after it are unchanged.
 //!
-//! libpipewire is opened at run time, so VmaX still starts on a PC without PipeWire.
+//! libpipewire is opened at run time, so Rigloop still starts on a PC without PipeWire.
 use gstreamer as gst;
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -176,7 +176,7 @@ fn pair(a: u32, b: u32) -> [u8; 8] {
     out
 }
 
-/// What VmaX can read: every format in `FORMATS`, in shared memory, or with `linear` in
+/// What Rigloop can read: every format in `FORMATS`, in shared memory, or with `linear` in
 /// graphics memory the CPU can read row by row.
 pub fn enum_format(formats: &[u32], fps: u32, linear: bool) -> Pod {
     let mut pod = Pod::default();
@@ -442,10 +442,10 @@ unsafe extern "C" fn on_param(data: *mut c_void, id: u32, param: *const c_void) 
     let size = unsafe { *(param as *const u32) } as usize + 8;
     let pod = unsafe { std::slice::from_raw_parts(param as *const u8, size) };
     let Some((format, width, height, modifier)) = parse_format(pod) else {
-        return shared.fail("the screen share sent a format VmaX can't read".into());
+        return shared.fail("the screen share sent a format Rigloop can't read".into());
     };
     let Some(layout) = layout(format).filter(|_| width > 0 && height > 0) else {
-        return shared.fail(format!("the screen share chose format {format}, which VmaX didn't offer"));
+        return shared.fail(format!("the screen share chose format {format}, which Rigloop didn't offer"));
     };
     let name = match layout {
         Layout::Eight(name) => name,
@@ -569,7 +569,7 @@ static EVENTS: StreamEvents = StreamEvents {
 
 unsafe impl Sync for StreamEvents {}
 
-/// A running screen share read by VmaX itself. Dropping it ends the stream.
+/// A running screen share read by Rigloop itself. Dropping it ends the stream.
 pub struct PwCapture {
     api: &'static Api,
     thread_loop: Ptr,
@@ -653,7 +653,7 @@ impl PwCapture {
                 keys[5].as_ptr(),
                 std::ptr::null::<c_char>(),
             );
-            let name = CString::new("VmaX screen").unwrap_or_default();
+            let name = CString::new("Rigloop screen").unwrap_or_default();
             let stream = (api.stream_new)(self.core, name.as_ptr(), properties);
             if stream.is_null() {
                 return Err("PipeWire could not make a stream".into());
@@ -963,7 +963,7 @@ mod tests {
                     c"Video/Source".as_ptr(),
                     std::ptr::null::<c_char>(),
                 );
-                let stream = (api.stream_new)(capture.core, c"VmaX test screen".as_ptr(), properties);
+                let stream = (api.stream_new)(capture.core, c"Rigloop test screen".as_ptr(), properties);
                 capture.shared.stream = stream;
                 let fill = Box::leak(Box::new(Fill { stream, word }));
                 (api.stream_add_listener)(stream, &mut *capture._hook, &FILL_EVENTS, fill as *mut Fill as Ptr);
@@ -1052,7 +1052,7 @@ mod tests {
             assert_eq!(buffer.len(), (WIDTH * HEIGHT * 4) as usize, "{name}: rows are packed");
             assert_eq!(&buffer[..4], &want, "{name}: the colour survives");
             assert_eq!(&buffer[buffer.len() - 4..], &want, "{name}: down to the last pixel");
-            println!("{name}: VmaX read it as {}", capture.format());
+            println!("{name}: Rigloop read it as {}", capture.format());
             drop(capture);
             drop(producer);
         }

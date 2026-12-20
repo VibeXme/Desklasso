@@ -27,7 +27,7 @@ pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool, corne
             // `close` only hides windows here, see `on_window_event`.
             return open.map_or(Ok(()), |window| window.destroy().map_err(|error| error.to_string()));
         }
-        let main = app.get_webview_window("main").ok_or("VmaX has no window")?;
+        let main = app.get_webview_window("main").ok_or("Rigloop has no window")?;
         let monitor = if host { main.primary_monitor() } else { main.current_monitor() };
         let monitor = monitor.map_err(|error| error.to_string())?.ok_or("No screen found")?;
         // In real pixels: screens can have different scaling.
@@ -48,7 +48,7 @@ pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool, corne
             return Ok(());
         }
         let builder = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::default())
-            .title("VmaX overlay")
+            .title("Rigloop overlay")
             .inner_size(300.0, 420.0)
             .transparent(true)
             .decorations(false)

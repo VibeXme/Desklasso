@@ -2,7 +2,7 @@
 //!
 //! Desktop Duplication deliberately leaves the mouse pointer **out** of the
 //! acquired desktop image: it reports the pointer separately in
-//! `DXGI_OUTDUPL_FRAME_INFO` and expects the capturer to draw it. VmaX never
+//! `DXGI_OUTDUPL_FRAME_INFO` and expects the capturer to draw it. Rigloop never
 //! did, and the client hides its own cursor whenever "Hardware Cursor" is on,
 //! so the streamed desktop had no visible pointer at all — while every mouse
 //! move still forced a full encode of an unchanged picture.

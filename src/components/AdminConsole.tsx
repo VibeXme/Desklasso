@@ -299,7 +299,7 @@ export function AdminConsole({
                     const role = await adminSetAdmin(selected.uid, !selected.role);
                     applyUpdatedUser({ ...selected, role });
                     setNotice(role
-                      ? `${selected.name} is now an admin. They see the console after restarting VmaX.`
+                      ? `${selected.name} is now an admin. They see the console after restarting Rigloop.`
                       : `${selected.name} is no longer an admin.`);
                   })}
                 >
@@ -341,7 +341,7 @@ export function AdminConsole({
         <p className="vmax-status">Shown as a dismissible banner to signed-in users.</p>
         <input
           aria-label="Announcement title"
-          placeholder="Title (e.g. VmaX Update)"
+          placeholder="Title (e.g. Rigloop Update)"
           maxLength={80}
           value={annTitle}
           onChange={(event) => setAnnTitle(event.target.value)}

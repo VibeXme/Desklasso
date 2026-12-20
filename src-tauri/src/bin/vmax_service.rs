@@ -213,7 +213,7 @@ mod win {
             let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
                 .map_err(|e| e.to_string())?;
             let name = HSTRING::from(SERVICE_NAME);
-            let display = w!("VmaX Secure Desktop Service");
+            let display = w!("Rigloop Secure Desktop Service");
             let bin = HSTRING::from(bin_path);
             let svc = match CreateServiceW(
                 scm,
@@ -252,7 +252,7 @@ mod win {
                 }
             };
             let mut desc_buf = wide_nul(
-                "Allows VmaX hosts to display and control Windows UAC prompts and the lock screen when opted in.",
+                "Allows Rigloop hosts to display and control Windows UAC prompts and the lock screen when opted in.",
             );
             let desc = SERVICE_DESCRIPTIONW {
                 lpDescription: PWSTR(desc_buf.as_mut_ptr()),
@@ -943,7 +943,7 @@ mod win {
     fn spawn_input_worker() -> mpsc::SyncSender<InputJob> {
         let (tx, rx) = mpsc::sync_channel::<InputJob>(32);
         std::thread::spawn(move || {
-            // VmaX sends the screen's real pixels. Without this, Windows gives scaled ones here
+            // Rigloop sends the screen's real pixels. Without this, Windows gives scaled ones here
             // and on a 125% or 150% screen every click lands away from Yes and No.
             unsafe {
                 let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

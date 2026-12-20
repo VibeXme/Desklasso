@@ -1,6 +1,6 @@
 //! Codec capability negotiation (the "universal handshake").
 //!
-//! VmaX already exchanges a reliable `ClientCapabilities` message with an
+//! Rigloop already exchanges a reliable `ClientCapabilities` message with an
 //! ordered codec list and display limits. This module adds the compact,
 //! fixed-size form and the explicit tier ladder, so a host and client always
 //! agree on the best mutually supported codec *before* the first frame:

@@ -135,7 +135,7 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, visible]);
 
-  // Presence: online while VmaX is open, and whether this PC is hosting.
+  // Presence: online while Rigloop is open, and whether this PC is hosting.
   const hosting = !!computer?.hosting;
   useEffect(() => {
     if (!profile) return;

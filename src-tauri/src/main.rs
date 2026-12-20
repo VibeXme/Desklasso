@@ -2,7 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // After an update the old version starts this one, and only one VmaX may run at a time.
+    // After an update the old version starts this one, and only one Rigloop may run at a time.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     if let Some(pid) = std::env::args()
         .nth(1)

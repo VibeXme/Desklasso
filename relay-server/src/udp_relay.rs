@@ -44,7 +44,7 @@ fn unix_now() -> u64 {
 
 pub async fn run(bind: &str, secret: String) -> Result<(), Box<dyn std::error::Error>> {
     let control = Arc::new(UdpSocket::bind(bind).await?);
-    eprintln!("VmaX UDP relay listening at {}", control.local_addr()?);
+    eprintln!("Rigloop UDP relay listening at {}", control.local_addr()?);
     Ok(serve(control, secret.into_bytes()).await?)
 }
 

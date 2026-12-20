@@ -74,7 +74,7 @@ pub fn seal(pin: &str, uid: &str, plaintext: &[u8], rounds: u32) -> Result<Seale
 
 pub fn open(pin: &str, uid: &str, blob: &SealedBlob) -> Result<Vec<u8>, String> {
     if blob.v != 1 || blob.kdf != "pbkdf2-sha256" || !(1_000..=10_000_000).contains(&blob.rounds) {
-        return Err("This backup was made by a newer VmaX.".into());
+        return Err("This backup was made by a newer Rigloop.".into());
     }
     let decode = |s: &str| B64.decode(s).map_err(|_| "The backup is damaged.".to_string());
     let salt = decode(&blob.salt)?;
@@ -397,7 +397,7 @@ async fn google_id_token_loopback(client_id: &str, secret: &str, open: impl FnOn
             let path = request.split_whitespace().nth(1).unwrap_or("/");
             let query = url::Url::parse(&format!("http://localhost{path}")).ok();
             let param = |name: &str| query.as_ref()?.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
-            let body = "<html><body>VmaX sign-in finished. You can close this tab.</body></html>";
+            let body = "<html><body>Rigloop sign-in finished. You can close this tab.</body></html>";
             let _ = socket
                 .write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes())
                 .await;

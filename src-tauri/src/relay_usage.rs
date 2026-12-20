@@ -1,6 +1,6 @@
 //! Monthly byte count of media relayed through the host's own Cloudflare TURN key.
 //!
-//! Cloudflare Realtime TURN is free up to 1,000 GB a month. VmaX warns at
+//! Cloudflare Realtime TURN is free up to 1,000 GB a month. Rigloop warns at
 //! 800 GB and, when the host opts in, stops using Cloudflare at 900 GB.
 
 use std::{

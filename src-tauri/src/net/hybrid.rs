@@ -633,7 +633,7 @@ struct Hello {
     codecs: Vec<VideoCodec>,
     #[serde(default)]
     regional: bool,
-    /// The same for as long as this viewer's VmaX runs. Older versions leave it out.
+    /// The same for as long as this viewer's Rigloop runs. Older versions leave it out.
     #[serde(default)]
     viewer: String,
 }

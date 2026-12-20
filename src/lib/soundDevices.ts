@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export interface SoundDevice { id: string; name: string }
-/** The microphone and speaker used in VmaX; "" follows the system. */
+/** The microphone and speaker used in Rigloop; "" follows the system. */
 export interface SoundChoice { input: string; output: string }
 
 const KEY = "vmax.sound-devices";

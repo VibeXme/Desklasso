@@ -2,7 +2,7 @@
 
 Windows shows **"Unknown publisher"** when `VmaX.exe` or `VmaX-Setup.exe` is not signed with a code-signing certificate that the PC trusts. That warning cannot be removed with code: it needs a real certificate from a publicly trusted certificate authority (CA), and every release must be signed with it.
 
-A self-signed certificate only helps on PCs where you manually install your certificate as trusted. It does **not** remove "Unknown publisher" for the people who download VmaX.
+A self-signed certificate only helps on PCs where you manually install your certificate as trusted. It does **not** remove "Unknown publisher" for the people who download Rigloop.
 
 ## What to get
 
@@ -11,7 +11,7 @@ Buy a **code-signing certificate** from a CA such as DigiCert, Sectigo, SSL.com 
 - **Organization Validation (OV)** shows your verified name as the publisher. It works with Secure Boot and UAC. SmartScreen ("Windows protected your PC") trust builds up over downloads.
 - **Extended Validation (EV)** also shows your name and usually gets SmartScreen trust immediately.
 - Since June 2023, CA/Browser Forum rules require the private key to live in FIPS 140-2 Level 2 (or Common Criteria) hardware or a cloud HSM. Most CAs now sell a hardware token or a cloud signing service. Pick one that lets you export a `.pfx` (password-protected) **or** exposes a signing tool that `signtool.exe` can call.
-- VmaX is source-available but not open source, so free open-source signing programs do not apply. SignPath Foundation, for example, requires an [OSI-approved licence for every component](https://signpath.org/terms). Changing the licence is a decision for the owner; a paid SignPath account works with the licence as it is.
+- Rigloop is source-available but not open source, so free open-source signing programs do not apply. SignPath Foundation, for example, requires an [OSI-approved licence for every component](https://signpath.org/terms). Changing the licence is a decision for the owner; a paid SignPath account works with the licence as it is.
 - Shop around and confirm identity requirements (business registration, phone/video verification) with the CA before paying.
 
 Signing fixes **"Unknown publisher"**. SmartScreen's separate "Windows protected your PC" prompt depends on reputation; an EV certificate or steady download volume clears it faster.
@@ -75,4 +75,4 @@ Both should report `Status: Valid`, and the signer subject should be your organi
 
 ## After signing is working
 
-Update the user-facing notes in `README.md` that currently say VmaX is not code-signed.
+Update the user-facing notes in `README.md` that currently say Rigloop is not code-signed.

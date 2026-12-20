@@ -313,7 +313,7 @@ pub fn identity_summary(app: AppHandle) -> Result<crate::identity::IdentitySumma
 async fn session(app: &AppHandle, cloud: &Cloud) -> Result<Session, String> {
     let state = app.state::<PresenceState>();
     let mut current = state.session.lock().await;
-    let active = current.as_ref().ok_or("Sign in to VmaX first")?;
+    let active = current.as_ref().ok_or("Sign in to Rigloop first")?;
     if active.project != cloud.url.as_str() {
         return Err("The local account is signed in to a different project".into());
     }
@@ -633,7 +633,7 @@ pub async fn cloud_host_available(
             || crate::signaling::is_lan_signaling_url(&params.signaling_url)
             || !params.signaling_url.starts_with("wss://"))
     {
-        return Err("Background hosting needs a Windows or Linux PC and a public wss:// VmaX relay".into());
+        return Err("Background hosting needs a Windows or Linux PC and a public wss:// Rigloop relay".into());
     }
     let state = app.state::<PresenceState>();
     let _operation = state.operation.lock().await;
@@ -718,7 +718,7 @@ pub async fn cloud_connect(
     }
     let parsed = invite
         .as_deref()
-        .map(|link| crate::invite::parse(link).ok_or("Invalid VmaX invite"))
+        .map(|link| crate::invite::parse(link).ok_or("Invalid Rigloop invite"))
         .transpose()?;
     let (target, token) = parsed.map_or((target.as_str(), None), |(device, token)| {
         (device, Some(token))
@@ -1051,9 +1051,9 @@ pub fn start(app: AppHandle) {
                         let _ = app
                             .notification()
                             .builder()
-                            .title("VmaX join request")
+                            .title("Rigloop join request")
                             .body(format!(
-                                "{} wants to connect. Open VmaX to respond.",
+                                "{} wants to connect. Open Rigloop to respond.",
                                 request.source_label
                             ))
                             .show();

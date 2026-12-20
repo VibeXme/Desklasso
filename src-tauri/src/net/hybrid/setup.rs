@@ -344,7 +344,7 @@ pub(super) async fn negotiate(
     let why = |step: &str| Some(relay_reason(relay_only, found_public, ports_change, remote.hard_nat, step));
     let no_relay = |step: &str| {
         anyhow::anyhow!(
-            "No direct connection: {}. Direct only is on, so VmaX did not use a relay.",
+            "No direct connection: {}. Direct only is on, so Rigloop did not use a relay.",
             relay_reason(false, found_public, ports_change, remote.hard_nat, step)
         )
     };

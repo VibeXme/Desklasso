@@ -1,4 +1,4 @@
-//! VmaX Multi-Tier Network & Free Relay Selector
+//! Rigloop Multi-Tier Network & Free Relay Selector
 //! Priority: Direct LAN / Tailscale -> STUN + VMAX_PUNCH_V1 -> Free TURN / wss:// Relay
 
 #[derive(Debug, Clone, PartialEq, Eq)]

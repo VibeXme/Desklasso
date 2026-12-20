@@ -1,4 +1,4 @@
-; VmaX NSIS Installer
+; Rigloop NSIS Installer
 ; Builds a single VmaX-Setup.exe: a per-user install (no UAC) that installs the
 ; WebView2 Runtime only if it is missing, then unpacks the app.
 ; Run from build_vmax_release.ps1, or pass /DPRODUCT_VERSION=x.y.z.
@@ -6,11 +6,14 @@
   !define PRODUCT_VERSION "0.0.0"
 !endif
 
-!define PRODUCT_NAME "VmaX"
-!define PRODUCT_PUBLISHER "VmaX"
+; The name people see. INSTALL_NAME is the old name: the folder, registry keys and files keep it,
+; so this installer upgrades what older versions installed.
+!define PRODUCT_NAME "Rigloop"
+!define PRODUCT_PUBLISHER "Rigloop"
+!define INSTALL_NAME "VmaX"
 !define PRODUCT_WEB_SITE "https://vibexme.github.io/VmaX/"
 !define APP_EXE "VmaX.exe"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${INSTALL_NAME}"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -19,8 +22,8 @@
 Unicode true
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 OutFile "VmaX-Setup.exe"
-InstallDir "$LOCALAPPDATA\${PRODUCT_NAME}"
-InstallDirRegKey HKCU "Software\${PRODUCT_NAME}" "InstallDir"
+InstallDir "$LOCALAPPDATA\${INSTALL_NAME}"
+InstallDirRegKey HKCU "Software\${INSTALL_NAME}" "InstallDir"
 RequestExecutionLevel user
 ShowInstDetails show
 
@@ -35,7 +38,7 @@ ShowInstDetails show
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_RUN_TEXT "Launch VmaX"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Rigloop"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_WELCOME
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -46,7 +49,7 @@ ShowInstDetails show
 ; Embedded prerequisite, downloaded to this folder by build_vmax_release.ps1
 !define WEBVIEW2_BOOTSTRAPPER "MicrosoftEdgeWebview2Setup.exe"
 
-Section "VmaX" SEC_MAIN
+Section "Rigloop" SEC_MAIN
     SectionIn RO
     SetShellVarContext current
     ; --- 1. Install WebView2 Runtime if it is missing (per-user, silent) ---
@@ -63,11 +66,11 @@ Section "VmaX" SEC_MAIN
         nsExec::ExecToLog '"$PLUGINSDIR\${WEBVIEW2_BOOTSTRAPPER}" /silent /install'
         Pop $0
         ${If} $0 != "0"
-            MessageBox MB_ICONEXCLAMATION "WebView2 Runtime setup returned code $0. If VmaX does not open, install the Microsoft Edge WebView2 Runtime and run this installer again."
+            MessageBox MB_ICONEXCLAMATION "WebView2 Runtime setup returned code $0. If Rigloop does not open, install the Microsoft Edge WebView2 Runtime and run this installer again."
         ${EndIf}
     ${EndIf}
 
-    ; --- 2. Close a running VmaX so its files can be replaced ---
+    ; --- 2. Close a running Rigloop so its files can be replaced ---
     nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "${APP_EXE}" /F /T'
     Sleep 800
 
@@ -79,8 +82,8 @@ Section "VmaX" SEC_MAIN
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     ; --- 5. Per-user registry for detection, upgrades and Apps & features ---
-    WriteRegStr HKCU "Software\${PRODUCT_NAME}" "InstallDir" "$INSTDIR"
-    WriteRegStr HKCU "Software\${PRODUCT_NAME}" "Version" "${PRODUCT_VERSION}"
+    WriteRegStr HKCU "Software\${INSTALL_NAME}" "InstallDir" "$INSTDIR"
+    WriteRegStr HKCU "Software\${INSTALL_NAME}" "Version" "${PRODUCT_VERSION}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_NAME}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
@@ -93,9 +96,14 @@ Section "VmaX" SEC_MAIN
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
 
     ; --- 6. Start Menu shortcuts ---
+    RMDir /r "$SMPROGRAMS\${INSTALL_NAME}"
     CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
     CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXE}"
-    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall VmaX.lnk" "$INSTDIR\Uninstall.exe"
+    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall Rigloop.lnk" "$INSTDIR\Uninstall.exe"
+    ${If} ${FileExists} "$DESKTOP\${INSTALL_NAME}.lnk"
+        Delete "$DESKTOP\${INSTALL_NAME}.lnk"
+        CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+    ${EndIf}
 SectionEnd
 
 Section /o "Desktop shortcut" SEC_DESKTOP
@@ -103,7 +111,7 @@ Section /o "Desktop shortcut" SEC_DESKTOP
 SectionEnd
 
 Section /o "UAC & lock-screen control (service)" SEC_UAC_SERVICE
-    DetailPrint "Installing VmaX Secure Desktop Service (administrator approval required)..."
+    DetailPrint "Installing Rigloop Secure Desktop Service (administrator approval required)..."
     ExecShellWait "runas" "$INSTDIR\VmaXService.exe" "--install" SW_HIDE
 SectionEnd
 
@@ -117,9 +125,9 @@ Function .onInit
 FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "VmaX itself (plus VmaXService helper) and Microsoft Edge WebView2 Runtime if missing."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Put a VmaX shortcut on your desktop."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_UAC_SERVICE} "Opt-in Windows service (needs Admin UAC) so VmaX can see and click UAC prompts and the lock screen. Warning: anyone you let control your PC, including a friend with Skip approval, can click Yes on admin prompts."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Rigloop itself (plus VmaXService helper) and Microsoft Edge WebView2 Runtime if missing."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Put a Rigloop shortcut on your desktop."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_UAC_SERVICE} "Opt-in Windows service (needs Admin UAC) so Rigloop can see and click UAC prompts and the lock screen. Warning: anyone you let control your PC, including a friend with Skip approval, can click Yes on admin prompts."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
@@ -138,5 +146,5 @@ Section "Uninstall"
     Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
     RMDir /r "$INSTDIR"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
-    DeleteRegKey HKCU "Software\${PRODUCT_NAME}"
+    DeleteRegKey HKCU "Software\${INSTALL_NAME}"
 SectionEnd

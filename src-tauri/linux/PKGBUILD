@@ -1,9 +1,9 @@
-# Arch Linux package for VmaX, built from the release's .deb.
+# Arch Linux package for Rigloop (formerly VmaX), built from the release's .deb.
 # Install: makepkg -si   (the release attaches this file with the right version and checksum)
 pkgname=vmax-bin
 pkgver=0.0.0
 pkgrel=1
-pkgdesc='Free remote desktop and game streaming: host or view a PC from Linux, Windows or Android'
+pkgdesc='Rigloop: free remote desktop and game streaming: host or view a PC from Linux, Windows or Android'
 arch=('x86_64')
 url='https://vibexme.github.io/VmaX/'
 license=('LicenseRef-VmaX')

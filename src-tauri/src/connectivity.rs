@@ -21,7 +21,7 @@
 //! * A momentary network blip does not end the session: the stream "hangs
 //!   tight" and only ends if the interruption lasts 60 seconds.
 //!
-//! ## What this module adds to VmaX
+//! ## What this module adds to Rigloop
 //!
 //! `network.rs` already runs a simultaneous punch with a fixed 25 ms cadence.
 //! That works on friendly NATs and stalls on the interesting ones. This module
@@ -128,7 +128,7 @@ impl CandidateType {
 
 /// `priority = (2^24) * type_pref + (2^8) * local_pref + (256 - component)`
 /// with local preference derived from address family (IPv6 preferred for
-/// dual-stack, matching the rest of VmaX).
+/// dual-stack, matching the rest of Rigloop).
 pub fn candidate_priority(kind: CandidateType, addr: SocketAddr) -> u32 {
     let local_pref: u32 = if addr.is_ipv6() { 65535 } else { 65534 };
     (kind.type_preference() << 24) | (local_pref << 8) | 255

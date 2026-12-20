@@ -25,7 +25,7 @@ function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>;
       {item.preview ? <img src={item.preview} alt="" /> : <FileIcon size={18} aria-hidden="true" />}
       <span className="min-w-0 flex-1">
         <b>{item.file}</b>
-        <small>{fileSize(item.size)}{!item.mine && item.got !== null && ` · ${item.got === "done" ? "Saved in Downloads › VmaX" : transferLabel(item.got, item.size)}`}</small>
+        <small>{fileSize(item.size)}{!item.mine && item.got !== null && ` · ${item.got === "done" ? "Saved in Downloads › Rigloop" : transferLabel(item.got, item.size)}`}</small>
         {peers.map(([peer, sent]) => (
           <small key={peer} className="flex items-center gap-1.5">{personName(social.people, Number(peer))} · {transferLabel(sent, item.size)}
             {typeof sent === "number" && <button type="button" aria-label="Stop sending" onClick={() => void social.cancel(Number(peer), item.id)}><X size={13} /></button>}
@@ -172,7 +172,7 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
       <ul className="vmax-people" aria-label="People" translate="no">
         {people.map((person) => (
           <li key={person.id} data-voice={person.voice} data-speaking={social.speaking.has(person.id)}
-            title={person.social ? undefined : "Needs a newer VmaX to chat"}>
+            title={person.social ? undefined : "Needs a newer Rigloop to chat"}>
             <UserAvatar name={personName(people, person.id)} avatar={person.id === me ? social.myAvatar : person.profile?.avatar} size="sm" />
             {person.voice && (person.muted ? <MicOff size={12} aria-label="muted" /> : <Mic size={12} aria-label="in voice" />)}
             {person.id === me ? "You" : personName(people, person.id)}{person.id === HOST_ID && person.id !== me && " (host)"}
@@ -192,7 +192,7 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
       </ul>
       {social.error && <p className="vmax-error" role="alert">{social.error}</p>}
       <form onPaste={(event) => {
-        // Windows blocks drops from Explorer while VmaX runs as administrator; pasting works.
+        // Windows blocks drops from Explorer while Rigloop runs as administrator; pasting works.
         const files = [...event.clipboardData.files];
         if (!files.length || alone) return;
         event.preventDefault();

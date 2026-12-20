@@ -89,7 +89,7 @@ impl HostGamepad {
                 Err(err) => {
                     self.retry_after = Some(Instant::now() + Duration::from_secs(5));
                     return Err(format!(
-                        "Xbox controller driver unavailable. Install or repair ViGEmBus on the host; VmaX retries automatically ({err})."
+                        "Xbox controller driver unavailable. Install or repair ViGEmBus on the host; Rigloop retries automatically ({err})."
                     ));
                 }
             }

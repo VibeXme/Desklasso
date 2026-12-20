@@ -468,7 +468,7 @@ pub struct AudioOutput {
     name: String,
 }
 
-/// The microphone and the speaker picked in VmaX; `None` follows the system.
+/// The microphone and the speaker picked in Rigloop; `None` follows the system.
 static CHOSEN: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
 /// Counts changes to [`CHOSEN`], so open streams move to the new device.
 static CHOSEN_VERSION: AtomicU32 = AtomicU32::new(0);

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/* WebView2 can't open its file picker while VmaX runs as administrator, so on Windows the app
+/* WebView2 can't open its file picker while Rigloop runs as administrator, so on Windows the app
    opens the system's own one (src-tauri/src/file_picker.rs). */
 
 /** What sharing a file needs of it; a `File` fits too. */

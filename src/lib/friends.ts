@@ -239,7 +239,7 @@ export async function ensureProfile(email: string | null): Promise<Profile> {
   if (!uid) throw new FriendsError("Sign in to use friends.", 401);
   const existing = await fetchProfile(uid);
   if (existing) return { ...existing, badge: await fetchBadge(uid) };
-  const name = cleanName(email?.split("@")[0] ?? "") || "VmaX player";
+  const name = cleanName(email?.split("@")[0] ?? "") || "Rigloop player";
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = newFriendCode();
     const claim = await call({ method: "PATCH", path: `friendCodes/${code}`, exists: false, updateMask: ["uid"], body: { fields: toFields({ uid }) } });
@@ -568,7 +568,7 @@ export async function waitForGrant(me: Profile, friendUid: string, cancelled: ()
   return null;
 }
 
-/** Guest names hosts see come from VmaX's own cleaning; match friends the same way. */
+/** Guest names hosts see come from Rigloop's own cleaning; match friends the same way. */
 export function sameGuestName(guest: string | null | undefined, friend: string): boolean {
   const norm = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
   return !!guest && norm(guest) === norm(friend);
@@ -644,7 +644,7 @@ export async function adminLookupUser(queryInput: string): Promise<AdminUserLook
   if (!profile) throw new FriendsError("Profile not found.", 404);
   return {
     uid,
-    name: typeof profile.name === "string" ? profile.name : "VmaX user",
+    name: typeof profile.name === "string" ? profile.name : "Rigloop user",
     code: typeof profile.code === "string" ? profile.code : "",
     avatar: safeAvatarUrl(profile.avatar),
     badge: parseBadge(badgeDoc),
@@ -669,7 +669,7 @@ export async function adminListUsers(limit = 50): Promise<AdminUserLookup[]> {
   return profiles
     .map((row) => ({
       uid: row.id,
-      name: typeof row.data.name === "string" ? row.data.name : "VmaX user",
+      name: typeof row.data.name === "string" ? row.data.name : "Rigloop user",
       code: typeof row.data.code === "string" ? row.data.code : "",
       avatar: safeAvatarUrl(row.data.avatar),
       badge: badgeMap.get(row.id) ?? null,

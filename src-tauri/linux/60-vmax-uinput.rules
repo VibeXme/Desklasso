@@ -1,2 +1,2 @@
-# Lets the person sitting at this PC use VmaX's virtual keyboard, mouse and controllers.
+# Lets the person sitting at this PC use Rigloop's virtual keyboard, mouse and controllers.
 KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

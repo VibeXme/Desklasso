@@ -1,4 +1,4 @@
-//! What a Linux PC needs for VmaX to share its screen and encode, checked on the PC itself so
+//! What a Linux PC needs for Rigloop to share its screen and encode, checked on the PC itself so
 //! an error can name the missing package instead of only GStreamer's or PipeWire's words.
 use std::path::Path;
 

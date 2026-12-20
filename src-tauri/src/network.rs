@@ -201,12 +201,12 @@ pub enum NetworkError {
     #[error("QUIC transport error: {0}")]
     QuicConnection(#[from] quinn::ConnectionError),
     #[error(
-        "Direct UDP is unreachable. Select QUIC and use a VmaX relay endpoint on networks that block UDP."
+        "Direct UDP is unreachable. Select QUIC and use a Rigloop relay endpoint on networks that block UDP."
     )]
     HolePunchTimeout,
-    #[error("Relay-only hosting requires a VmaX server that supports media relay")]
+    #[error("Relay-only hosting requires a Rigloop server that supports media relay")]
     RelayUnavailable,
-    #[error("No direct connection could be made. Direct only is on, so VmaX did not use a relay.")]
+    #[error("No direct connection could be made. Direct only is on, so Rigloop did not use a relay.")]
     DirectOnly,
     #[error("QUIC handshake did not complete")]
     HandshakeTimeout,

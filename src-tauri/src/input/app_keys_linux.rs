@@ -1,8 +1,8 @@
-//! VmaX's own keys while a game is in front, on X11: push-to-talk, and the overlay's.
+//! Rigloop's own keys while a game is in front, on X11: push-to-talk, and the overlay's.
 //!
 //! X11 tells which keyboard a key came from, so one typed for a guest never counts: a guest must
 //! never open the host's microphone. Nothing is swallowed and no other key is remembered.
-//! shortcut: Wayland keeps keys from apps in the background, so there they need VmaX in front
+//! shortcut: Wayland keeps keys from apps in the background, so there they need Rigloop in front
 //! until the desktops' global shortcuts portal is used.
 use super::{host_linux, type_linux};
 use std::{
@@ -55,7 +55,7 @@ fn listen(turn: u32, overlay: impl Fn(&'static str) + Send + 'static) -> Result<
         .name("vmax-app-keys".into())
         .spawn(move || {
             if let Err(error) = run(&conn, turn, &overlay) {
-                tracing::warn!(%error, "keys outside VmaX are not heard any more");
+                tracing::warn!(%error, "keys outside Rigloop are not heard any more");
                 // The next `set` starts again.
                 let _ = TURN.compare_exchange(turn, turn + 1, Ordering::AcqRel, Ordering::Acquire);
             }
@@ -117,7 +117,7 @@ fn run(conn: &RustConnection, turn: u32, overlay: &dyn Fn(&'static str)) -> Resu
     Ok(())
 }
 
-/// Keys VmaX types for guests come from its own virtual keyboard, or from X11's.
+/// Keys Rigloop types for guests come from its own virtual keyboard, or from X11's.
 fn from_a_guest(conn: &RustConnection, device: u16) -> bool {
     let name = conn
         .xinput_xi_query_device(device)

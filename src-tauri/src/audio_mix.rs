@@ -1,6 +1,6 @@
 //! Computer sound without some programs (Windows).
 //!
-//! Windows can leave out one program at most. VmaX itself is always left out, or guests would
+//! Windows can leave out one program at most. Rigloop itself is always left out, or guests would
 //! hear their own voices back, so any further one means recording the others one by one and
 //! adding them up here.
 use super::*;
@@ -148,7 +148,7 @@ pub(super) fn names(apps: &[String], discord: bool) -> Vec<String> {
         .collect()
 }
 
-/// Shares everything but VmaX and the programs in `names` until that takes another way of
+/// Shares everything but Rigloop and the programs in `names` until that takes another way of
 /// recording: one of them started or closed.
 pub(super) fn capture_without(
     names: &[String],
