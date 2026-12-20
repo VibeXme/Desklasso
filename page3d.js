@@ -58,7 +58,7 @@ const SCENES={
   }},
  /* A laptop running the self-test. */
  laptop(R,ui){
-  const lines=["$ ./VmaX-Linux-x86_64.AppImage --self-test","Screen capture ......... ok","Video encoding ......... ok","Video decoding ......... ok","Ready to host and view."];
+  const lines=["$ ./Rigloop-Linux-x86_64.AppImage --self-test","Screen capture ......... ok","Video encoding ......... ok","Video decoding ......... ok","Ready to host and view."];
   let start=performance.now();ui.onpress=t=>{start=t};ui.label("Click to run it again",true);
   return (t,M,o)=>{
    const {M3}=R,lid=turn(M.translate(0,-.45,0),1,0,0,-14);
