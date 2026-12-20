@@ -21,6 +21,8 @@ use crate::commands::AppState;
 
 const LATEST: &str = "https://api.github.com/repos/VibeXme/VmaX/releases/latest";
 const DOWNLOADS: &str = "https://github.com/VibeXme/VmaX/releases/download/";
+/// Where GitHub says the files are once the repository is renamed to Rigloop.
+const RENAMED_DOWNLOADS: &str = "https://github.com/VibeXme/Rigloop/releases/download/";
 const RELEASES: &str = "https://github.com/VibeXme/VmaX/releases/";
 const MAX_BYTES: usize = 500 * 1024 * 1024;
 /// A download that breaks off picks up where it stopped, this many times in all.
@@ -284,10 +286,14 @@ fn only_waiting(role: Option<crate::network::SessionRole>, phase: crate::network
     role == Some(SessionRole::Host) && phase == ConnectionPhase::WaitingForPeer
 }
 
+fn our_download(url: &str) -> bool {
+    [DOWNLOADS, RENAMED_DOWNLOADS].iter().any(|ours| url.starts_with(ours))
+}
+
 /// Stops as soon as a viewer joins: streaming needs the bandwidth. A download that fails or
 /// breaks off tries again with encrypted DNS and picks up where it stopped.
 async fn download(clients: &Clients, asset: &Asset, state: Option<&AppState>) -> Result<Vec<u8>, String> {
-    if !asset.browser_download_url.starts_with(DOWNLOADS) || asset.size > MAX_BYTES {
+    if !our_download(&asset.browser_download_url) || asset.size > MAX_BYTES {
         return Err("The update has an unexpected address or size.".into());
     }
     let limit = if asset.size == 0 { MAX_BYTES } else { asset.size };
@@ -584,6 +590,15 @@ mod tests {
         assert_eq!(newer("v6.3.0", &current), Some(Version::new(6, 3, 0)));
         for tag in ["v6.2.10", "v6.2.9", "nonsense", ""] {
             assert_eq!(newer(tag, &current), None, "{tag}");
+        }
+    }
+
+    #[test]
+    fn downloads_come_only_from_our_repository_under_either_name() {
+        assert!(our_download("https://github.com/VibeXme/VmaX/releases/download/v8.0.0/VmaX.exe"));
+        assert!(our_download("https://github.com/VibeXme/Rigloop/releases/download/v8.0.0/VmaX.exe"));
+        for url in ["https://github.com/Other/Rigloop/releases/download/v8.0.0/VmaX.exe", "http://github.com/VibeXme/Rigloop/releases/download/v8.0.0/VmaX.exe", "https://github.com/VibeXme/Rigloop2/releases/download/v8.0.0/VmaX.exe"] {
+            assert!(!our_download(url), "{url}");
         }
     }
 
