@@ -31,6 +31,7 @@ Install Desklasso on both devices: the PC you share, and the phone or computer y
 | --- | --- | --- |
 | **Windows 10 or 11** | [Desklasso.exe](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso.exe) or [Desklasso-Setup.exe](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Setup.exe) | Host or view. Portable `Desklasso.exe` or installer with Start Menu shortcuts and optional UAC service |
 | **Android 8 or later** | [Desklasso-Android-arm64.apk](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Android-arm64.apk) | View and control, with a touch mouse, on-screen controller and PC key bar |
+| **Chromebook** | [Desklasso-Chromebook.apk](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Chromebook.apk) | View and control a PC, or show the Chromebook's screen. [How to install it](#chromebook) |
 | **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
 | **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
 | **Fedora** | [.rpm](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-x86_64.rpm) | Host or view. Also sets up the virtual keyboard, mouse and controller |
@@ -42,6 +43,25 @@ Older versions are on the [releases page](https://github.com/VibeXme/Desklasso/r
 > Desklasso isn't code-signed, so Windows shows "Unknown publisher". Download it only from the [website](https://vibexme.github.io/Desklasso/#download) or the GitHub releases page. On Windows, Desklasso asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
 
 **Updates:** Desklasso looks for new versions by itself. Windows and the AppImage download the update and use it the next time you open Desklasso. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall Desklasso and install the new version. You can turn this off in Settings.
+
+### Chromebook
+
+Chromebooks install apps from outside the Play Store through their Linux terminal. This needs a Chromebook that runs Android apps, and one managed by a school or workplace usually blocks it.
+
+1. In ChromeOS **Settings**, search for **Linux** and turn on the Linux development environment.
+2. On the same Linux page, open **Develop Android apps** and turn on **ADB debugging**. The Chromebook restarts.
+3. Download [Desklasso-Chromebook.apk](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Chromebook.apk) and move it to **Linux files** in the Files app.
+4. Open **Terminal**, choose **penguin**, and run these one at a time. Allow the connection when ChromeOS asks, then run the last one again if it failed.
+
+```
+sudo apt install -y adb
+adb connect arc
+adb install -r Desklasso-Chromebook.apk
+```
+
+If it says there is more than one device, run `adb devices` and use one of the names it lists: `adb -s emulator-5554 install -r Desklasso-Chromebook.apk`.
+
+To show the Chromebook's screen, open **Host**, press **Start hosting** and allow the whole screen. Guests can only watch: ChromeOS doesn't let apps pass on a guest's mouse, keyboard or controller, or the Chromebook's sound. Some Chromebooks may send a black picture.
 
 ## Your first stream
 
@@ -110,7 +130,7 @@ There's no code and no approval, so use a strong password for your account.
 - **Your own devices, no codes.** Sign in if you like, and your PC shows up on your phone, ready to connect.
 
 **Everyday use**
-- **Host from Windows or Linux**, and watch from Windows, Linux or Android.
+- **Host from Windows or Linux**, and watch from Windows, Linux, Android or a Chromebook. A Chromebook can also show its screen.
 - **A small overlay for your games.** See who is talking, new messages, FPS and ping over the game. Press Ctrl+Shift+O to turn it on or off. F6 hides FPS and ping, F7 hides the voices, and F8 hides everything.
 - **In your language.** English, Spanish, Portuguese, French, German and Hindi.
 - **Plain answers when it lags.** Desklasso names the cause of a stutter while you stream, and suggests a fix.
@@ -263,7 +283,7 @@ NVIDIA, AMD and Intel graphics can all encode the stream, built-in graphics incl
 <details>
 <summary><b>Is there a Mac or iPhone version?</b></summary>
 
-Not at the moment. Desklasso hosts on Windows and Linux, and you can watch from Windows, Android and Linux.
+Not at the moment. Desklasso hosts on Windows and Linux, and you can watch from Windows, Android, Linux and Chromebooks.
 
 </details>
 
