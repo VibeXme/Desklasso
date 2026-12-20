@@ -11,7 +11,7 @@
 !define PRODUCT_NAME "Rigloop"
 !define PRODUCT_PUBLISHER "Rigloop"
 !define INSTALL_NAME "VmaX"
-!define PRODUCT_WEB_SITE "https://vibexme.github.io/VmaX/"
+!define PRODUCT_WEB_SITE "https://vibexme.github.io/Rigloop/"
 !define APP_EXE "VmaX.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${INSTALL_NAME}"
 

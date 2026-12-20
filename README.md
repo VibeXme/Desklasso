@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://vibexme.github.io/VmaX/"><img src="docs/screenshots/banner.png" alt="Rigloop: play your PC from your phone. Click to open the website and try the demo." width="100%"></a>
+  <a href="https://vibexme.github.io/Rigloop/"><img src="docs/screenshots/banner.png" alt="Rigloop: play your PC from your phone. Click to open the website and try the demo." width="100%"></a>
 </p>
 
 <p align="center">
@@ -14,10 +14,10 @@
 <p align="center"><b>Rigloop was called VmaX until December 2026.</b> It is the same app, and installed copies get updates as before.</p>
 
 <p align="center">
-  <a href="https://vibexme.github.io/VmaX/"><b>Website and demo</b></a> ·
-  <a href="https://vibexme.github.io/VmaX/start.html">Your first stream</a> ·
-  <a href="https://vibexme.github.io/VmaX/linux.html">Rigloop on Linux</a> ·
-  <a href="https://vibexme.github.io/VmaX/away.html">Play away from home</a> ·
+  <a href="https://vibexme.github.io/Rigloop/"><b>Website and demo</b></a> ·
+  <a href="https://vibexme.github.io/Rigloop/start.html">Your first stream</a> ·
+  <a href="https://vibexme.github.io/Rigloop/linux.html">Rigloop on Linux</a> ·
+  <a href="https://vibexme.github.io/Rigloop/away.html">Play away from home</a> ·
   <a href="release-notes.md">What's new</a>
 </p>
 
@@ -39,7 +39,7 @@ Install Rigloop on both devices: the PC you share, and the phone or computer you
 Older versions are on the [releases page](https://github.com/VibeXme/VmaX/releases).
 
 > [!NOTE]
-> Rigloop isn't code-signed, so Windows shows "Unknown publisher". Download it only from the [website](https://vibexme.github.io/VmaX/#download) or the GitHub releases page. On Windows, Rigloop asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
+> Rigloop isn't code-signed, so Windows shows "Unknown publisher". Download it only from the [website](https://vibexme.github.io/Rigloop/#download) or the GitHub releases page. On Windows, Rigloop asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
 
 **Updates:** Rigloop looks for new versions by itself. Windows and the AppImage download the update and use it the next time you open Rigloop. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall Rigloop and install the new version. You can turn this off in Settings.
 
@@ -49,7 +49,7 @@ Older versions are on the [releases page](https://github.com/VibeXme/VmaX/releas
 2. **Send the invite.** Copy the invite link, show the QR code, or read out the short code.
 3. **On the other device,** open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
 
-Someone who types only the short code waits until you allow them in, and both screens show the same number so you know it's them. The [first stream guide](https://vibexme.github.io/VmaX/start.html) walks through it with pictures.
+Someone who types only the short code waits until you allow them in, and both screens show the same number so you know it's them. The [first stream guide](https://vibexme.github.io/Rigloop/start.html) walks through it with pictures.
 
 > [!WARNING]
 > Treat the invite link like a password. Whoever has the full link joins right away, without asking, and can control your PC while you're hosting. For one guest, a **One-time link** on the Host page is safer.
@@ -127,7 +127,7 @@ Rigloop is built for Wi-Fi that isn't perfect, and for playing over the internet
 - **Direct only, if you want it.** Turn on **Direct only, never relay** in **Host options** on the Host page. If no direct path opens, the stream stops and says why instead of using the relay.
 - **Lost packets come back.** On a nearby connection Rigloop asks for the missing pieces again, so a dropped packet doesn't freeze the picture.
 - **Bitrate that backs off.** When the link fills up, Rigloop lowers the bitrate to keep your ping down, down to 1 Mbps on a very slow link, then climbs back.
-- **Steadier far away with a free relay.** Guests never set anything up. On the host, a free relay account takes about three minutes. The [away from home guide](https://vibexme.github.io/VmaX/away.html) shows how, and the [setup guide](SETUP.md) covers every optional step, including a self-hosted relay.
+- **Steadier far away with a free relay.** Guests never set anything up. On the host, a free relay account takes about three minutes. The [away from home guide](https://vibexme.github.io/Rigloop/away.html) shows how, and the [setup guide](SETUP.md) covers every optional step, including a self-hosted relay.
 
 The overlay shows how the two devices found each other: **Direct IPv6** or **Direct IPv4** is the best case, and **Relay** means the backup is carrying the stream.
 
@@ -148,7 +148,7 @@ Letting someone control your computer takes trust. Here is what Rigloop does, an
 
 ## Rigloop on Linux
 
-Every Linux download can host and view, on X11 and Wayland. The [Linux guide](https://vibexme.github.io/VmaX/linux.html) covers installing, the self-test and fixes.
+Every Linux download can host and view, on X11 and Wayland. The [Linux guide](https://vibexme.github.io/Rigloop/linux.html) covers installing, the self-test and fixes.
 
 ```sh
 # AppImage: make it runnable, check it works, then open it
@@ -210,7 +210,7 @@ Look at the stats bar at the top of the stream. It tells you where the trouble i
 | **Ping** keeps jumping | The connection is full or unstable | Lower the bitrate, and pause downloads and uploads |
 | **Encode** is above 16 ms and FPS is low | The host PC is busy | Limit the game's FPS, or lower the resolution |
 | **Decode** is above 16 ms | The viewing device is too slow | Lower the resolution or frame rate |
-| The connection says **Relay** | There is no direct path | [Add a free relay account](https://vibexme.github.io/VmaX/away.html), or turn on UPnP or IPv6 on the host's router |
+| The connection says **Relay** | There is no direct path | [Add a free relay account](https://vibexme.github.io/Rigloop/away.html), or turn on UPnP or IPv6 on the host's router |
 
 A relay can't fix bad Wi-Fi, so move the host to a cable or 5 GHz Wi-Fi first. Rigloop repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.
 
@@ -242,14 +242,14 @@ Yes. Install Rigloop on the PC and on the phone, start hosting on the PC, and op
 <details>
 <summary><b>Does it work away from home?</b></summary>
 
-Yes. Rigloop tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The [away from home guide](https://vibexme.github.io/VmaX/away.html) shows how.
+Yes. Rigloop tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The [away from home guide](https://vibexme.github.io/Rigloop/away.html) shows how.
 
 </details>
 
 <details>
 <summary><b>Can I host from Linux?</b></summary>
 
-Yes, with any of the Linux downloads, including the AppImage. Hosting on Linux is newer than on Windows, and on Wayland your desktop asks which screen to share. See [Rigloop on Linux](https://vibexme.github.io/VmaX/linux.html).
+Yes, with any of the Linux downloads, including the AppImage. Hosting on Linux is newer than on Windows, and on Wayland your desktop asks which screen to share. See [Rigloop on Linux](https://vibexme.github.io/Rigloop/linux.html).
 
 </details>
 
@@ -416,7 +416,7 @@ and bandwidth depend on your hosting provider.
 | `relay-server/` | Signaling relay you can host yourself |
 | `src-tauri/shaders/` | HLSL shaders for NV12/CAS presentation |
 | `docs/screenshots/` | Screenshots used in this README |
-| `gh-pages` branch | Source of the website at vibexme.github.io/VmaX |
+| `gh-pages` branch | Sends the old website address to the new one, and holds the Google sign-in page. The website itself is in [vibexme.github.io](https://github.com/VibeXme/vibexme.github.io) |
 | `tools/` | Asset generation helpers |
 | `build_vmax_release.ps1` | Windows + installer + Android build driver |
 | `setup_android_env.ps1` | Android SDK/JDK/NDK environment setup |
