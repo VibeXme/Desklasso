@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/VibeXme/VmaX/releases/latest"><img src="https://img.shields.io/github/v/release/VibeXme/VmaX?style=for-the-badge&label=version&color=ff7a00&labelColor=0b1720" alt="Latest version"></a>
-  <a href="https://github.com/VibeXme/VmaX/releases"><img src="https://img.shields.io/github/downloads/VibeXme/VmaX/total?style=for-the-badge&color=19dceb&labelColor=0b1720" alt="Total downloads"></a>
+  <a href="https://github.com/VibeXme/Desklasso/releases/latest"><img src="https://img.shields.io/github/v/release/VibeXme/Desklasso?style=for-the-badge&label=version&color=ff7a00&labelColor=0b1720" alt="Latest version"></a>
+  <a href="https://github.com/VibeXme/Desklasso/releases"><img src="https://img.shields.io/github/downloads/VibeXme/Desklasso/total?style=for-the-badge&color=19dceb&labelColor=0b1720" alt="Total downloads"></a>
 </p>
 
 <h1 align="center">Desklasso: play your PC from your phone</h1>
@@ -29,14 +29,14 @@ Install Desklasso on both devices: the PC you share, and the phone or computer y
 
 | Your device | File | What it does |
 | --- | --- | --- |
-| **Windows 10 or 11** | [Desklasso.exe](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso.exe) or [Desklasso-Setup.exe](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Setup.exe) | Host or view. Portable `Desklasso.exe` or installer with Start Menu shortcuts and optional UAC service |
-| **Android 8 or later** | [Desklasso-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Android-arm64.apk) | View and control, with a touch mouse, on-screen controller and PC key bar |
-| **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
-| **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
-| **Fedora** | [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Linux-x86_64.rpm) | Host or view. Also sets up the virtual keyboard, mouse and controller |
-| **Arch Linux** | [PKGBUILD](https://github.com/VibeXme/VmaX/releases/latest/download/PKGBUILD) and [vmax.install](https://github.com/VibeXme/VmaX/releases/latest/download/vmax.install) | Host or view. Put both in one folder and run `makepkg -si` |
+| **Windows 10 or 11** | [Desklasso.exe](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso.exe) or [Desklasso-Setup.exe](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Setup.exe) | Host or view. Portable `Desklasso.exe` or installer with Start Menu shortcuts and optional UAC service |
+| **Android 8 or later** | [Desklasso-Android-arm64.apk](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Android-arm64.apk) | View and control, with a touch mouse, on-screen controller and PC key bar |
+| **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
+| **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
+| **Fedora** | [.rpm](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-x86_64.rpm) | Host or view. Also sets up the virtual keyboard, mouse and controller |
+| **Arch Linux** | [PKGBUILD](https://github.com/VibeXme/Desklasso/releases/latest/download/PKGBUILD) and [vmax.install](https://github.com/VibeXme/Desklasso/releases/latest/download/vmax.install) | Host or view. Put both in one folder and run `makepkg -si` |
 
-Older versions are on the [releases page](https://github.com/VibeXme/VmaX/releases).
+Older versions are on the [releases page](https://github.com/VibeXme/Desklasso/releases).
 
 > [!NOTE]
 > Desklasso isn't code-signed, so Windows shows "Unknown publisher". Download it only from the [website](https://vibexme.github.io/Desklasso/#download) or the GitHub releases page. On Windows, Desklasso asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
@@ -214,7 +214,7 @@ Look at the stats bar at the top of the stream. It tells you where the trouble i
 
 A relay can't fix bad Wi-Fi, so move the host to a cable or 5 GHz Wi-Fi first. Desklasso repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.
 
-Still stuck? Press **Copy diagnostics** in the stream panel and [report a problem](https://github.com/VibeXme/VmaX/issues).
+Still stuck? Press **Copy diagnostics** in the stream panel and [report a problem](https://github.com/VibeXme/Desklasso/issues).
 
 ## Questions
 

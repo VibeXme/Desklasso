@@ -185,7 +185,7 @@ jobs:
       - name: Build and install the Arch package from the latest release
         run: |
           # github.com's redirect, not the API: the unauthenticated API limit is shared and runs out.
-          version=$(curl -sI https://github.com/VibeXme/VmaX/releases/latest | sed -n 's|^location: .*/tag/v\([^[:space:]]*\).*|\1|Ip')
+          version=$(curl -sI https://github.com/VibeXme/Desklasso/releases/latest | sed -n 's|^location: .*/tag/v\([^[:space:]]*\).*|\1|Ip')
           test -n "$version"
           useradd -m builder
           mkdir /tmp/pkg

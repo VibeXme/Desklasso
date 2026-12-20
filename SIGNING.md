@@ -50,7 +50,7 @@ Never commit a certificate, password or exported `.pfx` to the repository.
 
 The release workflow can also have the files signed by [SignPath](https://about.signpath.io), which keeps the private key in its own hardware, so no `.pfx` has to exist. The steps run only once `SIGNPATH_ORGANIZATION_ID` is set. Use SignPath or a certificate, not both.
 
-1. In SignPath, create a project for `VibeXme/VmaX` with GitHub as a trusted build system, and a signing policy for releases.
+1. In SignPath, create a project for `VibeXme/Desklasso` with GitHub as a trusted build system, and a signing policy for releases.
 2. Add two artifact configurations, named exactly `programs` (a zip with `VmaX.exe` and `VmaXService.exe`) and `installer` (a zip with `VmaX-Setup.exe`). Each signs its files with Authenticode.
 3. In GitHub, under **Settings -> Secrets and variables -> Actions**, add the secret `SIGNPATH_API_TOKEN` and the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG`.
 

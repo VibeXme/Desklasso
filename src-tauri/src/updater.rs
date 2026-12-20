@@ -746,7 +746,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join("VmaX.exe");
         std::fs::copy(r"C:\Windows\System32\PING.EXE", &program).unwrap();
-        let mut running = std::process::Command::new(&program).args(["-n", "60", "127.0.0.1"])
+        let mut running = std::process::Command::new(&program).args(["-n", "900", "127.0.0.1"])
             .stdout(std::process::Stdio::null()).spawn().unwrap();
 
         let client = clients().unwrap();
