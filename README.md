@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://vibexme.github.io/Rigloop/"><img src="docs/screenshots/banner.png" alt="Rigloop: play your PC from your phone. Click to open the website and try the demo." width="100%"></a>
+  <a href="https://vibexme.github.io/Desklasso/"><img src="docs/screenshots/banner.png" alt="Desklasso: play your PC from your phone. Click to open the website and try the demo." width="100%"></a>
 </p>
 
 <p align="center">
@@ -7,17 +7,17 @@
   <a href="https://github.com/VibeXme/VmaX/releases"><img src="https://img.shields.io/github/downloads/VibeXme/VmaX/total?style=for-the-badge&color=19dceb&labelColor=0b1720" alt="Total downloads"></a>
 </p>
 
-<h1 align="center">Rigloop: play your PC from your phone</h1>
+<h1 align="center">Desklasso: play your PC from your phone</h1>
 
-<p align="center"><b>Free remote desktop and PC game streaming for Windows, Linux and Android.</b><br>Rigloop streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller. Free, no ads, no account needed.</p>
+<p align="center"><b>Free remote desktop and PC game streaming for Windows, Linux and Android.</b><br>Desklasso streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller. Free, no ads, no account needed.</p>
 
-<p align="center"><b>Rigloop was called VmaX until December 2026.</b> It is the same app, and installed copies get updates as before.</p>
+<p align="center"><b>Desklasso was called VmaX until December 2026.</b> It is the same app, and installed copies get updates as before.</p>
 
 <p align="center">
-  <a href="https://vibexme.github.io/Rigloop/"><b>Website and demo</b></a> ·
-  <a href="https://vibexme.github.io/Rigloop/start.html">Your first stream</a> ·
-  <a href="https://vibexme.github.io/Rigloop/linux.html">Rigloop on Linux</a> ·
-  <a href="https://vibexme.github.io/Rigloop/away.html">Play away from home</a> ·
+  <a href="https://vibexme.github.io/Desklasso/"><b>Website and demo</b></a> ·
+  <a href="https://vibexme.github.io/Desklasso/start.html">Your first stream</a> ·
+  <a href="https://vibexme.github.io/Desklasso/linux.html">Desklasso on Linux</a> ·
+  <a href="https://vibexme.github.io/Desklasso/away.html">Play away from home</a> ·
   <a href="release-notes.md">What's new</a>
 </p>
 
@@ -25,23 +25,23 @@
 
 ## Download
 
-Install Rigloop on both devices: the PC you share, and the phone or computer you watch on. Both should run the same version.
+Install Desklasso on both devices: the PC you share, and the phone or computer you watch on. Both should run the same version.
 
 | Your device | File | What it does |
 | --- | --- | --- |
-| **Windows 10 or 11** | [Rigloop.exe](https://github.com/VibeXme/VmaX/releases/latest/download/Rigloop.exe) or [Rigloop-Setup.exe](https://github.com/VibeXme/VmaX/releases/latest/download/Rigloop-Setup.exe) | Host or view. Portable `Rigloop.exe` or installer with Start Menu shortcuts and optional UAC service |
-| **Android 8 or later** | [Rigloop-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/Rigloop-Android-arm64.apk) | View and control, with a touch mouse, on-screen controller and PC key bar |
-| **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/Rigloop-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
-| **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/Rigloop-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
-| **Fedora** | [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/Rigloop-Linux-x86_64.rpm) | Host or view. Also sets up the virtual keyboard, mouse and controller |
+| **Windows 10 or 11** | [Desklasso.exe](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso.exe) or [Desklasso-Setup.exe](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Setup.exe) | Host or view. Portable `Desklasso.exe` or installer with Start Menu shortcuts and optional UAC service |
+| **Android 8 or later** | [Desklasso-Android-arm64.apk](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Android-arm64.apk) | View and control, with a touch mouse, on-screen controller and PC key bar |
+| **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
+| **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
+| **Fedora** | [.rpm](https://github.com/VibeXme/VmaX/releases/latest/download/Desklasso-Linux-x86_64.rpm) | Host or view. Also sets up the virtual keyboard, mouse and controller |
 | **Arch Linux** | [PKGBUILD](https://github.com/VibeXme/VmaX/releases/latest/download/PKGBUILD) and [vmax.install](https://github.com/VibeXme/VmaX/releases/latest/download/vmax.install) | Host or view. Put both in one folder and run `makepkg -si` |
 
 Older versions are on the [releases page](https://github.com/VibeXme/VmaX/releases).
 
 > [!NOTE]
-> Rigloop isn't code-signed, so Windows shows "Unknown publisher". Download it only from the [website](https://vibexme.github.io/Rigloop/#download) or the GitHub releases page. On Windows, Rigloop asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
+> Desklasso isn't code-signed, so Windows shows "Unknown publisher". Download it only from the [website](https://vibexme.github.io/Desklasso/#download) or the GitHub releases page. On Windows, Desklasso asks to run as administrator, so people you let in can use apps like Task Manager. You can turn that off in Settings.
 
-**Updates:** Rigloop looks for new versions by itself. Windows and the AppImage download the update and use it the next time you open Rigloop. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall Rigloop and install the new version. You can turn this off in Settings.
+**Updates:** Desklasso looks for new versions by itself. Windows and the AppImage download the update and use it the next time you open Desklasso. Android, .deb and .rpm show **Update now** and ask you to confirm. If Android refuses an update, uninstall Desklasso and install the new version. You can turn this off in Settings.
 
 ## Your first stream
 
@@ -49,7 +49,7 @@ Older versions are on the [releases page](https://github.com/VibeXme/VmaX/releas
 2. **Send the invite.** Copy the invite link, show the QR code, or read out the short code.
 3. **On the other device,** open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
 
-Someone who types only the short code waits until you allow them in, and both screens show the same number so you know it's them. The [first stream guide](https://vibexme.github.io/Rigloop/start.html) walks through it with pictures.
+Someone who types only the short code waits until you allow them in, and both screens show the same number so you know it's them. The [first stream guide](https://vibexme.github.io/Desklasso/start.html) walks through it with pictures.
 
 > [!WARNING]
 > Treat the invite link like a password. Whoever has the full link joins right away, without asking, and can control your PC while you're hosting. For one guest, a **One-time link** on the Host page is safer.
@@ -57,7 +57,7 @@ Someone who types only the short code waits until you allow them in, and both sc
 <details>
 <summary><b>Join your own devices without a link</b></summary>
 
-1. Sign in to the same Rigloop account on both devices.
+1. Sign in to the same Desklasso account on both devices.
 2. On your PC, open **Host** and turn on **Always available**.
 3. On the other device, open **Connect** and pick your PC.
 
@@ -85,7 +85,7 @@ There's no code and no approval, so use a strong password for your account.
 
 **Picture and sound**
 - **1080p at 60 FPS by default**, encoded and decoded on your graphics hardware. Presets go up to 1440p at 120 FPS on a home network.
-- **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, Rigloop uses the processor. Pick one in **Encode with** in host settings.
+- **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, Desklasso uses the processor. Pick one in **Encode with** in host settings.
 - **HDR and 10-bit Windows desktops look right.** The host converts them to normal colour before encoding.
 - **The PC's sound comes with the picture.** Leave chosen apps out of it if you like.
 - **A screen that fits the viewer.** On Windows, a virtual screen in the viewer's size can exist just while they watch. It needs the free [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest).
@@ -113,29 +113,29 @@ There's no code and no approval, so use a strong password for your account.
 - **Host from Windows or Linux**, and watch from Windows, Linux or Android.
 - **A small overlay for your games.** See who is talking, new messages, FPS and ping over the game. Press Ctrl+Shift+O to turn it on or off. F6 hides FPS and ping, F7 hides the voices, and F8 hides everything.
 - **In your language.** English, Spanish, Portuguese, French, German and Hindi.
-- **Plain answers when it lags.** Rigloop names the cause of a stutter while you stream, and suggests a fix.
+- **Plain answers when it lags.** Desklasso names the cause of a stutter while you stream, and suggests a fix.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
 - **Stays up to date** by itself.
 
-By default, Windows' own Yes/No administrator prompts (UAC) and the lock screen are protected from ordinary apps. You can opt in to installing the `VmaXService` background service during `Rigloop-Setup.exe` or in **Settings → General** (note: anyone you allow to control your PC — including friends with Skip approval — can answer administrator prompts while it is enabled).
+By default, Windows' own Yes/No administrator prompts (UAC) and the lock screen are protected from ordinary apps. You can opt in to installing the `VmaXService` background service during `Desklasso-Setup.exe` or in **Settings → General** (note: anyone you allow to control your PC — including friends with Skip approval — can answer administrator prompts while it is enabled).
 
 ## How it connects
 
-Rigloop is built for Wi-Fi that isn't perfect, and for playing over the internet, not only at home.
+Desklasso is built for Wi-Fi that isn't perfect, and for playing over the internet, not only at home.
 
 - **Direct first.** Your devices connect straight to each other when they can, over IPv6 or IPv4, with UPnP and port prediction for strict routers. A relay takes over only when the direct path fails or turns bad.
 - **Direct only, if you want it.** Turn on **Direct only, never relay** in **Host options** on the Host page. If no direct path opens, the stream stops and says why instead of using the relay.
-- **Lost packets come back.** On a nearby connection Rigloop asks for the missing pieces again, so a dropped packet doesn't freeze the picture.
-- **Bitrate that backs off.** When the link fills up, Rigloop lowers the bitrate to keep your ping down, down to 1 Mbps on a very slow link, then climbs back.
-- **Steadier far away with a free relay.** Guests never set anything up. On the host, a free relay account takes about three minutes. The [away from home guide](https://vibexme.github.io/Rigloop/away.html) shows how, and the [setup guide](SETUP.md) covers every optional step, including a self-hosted relay.
+- **Lost packets come back.** On a nearby connection Desklasso asks for the missing pieces again, so a dropped packet doesn't freeze the picture.
+- **Bitrate that backs off.** When the link fills up, Desklasso lowers the bitrate to keep your ping down, down to 1 Mbps on a very slow link, then climbs back.
+- **Steadier far away with a free relay.** Guests never set anything up. On the host, a free relay account takes about three minutes. The [away from home guide](https://vibexme.github.io/Desklasso/away.html) shows how, and the [setup guide](SETUP.md) covers every optional step, including a self-hosted relay.
 
 The overlay shows how the two devices found each other: **Direct IPv6** or **Direct IPv4** is the best case, and **Relay** means the backup is carrying the stream.
 
 ## Security and privacy
 
-Letting someone control your computer takes trust. Here is what Rigloop does, and what stays up to you.
+Letting someone control your computer takes trust. Here is what Desklasso does, and what stays up to you.
 
-**What Rigloop does**
+**What Desklasso does**
 - **Encrypts the session.** The default connection is QUIC over UDP with TLS. The optional Legacy Raw UDP mode isn't encrypted.
 - **Checks who it talks to.** Each device verifies the other's certificate against a SHA-256 fingerprint, so neither trusts an unknown computer.
 - **Asks you about codes.** Someone who types only the short code waits until you allow them.
@@ -144,23 +144,23 @@ Letting someone control your computer takes trust. Here is what Rigloop does, an
 **What stays up to you**
 - **Guard the invite link.** Whoever has the full link joins right away while you're hosting.
 - **Use a strong account password.** With **Always available** on, your account opens your PC without a code.
-- **Get Rigloop from here or the website**, since it isn't code-signed.
+- **Get Desklasso from here or the website**, since it isn't code-signed.
 
-## Rigloop on Linux
+## Desklasso on Linux
 
-Every Linux download can host and view, on X11 and Wayland. The [Linux guide](https://vibexme.github.io/Rigloop/linux.html) covers installing, the self-test and fixes.
+Every Linux download can host and view, on X11 and Wayland. The [Linux guide](https://vibexme.github.io/Desklasso/linux.html) covers installing, the self-test and fixes.
 
 ```sh
 # AppImage: make it runnable, check it works, then open it
-chmod +x Rigloop-Linux-x86_64.AppImage
-./Rigloop-Linux-x86_64.AppImage --self-test
-./Rigloop-Linux-x86_64.AppImage
+chmod +x Desklasso-Linux-x86_64.AppImage
+./Desklasso-Linux-x86_64.AppImage --self-test
+./Desklasso-Linux-x86_64.AppImage
 
 # Ubuntu or Debian
-sudo apt install ./Rigloop-Linux-amd64.deb
+sudo apt install ./Desklasso-Linux-amd64.deb
 
 # Fedora
-sudo dnf install ./Rigloop-Linux-x86_64.rpm
+sudo dnf install ./Desklasso-Linux-x86_64.rpm
 ```
 
 The self-test checks screen capture, video encoding and decoding on your PC.
@@ -175,7 +175,7 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 | Hosting that starts by itself on Wayland | Yes, after you allowed the screen once by hand, where the desktop remembers it |
 | No hardware encoder | Yes, on the processor, with more load and delay |
 | `/dev/uinput` not allowed | Guests only watch until you press "Install controller driver" on the Host page |
-| Wayland desktop without a portal or PipeWire | No. Rigloop names the packages that are missing |
+| Wayland desktop without a portal or PipeWire | No. Desklasso names the packages that are missing |
 | No desktop running, such as a server without a screen, or the login screen | No |
 | ARM computers, such as a Raspberry Pi | No download yet |
 
@@ -192,7 +192,7 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 - Ubuntu or Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
 - Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
 
-**Push-to-talk or the overlay keys do nothing in a game.** On Wayland these keys only work while Rigloop is in front. On X11 they work everywhere.
+**Push-to-talk or the overlay keys do nothing in a game.** On Wayland these keys only work while Desklasso is in front. On X11 they work everywhere.
 
 **Text typed on a phone comes out wrong.** On Wayland desktops that don't let apps type text, phone typing needs a US keyboard layout on the PC.
 
@@ -210,67 +210,67 @@ Look at the stats bar at the top of the stream. It tells you where the trouble i
 | **Ping** keeps jumping | The connection is full or unstable | Lower the bitrate, and pause downloads and uploads |
 | **Encode** is above 16 ms and FPS is low | The host PC is busy | Limit the game's FPS, or lower the resolution |
 | **Decode** is above 16 ms | The viewing device is too slow | Lower the resolution or frame rate |
-| The connection says **Relay** | There is no direct path | [Add a free relay account](https://vibexme.github.io/Rigloop/away.html), or turn on UPnP or IPv6 on the host's router |
+| The connection says **Relay** | There is no direct path | [Add a free relay account](https://vibexme.github.io/Desklasso/away.html), or turn on UPnP or IPv6 on the host's router |
 
-A relay can't fix bad Wi-Fi, so move the host to a cable or 5 GHz Wi-Fi first. Rigloop repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.
+A relay can't fix bad Wi-Fi, so move the host to a cable or 5 GHz Wi-Fi first. Desklasso repairs lost packets and smooths out uneven ones, but it can't hide a connection that stops completely.
 
 Still stuck? Press **Copy diagnostics** in the stream panel and [report a problem](https://github.com/VibeXme/VmaX/issues).
 
 ## Questions
 
 <details>
-<summary><b>Is Rigloop free?</b></summary>
+<summary><b>Is Desklasso free?</b></summary>
 
-Yes. Rigloop is free to download and use, with no ads and no account needed. It's free but not open source: you can read the source here, but the [Licence](LICENSE.md) doesn't let you publish changed copies.
+Yes. Desklasso is free to download and use, with no ads and no account needed. It's free but not open source: you can read the source here, but the [Licence](LICENSE.md) doesn't let you publish changed copies.
 
 </details>
 
 <details>
 <summary><b>Is it like Parsec, Moonlight or Steam Remote Play?</b></summary>
 
-It does the same kind of job: your PC runs the game or app, and you see and control it from another device. Rigloop streams the whole desktop, so any game or app works, it hosts from Windows and Linux, and the Windows version is a single file with no installer.
+It does the same kind of job: your PC runs the game or app, and you see and control it from another device. Desklasso streams the whole desktop, so any game or app works, it hosts from Windows and Linux, and the Windows version is a single file with no installer.
 
 </details>
 
 <details>
 <summary><b>Can I play my PC games on my Android phone?</b></summary>
 
-Yes. Install Rigloop on the PC and on the phone, start hosting on the PC, and open the invite link on the phone. You can play with a controller, or use the phone's screen as a touch mouse and controller.
+Yes. Install Desklasso on the PC and on the phone, start hosting on the PC, and open the invite link on the phone. You can play with a controller, or use the phone's screen as a touch mouse and controller.
 
 </details>
 
 <details>
 <summary><b>Does it work away from home?</b></summary>
 
-Yes. Rigloop tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The [away from home guide](https://vibexme.github.io/Rigloop/away.html) shows how.
+Yes. Desklasso tries a direct connection first and falls back to a relay. For long distances you can add a free relay account, which takes about three minutes. The [away from home guide](https://vibexme.github.io/Desklasso/away.html) shows how.
 
 </details>
 
 <details>
 <summary><b>Can I host from Linux?</b></summary>
 
-Yes, with any of the Linux downloads, including the AppImage. Hosting on Linux is newer than on Windows, and on Wayland your desktop asks which screen to share. See [Rigloop on Linux](https://vibexme.github.io/Rigloop/linux.html).
+Yes, with any of the Linux downloads, including the AppImage. Hosting on Linux is newer than on Windows, and on Wayland your desktop asks which screen to share. See [Desklasso on Linux](https://vibexme.github.io/Desklasso/linux.html).
 
 </details>
 
 <details>
 <summary><b>Which graphics cards work for hosting?</b></summary>
 
-NVIDIA, AMD and Intel graphics can all encode the stream, built-in graphics included. Without one that can, Rigloop encodes on the processor, which is slower.
+NVIDIA, AMD and Intel graphics can all encode the stream, built-in graphics included. Without one that can, Desklasso encodes on the processor, which is slower.
 
 </details>
 
 <details>
 <summary><b>Is there a Mac or iPhone version?</b></summary>
 
-Not at the moment. Rigloop hosts on Windows and Linux, and you can watch from Windows, Android and Linux.
+Not at the moment. Desklasso hosts on Windows and Linux, and you can watch from Windows, Android and Linux.
 
 </details>
 
 <details>
 <summary><b>Can someone join my PC without me knowing?</b></summary>
 
-With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own Rigloop account. Someone with only the short code waits until you allow them.
+With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own Desklasso account. Someone with only the short code waits until you allow them.
 
 </details>
 
@@ -347,8 +347,8 @@ Output: `VmaX-Android-arm64.apk`
 
 For a regional **Auto** endpoint with room codes and authenticated TURN over UDP and TLS, use the [regional VPS deployment guide](deploy/server/README.md).
 
-Rigloop prefers a direct QUIC path when the peers can establish one. For internet
-hosting, the host app can automatically select from configured Rigloop
+Desklasso prefers a direct QUIC path when the peers can establish one. For internet
+hosting, the host app can automatically select from configured Desklasso
 WebSocket relays. It verifies bidirectional packet forwarding and ranks the
 working relays by the median of three packet round trips measured from the
 host. This is a host-side comparison, so it does not predict the viewer's
@@ -372,7 +372,7 @@ For another provider or a fallback when Cloudflare is unavailable, set:
 - `VMAX_TURN_USERNAME` and `VMAX_TURN_PASSWORD` — TURN client credentials
   issued by your provider. Use scoped, short-lived credentials when available.
 
-The viewer does not need those credentials. Rigloop verifies the UDP route with
+The viewer does not need those credentials. Desklasso verifies the UDP route with
 authenticated packets before switching traffic to it. Direct UDP takes
 priority, and WebSocket forwarding remains available when UDP is blocked
 or the TURN allocation is unavailable. Update self-hosted signaling servers
@@ -425,4 +425,4 @@ and bandwidth depend on your hosting provider.
 
 ## License
 
-Rigloop is free to use but not open source. See the [Licence](LICENSE.md), [Terms of Use](TERMS.md) and [Privacy Policy](PRIVACY.md).
+Desklasso is free to use but not open source. See the [Licence](LICENSE.md), [Terms of Use](TERMS.md) and [Privacy Policy](PRIVACY.md).
