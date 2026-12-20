@@ -122,6 +122,8 @@ fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
     return Some(("VmaX.exe", Some(std::env::current_exe().ok()?)));
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
     return Some(("VmaX-Android-arm64.apk", None));
+    #[cfg(all(target_os = "android", target_arch = "x86_64"))]
+    return Some(("VmaX-Chromebook.apk", None));
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         use tauri::{Manager, utils::{config::BundleType, platform::bundle_type}};
@@ -136,7 +138,7 @@ fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
     }
     #[cfg(not(any(
         windows,
-        all(target_os = "android", target_arch = "aarch64"),
+        all(target_os = "android", any(target_arch = "aarch64", target_arch = "x86_64")),
         all(target_os = "linux", target_arch = "x86_64")
     )))]
     None
@@ -171,44 +173,21 @@ async fn install_package(_: &tauri::WebviewWindow, file: &Path) -> Result<(), St
 #[cfg(target_os = "android")]
 async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(), String> {
     use jni::objects::{JString, JValue};
-    let (reply, handles) = tokio::sync::oneshot::channel();
-    window.with_webview(move |webview| {
-        webview.jni_handle().exec(move |env, activity, _webview| {
-            let found = (|| {
-                let name = env.new_string("com.vmax.app.VmaxUpdater")?;
-                let class = env
-                    .call_method(activity, "getAppClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
-                    .l()?;
-                Ok::<_, jni::errors::Error>((env.get_java_vm()?, env.new_global_ref(activity)?, env.new_global_ref(class)?))
-            })();
-            if found.is_err() {
-                let _ = env.exception_clear();
-            }
-            let _ = reply.send(found.map_err(|error| error.to_string()));
-        });
-    }).map_err(|error| error.to_string())?;
-    let (vm, activity, class) = handles.await.map_err(|error| error.to_string())??;
+    let updater = crate::android_jni::app_class(window, "com.vmax.app.VmaxUpdater").await?;
     let file = file.to_string_lossy().into_owned();
     // Waits for the person, so it must stay off Android's main thread and the async workers.
-    let answer = tokio::task::spawn_blocking(move || {
-        let mut env = vm.attach_current_thread()?;
-        let result = (|| {
-            let file = env.new_string(file)?;
-            let answer = env
-                .call_static_method(
-                    &class,
-                    "install",
-                    "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;",
-                    &[JValue::Object(activity.as_obj()), JValue::Object(&file)],
-                )?
-                .l()?;
-            Ok::<String, jni::errors::Error>(env.get_string(&JString::from(answer))?.into())
-        })();
-        if result.is_err() {
-            let _ = env.exception_clear();
-        }
-        result
-    }).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+    let answer = tokio::task::spawn_blocking(move || updater.call(|env, class| {
+        let file = env.new_string(file)?;
+        let answer = env
+            .call_static_method(
+                class,
+                "install",
+                "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(updater.activity.as_obj()), JValue::Object(&file)],
+            )?
+            .l()?;
+        Ok(String::from(env.get_string(&JString::from(answer))?))
+    })).await.map_err(|error| error.to_string())??;
     if answer.is_empty() { Ok(()) } else { Err(answer) }
 }
 
@@ -725,7 +704,7 @@ mod tests {
         crate::signaling::ensure_rustls_provider();
         let release = from_release_page(&clients().unwrap().system).await.unwrap();
         assert!(newer(&release.tag_name, &Version::new(6, 0, 0)).is_some(), "{}", release.tag_name);
-        for name in ["VmaX.exe", "VmaX-Android-arm64.apk", "VmaX-Linux-x86_64.AppImage", "VmaX-Linux-amd64.deb", "VmaX-Linux-x86_64.rpm"] {
+        for name in ["VmaX.exe", "VmaX-Android-arm64.apk", "VmaX-Chromebook.apk", "VmaX-Linux-x86_64.AppImage", "VmaX-Linux-amd64.deb", "VmaX-Linux-x86_64.rpm"] {
             assert!(release.assets.iter().any(|asset| asset.name == name), "{name} missing");
         }
         // The smallest file, end to end: downloaded without a known size, checked by its digest.

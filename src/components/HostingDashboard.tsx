@@ -34,6 +34,8 @@ interface HostingDashboardProps {
   onOpenFriends?: () => void;
   hostOnlyInput: boolean;
   onToggleHostOnly: () => Promise<void>;
+  /** This host can't take input from guests at all (a Chromebook). */
+  watchOnly?: boolean;
   /** New guests start with a controller and nothing else. */
   guestControllerOnly: boolean;
   /** One person at a time on the keyboard and mouse. */
@@ -81,7 +83,7 @@ const INPUTS = [
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, gameOverlay, tools, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, gameOverlay, tools, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   const connected = telemetry.phase === "connected";
   const [inputError, setInputError] = useState("");
@@ -194,7 +196,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
           <section className="vmax-glass-card vmax-form" aria-label="Guests">
             <div className="vmax-row-tight">
               <h2 className="vmax-section-label">Guests</h2>
-              <div className="vmax-chip-row">
+              {watchOnly ? <p className="vmax-status">Guests can only watch a Chromebook</p> : <div className="vmax-chip-row">
                 <button type="button" className="vmax-secondary" aria-pressed={exclusiveInput} disabled={hostOnlyInput}
                   title="One person at a time on the keyboard and mouse. Yours always come first."
                   onClick={() => {
@@ -210,7 +212,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                   }}>
                   Only I control this PC
                 </button>
-              </div>
+              </div>}
             </div>
 
             {guests.length > 0 && (

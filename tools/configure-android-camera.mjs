@@ -17,6 +17,13 @@ const permissions = [
   // Installing Desklasso's own updates (VmaxUpdater).
   ["uses-permission", "android.permission.REQUEST_INSTALL_PACKAGES", ""],
   ["uses-permission", "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION", ""],
+  // Sharing a Chromebook's screen (VmaxHost).
+  ["uses-permission", "android.permission.FOREGROUND_SERVICE", ""],
+  ["uses-permission", "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION", ""],
+  // A permission for the microphone or camera would otherwise require the hardware.
+  ["uses-feature", "android.hardware.microphone", ' android:required="false"'],
+  // Chromebooks without a touch screen.
+  ["uses-feature", "android.hardware.touchscreen", ' android:required="false"'],
 ];
 
 const missing = permissions
@@ -41,6 +48,12 @@ updatedManifest = updatedManifest.replace(configChanges, (_, current) => {
   const extra = ["navigation", "touchscreen", "density", "fontScale", "layoutDirection", "colorMode"];
   return `android:configChanges="${[...new Set([...current.split("|"), ...extra])].join("|")}"`;
 });
+if (!updatedManifest.includes("VmaxHost$SharingService")) {
+  const service = `        <service android:name=".VmaxHost$SharingService" android:exported="false" android:foregroundServiceType="mediaProjection" />\n`;
+  const end = updatedManifest.lastIndexOf("    </application>");
+  if (end < 0) throw new Error("Android manifest has no application element");
+  updatedManifest = updatedManifest.slice(0, end) + service + updatedManifest.slice(end);
+}
 if (updatedManifest !== source) writeFileSync(manifest, updatedManifest);
 
 // shortcut: Android 17 blocks apps that target it from the home network without a permission
@@ -64,6 +77,7 @@ if (activitySource.includes("// VmaX native video")) {
 copyFileSync(new URL("./VmaxLowLatencyDecoder.kt", import.meta.url), decoder);
 copyFileSync(new URL("./VmaxScreen.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxScreen.kt", manifest));
 copyFileSync(new URL("./VmaxUpdater.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxUpdater.kt", manifest));
+copyFileSync(new URL("./VmaxHost.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxHost.kt", manifest));
 copyFileSync(new URL("./VmaxGamepad.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxGamepad.kt", manifest));
 copyFileSync(new URL("./VmaxPointer.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxPointer.kt", manifest));
 
@@ -97,6 +111,14 @@ const updaterRule = `
 }
 `;
 if (!readFileSync(proguard, "utf8").includes(updaterRule)) appendFileSync(proguard, updaterRule);
+const hostRule = `
+# Rust shares the screen through these names and receives the video from its native methods.
+-keep class com.vmax.app.VmaxHost {
+    public static *;
+    native <methods>;
+}
+`;
+if (!readFileSync(proguard, "utf8").includes(hostRule)) appendFileSync(proguard, hostRule);
 const screenRule = `
 # Rust controls full screen and the keyboard by these names.
 -keep class com.vmax.app.VmaxScreen {

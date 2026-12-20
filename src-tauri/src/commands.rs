@@ -48,6 +48,8 @@ use url::Url;
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
 
+#[cfg(target_os = "android")]
+mod host_android;
 #[cfg(target_os = "linux")]
 mod host_linux;
 #[cfg(target_os = "linux")]
@@ -2312,7 +2314,19 @@ async fn spawn_host_capture_thread(
     host_linux::spawn(app, params, video_tx, controls, stop_flag).await
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "android")]
+async fn spawn_host_capture_thread(
+    app: AppHandle,
+    params: StartSessionParams,
+    video_tx: crate::network::VideoSender,
+    controls: HostRuntimeControls,
+    stop_flag: Arc<AtomicBool>,
+    _wake_display: bool,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    host_android::spawn(app, params, video_tx, controls, stop_flag).await
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 async fn spawn_host_capture_thread(
     _app: AppHandle,
     _params: StartSessionParams,
@@ -3791,14 +3805,21 @@ async fn ensure_local_relay_if_local(
 async fn start_host_session_internal(
     app: AppHandle,
     state: &AppState,
-    params: StartSessionParams,
+    #[cfg_attr(not(target_os = "android"), allow(unused_mut))] mut params: StartSessionParams,
     saved_only: Option<bool>,
     rehost_room: Option<Option<String>>,
     invited_client: Option<String>,
     owner_viewer: bool,
 ) -> Result<NetworkTelemetry, String> {
-    if !cfg!(any(target_os = "windows", target_os = "linux")) {
-        return Err("Hosting requires a Windows or Linux PC.".to_string());
+    if !cfg!(any(target_os = "windows", target_os = "linux", target_os = "android")) {
+        return Err("Hosting requires a Windows or Linux PC, or a Chromebook.".to_string());
+    }
+    #[cfg(target_os = "android")]
+    {
+        // Every viewer plays H.264. ChromeOS lets no app click, type or hear outside its own windows.
+        params.codec = "h264".into();
+        params.host_only_input = true;
+        params.stream_computer_audio = Some(false);
     }
     let _lifecycle = state.session_lifecycle.lock().await;
     if invited_client.is_some()
@@ -4014,7 +4035,8 @@ async fn start_host_session_internal(
     }
     state
         .host_auto_rehost
-        .store(invited_client.is_none() && !auto, Ordering::Release);
+        // Android asks before every share, so nobody can be hosted again unattended.
+        .store(invited_client.is_none() && !auto && !cfg!(target_os = "android"), Ordering::Release);
 
     if let Some(room) = handle.tx.hybrid.as_ref() {
         room.set_host_person(|me| me.name = viewer_name());
@@ -5099,6 +5121,27 @@ pub fn set_stream_input_paused(state: State<'_, AppState>, paused: bool) {
 pub fn set_touch_gamepad(state: State<'_, AppState>, input: Option<TouchGamepadInput>) {
     if !state.stream_input_paused.load(Ordering::Acquire) {
         state.touch_gamepad.set(input);
+    }
+}
+
+/// Whether this is the Android app on a Chromebook, which can share its screen.
+#[tauri::command]
+pub async fn is_chromebook(window: tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let Ok(host) = crate::android_jni::app_class(&window, "com.vmax.app.VmaxHost").await else {
+            return false;
+        };
+        host.call(|env, class| {
+            let activity = jni::objects::JValue::Object(host.activity.as_obj());
+            env.call_static_method(class, "isChromebook", "(Landroid/app/Activity;)Z", &[activity])?.z()
+        })
+        .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = window;
+        false
     }
 }
 

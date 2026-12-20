@@ -457,6 +457,55 @@ pub fn record_voice(stop: &AtomicBool, started: impl FnOnce(), mut samples: impl
     })
 }
 
+/// One of the app's own Kotlin classes, usable from any thread.
+pub struct AppClass {
+    vm: JavaVM,
+    pub activity: GlobalRef,
+    class: GlobalRef,
+}
+
+impl AppClass {
+    pub fn call<T>(&self, work: impl FnOnce(&mut JNIEnv<'_>, &GlobalRef) -> jni::errors::Result<T>) -> Result<T, String> {
+        let mut env = self.vm.attach_current_thread().map_err(|error| error.to_string())?;
+        // A thread that stays attached would otherwise keep every object it was ever handed.
+        let mut result = None;
+        let framed = env.with_local_frame(16, |env| {
+            result = Some(work(env, &self.class));
+            Ok::<(), jni::errors::Error>(())
+        });
+        if !matches!(result, Some(Ok(_))) {
+            let _ = env.exception_clear();
+        }
+        framed.map_err(|error| error.to_string())?;
+        result.ok_or("Android did not answer")?.map_err(|error| error.to_string())
+    }
+}
+
+/// Finds a class on Android's main thread: other threads can't see the app's own classes.
+pub async fn app_class(window: &tauri::WebviewWindow, name: &'static str) -> Result<AppClass, String> {
+    let (reply, found) = tokio::sync::oneshot::channel();
+    window.with_webview(move |webview| {
+        webview.jni_handle().exec(move |env, activity, _webview| {
+            let found = (|| {
+                let name = env.new_string(name)?;
+                let class = env
+                    .call_method(activity, "getAppClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+                    .l()?;
+                Ok::<_, jni::errors::Error>(AppClass {
+                    vm: env.get_java_vm()?,
+                    activity: env.new_global_ref(activity)?,
+                    class: env.new_global_ref(class)?,
+                })
+            })();
+            if found.is_err() {
+                let _ = env.exception_clear();
+            }
+            let _ = reply.send(found.map_err(|error| error.to_string()));
+        });
+    }).map_err(|error| error.to_string())?;
+    found.await.map_err(|error| error.to_string())?
+}
+
 fn call_decoder(method: &str) {
     let Some(target) = lock(&TARGET).clone() else {
         return;

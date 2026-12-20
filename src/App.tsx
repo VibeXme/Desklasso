@@ -185,7 +185,13 @@ function storedPalette(): string[] | null {
 export function App() {
   const isAndroid = /Android/i.test(navigator.userAgent);
   const canHost = /Windows|Linux x86_64/i.test(navigator.userAgent) && !isAndroid;
-  const defaultMode = canHost ? "host" : "join";
+  // A Chromebook can show its screen, but only while someone is there to allow it.
+  const [chromebook, setChromebook] = useState(false);
+  useEffect(() => {
+    if (isAndroid && hasTauriRuntime()) void invoke<boolean>("is_chromebook").then(setChromebook).catch(() => {});
+  }, [isAndroid]);
+  const canShare = canHost || chromebook;
+  const defaultMode = canShare ? "host" : "join";
   const canChangeStreamWindow = !isAndroid && hasTauriRuntime();
   const {
     config,
@@ -1577,7 +1583,7 @@ export function App() {
           <div className="vmax-workspace">
           <nav className="vmax-nav" aria-label="Main navigation">
             <button type="button" aria-pressed={page === "home"} onClick={() => { setPage("home"); setMode("join"); }}><Link2 size={20} />Connect</button>
-            {canHost && <button type="button" aria-pressed={page === "sessions"} onClick={openSessions}><Radio size={20} />Host{view === "hosting" && <span className="vmax-live-dot" data-live="true" aria-label="live" />}</button>}
+            {canShare && <button type="button" aria-pressed={page === "sessions"} onClick={openSessions}><Radio size={20} />Host{view === "hosting" && <span className="vmax-live-dot" data-live="true" aria-label="live" />}</button>}
             <button type="button" aria-pressed={page === "friends"} onClick={() => { setPage("friends"); setMode("join"); }}><Users size={20} />Friends
               {friendsState.friends.some((friend) => friend.status === "incoming") && <span className="vmax-nav-badge" aria-label="new requests">{friendsState.friends.filter((friend) => friend.status === "incoming").length}</span>}</button>
             <button type="button" aria-pressed={page === "preview"} onClick={() => setPage("preview")}><MonitorPlay size={20} /><span>Stream <span className="vmax-nav-long">Preview</span></span></button>
@@ -1594,7 +1600,8 @@ export function App() {
                 config={config}
                 logs={logs}
                 busy={busy}
-                hostOnlyInput={hostOnlyInput}
+                hostOnlyInput={hostOnlyInput || chromebook}
+                watchOnly={chromebook}
                 guestControllerOnly={guestControllerOnly}
                 exclusiveInput={exclusiveInput}
                 onExclusiveInput={async (enabled) => {
@@ -1698,7 +1705,7 @@ export function App() {
                     onConnect={(invite) => connectToFriend(invite)}
                     savedComputers={<>
                       <h2 className="vmax-section-title">Saved computers and invites</h2>
-              {canHost && (
+              {canShare && (
                 <section className="vmax-form" aria-label="This computer">
                   <div className="vmax-computer vmax-this-computer">
                     <Monitor size={20} />
@@ -1784,9 +1791,11 @@ export function App() {
               {(page === "home" || page === "sessions") && (page === "sessions" && mode === "host" ? (
                 <>
                   <header className="vmax-home">
-                    <div><p className="vmax-kicker">Host</p><h1>Host this PC</h1><p>{config.video.resolution === "native" ? "Native resolution" : config.video.resolution} · {config.video.framerate} FPS</p></div>
+                    <div><p className="vmax-kicker">Host</p><h1>{chromebook ? "Share this Chromebook" : "Host this PC"}</h1><p>{config.video.resolution === "native" ? "Native resolution" : config.video.resolution} · {config.video.framerate} FPS</p></div>
                   </header>
-                  <div className="vmax-group vmax-form">
+                  {chromebook ? (
+                    <p className="vmax-status">Guests see your screen. ChromeOS doesn’t let apps pass on their mouse, keyboard or controller, or your Chromebook’s sound.</p>
+                  ) : <div className="vmax-group vmax-form">
                     <div className="vmax-row">
                       <span><strong><label htmlFor="vmax-capture-display">Monitor to share</label></strong></span>
                     <div className="vmax-field-row">
@@ -1831,9 +1840,9 @@ export function App() {
                         : "Sign in to use this"}</small></span>
                       <input type="checkbox" checked={alwaysAvailable} onChange={(event) => setAlwaysOn(event.target.checked)} />
                     </label>
-                  </div>
+                  </div>}
                   {displayError && <p className="vmax-error" role="alert">{displayError}</p>}
-                  <AdminPrompts compact disabled={busy || isSessionActive} />
+                  {!chromebook && <AdminPrompts compact disabled={busy || isSessionActive} />}
                   <button type="button" aria-label="Start hosting" className="vmax-tile vmax-tile-primary" disabled={busy || isSessionActive} onClick={() => void handleStartHost()}>
                     <Globe size={20} /><span>Start hosting<small>Home network or internet</small></span><ArrowRight size={16} />
                   </button>

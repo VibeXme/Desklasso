@@ -821,6 +821,7 @@ pub fn run() {
             commands::send_remote_text,
             commands::set_stream_input_paused,
             commands::set_host_only_input,
+            commands::is_chromebook,
             commands::set_exclusive_input,
             file_picker::pick_files,
             file_picker::read_picked,

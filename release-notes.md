@@ -1,3 +1,10 @@
+## Desklasso 7.12.0
+
+**Desklasso now has a Chromebook version, for Intel, AMD and ARM models.**
+- Watch and control your PC from a Chromebook that runs Android apps. The README explains how to install it.
+- Show a Chromebook's screen: open Host, press Start hosting and allow the whole screen. Guests can only watch, without sound, because ChromeOS doesn't let apps do more.
+- Sharing a Chromebook's screen is new and hasn't been tried on a real Chromebook yet. Some models may send a black picture.
+
 ## Desklasso 7.11.1
 
 **The app's GitHub page is now called Desklasso too.** This version looks for updates there.

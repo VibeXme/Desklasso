@@ -21,7 +21,7 @@ try {
 }
 // The classes Rust calls; none of their method names overlap.
 const classes = dex.split(/^Class #\d+/m).filter((entry) =>
-  /^\s*Class descriptor\s*:\s*'Lcom\/vmax\/app\/(VmaxLowLatencyDecoder|VmaxUpdater|VmaxScreen);'\s*$/m.test(entry)
+  /^\s*Class descriptor\s*:\s*'Lcom\/vmax\/app\/(VmaxLowLatencyDecoder|VmaxUpdater|VmaxScreen|VmaxHost);'\s*$/m.test(entry)
 );
 const methods = new Map(
   [...classes.join("\n").matchAll(
@@ -38,10 +38,22 @@ for (const [name, descriptor] of [
   ["nativeNotifyFrameRendered", "(I)V"],
   ["setStreaming", "(Landroid/app/Activity;Landroid/webkit/WebView;Z)V"],
   ["setKeyboard", "(Landroid/app/Activity;Landroid/webkit/WebView;Z)V"],
+  ["isChromebook", "(Landroid/app/Activity;)Z"],
+  ["startSharing", "(Landroid/app/Activity;)Ljava/lang/String;"],
+  ["screenSize", "()I"],
+  ["startEncoder", "(IIII)Ljava/lang/String;"],
+  ["setBitrate", "(I)V"],
+  ["setPaused", "(Z)V"],
+  ["requestKeyframe", "()V"],
+  ["redraw", "()V"],
+  ["stopSharing", "()V"],
+  ["nativeEncoded", "([BZIII)V"],
+  ["nativeEncoderFailed", "()V"],
+  ["nativeSharingEnded", "()V"],
   ["install", "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;"],
 ]) {
   if (methods.get(name) !== descriptor) {
     throw new Error(`Release APK is missing the JNI entry point ${name}${descriptor}`);
   }
 }
-console.log("Android decoder, screen and updater JNI entry points verified in the release APK.");
+console.log("Android decoder, screen, host and updater JNI entry points verified in the release APK.");
