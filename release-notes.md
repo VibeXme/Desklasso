@@ -1,3 +1,9 @@
+## Desklasso 7.11.1
+
+**The app's GitHub page is now called Desklasso too.** This version looks for updates there.
+- VmaX and Rigloop 7.10.0 and older update to this version by themselves, and follow Desklasso from then on.
+- Nothing else changed since 7.11.0.
+
 ## Desklasso 7.11.0
 
 **Rigloop (VmaX before that) is now called Desklasso.** Another company already sells PC parts as Rigloop. It is the same app from the same maker, with the same logo.
@@ -721,4 +727,4 @@ Focus: smooth 60 FPS over the internet, safer joining by code.
 
 Earlier GitHub APKs were each signed with a different key, so Android may refuse to update over them. Uninstall the old app first (this removes saved PCs and settings).
 
-See the [regional relay guide](https://github.com/VibeXme/VmaX/blob/v6.0.11/deploy/server/README.md) for self-hosting.
+See the [regional relay guide](https://github.com/VibeXme/Desklasso/blob/v6.0.11/deploy/server/README.md) for self-hosting.

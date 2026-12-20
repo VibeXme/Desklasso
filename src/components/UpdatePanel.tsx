@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-export const RELEASES_URL = "https://github.com/VibeXme/VmaX/releases/latest";
+export const RELEASES_URL = "https://github.com/VibeXme/Desklasso/releases/latest";
 
 /**
  * A newer release. `ready`: already in place, it starts after a restart.

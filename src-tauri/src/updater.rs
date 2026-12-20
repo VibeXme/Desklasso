@@ -19,11 +19,9 @@ use tokio::sync::Mutex;
 
 use crate::commands::AppState;
 
-const LATEST: &str = "https://api.github.com/repos/VibeXme/VmaX/releases/latest";
-const DOWNLOADS: &str = "https://github.com/VibeXme/VmaX/releases/download/";
-/// Where GitHub says the files are once the repository is renamed to Desklasso.
-const RENAMED_DOWNLOADS: &str = "https://github.com/VibeXme/Desklasso/releases/download/";
-const RELEASES: &str = "https://github.com/VibeXme/VmaX/releases/";
+const LATEST: &str = "https://api.github.com/repos/VibeXme/Desklasso/releases/latest";
+const DOWNLOADS: &str = "https://github.com/VibeXme/Desklasso/releases/download/";
+const RELEASES: &str = "https://github.com/VibeXme/Desklasso/releases/";
 const MAX_BYTES: usize = 500 * 1024 * 1024;
 /// A download that breaks off picks up where it stopped, this many times in all.
 const DOWNLOAD_TRIES: usize = 4;
@@ -287,7 +285,7 @@ fn only_waiting(role: Option<crate::network::SessionRole>, phase: crate::network
 }
 
 fn our_download(url: &str) -> bool {
-    [DOWNLOADS, RENAMED_DOWNLOADS].iter().any(|ours| url.starts_with(ours))
+    url.starts_with(DOWNLOADS)
 }
 
 /// Stops as soon as a viewer joins: streaming needs the bandwidth. A download that fails or
@@ -594,10 +592,9 @@ mod tests {
     }
 
     #[test]
-    fn downloads_come_only_from_our_repository_under_either_name() {
-        assert!(our_download("https://github.com/VibeXme/VmaX/releases/download/v8.0.0/VmaX.exe"));
+    fn downloads_come_only_from_our_repository() {
         assert!(our_download("https://github.com/VibeXme/Desklasso/releases/download/v8.0.0/VmaX.exe"));
-        for url in ["https://github.com/Other/Desklasso/releases/download/v8.0.0/VmaX.exe", "http://github.com/VibeXme/Desklasso/releases/download/v8.0.0/VmaX.exe", "https://github.com/VibeXme/Desklasso2/releases/download/v8.0.0/VmaX.exe"] {
+        for url in ["https://github.com/VibeXme/VmaX/releases/download/v8.0.0/VmaX.exe", "https://github.com/Other/Desklasso/releases/download/v8.0.0/VmaX.exe", "http://github.com/VibeXme/Desklasso/releases/download/v8.0.0/VmaX.exe", "https://github.com/VibeXme/Desklasso2/releases/download/v8.0.0/VmaX.exe"] {
             assert!(!our_download(url), "{url}");
         }
     }
