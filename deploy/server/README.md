@@ -1,6 +1,6 @@
-# Rigloop regional signaling and TURN
+# Desklasso regional signaling and TURN
 
-This stack serves Rigloop **Auto** connections. Use an Ubuntu VPS close to the players, such as Mumbai or Hyderabad for players in India. A nearby relay can reduce WAN RTT when a direct path is unavailable. Measure from each ISP before choosing a region if you have multiple options. Availability, transfer allowance, and egress charges depend on the VPS plan.
+This stack serves Desklasso **Auto** connections. Use an Ubuntu VPS close to the players, such as Mumbai or Hyderabad for players in India. A nearby relay can reduce WAN RTT when a direct path is unavailable. Measure from each ISP before choosing a region if you have multiple options. Availability, transfer allowance, and egress charges depend on the VPS plan.
 
 | Public port | Purpose |
 | --- | --- |
@@ -27,7 +27,7 @@ This stack serves Rigloop **Auto** connections. Use an Ubuntu VPS close to the p
    sudo ufw status verbose
    ```
 
-3. From the Rigloop checkout, create the configuration and secrets. These commands use rootful Docker. Keep the secret and certificate files owned by root with mode 600 so the containers can read them with their restricted capabilities.
+3. From the Desklasso checkout, create the configuration and secrets. These commands use rootful Docker. Keep the secret and certificate files owned by root with mode 600 so the containers can read them with their restricted capabilities.
 
    ```sh
    cd deploy/server
@@ -71,10 +71,10 @@ This stack serves Rigloop **Auto** connections. Use an Ubuntu VPS close to the p
 
    The hook restarts ingress and coturn to load the new certificate. The restart can interrupt TURN allocations and expire live room codes. Start hosting again to get a new room code after maintenance.
 
-## Connect Rigloop
+## Connect Desklasso
 
-1. On the streaming host, configure `VMAX_REGIONAL_HOST_TOKEN` with the value in `secrets/regional-host-token` before launching Rigloop. Keep this token limited to trusted hosts. Keep `secrets/turn-secret` on the VPS.
-2. In Rigloop, select **Auto** transport and set **Relay address** under **Host options** to `wss://signal.example.net/v1`. Use **Test relay** to check signaling reachability. Start hosting and share the room code or the full Rigloop invite. Viewers using a short code enter the same relay address under **Network options**. The full invite can discover the regional endpoint during admission.
-3. Watch the HUD for **LAN Raw UDP**, **Direct P2P**, or **Relay** and compare RTT from at least one LAN client and one client on a different ISP. The hub exchanges encrypted probe addresses and WebRTC setup messages, then closes the per-player signaling socket. The host keeps a separate room registration alive for new players. WebRTC tries direct routes and may use TURN. Rigloop retains Iroh for admission and fallback.
+1. On the streaming host, configure `VMAX_REGIONAL_HOST_TOKEN` with the value in `secrets/regional-host-token` before launching Desklasso. Keep this token limited to trusted hosts. Keep `secrets/turn-secret` on the VPS.
+2. In Desklasso, select **Auto** transport and set **Relay address** under **Host options** to `wss://signal.example.net/v1`. Use **Test relay** to check signaling reachability. Start hosting and share the room code or the full Desklasso invite. Viewers using a short code enter the same relay address under **Network options**. The full invite can discover the regional endpoint during admission.
+3. Watch the HUD for **LAN Raw UDP**, **Direct P2P**, or **Relay** and compare RTT from at least one LAN client and one client on a different ISP. The hub exchanges encrypted probe addresses and WebRTC setup messages, then closes the per-player signaling socket. The host keeps a separate room registration alive for new players. WebRTC tries direct routes and may use TURN. Desklasso retains Iroh for admission and fallback.
 
-TURN credentials are HMAC-authenticated, per-peer, and issued when a viewer is admitted. By default they expire after four hours; set `VMAX_TURN_TTL_SECONDS` between 900 and 21600 to suit your sessions. Long-running relay sessions may need to reconnect when credentials expire. To check UDP from a separate Linux machine with coturn utilities installed, run `turnutils_stunclient -p 3478 turn.example.net`. Complete a relayed Rigloop test from a second network to validate the allocation and forwarding path. On VPS providers that map a public IP to a private interface, verify peer traffic between two allocations on the same relay as part of deployment.
+TURN credentials are HMAC-authenticated, per-peer, and issued when a viewer is admitted. By default they expire after four hours; set `VMAX_TURN_TTL_SECONDS` between 900 and 21600 to suit your sessions. Long-running relay sessions may need to reconnect when credentials expire. To check UDP from a separate Linux machine with coturn utilities installed, run `turnutils_stunclient -p 3478 turn.example.net`. Complete a relayed Desklasso test from a second network to validate the allocation and forwarding path. On VPS providers that map a public IP to a private interface, verify peer traffic between two allocations on the same relay as part of deployment.

@@ -2407,7 +2407,7 @@ export function StreamViewer({
               aria-label="Stream controls"
             >
               <span className="stream-brand">
-                <VmaXLogo size={24} className="stream-logo" /> Rigloop
+                <VmaXLogo size={24} className="stream-logo" /> Desklasso
               </span>
               <button
                 type="button"
@@ -2589,7 +2589,7 @@ export function StreamViewer({
                   {row("FPS", displayFps ?? "—", "Frames drawn per second")}
                   {row("Ping", pingMs > 0 ? ms(pingMs, 0) : "—", "Time to the host and back")}
                   {row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
-                  {row("Loss", packetLossPct !== undefined ? `${packetLossPct.toFixed(1)}%` : "—", "Packets lost on the way, including the ones Rigloop repaired")}
+                  {row("Loss", packetLossPct !== undefined ? `${packetLossPct.toFixed(1)}%` : "—", "Packets lost on the way, including the ones Desklasso repaired")}
                 </dl>
               )}
               <dl className="stream-details">

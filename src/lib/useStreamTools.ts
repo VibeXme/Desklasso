@@ -12,7 +12,7 @@ function useSaved<T>(key: string, first: T) {
   });
   return [value, (next: T) => {
     setValue(next);
-    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* It still works until Rigloop closes. */ }
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* It still works until Desklasso closes. */ }
   }] as const;
 }
 
@@ -50,7 +50,7 @@ export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: 
     let everywhere = false;
     void invoke<boolean>("set_app_keys", { talk: talking ? keyboardCodeToAtScancode(talkKey) : null, overlay: true })
       .then((heard) => { everywhere = heard; }).catch(() => {});
-    // shortcut: on Wayland the keys only work while Rigloop is in front; it keeps the others from apps.
+    // shortcut: on Wayland the keys only work while Desklasso is in front; it keeps the others from apps.
     const talk = (down: boolean) => void invoke("push_to_talk_down", { down }).catch(() => {});
     const key = (event: KeyboardEvent) => {
       const plain = !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;

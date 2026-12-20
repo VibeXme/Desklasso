@@ -1,25 +1,25 @@
-# Rigloop Privacy Policy
+# Desklasso Privacy Policy
 
 Last updated: 12 December 2026
 
-Rigloop is provided by VibeXme ("we", "us"). This policy explains what information Rigloop and its website handle. Questions or requests: vibework12@gmail.com.
+Desklasso is provided by VibeXme ("we", "us"). This policy explains what information Desklasso and its website handle. Questions or requests: vibework12@gmail.com.
 
 ## The short version
 
-- You can use Rigloop without an account.
+- You can use Desklasso without an account.
 - Your screen, sound, keyboard, mouse and controller input go to the people you connect with. We don't record or store them.
-- Rigloop has no ads and no analytics, and we don't sell your information.
+- Desklasso has no ads and no analytics, and we don't sell your information.
 - If you sign in, we store your email, your device list and your settings so your devices can find each other.
 
 ## Without an account
 
-Rigloop keeps these on your device. They are not sent to us:
+Desklasso keeps these on your device. They are not sent to us:
 
 - your settings, saved connections and device identity
 - relay keys you enter
 - crash and startup logs
 
-You can delete them by removing Rigloop and its app data folder.
+You can delete them by removing Desklasso and its app data folder.
 
 ## During a session
 
@@ -29,7 +29,7 @@ Sessions are encrypted with the default connection setting. The optional "Legacy
 
 To connect, devices share network details, including IP addresses. **The people you connect with may be able to see your IP address.**
 
-On Android, Rigloop uses the camera only to scan QR codes. The pictures are processed on your phone and are not saved or sent.
+On Android, Desklasso uses the camera only to scan QR codes. The pictures are processed on your phone and are not saved or sent.
 
 ## If you sign in
 
@@ -44,9 +44,9 @@ We store this in Google Firebase:
 | App settings | To keep them the same on each device |
 | Relay keys and monthly relay usage, if you upload them | To use them on your other devices |
 
-Relay keys are encrypted on your device with your Sync PIN before upload, and we can't read them. **Other account information, including live invite links, is not encrypted in this way.** Other users can't access it, but we technically could as the operator of the database. We use it only to run Rigloop, fix problems, keep it secure or meet legal duties.
+Relay keys are encrypted on your device with your Sync PIN before upload, and we can't read them. **Other account information, including live invite links, is not encrypted in this way.** Other users can't access it, but we technically could as the operator of the database. We use it only to run Desklasso, fix problems, keep it secure or meet legal duties.
 
-If you choose Google sign-in, Google shares your email address and basic account identifier with us. We use them only to sign you in. Rigloop doesn't access your Gmail, Drive, contacts or other Google data.
+If you choose Google sign-in, Google shares your email address and basic account identifier with us. We use them only to sign you in. Desklasso doesn't access your Gmail, Drive, contacts or other Google data.
 
 ## Other services
 
@@ -59,26 +59,26 @@ These services receive your IP address and the technical data needed to do their
 | Google, Cloudflare and Twilio STUN servers | To help devices find a direct path |
 | Cloudflare Tunnel | In some Legacy connection setups |
 | Relay services you add, such as ExpressTURN, Turnix, Metered or Cloudflare | When you set them up |
-| GitHub | When Rigloop checks for or downloads updates, when you download Rigloop or the controller driver, or when you visit our website |
+| GitHub | When Desklasso checks for or downloads updates, when you download Desklasso or the controller driver, or when you visit our website |
 | Google Fonts | When you visit our website |
 
 Our website has no analytics or advertising cookies.
 
 ## Where information is kept, and for how long
 
-Service providers may process information in countries other than yours. We keep account information until you ask us to delete it or we close the service. Invite and wake links are replaced or cleared as you start and stop hosting. A link can remain listed for longer if Rigloop closes unexpectedly.
+Service providers may process information in countries other than yours. We keep account information until you ask us to delete it or we close the service. Invite and wake links are replaced or cleared as you start and stop hosting. A link can remain listed for longer if Desklasso closes unexpectedly.
 
 ## Your choices and rights
 
-You can use Rigloop without signing in, sign out at any time, and turn off "Always available".
+You can use Desklasso without signing in, sign out at any time, and turn off "Always available".
 
-Rigloop doesn't have a delete-account button yet. To get a copy of your information, correct it or delete it, email vibework12@gmail.com from the address on your account. We will reply within 30 days. Depending on where you live, you may have other rights, including complaining to your data protection authority.
+Desklasso doesn't have a delete-account button yet. To get a copy of your information, correct it or delete it, email vibework12@gmail.com from the address on your account. We will reply within 30 days. Depending on where you live, you may have other rights, including complaining to your data protection authority.
 
-Where the law requires a legal basis, we use account information to provide the service you asked for, and limited technical information for our legitimate interest in keeping Rigloop working and secure.
+Where the law requires a legal basis, we use account information to provide the service you asked for, and limited technical information for our legitimate interest in keeping Desklasso working and secure.
 
 ## Children
 
-Rigloop accounts are not meant for anyone under 18. If you believe a child gave us information, contact us and we will delete it.
+Desklasso accounts are not meant for anyone under 18. If you believe a child gave us information, contact us and we will delete it.
 
 ## Security
 

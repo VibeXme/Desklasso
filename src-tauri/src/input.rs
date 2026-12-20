@@ -191,7 +191,7 @@ pub struct HeldRemoteInputs {
     last_absolute: Option<(i32, i32)>,
 }
 
-/// True when the window in front belongs to an administrator process and Rigloop is not
+/// True when the window in front belongs to an administrator process and Desklasso is not
 /// one: Windows then drops injected keyboard and mouse input without reporting it.
 #[cfg(target_os = "windows")]
 pub fn foreground_blocks_input() -> bool {

@@ -1,4 +1,4 @@
-//! Host side of the self-hosted Rigloop UDP relay (Tier 3).
+//! Host side of the self-hosted Desklasso UDP relay (Tier 3).
 //!
 //! Registers with `vmax-relay udp`, then behaves like a TURN allocation: the
 //! guest sends QUIC to the relayed port, and this `Conn` delivers it here.

@@ -64,7 +64,7 @@ pub fn frame_shard_spacing(
     serialization.min(spread) / gaps
 }
 
-/// Clamp a QUIC-advertised datagram size to Rigloop's safe payload budget.
+/// Clamp a QUIC-advertised datagram size to Desklasso's safe payload budget.
 #[inline]
 pub fn safe_datagram_size(quinn_max: Option<usize>) -> usize {
     quinn_max

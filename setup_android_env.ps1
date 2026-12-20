@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Configures the Android SDK and JDK environment for the Rigloop Android build.
+    Configures the Android SDK and JDK environment for the Desklasso Android build.
 .DESCRIPTION
     Discovers the Android SDK and a JDK (preferring the toolchains bundled with
     Android Studio) and exports ANDROID_HOME, ANDROID_SDK_ROOT, JAVA_HOME and

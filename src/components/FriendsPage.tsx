@@ -132,7 +132,7 @@ export function FriendsPage(props: FriendsPageProps) {
   if (!accountsAvailable) {
     return (
       <section className="vmax-empty vmax-glass-card" aria-label="Friends">
-        <h2>Friends need a Rigloop account</h2>
+        <h2>Friends need a Desklasso account</h2>
         <p>This build has no account service set up. Saved computers below still work.</p>
         {props.savedComputers}
       </section>

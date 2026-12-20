@@ -95,7 +95,7 @@ impl ClientTelemetryAck {
         (bytes.len() == 24).then(|| bytemuck::pod_read_unaligned(bytes))
     }
 
-    /// Datagram with the Rigloop channel tag, ready for
+    /// Datagram with the Desklasso channel tag, ready for
     /// `quinn::Connection::send_datagram`.
     pub fn encode_datagram(&self) -> bytes::Bytes {
         let mut out = bytes::BytesMut::with_capacity(25);

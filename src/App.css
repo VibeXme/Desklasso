@@ -743,7 +743,7 @@ label.vmax-row-tight { cursor: pointer; }
 .vmax-look > strong { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; padding-inline: 3px; font-size: 13px; font-weight: 600; }
 .vmax-look > strong svg { flex: none; color: var(--vmax-accent); }
 .vmax-look > small { padding-inline: 3px; color: var(--vmax-muted); font-size: 11.5px; line-height: 1.35; }
-/* A tiny Rigloop window. Its colours come from the look, not from the theme in use. */
+/* A tiny Desklasso window. Its colours come from the look, not from the theme in use. */
 .vmax-thumb {
   display: grid; grid-template-columns: 24% 1fr; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
   border: 1px solid var(--vmax-line); border-radius: max(3px, calc(var(--vmax-radius-lg) - 5px)); background-position: center;

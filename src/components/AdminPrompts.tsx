@@ -10,7 +10,7 @@ interface UacServiceStatus {
 }
 
 /**
- * Yes/No admin prompts and the lock screen, which Windows only opens to the Rigloop service.
+ * Yes/No admin prompts and the lock screen, which Windows only opens to the Desklasso service.
  * `compact` (the Host page) shows nothing once it works.
  */
 export function AdminPrompts({ compact, disabled, className = "vmax-glass-card" }: { compact?: boolean; disabled?: boolean; className?: string }) {
@@ -39,7 +39,7 @@ export function AdminPrompts({ compact, disabled, className = "vmax-glass-card" 
     }
   }
   const service = async (action: "install" | "uninstall") => setStatus(await invoke<UacServiceStatus>("control_uac_service", { action }));
-  // The service only answers a Rigloop that runs as administrator, so both go on together.
+  // The service only answers a Desklasso that runs as administrator, so both go on together.
   const turnOn = () => run(async () => {
     if (!status.running) await service("install");
     if (status.processElevated) return;
@@ -57,8 +57,8 @@ export function AdminPrompts({ compact, disabled, className = "vmax-glass-card" 
           </button>
         )}
       </div>
-      {!ready && <p className="vmax-warning-box">Anyone who controls this PC could then approve admin prompts. Rigloop restarts as administrator.</p>}
-      {!status.installed && !status.helperPresent && <p className="vmax-status">Install Rigloop with Rigloop-Setup.exe to use this.</p>}
+      {!ready && <p className="vmax-warning-box">Anyone who controls this PC could then approve admin prompts. Desklasso restarts as administrator.</p>}
+      {!status.installed && !status.helperPresent && <p className="vmax-status">Install Desklasso with Desklasso-Setup.exe to use this.</p>}
       {error && <p className="vmax-error" role="alert">{error}</p>}
       {!compact && status.installed && (
         <div className="vmax-chip-row">

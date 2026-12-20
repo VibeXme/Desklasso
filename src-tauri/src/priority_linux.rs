@@ -1,4 +1,4 @@
-//! Thread priority on Linux, to match what Windows gives Rigloop's streaming threads.
+//! Thread priority on Linux, to match what Windows gives Desklasso's streaming threads.
 //!
 //! A program may lower its own priority but not raise it. Desktops run RealtimeKit for this,
 //! the same service PipeWire and PulseAudio ask for their audio threads, so that is asked when

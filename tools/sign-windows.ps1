@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Signs Rigloop's Windows files so Windows shows the publisher instead of "Unknown publisher".
+    Signs Desklasso's Windows files so Windows shows the publisher instead of "Unknown publisher".
 
 .DESCRIPTION
     Uses a real code-signing certificate (from a trusted certificate authority).
@@ -76,7 +76,7 @@ try {
     foreach ($file in $Path) {
         if (-not (Test-Path -LiteralPath $file)) { throw "File to sign not found: $file" }
         $resolved = (Resolve-Path -LiteralPath $file).Path
-        & $signtool sign /fd sha256 /tr $timestamp /td sha256 /sha1 $thumbprint /d 'Rigloop' $resolved
+        & $signtool sign /fd sha256 /tr $timestamp /td sha256 /sha1 $thumbprint /d 'Desklasso' $resolved
         if ($LASTEXITCODE) { throw "signtool failed for $resolved (exit code $LASTEXITCODE)." }
         $signature = Get-AuthenticodeSignature -LiteralPath $resolved
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {

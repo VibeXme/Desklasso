@@ -1,3 +1,11 @@
+## Desklasso 7.11.0
+
+**Rigloop (VmaX before that) is now called Desklasso.** Another company already sells PC parts as Rigloop. It is the same app from the same maker, with the same logo.
+- Updates arrive as before. Your settings, account, friends and invite links keep working.
+- Hosts and guests can mix this version with 7.9 and 7.10.
+- Files you receive are now saved in Downloads › Desklasso. Older ones stay in Downloads › Rigloop or VmaX.
+- The website is now https://vibexme.github.io/Desklasso/. The old addresses lead there.
+
 ## Rigloop 7.10.0
 
 **VmaX is now called Rigloop.** It is the same app from the same maker, with the same logo.

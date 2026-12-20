@@ -68,7 +68,7 @@ fn installed() -> Vec<(String, String)> {
 fn open(link: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        // Through Explorer, so a launcher does not start as administrator because Rigloop is one.
+        // Through Explorer, so a launcher does not start as administrator because Desklasso is one.
         let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         std::process::Command::new(std::path::Path::new(&windows).join("explorer.exe"))
             .arg(link)
@@ -134,7 +134,7 @@ fn steam_folders() -> Vec<std::path::PathBuf> {
     use windows::{Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RegGetValueW}, core::w};
     let mut path = [0u16; 512];
     let mut bytes = std::mem::size_of_val(&path) as u32;
-    // The machine's entry: Rigloop may run as another user than the one who plays.
+    // The machine's entry: Desklasso may run as another user than the one who plays.
     let found = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,

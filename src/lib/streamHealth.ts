@@ -69,7 +69,7 @@ export function diagnose(sample: StreamSample): StreamHealth {
     }
     return { level: "poor", label: "This device is slow", text: "Frames arrive on time, but this device can’t show them all.", fix: "Close other apps, or lower the resolution or frame rate." };
   }
-  if (lossPct >= 2) return { level: "fair", label: "Packet loss", text: `${lossPct.toFixed(0)}% of packets are lost, but Rigloop is repairing them.`, fix: networkFix };
+  if (lossPct >= 2) return { level: "fair", label: "Packet loss", text: `${lossPct.toFixed(0)}% of packets are lost, but Desklasso is repairing them.`, fix: networkFix };
   // Every frame got here on time, so a swinging ping is not a problem with the picture yet.
   // A busy host answers packets late too, which looks the same from here.
   if (jitterMs >= 12) {

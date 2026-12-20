@@ -91,17 +91,17 @@ impl Awake {
     fn start() -> Self {
         let (hold, done) = tokio::sync::oneshot::channel();
         tauri::async_runtime::spawn(async move {
-            const WHY: &str = "Someone is using this computer through Rigloop";
+            const WHY: &str = "Someone is using this computer through Desklasso";
             // Both end with their connection. Desktops know one, the other or both.
             let screen = async {
                 let bus = zbus::Connection::session().await?;
                 let name = "org.freedesktop.ScreenSaver";
-                bus.call_method(Some(name), "/org/freedesktop/ScreenSaver", Some(name), "Inhibit", &("Rigloop", WHY)).await?;
+                bus.call_method(Some(name), "/org/freedesktop/ScreenSaver", Some(name), "Inhibit", &("Desklasso", WHY)).await?;
                 zbus::Result::Ok(bus)
             };
             let sleep = async {
                 let bus = zbus::Connection::system().await?;
-                let ask = ("sleep:idle", "Rigloop", WHY, "block");
+                let ask = ("sleep:idle", "Desklasso", WHY, "block");
                 let reply = bus
                     .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Inhibit", &ask)
                     .await?;
@@ -438,7 +438,7 @@ fn launch(description: &str) -> Result<gst::Pipeline, String> {
 
 use super::pw_capture::{Mailbox, PwCapture};
 
-/// Who reads the screen: GStreamer, or Rigloop's own PipeWire reader where GStreamer can't.
+/// Who reads the screen: GStreamer, or Desklasso's own PipeWire reader where GStreamer can't.
 enum Feed {
     Gst(gst::Pipeline),
     Native(PwCapture),
@@ -464,7 +464,7 @@ impl Capture {
             Err(error) => error,
         };
         // pipewiresrc knows only 8-bit formats in plain memory: a 10-bit screen, or a desktop
-        // that shares only graphics memory, gets "no more input formats". Rigloop reads those itself,
+        // that shares only graphics memory, gets "no more input formats". Desklasso reads those itself,
         // from shared memory first, then from graphics memory the CPU can read.
         let mut reasons = vec![error.clone()];
         for linear in [false, true] {
@@ -474,7 +474,7 @@ impl Capture {
             });
             match native {
                 Ok((capture, format)) => {
-                    eprintln!("[host] pipewiresrc failed ({error}); Rigloop reads the screen itself ({format})");
+                    eprintln!("[host] pipewiresrc failed ({error}); Desklasso reads the screen itself ({format})");
                     return Ok(capture);
                 }
                 Err(reason) => reasons.push(reason),
@@ -1572,7 +1572,7 @@ pub(crate) fn self_test() -> Result<String, String> {
     );
     let elements = ["ximagesrc", "pipewiresrc", "pulsesrc", "avdec_h264", "vah264dec", "gtkglsink", "gtksink"];
     report += &format!(
-        "Rigloop's own PipeWire screen reader: {}\n",
+        "Desklasso's own PipeWire screen reader: {}\n",
         super::pw_capture::available().map_or_else(|e| format!("no ({e})"), |_| "yes".into())
     );
     let mut encoders: Vec<_> = ENCODERS.iter().map(|kind| kind.element).collect();

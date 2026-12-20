@@ -1126,7 +1126,7 @@ fn sync_config(app: &AppHandle) -> Result<crate::cloud_sync::FirebaseConfig, Str
     firebase_config(app).ok_or_else(|| "Account sync is off: add firebase.config.json (see firebase.config.example.json).".into())
 }
 
-/// Optional account sync status. Rigloop works fully without it.
+/// Optional account sync status. Desklasso works fully without it.
 #[tauri::command]
 pub fn sync_status(app: AppHandle) -> crate::cloud_sync::SyncStatus {
     crate::cloud_sync::status(firebase_config(&app).as_ref())
@@ -3172,7 +3172,7 @@ fn register_session<'a>(
                                 {
                                     last_input_rejection = Some(Instant::now());
                                     let message = if elevated {
-                                        "The window in front runs as administrator, so Windows blocks remote keyboard and mouse. Restart Rigloop as administrator on this PC."
+                                        "The window in front runs as administrator, so Windows blocks remote keyboard and mouse. Restart Desklasso as administrator on this PC."
                                     } else {
                                         "Windows rejected remote keyboard or mouse input."
                                     };
@@ -3627,17 +3627,17 @@ pub async fn restart_as_administrator(
         use windows::Win32::UI::Shell::IsUserAnAdmin;
         let _lifecycle = state.session_lifecycle.lock().await;
         if state.active_tx.lock().await.is_some() {
-            return Err("End the current session before restarting Rigloop.".into());
+            return Err("End the current session before restarting Desklasso.".into());
         }
         if unsafe { IsUserAnAdmin() }.as_bool() {
-            return Err("Rigloop is already running as administrator.".into());
+            return Err("Desklasso is already running as administrator.".into());
         }
         let started = tokio::task::spawn_blocking(|| crate::admin::relaunch(&[]))
             .await
             .map_err(|error| error.to_string())?;
         if !started {
             return Err(
-                "Windows could not start Rigloop as administrator, or approval was declined.".into(),
+                "Windows could not start Desklasso as administrator, or approval was declined.".into(),
             );
         }
         app.exit(0);
@@ -3829,7 +3829,7 @@ async fn start_host_session_internal(
     let auto = parse_transport_protocol(&params.protocol) == TransportProtocol::Auto
         && !saved_only.unwrap_or(false) && invited_client.is_none();
     if params.relay_only && !auto && !profile_endpoint.starts_with("wss://") {
-        return Err("Relay-only hosting requires a wss:// Rigloop relay endpoint.".into());
+        return Err("Relay-only hosting requires a wss:// Desklasso relay endpoint.".into());
     }
     let saved_clients = if saved_only.unwrap_or(false) {
         let clients = load_saved_connections(&app)?.allowed_clients(&profile_endpoint);
@@ -5000,9 +5000,9 @@ pub async fn save_diagnostics(app: AppHandle, report: String) -> Result<String, 
     if report.len() > 1 << 20 {
         return Err("The report is too long.".into());
     }
-    let folder = app.path().download_dir().map_err(|e| e.to_string())?.join("Rigloop");
+    let folder = app.path().download_dir().map_err(|e| e.to_string())?.join("Desklasso");
     tokio::fs::create_dir_all(&folder).await.map_err(|e| e.to_string())?;
-    let name = format!("Rigloop diagnostics {}.txt", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"));
+    let name = format!("Desklasso diagnostics {}.txt", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"));
     let file = folder.join(name);
     tokio::fs::write(&file, report).await.map_err(|e| format!("The report could not be saved: {e}"))?;
     Ok(file.display().to_string())
@@ -5345,7 +5345,7 @@ pub async fn update_settings(
     if let Ok(mut guard) = state.runtime_settings.lock() {
         *guard = settings.clone();
     }
-    // The viewer's drawing path is picked when Rigloop starts.
+    // The viewer's drawing path is picked when Desklasso starts.
     #[cfg(target_os = "windows")]
     if let Ok(dir) = app.path().app_local_data_dir() {
         let requested = crate::graphics::Backend::parse(&settings.video.renderer);
@@ -5733,7 +5733,7 @@ fn next_frame_due(due: Instant, started: Instant, interval: Duration) -> Instant
     due.max(started) + interval.mul_f64(0.998)
 }
 
-/// The name this viewer chose to show hosts (its Rigloop friend name), if any.
+/// The name this viewer chose to show hosts (its Desklasso friend name), if any.
 static VIEWER_LABEL: StdMutex<Option<String>> = StdMutex::new(None);
 
 /// Sets the name hosts see in their guest list; None goes back to the computer name.

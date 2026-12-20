@@ -50,7 +50,7 @@ const CUSTOMIZE: { id: Customize; label: string }[] = [
 
 const themeOf = (id?: BaseTheme) => BASE_THEMES.find((theme) => theme.id === id) ?? BASE_THEMES[0];
 
-/** A small Rigloop window drawn in a look's own colours, so a tile shows what you get. */
+/** A small Desklasso window drawn in a look's own colours, so a tile shows what you get. */
 function LookThumbnail({ base, accent, backdrop, radius }: { base: BaseTheme; accent: string; backdrop: BackdropKind; radius: number }) {
   const { colors } = themeOf(base);
   const { image, size } = backdropStyle(backdrop, colors.text);
@@ -131,7 +131,7 @@ function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "
       <form className="vmax-field-row" onSubmit={(event) => {
         event.preventDefault();
         const look = lookFromCode(code, appearance);
-        onNote(look ? null : "That isn't a Rigloop look code.");
+        onNote(look ? null : "That isn't a Desklasso look code.");
         if (!look) return;
         onChange(look);
         setCode("");
@@ -143,7 +143,7 @@ function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "
   );
 }
 
-/** The file as a data: URL. Rigloop's content policy allows data: pictures but not blob: ones. */
+/** The file as a data: URL. Desklasso's content policy allows data: pictures but not blob: ones. */
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -229,7 +229,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
       }
       set({ backdrop: "wallpaper" });
     } catch {
-      setNote("That file isn't a picture Rigloop can open.");
+      setNote("That file isn't a picture Desklasso can open.");
     }
   }
 

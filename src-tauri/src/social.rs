@@ -46,7 +46,7 @@ const EVENT: &str = "vmax://social";
 pub struct Person {
     pub id: u8,
     pub name: Option<String>,
-    /// False for a guest whose Rigloop is too old for chat.
+    /// False for a guest whose Desklasso is too old for chat.
     pub social: bool,
     pub voice: bool,
     pub muted: bool,
@@ -349,7 +349,7 @@ impl Social {
 
     /// Takes an offered file: it goes to Downloads, under a name that is not in use yet.
     pub fn accept(&self, app: &AppHandle, from: u8, id: u32) -> Result<(), String> {
-        let folder = app.path().download_dir().map_err(|e| e.to_string())?.join("Rigloop");
+        let folder = app.path().download_dir().map_err(|e| e.to_string())?.join("Desklasso");
         let mut incoming = self.incoming.lock().map_err(|e| e.to_string())?;
         let offer = incoming.get_mut(&(from, id)).ok_or("That file is no longer offered.")?;
         offer.open(&folder)
@@ -535,7 +535,7 @@ pub(crate) fn end(social: &Social, voice: &Mutex<Option<Voice>>) {
     }
 }
 
-const NO_CHAT: &str = "This connection has no chat. Both sides need this version of Rigloop and the Auto protocol.";
+const NO_CHAT: &str = "This connection has no chat. Both sides need this version of Desklasso and the Auto protocol.";
 
 pub(crate) async fn session(state: &AppState) -> Result<SessionTx, String> {
     state.active_tx.lock().await.clone().filter(SessionTx::has_social).ok_or_else(|| NO_CHAT.to_string())

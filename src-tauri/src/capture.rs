@@ -945,12 +945,12 @@ pub mod win {
     fn duplication_help(code: windows_core::HRESULT) -> &'static str {
         use windows::Win32::Foundation::{E_ACCESSDENIED, E_INVALIDARG};
         match code {
-            DXGI_ERROR_UNSUPPORTED => "Windows would not let Rigloop capture this screen. On a laptop with two GPUs, open Windows Settings > System > Display > Graphics, add Rigloop, choose Power saving (or High performance if that is already set), then restart Rigloop. On an older graphics card, update its driver.",
+            DXGI_ERROR_UNSUPPORTED => "Windows would not let Desklasso capture this screen. On a laptop with two GPUs, open Windows Settings > System > Display > Graphics, add Desklasso, choose Power saving (or High performance if that is already set), then restart Desklasso. On an older graphics card, update its driver.",
             DXGI_ERROR_NOT_CURRENTLY_AVAILABLE => "Too many programs are capturing the screen. Close other recording or remote desktop programs and try again.",
             DXGI_ERROR_SESSION_DISCONNECTED => "This Windows session is not on the PC's own screen. Close Remote Desktop and sign in at the PC.",
             E_ACCESSDENIED => "The lock screen or a Windows permission prompt is open. Close it and try again.",
-            E_INVALIDARG => "Rigloop is already capturing this screen. Restart Rigloop and try again.",
-            _ => "Restart Rigloop, then update the graphics driver if it still fails.",
+            E_INVALIDARG => "Desklasso is already capturing this screen. Restart Desklasso and try again.",
+            _ => "Restart Desklasso, then update the graphics driver if it still fails.",
         }
     }
 
@@ -958,7 +958,7 @@ pub mod win {
     #[test]
     fn a_wrong_gpu_error_points_at_the_graphics_setting() {
         assert!(duplication_help(DXGI_ERROR_UNSUPPORTED).contains("Display > Graphics"));
-        assert!(duplication_help(windows_core::HRESULT(-1)).contains("Restart Rigloop"));
+        assert!(duplication_help(windows_core::HRESULT(-1)).contains("Restart Desklasso"));
     }
 
     /// The real desktop is duplicated in its own format, so an HDR or 10-bit
@@ -1070,7 +1070,7 @@ pub mod win {
                 windows::Win32::Foundation::RECT,
             )> = None;
             // A display blocked by a secure desktop (UAC / lock screen) when the
-            // optional Rigloop UAC background service can read it instead.
+            // optional Desklasso UAC background service can read it instead.
             let mut service_fallback: Option<(
                 ID3D11Device,
                 ID3D11DeviceContext,
@@ -1117,7 +1117,7 @@ pub mod win {
                         Ok(pair) => pair,
                         Err(error) => {
                             tracing::warn!(gpu = name, %error, "No DirectX 11 device");
-                            refused = Some(format!("{name} cannot share the screen: Windows gave Rigloop no graphics device for it. Install the graphics card's driver and try again. ({error})"));
+                            refused = Some(format!("{name} cannot share the screen: Windows gave Desklasso no graphics device for it. Install the graphics card's driver and try again. ({error})"));
                             if fallback.is_none() && let Ok((device, context)) = create_warp_device() {
                                 fallback = Some((device, context, output1, adapter_desc, bounds));
                             }

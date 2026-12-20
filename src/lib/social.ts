@@ -7,7 +7,7 @@ export const MAX_FILE_BYTES = 1024 ** 3;
 export interface Person {
   id: number;
   name: string | null;
-  /** False when this guest's Rigloop is too old for chat. */
+  /** False when this guest's Desklasso is too old for chat. */
   social: boolean;
   voice: boolean;
   muted: boolean;

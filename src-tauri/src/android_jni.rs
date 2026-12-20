@@ -416,7 +416,7 @@ pub fn record_voice(stop: &AtomicBool, started: impl FnOnce(), mut samples: impl
         // 1 is STATE_INITIALIZED; anything else means no permission or a busy microphone.
         if env.call_method(&recorder, "getState", "()I", &[])?.i()? != 1 {
             env.call_method(&recorder, "release", "()V", &[])?;
-            return Ok(Err("The microphone can't be opened. Allow it for Rigloop in Android settings.".into()));
+            return Ok(Err("The microphone can't be opened. Allow it for Desklasso in Android settings.".into()));
         }
         let session = env.call_method(&recorder, "getAudioSessionId", "()I", &[])?.i()?;
         // Phones without an echo canceller return null; voice.rs holds back echo there.

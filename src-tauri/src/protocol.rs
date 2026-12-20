@@ -80,7 +80,7 @@ pub enum ProtocolError {
     UnknownInputTag(u8),
     #[error("unknown touch action {0}")]
     UnknownTouchAction(u8),
-    #[error("invalid max datagram size {0}: too small for Rigloop header")]
+    #[error("invalid max datagram size {0}: too small for Desklasso header")]
     DatagramTooSmall(usize),
     #[error("invalid frame chunk layout")]
     InvalidChunkLayout,

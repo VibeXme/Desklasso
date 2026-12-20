@@ -21,7 +21,7 @@ function toBase64(part: Blob): Promise<string> {
   });
 }
 
-/** Android asks for the microphone through the page; on a computer Rigloop opens it itself. */
+/** Android asks for the microphone through the page; on a computer Desklasso opens it itself. */
 async function askForMicrophone() {
   if (!/Android/i.test(navigator.userAgent)) return;
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -182,7 +182,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
     const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
     const over = (event: DragEvent) => {
       if (!hasFiles(event)) return;
-      // Always, or the window would open the file instead of Rigloop.
+      // Always, or the window would open the file instead of Desklasso.
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = canSend ? "copy" : "none";
       if (!canSend) return;

@@ -1,4 +1,4 @@
-//! Rigloop's own keys while a game is in front: push-to-talk, and the overlay's.
+//! Desklasso's own keys while a game is in front: push-to-talk, and the overlay's.
 //!
 //! A keyboard hook, because only that tells the user's own key from one typed for a guest: a
 //! guest must never open the host's microphone. It swallows nothing and remembers nothing else.

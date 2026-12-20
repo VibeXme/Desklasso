@@ -140,7 +140,7 @@ export function SavedConnectionsPanel({
           </div>
         )}
         {saved.devices.length > 0 && (
-          <p className="text-xs text-zinc-400">For reconnects over the internet, pair on a permanent WSS relay. The host must allow your device and leave Rigloop running in friends-only hosting mode.</p>
+          <p className="text-xs text-zinc-400">For reconnects over the internet, pair on a permanent WSS relay. The host must allow your device and leave Desklasso running in friends-only hosting mode.</p>
         )}
         {paused && autoConfigured && canConnect && (
           <button className={action} type="button" onClick={onResume}>Resume automatic connections</button>

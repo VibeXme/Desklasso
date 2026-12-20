@@ -43,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|value| value.parse::<u16>())
         .unwrap_or(Ok(8787))?;
     let mut server = signaling::LocalSignalingServer::start(&format!("127.0.0.1:{port}")).await?;
-    eprintln!("Rigloop relay listening at {}", server.local_addr);
+    eprintln!("Desklasso relay listening at {}", server.local_addr);
     tokio::signal::ctrl_c().await?;
     server.stop();
     Ok(())

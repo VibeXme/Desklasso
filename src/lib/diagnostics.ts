@@ -141,7 +141,7 @@ export function buildDiagnosticsReport(
       : size(snapshot.displayWidth, snapshot.displayHeight);
 
   const lines = [
-    "Rigloop diagnostics",
+    "Desklasso diagnostics",
     line("time", now.toISOString()),
     line("version", version),
     line("client", platform),
@@ -202,7 +202,7 @@ export interface HostDiagnostics {
 /** The same report from the host's side. */
 export function buildHostReport(host: HostDiagnostics): string {
   return [
-    "Rigloop host diagnostics",
+    "Desklasso host diagnostics",
     line("time", (host.now ?? new Date()).toISOString()),
     line("version", text(host.version)),
     "",

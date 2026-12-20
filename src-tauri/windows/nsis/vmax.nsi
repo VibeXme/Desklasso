@@ -1,4 +1,4 @@
-; Rigloop NSIS Installer
+; Desklasso NSIS Installer
 ; Builds a single VmaX-Setup.exe: a per-user install (no UAC) that installs the
 ; WebView2 Runtime only if it is missing, then unpacks the app.
 ; Run from build_vmax_release.ps1, or pass /DPRODUCT_VERSION=x.y.z.
@@ -8,10 +8,10 @@
 
 ; The name people see. INSTALL_NAME is the old name: the folder, registry keys and files keep it,
 ; so this installer upgrades what older versions installed.
-!define PRODUCT_NAME "Rigloop"
-!define PRODUCT_PUBLISHER "Rigloop"
+!define PRODUCT_NAME "Desklasso"
+!define PRODUCT_PUBLISHER "Desklasso"
 !define INSTALL_NAME "VmaX"
-!define PRODUCT_WEB_SITE "https://vibexme.github.io/Rigloop/"
+!define PRODUCT_WEB_SITE "https://vibexme.github.io/Desklasso/"
 !define APP_EXE "VmaX.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${INSTALL_NAME}"
 
@@ -38,7 +38,7 @@ ShowInstDetails show
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_RUN_TEXT "Launch Rigloop"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Desklasso"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_WELCOME
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -49,7 +49,7 @@ ShowInstDetails show
 ; Embedded prerequisite, downloaded to this folder by build_vmax_release.ps1
 !define WEBVIEW2_BOOTSTRAPPER "MicrosoftEdgeWebview2Setup.exe"
 
-Section "Rigloop" SEC_MAIN
+Section "Desklasso" SEC_MAIN
     SectionIn RO
     SetShellVarContext current
     ; --- 1. Install WebView2 Runtime if it is missing (per-user, silent) ---
@@ -66,11 +66,11 @@ Section "Rigloop" SEC_MAIN
         nsExec::ExecToLog '"$PLUGINSDIR\${WEBVIEW2_BOOTSTRAPPER}" /silent /install'
         Pop $0
         ${If} $0 != "0"
-            MessageBox MB_ICONEXCLAMATION "WebView2 Runtime setup returned code $0. If Rigloop does not open, install the Microsoft Edge WebView2 Runtime and run this installer again."
+            MessageBox MB_ICONEXCLAMATION "WebView2 Runtime setup returned code $0. If Desklasso does not open, install the Microsoft Edge WebView2 Runtime and run this installer again."
         ${EndIf}
     ${EndIf}
 
-    ; --- 2. Close a running Rigloop so its files can be replaced ---
+    ; --- 2. Close a running Desklasso so its files can be replaced ---
     nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "${APP_EXE}" /F /T'
     Sleep 800
 
@@ -96,12 +96,16 @@ Section "Rigloop" SEC_MAIN
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
 
     ; --- 6. Start Menu shortcuts ---
+    ; 7.10.0 was called Rigloop.
     RMDir /r "$SMPROGRAMS\${INSTALL_NAME}"
+    RMDir /r "$SMPROGRAMS\Rigloop"
     CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
     CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXE}"
-    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall Rigloop.lnk" "$INSTDIR\Uninstall.exe"
+    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall Desklasso.lnk" "$INSTDIR\Uninstall.exe"
     ${If} ${FileExists} "$DESKTOP\${INSTALL_NAME}.lnk"
+    ${OrIf} ${FileExists} "$DESKTOP\Rigloop.lnk"
         Delete "$DESKTOP\${INSTALL_NAME}.lnk"
+        Delete "$DESKTOP\Rigloop.lnk"
         CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXE}"
     ${EndIf}
 SectionEnd
@@ -111,7 +115,7 @@ Section /o "Desktop shortcut" SEC_DESKTOP
 SectionEnd
 
 Section /o "UAC & lock-screen control (service)" SEC_UAC_SERVICE
-    DetailPrint "Installing Rigloop Secure Desktop Service (administrator approval required)..."
+    DetailPrint "Installing Desklasso Secure Desktop Service (administrator approval required)..."
     ExecShellWait "runas" "$INSTDIR\VmaXService.exe" "--install" SW_HIDE
 SectionEnd
 
@@ -125,9 +129,9 @@ Function .onInit
 FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Rigloop itself (plus VmaXService helper) and Microsoft Edge WebView2 Runtime if missing."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Put a Rigloop shortcut on your desktop."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_UAC_SERVICE} "Opt-in Windows service (needs Admin UAC) so Rigloop can see and click UAC prompts and the lock screen. Warning: anyone you let control your PC, including a friend with Skip approval, can click Yes on admin prompts."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Desklasso itself (plus VmaXService helper) and Microsoft Edge WebView2 Runtime if missing."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Put a Desklasso shortcut on your desktop."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_UAC_SERVICE} "Opt-in Windows service (needs Admin UAC) so Desklasso can see and click UAC prompts and the lock screen. Warning: anyone you let control your PC, including a friend with Skip approval, can click Yes on admin prompts."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"

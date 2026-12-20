@@ -74,7 +74,7 @@ to `/usr/local/bin/`, then create `/etc/systemd/system/vmax-relay.service`:
 
 ```ini
 [Unit]
-Description=Rigloop self-hosted UDP relay
+Description=Desklasso self-hosted UDP relay
 After=network-online.target
 Wants=network-online.target
 
@@ -103,12 +103,12 @@ ss -ulpn | grep 3479
 `vmax-relay` should be bound to `0.0.0.0:3479`. The log should contain:
 
 ```
-Rigloop UDP relay listening at 0.0.0.0:3479
+Desklasso UDP relay listening at 0.0.0.0:3479
 ```
 
 Logs: `journalctl -u vmax-relay -f` (systemd) or `docker logs -f vmax-relay` (Docker).
 
-## Connect Rigloop
+## Connect Desklasso
 
 Host > Settings > Relay > Self-hosted relay: enter `your-vps-ip-or-name:3479` and the same
 secret, then Save. Optionally tick Force relay in Host options. Guests need nothing.

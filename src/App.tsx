@@ -733,7 +733,7 @@ export function App() {
   async function handleToggleRelay() {
     setUiError(null);
     if (!hasTauriRuntime()) {
-      setUiError("The local relay only runs in the Rigloop desktop app.");
+      setUiError("The local relay only runs in the Desklasso desktop app.");
       return;
     }
     try {
@@ -804,7 +804,7 @@ export function App() {
       return;
     }
     if (!hasTauriRuntime()) {
-      setUiError("Hosting only works in the Rigloop desktop app.");
+      setUiError("Hosting only works in the Desklasso desktop app.");
       return;
     }
 
@@ -857,15 +857,15 @@ export function App() {
     if (!asFriend && hasTauriRuntime()) await invoke("set_viewer_label", { label: null }).catch(() => {});
     const trimmed = (override?.code ?? inviteInput).trim();
     if (!device && !trimmed) {
-      setUiError("Paste a Rigloop invite URI or room code to join.");
+      setUiError("Paste a Desklasso invite URI or room code to join.");
       return;
     }
     if (!device && trimmed.startsWith("vmax://join/cloud/")) {
-      setUiError("This is an old account link. Ask the host for their Rigloop invite link or QR code.");
+      setUiError("This is an old account link. Ask the host for their Desklasso invite link or QR code.");
       return;
     }
     if (!hasTauriRuntime()) {
-      setUiError("Joining only works in the Rigloop desktop app.");
+      setUiError("Joining only works in the Desklasso desktop app.");
       return;
     }
 
@@ -1351,7 +1351,7 @@ export function App() {
     let started = false;
     const connect = () => {
       // Do not gate networking on WebView visibility. A minimized/unfocused
-      // Rigloop window must still establish its approved automatic session and
+      // Desklasso window must still establish its approved automatic session and
       // keep the native transport alive; Windows background scheduling is
       // handled by the Rust process policy, not by pausing the UI loop.
       if (started || stopping.current) return;
@@ -1462,8 +1462,8 @@ export function App() {
       </div>
       {update && !updateDismissed && !isStreaming && !busy && !settingsOpen && (
         <aside role="status" className="fixed z-[60] bottom-4 left-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
-          <h2 className="font-semibold">Rigloop {update.version} is {update.ready ? "ready" : "available"}</h2>
-          {update.ready ? <p>It starts the next time you open Rigloop.</p> : update.installable && <p>{INSTALL_NOTE}</p>}
+          <h2 className="font-semibold">Desklasso {update.version} is {update.ready ? "ready" : "available"}</h2>
+          {update.ready ? <p>It starts the next time you open Desklasso.</p> : update.installable && <p>{INSTALL_NOTE}</p>}
           <div className="vmax-chip-row">
             <UpdateButton update={update} installing={updateInstalling} sessionActive={isSessionActive}
               onInstall={() => void installUpdate()} onRestart={restartToUpdate} />
@@ -1872,12 +1872,12 @@ export function App() {
                       {discoveredHosts.length + relayRooms.length > 0 && <div className="vmax-list">
                       {discoveredHosts.map((host) => (
                         <button key={host.endpoint + host.code} type="button" className="vmax-device" disabled={busy || isSessionActive} onClick={() => void handleJoin(undefined, false, { code: host.code, endpoint: host.endpoint })}>
-                          <Wifi size={17} /><span>{host.name ?? "Rigloop host"}<small>{host.code}</small></span><ArrowRight size={15} />
+                          <Wifi size={17} /><span>{host.name ?? "Desklasso host"}<small>{host.code}</small></span><ArrowRight size={15} />
                         </button>
                       ))}
                       {relayRooms.map((room) => (
                         <button key={room.code} type="button" className="vmax-device" disabled={busy || isSessionActive} onClick={() => void handleJoin(undefined, false, { code: room.code })}>
-                          <Globe size={17} /><span>{room.name ?? "Rigloop host"}<small>{room.code}</small></span><ArrowRight size={15} />
+                          <Globe size={17} /><span>{room.name ?? "Desklasso host"}<small>{room.code}</small></span><ArrowRight size={15} />
                         </button>
                       ))}
                       </div>}

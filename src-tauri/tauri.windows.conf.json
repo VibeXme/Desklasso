@@ -2,7 +2,7 @@
   "app": {
     "windows": [
       {
-        "title": "Rigloop — Low-Latency P2P Streaming",
+        "title": "Desklasso — Low-Latency P2P Streaming",
         "width": 1200,
         "height": 820,
         "minWidth": 960,

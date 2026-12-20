@@ -1,4 +1,4 @@
-//! Keeps Rigloop up to date from its own GitHub releases.
+//! Keeps Desklasso up to date from its own GitHub releases.
 //!
 //! Every download is checked against the SHA-256 GitHub publishes for the file. Windows and
 //! the AppImage are one file, so they swap it themselves for the next start. Android and the
@@ -21,8 +21,8 @@ use crate::commands::AppState;
 
 const LATEST: &str = "https://api.github.com/repos/VibeXme/VmaX/releases/latest";
 const DOWNLOADS: &str = "https://github.com/VibeXme/VmaX/releases/download/";
-/// Where GitHub says the files are once the repository is renamed to Rigloop.
-const RENAMED_DOWNLOADS: &str = "https://github.com/VibeXme/Rigloop/releases/download/";
+/// Where GitHub says the files are once the repository is renamed to Desklasso.
+const RENAMED_DOWNLOADS: &str = "https://github.com/VibeXme/Desklasso/releases/download/";
 const RELEASES: &str = "https://github.com/VibeXme/VmaX/releases/";
 const MAX_BYTES: usize = 500 * 1024 * 1024;
 /// A download that breaks off picks up where it stopped, this many times in all.
@@ -70,13 +70,13 @@ async fn notify_update(app: &AppHandle, update: &Update) {
         use tauri_plugin_notification::NotificationExt;
         let (title, body) = if update.ready {
             (
-                format!("Rigloop {} is ready", update.version),
-                "Restart Rigloop when you aren't streaming to finish updating.".to_owned(),
+                format!("Desklasso {} is ready", update.version),
+                "Restart Desklasso when you aren't streaming to finish updating.".to_owned(),
             )
         } else {
             (
-                format!("Rigloop {} is available", update.version),
-                "Open Rigloop when you're free to install the update.".to_owned(),
+                format!("Desklasso {} is available", update.version),
+                "Open Desklasso when you're free to install the update.".to_owned(),
             )
         };
         let _ = app.notification().builder().title(title).body(body).show();
@@ -114,7 +114,7 @@ fn swap_in(program: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// The release file this copy of Rigloop came from, and the program to swap when that is enough.
+/// The release file this copy of Desklasso came from, and the program to swap when that is enough.
 fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
     let _ = app;
     if cfg!(debug_assertions) {
@@ -169,7 +169,7 @@ async fn install_package(_: &tauri::WebviewWindow, file: &Path) -> Result<(), St
     Err(format!("The system could not install the update: {reason}"))
 }
 
-/// Hands the APK to Android's installer and waits for its answer. Android closes Rigloop on success.
+/// Hands the APK to Android's installer and waits for its answer. Android closes Desklasso on success.
 #[cfg(target_os = "android")]
 async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(), String> {
     use jni::objects::{JString, JValue};
@@ -216,7 +216,7 @@ async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 async fn install_package(_: &tauri::WebviewWindow, _: &Path) -> Result<(), String> {
-    Err("Rigloop updates itself here.".into())
+    Err("Desklasso updates itself here.".into())
 }
 
 /// GitHub's API answers 60 requests an hour per address, which people sharing a mobile
@@ -516,7 +516,7 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
                 *installed = Some((update.clone(), program));
             }
             // A read-only folder: the UI offers the download page instead.
-            Err(error) => tracing::warn!(%error, "could not replace Rigloop with the update"),
+            Err(error) => tracing::warn!(%error, "could not replace Desklasso with the update"),
         }
     }
     notify_update(&app, &update).await;
@@ -536,13 +536,13 @@ pub async fn install_update(
         return Ok(update.clone());
     }
     let Some((name, None)) = package(&app) else {
-        return Err("Download this update from the Rigloop website.".into());
+        return Err("Download this update from the Desklasso website.".into());
     };
     // Read before installing: afterwards Linux calls the replaced file "(deleted)".
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let clients = clients()?;
     let release = latest(&clients).await?;
-    let version = newer(&release.tag_name, &app.package_info().version).ok_or("Rigloop is already up to date.")?;
+    let version = newer(&release.tag_name, &app.package_info().version).ok_or("Desklasso is already up to date.")?;
     let asset = release.assets.iter().find(|asset| asset.name == name).ok_or("This release has no file for this device yet.")?;
     let bytes = download(&clients, asset, Some(state.inner())).await?;
 
@@ -564,12 +564,12 @@ pub async fn install_update(
 pub async fn restart_to_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _lifecycle = state.session_lifecycle.lock().await;
     if state.active_tx.lock().await.is_some() {
-        return Err("End the current session before updating Rigloop.".into());
+        return Err("End the current session before updating Desklasso.".into());
     }
     let installed = INSTALLED.lock().await;
     let (_, program) = installed.as_ref().ok_or("No update is ready.")?;
-    // main.rs waits for this process to exit; an administrator Rigloop stays one without a new prompt.
-    // Android closes Rigloop itself when it installs an update.
+    // main.rs waits for this process to exit; an administrator Desklasso stays one without a new prompt.
+    // Android closes Desklasso itself when it installs an update.
     if !cfg!(target_os = "android") {
         std::process::Command::new(program)
             .arg(format!("--wait-for-vmax={}", std::process::id()))
@@ -596,8 +596,8 @@ mod tests {
     #[test]
     fn downloads_come_only_from_our_repository_under_either_name() {
         assert!(our_download("https://github.com/VibeXme/VmaX/releases/download/v8.0.0/VmaX.exe"));
-        assert!(our_download("https://github.com/VibeXme/Rigloop/releases/download/v8.0.0/VmaX.exe"));
-        for url in ["https://github.com/Other/Rigloop/releases/download/v8.0.0/VmaX.exe", "http://github.com/VibeXme/Rigloop/releases/download/v8.0.0/VmaX.exe", "https://github.com/VibeXme/Rigloop2/releases/download/v8.0.0/VmaX.exe"] {
+        assert!(our_download("https://github.com/VibeXme/Desklasso/releases/download/v8.0.0/VmaX.exe"));
+        for url in ["https://github.com/Other/Desklasso/releases/download/v8.0.0/VmaX.exe", "http://github.com/VibeXme/Desklasso/releases/download/v8.0.0/VmaX.exe", "https://github.com/VibeXme/Desklasso2/releases/download/v8.0.0/VmaX.exe"] {
             assert!(!our_download(url), "{url}");
         }
     }

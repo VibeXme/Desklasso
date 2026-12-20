@@ -183,9 +183,9 @@ fn unpack(text: &str) -> Result<(Vec<u8>, u32, u32), String> {
     let file = base64::engine::general_purpose::STANDARD.decode(text).map_err(|error| error.to_string())?;
     let mut reader = png::Decoder::new(std::io::Cursor::new(file)).read_info().map_err(|error| error.to_string())?;
     let (width, height) = (reader.info().width, reader.info().height);
-    // Only what `pack` makes: another kind of PNG is not from Rigloop.
+    // Only what `pack` makes: another kind of PNG is not from Desklasso.
     if width.max(height) > MAX_SIDE || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight) {
-        return Err("not a picture Rigloop sends".into());
+        return Err("not a picture Desklasso sends".into());
     }
     let mut rgba = vec![0; width as usize * height as usize * 4];
     reader.next_frame(&mut rgba).map_err(|error| error.to_string())?;

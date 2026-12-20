@@ -1,4 +1,4 @@
-name: Build and publish Rigloop
+name: Build and publish Desklasso
 
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
 
   rebuild-release-binaries:
     needs: relay-tests
-    if: contains(fromJSON('["VibeXme/VmaX", "VibeXme/Rigloop"]'), github.repository) && github.ref == 'refs/heads/main'
+    if: contains(fromJSON('["VibeXme/VmaX", "VibeXme/Desklasso"]'), github.repository) && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 90
 
@@ -330,7 +330,7 @@ jobs:
 
   publish-release:
     needs: [relay-tests, rebuild-release-binaries, android-apk, linux-app]
-    if: contains(fromJSON('["VibeXme/VmaX", "VibeXme/Rigloop"]'), github.repository) && github.ref == 'refs/heads/main'
+    if: contains(fromJSON('["VibeXme/VmaX", "VibeXme/Desklasso"]'), github.repository) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -361,14 +361,14 @@ jobs:
             exit 0
           }
           # Only this version's section of release-notes.md, not every older one below it.
-          $notes = (Get-Content release-notes.md -Raw) -split '(?m)^(?=## )' | Where-Object { $_ -match "^## Rigloop $([regex]::Escape($version))\s" } | Select-Object -First 1
-          if (-not $notes) { throw "release-notes.md has no '## Rigloop $version' section." }
+          $notes = (Get-Content release-notes.md -Raw) -split '(?m)^(?=## )' | Where-Object { $_ -match "^## Desklasso $([regex]::Escape($version))\s" } | Select-Object -First 1
+          if (-not $notes) { throw "release-notes.md has no '## Desklasso $version' section." }
           Set-Content -Path current-notes.md -Value $notes.Trim() -NoNewline
-          # Installed apps and old links look for the VmaX names; people download the Rigloop ones.
+          # Installed apps and old links look for the VmaX names; people download the Desklasso ones.
           $downloads = 'VmaX.exe', 'VmaX-Setup.exe', 'VmaX-Android-arm64.apk', 'VmaX-Linux-x86_64.AppImage', 'VmaX-Linux-amd64.deb', 'VmaX-Linux-x86_64.rpm' | ForEach-Object {
-            $new = $_ -replace '^VmaX', 'Rigloop'
+            $new = $_ -replace '^VmaX', 'Desklasso'
             Copy-Item -LiteralPath $_ -Destination $new -Force
             $new
           }
-          gh release create $tag @downloads VmaX.exe VmaX-Setup.exe VmaX-Android-arm64.apk VmaX-Relay-Linux-x86_64.tar.gz VmaX-Linux-x86_64.AppImage VmaX-Linux-amd64.deb VmaX-Linux-x86_64.rpm PKGBUILD vmax.install --target $env:GITHUB_SHA --title "Rigloop $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
+          gh release create $tag @downloads VmaX.exe VmaX-Setup.exe VmaX-Android-arm64.apk VmaX-Relay-Linux-x86_64.tar.gz VmaX-Linux-x86_64.AppImage VmaX-Linux-amd64.deb VmaX-Linux-x86_64.rpm PKGBUILD vmax.install --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

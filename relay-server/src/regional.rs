@@ -183,7 +183,7 @@ impl Drop for PairLease {
 pub async fn run(bind: &str) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let config = Arc::new(Config::load().map_err(|error| io::Error::other(error.to_string()))?);
     let listener = TcpListener::bind(bind).await?;
-    tracing::info!(addr = %listener.local_addr()?, "Rigloop regional signaling ready");
+    tracing::info!(addr = %listener.local_addr()?, "Desklasso regional signaling ready");
     serve(listener, config).await?;
     Ok(())
 }
@@ -252,7 +252,7 @@ async fn handle(conn: TcpStream, rooms: Rooms, config: Arc<Config>) -> Result<()
                 return reject(&mut ws, "Regional host token was rejected").await;
             }
             if !valid_invite(&invite) {
-                return reject(&mut ws, "Invalid Rigloop invitation").await;
+                return reject(&mut ws, "Invalid Desklasso invitation").await;
             }
             return register(ws, rooms, invite).await;
         }

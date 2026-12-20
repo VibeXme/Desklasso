@@ -1,6 +1,6 @@
 //! Persistent device identity and the zero-prompt self-connect policy.
 //!
-//! Every Rigloop install owns one Ed25519 key pair and one UUIDv4 `device_id`,
+//! Every Desklasso install owns one Ed25519 key pair and one UUIDv4 `device_id`,
 //! stored in the app local data directory. The public half is published to
 //! `public.devices`; the secret never leaves the machine.
 //!
@@ -240,7 +240,7 @@ pub fn now_ms() -> u64 {
 fn default_device_name() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "Rigloop device".to_string())
+        .unwrap_or_else(|_| "Desklasso device".to_string())
 }
 
 /// RFC 4122 version 4 UUID, generated from the OS CSPRNG.

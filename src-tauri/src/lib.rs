@@ -146,7 +146,7 @@ fn disable_power_throttling() {
     }
 
     // Keep the realtime path ahead of ordinary background work, but do not use
-    // REALTIME_PRIORITY_CLASS: Rigloop must never starve input, audio, or the
+    // REALTIME_PRIORITY_CLASS: Desklasso must never starve input, audio, or the
     // user's foreground applications.
     const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
     #[link(name = "kernel32")]
@@ -232,7 +232,7 @@ fn install_crash_handler() {
         write_log(
             &startup_log_path(),
             &format!(
-                "[{}] Rigloop crash handler installed (PID: {})",
+                "[{}] Desklasso crash handler installed (PID: {})",
                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
                 unsafe { GetCurrentProcessId() }
             ),
@@ -282,7 +282,7 @@ fn install_crash_handler() {
         let path = crash_log_path();
         ensure_log_dir();
         if let Ok(mut file) = File::create(&path) {
-            let _ = writeln!(file, "=== Rigloop Crash Report ===");
+            let _ = writeln!(file, "=== Desklasso Crash Report ===");
             let _ = writeln!(file, "Time: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"));
             let _ = writeln!(file, "Type: {}", kind);
             let _ = writeln!(file, "Message: {}", msg);
@@ -335,7 +335,7 @@ fn install_crash_handler() {
         path.pop();
         path.push("crash.log");
         if let Ok(mut file) = File::create(&path) {
-            let _ = writeln!(file, "=== Rigloop Crash Report ===");
+            let _ = writeln!(file, "=== Desklasso Crash Report ===");
             let _ = writeln!(file, "Time: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"));
             let _ = writeln!(file, "Panic: {:?}", info);
             if let Some(loc) = info.location() {
@@ -536,7 +536,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 let _ = window.set_focus();
             }
         }
-        let open = MenuItem::with_id(app, "show", "Open Rigloop", true, None::<&str>)?;
+        let open = MenuItem::with_id(app, "show", "Open Desklasso", true, None::<&str>)?;
         let copy = MenuItem::with_id(
             app,
             "copy_invite",
@@ -545,10 +545,10 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             None::<&str>,
         )?;
         let toggle = MenuItem::with_id(app, "toggle_host", "Toggle Hosting", true, None::<&str>)?;
-        let quit = MenuItem::with_id(app, "quit", "Quit Rigloop", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "Quit Desklasso", true, None::<&str>)?;
         let menu = Menu::with_items(app, &[&open, &copy, &toggle, &quit])?;
         let mut tray = TrayIconBuilder::new()
-            .tooltip("Rigloop")
+            .tooltip("Desklasso")
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id.as_ref() {
@@ -890,8 +890,8 @@ pub fn run() {
         }),
         Err(err) => {
             #[cfg(target_os = "android")]
-            android_startup_error(&format!("Could not start Rigloop: {err}"));
-            tracing::error!(error = %err, "error while running Rigloop application");
+            android_startup_error(&format!("Could not start Desklasso: {err}"));
+            tracing::error!(error = %err, "error while running Desklasso application");
         }
     }
 }

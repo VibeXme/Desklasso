@@ -1,7 +1,7 @@
 /*
  * Client-side profile picture helper.
  *
- * Rigloop's Tauri CSP allows `img-src 'self' data:`, so avatars are cropped/resized
+ * Desklasso's Tauri CSP allows `img-src 'self' data:`, so avatars are cropped/resized
  * locally into compact JPEG data URLs (<= 36 KB) and strictly validated before
  * saving to localStorage or Firestore `profiles/{uid}.avatar`.
  */
@@ -51,7 +51,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-const UNREADABLE = "Rigloop can't open that picture. iPhone HEIC photos need saving as JPEG first.";
+const UNREADABLE = "Desklasso can't open that picture. iPhone HEIC photos need saving as JPEG first.";
 
 /** Straight from the file first: a big phone photo can fail as one long data URL. */
 async function openPicture(file: File): Promise<ImageBitmap | HTMLImageElement> {

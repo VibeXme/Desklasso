@@ -1,4 +1,4 @@
-//! App-owned temporary internet endpoint. Media still uses Rigloop's encrypted
+//! App-owned temporary internet endpoint. Media still uses Desklasso's encrypted
 //! QUIC protocol; Cloudflare supplies reachability when a public relay is absent.
 #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
 mod desktop {
@@ -122,7 +122,7 @@ mod desktop {
                 Ok(Ok(url)) => url,
                 _ => {
                     reader.abort();
-                    return Err("Internet setup failed. Check internet access or configure a public Rigloop relay.".into());
+                    return Err("Internet setup failed. Check internet access or configure a public Desklasso relay.".into());
                 }
             };
             // Keep draining helper output so its pipe cannot fill and stall it.

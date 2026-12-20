@@ -16,7 +16,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-/** Gives a downloaded Rigloop update to Android's package installer. */
+/** Gives a downloaded Desklasso update to Android's package installer. */
 object VmaxUpdater {
     private const val STATUS = "com.vmax.app.UPDATE_STATUS"
 
@@ -38,10 +38,10 @@ object VmaxUpdater {
                     )
                     PackageInstaller.STATUS_SUCCESS -> answers.offer("")
                     PackageInstaller.STATUS_FAILURE_ABORTED ->
-                        answers.offer("The update was not installed. Try again and allow Rigloop to install it.")
+                        answers.offer("The update was not installed. Try again and allow Desklasso to install it.")
                     PackageInstaller.STATUS_FAILURE_CONFLICT -> answers.offer(
                         "Android can't update this copy because the new version is signed with a different key. " +
-                            "Uninstall Rigloop, then install the new version from the download page.",
+                            "Uninstall Desklasso, then install the new version from the download page.",
                     )
                     else -> answers.offer("Android could not install the update: $detail")
                 }
@@ -56,7 +56,7 @@ object VmaxUpdater {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(activity.packageName)
             params.setSize(file.length())
-            // Android may then skip its question, once the person has allowed Rigloop to install apps.
+            // Android may then skip its question, once the person has allowed Desklasso to install apps.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
@@ -79,7 +79,7 @@ object VmaxUpdater {
             var waitingSince = 0L
             while (SystemClock.elapsedRealtime() < deadline) {
                 answers.poll(500, TimeUnit.MILLISECONDS)?.let { return it }
-                // Android silently blocks its install screen while Rigloop is in the background.
+                // Android silently blocks its install screen while Desklasso is in the background.
                 if (!activity.hasWindowFocus()) {
                     waitingSince = 0L
                     continue
@@ -96,13 +96,13 @@ object VmaxUpdater {
                         }
                     }
                 } else if (asked) {
-                    // Back in Rigloop without an answer: the install screen was left.
+                    // Back in Desklasso without an answer: the install screen was left.
                     if (waitingSince == 0L) waitingSince = SystemClock.elapsedRealtime()
                     if (SystemClock.elapsedRealtime() - waitingSince > 60_000) break
                 }
             }
             installer.abandonSession(session)
-            return "The update was not installed. Try again and allow Rigloop to install it."
+            return "The update was not installed. Try again and allow Desklasso to install it."
         } catch (error: Exception) {
             if (session >= 0) runCatching { installer.abandonSession(session) }
             return "Android could not install the update: ${error.message}"

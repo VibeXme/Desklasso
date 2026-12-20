@@ -4,7 +4,7 @@ export const RELEASES_URL = "https://github.com/VibeXme/VmaX/releases/latest";
 
 /**
  * A newer release. `ready`: already in place, it starts after a restart.
- * `installable`: Rigloop can install it, but the system asks first (Android, .deb, .rpm).
+ * `installable`: Desklasso can install it, but the system asks first (Android, .deb, .rpm).
  */
 export interface AppUpdate { version: string; ready: boolean; installable: boolean }
 
@@ -27,7 +27,7 @@ const isWindows = /Windows/i.test(navigator.userAgent);
 
 /** What happens after "Update now", for copies that need the system's approval. */
 export const INSTALL_NOTE = isAndroid
-  ? "Android may ask you to allow it. Rigloop closes when the update is installed, then open it again."
+  ? "Android may ask you to allow it. Desklasso closes when the update is installed, then open it again."
   : "Your system asks for your password to install it.";
 
 /** The one button that gets this update running. */
@@ -46,14 +46,14 @@ export function UpdatePanel({ version, state }: { version: string | null; state:
   const status = checking ? (isAndroid ? "Checking for a new version…" : "Checking, and downloading if there is a new version…")
     : installing ? `Downloading and installing ${update?.version}. ${INSTALL_NOTE}`
     : error ? (update ? error : `Couldn’t check for updates: ${error}`)
-      : update?.ready ? `Version ${update.version} is ready. It starts the next time you open Rigloop.`
+      : update?.ready ? `Version ${update.version} is ready. It starts the next time you open Desklasso.`
         : update ? `Version ${update.version} is available.${update.installable ? ` ${INSTALL_NOTE}` : ""}`
           : checkedAt ? `You have the latest version. Checked at ${checkedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`
-            : "Not checked yet since Rigloop started.";
+            : "Not checked yet since Desklasso started.";
   return (
     <section className="vmax-list" aria-label="Updates">
       <div className="vmax-row">
-        <span><strong>Rigloop {version ?? ""}</strong><small role="status">{status}</small></span>
+        <span><strong>Desklasso {version ?? ""}</strong><small role="status">{status}</small></span>
         <div className="vmax-chip-row">
           {update ? <UpdateButton {...state} update={update} />
             : <button type="button" className="vmax-secondary" disabled={checking || sessionActive} onClick={state.onCheck}>{checking ? "Checking…" : "Check for updates"}</button>}

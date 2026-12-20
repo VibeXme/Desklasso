@@ -71,7 +71,7 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, p
   const change = (patch: Partial<OverlayOptions>) => {
     const next = { ...options, ...patch };
     setOptions(next);
-    try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(next)); } catch { /* It still works until Rigloop closes. */ }
+    try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(next)); } catch { /* It still works until Desklasso closes. */ }
   };
   const press = (key: OverlayKey) => {
     const was = { on, hidden, stats: options.stats, voices: options.voices, bar: host ? null : bar.shown };
@@ -81,7 +81,7 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, p
     if (next.bar !== null && next.bar !== was.bar) bar.show(next.bar);
     if (next.on === on) return;
     setOn(next.on);
-    try { localStorage.setItem(KEY, next.on ? "1" : "0"); } catch { /* It still works until Rigloop closes. */ }
+    try { localStorage.setItem(KEY, next.on ? "1" : "0"); } catch { /* It still works until Desklasso closes. */ }
   };
   const { corner, size, stats, voices, messages } = options;
   const place = { corner, scale: size / 100 };

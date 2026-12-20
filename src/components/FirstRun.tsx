@@ -33,7 +33,7 @@ export function FirstRun({ canHost, google, onDone }: FirstRunProps) {
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-labelledby="vmax-first-run-title">
       <div className="w-full max-w-md rounded-2xl border border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)] p-6 shadow-2xl">
-        <h1 id="vmax-first-run-title" className="text-xl font-semibold text-[var(--vmax-text)]">Welcome to Rigloop</h1>
+        <h1 id="vmax-first-run-title" className="text-xl font-semibold text-[var(--vmax-text)]">Welcome to Desklasso</h1>
         <p className="mt-2 text-sm text-zinc-400">
           Sign in with the same account on your PCs and phone and they find each other: no invite link or QR code needed.
         </p>
@@ -41,7 +41,7 @@ export function FirstRun({ canHost, google, onDone }: FirstRunProps) {
           <label className="mt-4 flex items-start gap-3 text-sm text-zinc-300">
             <input type="checkbox" className="mt-1" checked={alwaysAvailable} disabled={busy}
               onChange={(event) => setAlwaysAvailable(event.target.checked)} />
-            <span>Keep this PC always available to my devices<small className="block text-xs text-zinc-500">It starts hosting when Rigloop opens, so your other devices connect instantly.</small></span>
+            <span>Keep this PC always available to my devices<small className="block text-xs text-zinc-500">It starts hosting when Desklasso opens, so your other devices connect instantly.</small></span>
           </label>
         )}
         <div className="mt-6 grid gap-2">
@@ -66,7 +66,7 @@ export function FirstRun({ canHost, google, onDone }: FirstRunProps) {
           </button>
         </div>
         {error && <p role="alert" className="mt-3 vmax-error text-xs">{error}</p>}
-        <p className="mt-4 text-xs text-zinc-500">You can sign in later in Settings → Account. Rigloop works fully without an account.</p>
+        <p className="mt-4 text-xs text-zinc-500">You can sign in later in Settings → Account. Desklasso works fully without an account.</p>
       </div>
     </div>
   );

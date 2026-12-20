@@ -188,7 +188,7 @@ export const TEXTS: Record<string, readonly [string, string, string, string, str
   "Search friends": ["Buscar amigos", "Buscar amigos", "Rechercher des amis", "Freunde suchen", "दोस्त खोजें"],
   "Ask to connect": ["Pedir conexión", "Pedir para conectar", "Demander à se connecter", "Verbindung anfragen", "कनेक्ट करने को कहें"],
   "Unfriend": ["Eliminar amigo", "Desfazer amizade", "Retirer des amis", "Freund entfernen", "दोस्ती हटाएँ"],
-  "Welcome to Rigloop": ["Te damos la bienvenida a Rigloop", "Boas-vindas ao Rigloop", "Bienvenue dans Rigloop", "Willkommen bei Rigloop", "Rigloop में स्वागत है"],
+  "Welcome to Desklasso": ["Te damos la bienvenida a Desklasso", "Boas-vindas ao Desklasso", "Bienvenue dans Desklasso", "Willkommen bei Desklasso", "Desklasso में स्वागत है"],
   "Email": ["Correo", "E-mail", "E-mail", "E-Mail", "ईमेल"],
   "Password": ["Contraseña", "Senha", "Mot de passe", "Passwort", "पासवर्ड"],
   "Sign in": ["Iniciar sesión", "Entrar", "Se connecter", "Anmelden", "साइन इन करें"],
@@ -204,7 +204,7 @@ export const TEXTS: Record<string, readonly [string, string, string, string, str
   "This device": ["Este dispositivo", "Este dispositivo", "Cet appareil", "Dieses Gerät", "यह डिवाइस"],
 
   // Settings
-  "Rigloop Settings": ["Ajustes de Rigloop", "Configurações do Rigloop", "Paramètres de Rigloop", "Rigloop-Einstellungen", "Rigloop सेटिंग्स"],
+  "Desklasso Settings": ["Ajustes de Desklasso", "Configurações do Desklasso", "Paramètres de Desklasso", "Desklasso-Einstellungen", "Desklasso सेटिंग्स"],
   "General": ["General", "Geral", "Général", "Allgemein", "सामान्य"],
   "Language": ["Idioma", "Idioma", "Langue", "Sprache", "भाषा"],
   "Some texts are still in English.": ["Algunos textos siguen en inglés.", "Alguns textos ainda estão em inglês.", "Certains textes sont encore en anglais.", "Einige Texte sind noch auf Englisch.", "कुछ टेक्स्ट अभी अंग्रेज़ी में हैं।"],
@@ -266,7 +266,7 @@ export function savedLanguage(): Language | "" {
 
 export function pickLanguage(saved: Language | "", system: readonly string[]): Language {
   if (saved) return saved;
-  // The first language the system knows wins, also when it is one Rigloop lacks.
+  // The first language the system knows wins, also when it is one Desklasso lacks.
   const first = system[0]?.slice(0, 2).toLowerCase();
   return isLanguage(first) ? first : "en";
 }
