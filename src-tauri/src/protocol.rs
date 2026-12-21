@@ -314,9 +314,25 @@ pub enum TouchAction {
     Drag = 4,
 }
 
+/// Bits of `InputEvent::Pen::state`. 0 is a pen that went away.
+pub const PEN_IN_RANGE: u8 = 1;
+pub const PEN_CONTACT: u8 = 2;
+pub const PEN_BARREL: u8 = 4;
+pub const PEN_ERASER: u8 = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InputEvent {
+    /// Only for hosts that said they take one: older ones end the session over it.
+    Pen {
+        x_norm: f32,
+        y_norm: f32,
+        /// 0 to 1024.
+        pressure: u16,
+        tilt_x: i8,
+        tilt_y: i8,
+        state: u8,
+    },
     MouseMoveRel {
         dx: i32,
         dy: i32,
@@ -373,6 +389,15 @@ impl InputPacket {
         buf.put_u64(self.seq);
         buf.put_u64(self.client_ts_us);
         match self.event {
+            InputEvent::Pen { x_norm, y_norm, pressure, tilt_x, tilt_y, state } => {
+                buf.put_u8(0x09);
+                buf.put_f32(x_norm);
+                buf.put_f32(y_norm);
+                buf.put_u16(pressure);
+                buf.put_i8(tilt_x);
+                buf.put_i8(tilt_y);
+                buf.put_u8(state);
+            }
             InputEvent::MouseMoveRel { dx, dy } => {
                 buf.put_u8(0x01);
                 buf.put_i32(dx);
@@ -548,6 +573,18 @@ impl InputPacket {
                     codepoint: (&body[..4]).get_u32(),
                 }
             }
+            0x09 => {
+                need(13)?;
+                let mut body = body;
+                InputEvent::Pen {
+                    x_norm: body.get_f32(),
+                    y_norm: body.get_f32(),
+                    pressure: body.get_u16(),
+                    tilt_x: body.get_i8(),
+                    tilt_y: body.get_i8(),
+                    state: body.get_u8(),
+                }
+            }
             other => return Err(ProtocolError::UnknownInputTag(other)),
         };
 
@@ -606,8 +643,6 @@ pub enum ControlMessage {
         role: String,
         max_bitrate_bps: u32,
         target_fps: u16,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        resume_key: Option<String>,
         #[serde(default)]
         two_shard_fec: bool,
     },
@@ -1546,6 +1581,16 @@ mod retransmit_tests {
             Some(ReassembleOutcome::Completed { frame, dropped_frames }) => (frame.frame_id, dropped_frames),
             other => panic!("expected a completed frame, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_pen_arrives_with_pressure_tilt_and_buttons() {
+        let event = InputEvent::Pen { x_norm: 0.25, y_norm: 1.0, pressure: 1024, tilt_x: -90, tilt_y: 45, state: PEN_CONTACT | PEN_ERASER };
+        let sent = InputPacket { seq: 7, client_ts_us: 9, event };
+        let bytes = sent.encode();
+        assert_eq!(InputPacket::decode(&bytes).unwrap(), sent);
+        assert!(InputPacket::decode(&bytes[..bytes.len() - 1]).is_err());
+        assert!(!sent.is_realtime(), "a lost lift would leave the pen down");
     }
 
     #[test]

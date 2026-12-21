@@ -117,23 +117,31 @@ There's no code and no approval, so use a strong password for your account.
 - **PC keys on a phone.** A key bar adds Ctrl, Alt, Esc and the F keys, plus Alt+Tab and Task Manager in one tap.
 - **Bring your controller.** Xbox and PlayStation controllers work, phone controllers and rumble work on Android, and you get on-screen controls without one.
 - **A raw game mouse.** Mouse moves go out 1:1, with no Windows pointer acceleration. OTG and Bluetooth mice work on Android.
+- **Aim by turning the phone.** Turn it on in the on-screen controller's editor.
+- **Pens keep their pressure.** Draw on a tablet, and the drawing app on the host gets pressure, tilt and the eraser.
+- **Settings per game.** Each game can have its own bitrate, frame rate and on-screen controller.
 - **Touchscreen PCs and tablets work too.** On a touchscreen PC a tap lands where your finger is, and the picture can match a tablet's screen shape.
 
 **Sharing**
 - **Four players, one PC.** Everyone gets a controller slot. The first to join also gets the keyboard and mouse.
 - **One-time links.** Make a link for one person that expires, and choose if they get the controller, keyboard or mouse.
 - **Chat, voice and files.** Talk with push-to-talk or an open microphone, and drop files on the stream to send them.
-- **Shared clipboard.** Copy text or a picture on one computer and paste it on the other. It's off until you turn it on.
+- **Point and draw.** Draw on the shared screen without taking control. Lines fade after a few seconds.
+- **Screenshots and recordings.** Save the stream you are watching, with sound, on your own device.
+- **Shared clipboard.** Copy text or a picture on one computer and paste it on the other. Phones share text. It's off until you turn it on.
 - **Your game list.** Show the others in the stream which games you have.
 - **You decide what guests touch.** Keyboard, mouse and controller each have a switch, and one button takes all control back.
 - **Friends.** Share this computer with a friend, join theirs from the Friends page, and see who is watching and their ping.
 - **Your own devices, no codes.** Sign in if you like, and your PC shows up on your phone, ready to connect.
+- **Wake a sleeping PC.** Press **Wake up** next to it. The PC's network card must allow it, and from outside your home another of your devices has to be on there with Desklasso open.
+- **Privacy at the desk.** A Windows host can turn its own screen black while someone is connected, and lock when they leave. The Start menu and notifications can still show.
 
 **Everyday use**
 - **Host from Windows or Linux**, and watch from Windows, Linux, Android or a Chromebook. A Chromebook can also show its screen.
 - **A small overlay for your games.** See who is talking, new messages, FPS and ping over the game. Press Ctrl+Shift+O to turn it on or off. F6 hides FPS and ping, F7 hides the voices, and F8 hides everything.
 - **In your language.** English, Spanish, Portuguese, French, German and Hindi.
 - **Plain answers when it lags.** Desklasso names the cause of a stutter while you stream, and suggests a fix.
+- **A small window on Android.** Keep watching while you use another app.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
 - **Stays up to date** by itself.
 
@@ -290,7 +298,7 @@ Not at the moment. Desklasso hosts on Windows and Linux, and you can watch from 
 <details>
 <summary><b>Can someone join my PC without me knowing?</b></summary>
 
-With the default settings they need one of these: your invite link, a saved device you allowed to reconnect, or your own Desklasso account. Someone with only the short code waits until you allow them.
+With the default settings they need one of these: your invite link or your own Desklasso account. Someone with only the short code waits until you allow them.
 
 </details>
 

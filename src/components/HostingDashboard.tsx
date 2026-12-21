@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MonitorCog, MousePointer2, Square, UserX, Users, Wifi } from "lucide-react";
+import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MonitorCog, MousePointer2, Square, UserX, Wifi } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -31,7 +31,6 @@ interface HostingDashboardProps {
   logs: PacketLogEntry[];
   busy: boolean;
   onStopHosting: () => void;
-  onOpenFriends?: () => void;
   hostOnlyInput: boolean;
   onToggleHostOnly: () => Promise<void>;
   /** This host can't take input from guests at all (a Chromebook). */
@@ -41,10 +40,12 @@ interface HostingDashboardProps {
   /** One person at a time on the keyboard and mouse. */
   exclusiveInput: boolean;
   onExclusiveInput: (enabled: boolean) => Promise<void>;
+  /** Null where the screen can not be hidden. */
+  privacy: { hide: boolean; lock: boolean } | null;
+  onPrivacy: (next: { hide: boolean; lock: boolean }) => Promise<void>;
   social: Social;
   gameOverlay: GameOverlayControl;
   tools: StreamTools;
-  switchingToApprovedHosting: boolean;
   /** Limits set for one guest, by player slot (missing = what every guest starts with). */
   slotPermissions: Record<number, GuestPermissions>;
   onSlotPermissions: (slot: number, permissions: GuestPermissions) => Promise<void>;
@@ -83,7 +84,7 @@ const INPUTS = [
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, onOpenFriends, switchingToApprovedHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, gameOverlay, tools, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   const connected = telemetry.phase === "connected";
   const [inputError, setInputError] = useState("");
@@ -95,7 +96,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
   }, []);
   const [removing, setRemoving] = useState<number | null>(null);
   const auto = telemetry.invite_uri?.startsWith("vmax://join/auto?") ?? false;
-  const invite = (telemetry.phase === "waiting_for_peer" || (auto && connected)) && !telemetry.saved_session
+  const invite = telemetry.phase === "waiting_for_peer" || (auto && connected)
     ? telemetry.invite_uri : null;
   const internet = auto || new URLSearchParams(invite?.split("?")[1]).get("sig")?.startsWith("wss://");
 
@@ -147,8 +148,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             <p role="status">{resolutionLabel} · {config.video.framerate} FPS · {playerCount}/{auto ? 4 : 1} {auto ? "players" : "viewer"}</p>
           </div>
           <div className="vmax-chip-row">
-            {onOpenFriends && <button type="button" className="vmax-secondary" onClick={onOpenFriends}><Users size={16} /> Save as friend</button>}
-            <button type="button" className="vmax-secondary vmax-danger-button" disabled={busy} onClick={onStopHosting}><Square size={15} /> {switchingToApprovedHosting ? "Friends only" : "Stop hosting"}</button>
+            <button type="button" className="vmax-secondary vmax-danger-button" disabled={busy} onClick={onStopHosting}><Square size={15} /> Stop hosting</button>
           </div>
         </header>
 
@@ -212,6 +212,14 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                   }}>
                   Only I control this PC
                 </button>
+                {privacy && ([["hide", "Hide this screen", "Black here while someone is connected. They still see it."],
+                  ["lock", "Lock when they leave", "Locks this PC once the last guest is gone, unless you are using it."]] as const).map(([option, label, hint]) => (
+                  <button key={option} type="button" className="vmax-secondary" aria-pressed={privacy[option]} title={hint}
+                    onClick={() => {
+                      setInputError("");
+                      void onPrivacy({ ...privacy, [option]: !privacy[option] }).catch((err) => setInputError(String(err)));
+                    }}>{label}</button>
+                ))}
               </div>}
             </div>
 
@@ -264,8 +272,6 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
         {connected && social.me !== null && (
           <div className="vmax-glass-card vmax-host-social"><SocialPanel social={social} overlay={gameOverlay} tools={tools} /></div>
         )}
-
-        {telemetry.saved_session && !connected && <p className="vmax-status">Waiting for an approved device.</p>}
 
         {logs.some((entry) => entry.summary.includes("ViGEmBus")) && (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3 py-2 text-sm text-[var(--vmax-text)]">

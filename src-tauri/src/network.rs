@@ -9,7 +9,7 @@ use crate::protocol::{
 };
 use crate::signaling::{
     ParsedInvite, RelayConnection, SignalingError, build_invite_uri, computer_display_name,
-    discover_lan_signaling, generate_room_code, is_fingerprint, is_lan_signaling_url,
+    discover_lan_signaling, generate_room_code, is_lan_signaling_url,
     parse_invite_input, signal_as_client, signal_as_host, validate_signaling_url,
 };
 use crate::stun::{IceCandidates, StunError, canonical_addr, socket_target};
@@ -297,10 +297,6 @@ pub struct NetworkConfig {
     #[serde(skip)]
     pub identity_file: Option<PathBuf>,
     #[serde(skip)]
-    pub profile_endpoint: Option<String>,
-    #[serde(skip)]
-    pub saved_clients: Option<Vec<String>>,
-    #[serde(skip)]
     pub invited_client: Option<String>,
     #[serde(skip)]
     pub host_room_code: Option<String>,
@@ -343,8 +339,6 @@ impl Default for NetworkConfig {
             hole_punch_timeout_ms: 4_500,
             congestion_sensitivity: CongestionSensitivity::Balanced,
             identity_file: None,
-            profile_endpoint: None,
-            saved_clients: None,
             invited_client: None,
             host_room_code: None,
             custom_turn: None,
@@ -387,12 +381,6 @@ pub struct NetworkTelemetry {
     pub guests: Vec<GuestTelemetry>,
     #[serde(default)]
     pub player_slot: Option<u8>,
-    #[serde(default)]
-    pub saved_session: bool,
-    #[serde(default)]
-    pub peer_savable: bool,
-    #[serde(skip)]
-    pub(crate) trusted_peer: Option<TrustedPeer>,
     pub cert_fingerprint: Option<String>,
     pub rtt_ms: f64,
     pub min_rtt_ms: f64,
@@ -436,9 +424,6 @@ impl Default for NetworkTelemetry {
             active_players: 0,
             guests: Vec::new(),
             player_slot: None,
-            saved_session: false,
-            peer_savable: false,
-            trusted_peer: None,
             cert_fingerprint: None,
             rtt_ms: 0.0,
             min_rtt_ms: 0.0,
@@ -460,21 +445,6 @@ impl Default for NetworkTelemetry {
             input_events_rx: 0,
             last_error: None,
         }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct TrustedPeer {
-    pub fingerprint: String,
-    pub endpoint: String,
-    pub resume_key: Option<String>,
-}
-
-impl std::fmt::Debug for TrustedPeer {
-    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fmt.debug_struct("TrustedPeer")
-            .field("fingerprint", &self.fingerprint)
-            .finish_non_exhaustive()
     }
 }
 
@@ -827,89 +797,6 @@ fn load_identity(path: Option<PathBuf>) -> Result<EphemeralIdentity, NetworkErro
     }
 }
 
-fn host_resume_key(identity: &EphemeralIdentity) -> String {
-    let mut hash = Sha256::new();
-    hash.update(b"vmax-saved-rendezvous-v1");
-    hash.update(identity.key_der.secret_der());
-    hex::encode(hash.finalize())
-}
-
-pub(crate) async fn friend_relay_command(
-    identity_path: PathBuf,
-    endpoint: &str,
-    command: crate::signaling::FriendCommand,
-) -> Result<(Vec<String>, bool), NetworkError> {
-    use crate::signaling::{SignalingMessage, connect_signaling, friend_proof_payload};
-    use futures_util::{SinkExt, StreamExt};
-    use ring::{
-        rand::SystemRandom,
-        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair},
-    };
-    use tokio_tungstenite::tungstenite::Message;
-
-    crate::signaling::ensure_rustls_provider();
-    let identity = load_identity(Some(identity_path))?;
-    let rng = SystemRandom::new();
-    let key = EcdsaKeyPair::from_pkcs8(
-        &ECDSA_P256_SHA256_ASN1_SIGNING,
-        identity.key_der.secret_der(),
-        &rng,
-    )
-    .map_err(|_| NetworkError::Tls("Friend identity key could not be loaded".into()))?;
-    let mut socket = connect_signaling(endpoint).await?;
-    let exchange = async {
-        socket
-            .send(Message::Text(
-                serde_json::to_string(&SignalingMessage::FriendCommand {
-                    certificate: identity.cert_der.as_ref().to_vec(),
-                    command: command.clone(),
-                })
-                .map_err(SignalingError::from)?
-                .into(),
-            ))
-            .await
-            .map_err(SignalingError::from)?;
-        let Some(Ok(Message::Text(challenge))) = socket.next().await else {
-            return Err(SignalingError::RemoteError(
-                "This relay needs an update to support friend requests.".into(),
-            )
-            .into());
-        };
-        let SignalingMessage::FriendChallenge { nonce } =
-            serde_json::from_str(&challenge).map_err(SignalingError::from)?
-        else {
-            return Err(SignalingError::RemoteError(
-                "This relay needs an update to support friend requests.".into(),
-            )
-            .into());
-        };
-        let signature = key
-            .sign(&rng, &friend_proof_payload(&nonce, &command)?)
-            .map_err(|_| NetworkError::Tls("Could not sign friend request".into()))?;
-        socket
-            .send(Message::Text(
-                serde_json::to_string(&SignalingMessage::FriendProof {
-                    signature: signature.as_ref().to_vec(),
-                })
-                .map_err(SignalingError::from)?
-                .into(),
-            ))
-            .await
-            .map_err(SignalingError::from)?;
-        let Some(Ok(Message::Text(reply))) = socket.next().await else {
-            return Err(SignalingError::Closed.into());
-        };
-        match serde_json::from_str(&reply).map_err(SignalingError::from)? {
-            SignalingMessage::FriendReply { requests, approved } => Ok((requests, approved)),
-            SignalingMessage::Error { message } => Err(SignalingError::RemoteError(message).into()),
-            _ => Err(SignalingError::Closed.into()),
-        }
-    };
-    timeout(Duration::from_secs(12), exchange)
-        .await
-        .map_err(|_| SignalingError::TimedOut)?
-}
-
 fn generate_ephemeral_identity() -> Result<EphemeralIdentity, NetworkError> {
     let CertifiedKey { cert, signing_key } =
         generate_simple_self_signed(vec!["vmax.peer".to_string(), "localhost".to_string()])
@@ -1245,32 +1132,6 @@ pub async fn start_client_session(
     spawn_session(SessionRole::Client, config, Some(parsed)).await
 }
 
-pub async fn start_saved_client_session(
-    mut config: NetworkConfig,
-    fingerprint: String,
-    resume_key: String,
-) -> Result<SessionHandle, NetworkError> {
-    if !is_fingerprint(&fingerprint)
-        || !is_fingerprint(&resume_key)
-        || config.identity_file.is_none()
-    {
-        return Err(NetworkError::Permission(
-            "a verified device identity is required".into(),
-        ));
-    }
-    let url = validate_signaling_url(&config.signaling_url)?;
-    let invite = ParsedInvite {
-        room_code: format!("saved-{resume_key}"),
-        signaling_url: url.to_string(),
-        expected_host_fingerprint: Some(fingerprint),
-        raw_udp: Some(false),
-        discover_lan: false,
-        endpoint_from_link: false,
-    };
-    config.protocol = TransportProtocol::Quic;
-    spawn_session(SessionRole::Client, config, Some(invite)).await
-}
-
 async fn spawn_session(
     role: SessionRole,
     config: NetworkConfig,
@@ -1297,13 +1158,9 @@ async fn spawn_session_inner(
 
     if let Some(ref inv) = invite {
         config.signaling_url = inv.signaling_url.clone();
-        config.profile_endpoint = Some(validate_signaling_url(&inv.signaling_url)?.to_string());
+        validate_signaling_url(&inv.signaling_url)?;
     }
 
-    let saved_session = config.saved_clients.is_some()
-        || invite
-            .as_ref()
-            .is_some_and(|invite| invite.room_code.starts_with("saved-"));
     let (video_tx, video_rx) = watch::channel(None);
     // Keep realtime queues shallow. Audio/input producers already use try_send
     // for high-frequency traffic, so large queues only preserve stale data.
@@ -1317,7 +1174,6 @@ async fn spawn_session_inner(
 
     let telemetry = Arc::new(Mutex::new(NetworkTelemetry {
         role: Some(role),
-        saved_session,
         target_bitrate_bps: config.initial_bitrate_bps,
         ..Default::default()
     }));
@@ -1428,18 +1284,8 @@ async fn run_p2p_session(
         config.protocol = TransportProtocol::Quic;
     }
     let identity = load_identity(config.identity_file.clone())?;
-    let resume_key = (role == SessionRole::Host && config.identity_file.is_some())
-        .then(|| host_resume_key(&identity));
-    let saved_session = telemetry.lock().await.saved_session;
-    let profile_endpoint = config
-        .profile_endpoint
-        .clone()
-        .unwrap_or_else(|| config.signaling_url.clone());
-
     set_phase(ConnectionPhase::DiscoveringNat, &telemetry, &event_tx).await;
-    let mut endpoint_source = if saved_session {
-        "saved network"
-    } else if invite
+    let mut endpoint_source = if invite
         .as_ref()
         .is_some_and(|invite| invite.endpoint_from_link)
     {
@@ -1531,27 +1377,19 @@ async fn run_p2p_session(
     let peer_match = match role {
         SessionRole::Host => {
             set_phase(ConnectionPhase::WaitingForPeer, &telemetry, &event_tx).await;
-            let (room_code, invite_uri) = if saved_session {
-                let key = resume_key
+            let room_code = config
+                .host_room_code
+                .clone()
+                .unwrap_or_else(generate_room_code);
+            let invite_uri = build_invite_uri(
+                &room_code,
+                config
+                    .advertised_signaling_url
                     .as_deref()
-                    .ok_or_else(|| NetworkError::Permission("device identity is missing".into()))?;
-                (format!("saved-{key}"), None)
-            } else {
-                let code = config
-                    .host_room_code
-                    .clone()
-                    .unwrap_or_else(generate_room_code);
-                let uri = build_invite_uri(
-                    &code,
-                    config
-                        .advertised_signaling_url
-                        .as_deref()
-                        .unwrap_or(&config.signaling_url),
-                    &identity.fingerprint_hex,
-                    config.protocol == TransportProtocol::RawUdp,
-                )?;
-                (code, Some(uri))
-            };
+                    .unwrap_or(&config.signaling_url),
+                &identity.fingerprint_hex,
+                config.protocol == TransportProtocol::RawUdp,
+            )?;
 
             let (ready_tx, ready_rx) = oneshot::channel();
             let sig_url = config.signaling_url.clone();
@@ -1569,8 +1407,7 @@ async fn run_p2p_session(
                 config
                     .invited_client
                     .clone()
-                    .map(|fingerprint| vec![fingerprint])
-                    .or_else(|| config.saved_clients.clone()),
+                    .map(|fingerprint| vec![fingerprint]),
                 computer_display_name(),
                 Some(ready_tx),
             );
@@ -1591,14 +1428,14 @@ async fn run_p2p_session(
                         }
                     }, if ready_rx.is_some() => {
                         ready_rx = None;
-                        if let (Some(code), Some(uri)) = (ready, &invite_uri) {
+                        if let Some(code) = ready {
                             let mut guard = telemetry.lock().await;
                             guard.room_code = Some(code.clone());
-                            guard.invite_uri = Some(uri.clone());
+                            guard.invite_uri = Some(invite_uri.clone());
                             let _ = event_tx.send(NetworkEvent::TelemetryUpdated(Box::new(guard.clone())));
                             let _ = event_tx.send(NetworkEvent::InviteReady {
                                 room_code: code,
-                                invite_uri: uri.clone(),
+                                invite_uri: invite_uri.clone(),
                             });
                         }
                     }
@@ -1613,10 +1450,7 @@ async fn run_p2p_session(
             let parsed = invite.ok_or_else(|| {
                 SignalingError::InvalidInvite("client session requires an invite".to_string())
             })?;
-            if !saved_session {
-                let mut guard = telemetry.lock().await;
-                guard.room_code = Some(parsed.room_code.clone());
-            }
+            telemetry.lock().await.room_code = Some(parsed.room_code.clone());
 
             let sig_fut = async {
                 let deadline = Instant::now() + Duration::from_secs(4);
@@ -1673,20 +1507,6 @@ async fn run_p2p_session(
     }
     if relay_only && !mutual_auth {
         return Err(NetworkError::RelayUnavailable);
-    }
-    if saved_session && !mutual_auth {
-        return Err(NetworkError::Permission(
-            "saved connections require authenticated QUIC and an updated signaling server".into(),
-        ));
-    }
-    if let Some(clients) = config.saved_clients.as_ref()
-        && !clients
-            .iter()
-            .any(|fp| fp.eq_ignore_ascii_case(&peer_match.peer_fingerprint))
-    {
-        return Err(NetworkError::Permission(
-            "this client has no permission to reconnect".into(),
-        ));
     }
     let tag = mutual_auth.then(|| {
         let mut hash = Sha256::new();
@@ -1907,17 +1727,6 @@ async fn run_p2p_session(
         } else {
             ConnectionPath::direct(connection.remote_address())
         });
-        if mutual_auth
-            && config.identity_file.is_some()
-            && is_fingerprint(&peer_match.peer_fingerprint)
-        {
-            guard.trusted_peer = Some(TrustedPeer {
-                fingerprint: peer_match.peer_fingerprint.to_ascii_lowercase(),
-                endpoint: profile_endpoint,
-                resume_key: None,
-            });
-            guard.peer_savable = role == SessionRole::Host;
-        }
     }
     set_phase(ConnectionPhase::Connected, &telemetry, &event_tx).await;
 
@@ -1993,7 +1802,6 @@ async fn run_p2p_session(
         Arc::clone(&telemetry),
         shutdown_rx.clone(),
         overrides,
-        if mutual_auth { resume_key } else { None },
         _relay_task.is_none(),
         direct_path_rx,
         turn_path_rx,
@@ -2670,7 +2478,6 @@ async fn run_quic_multiplex_loop(
     telemetry: Arc<Mutex<NetworkTelemetry>>,
     mut shutdown_rx: watch::Receiver<bool>,
     overrides: RuntimeOverrides,
-    resume_key: Option<String>,
     originally_direct: bool,
     mut direct_path: watch::Receiver<Option<SocketAddr>>,
     mut turn_path: watch::Receiver<Option<SocketAddr>>,
@@ -2697,7 +2504,6 @@ async fn run_quic_multiplex_loop(
         role: format!("{role:?}"),
         max_bitrate_bps: config.max_bitrate_bps,
         target_fps: config.target_fps,
-        resume_key,
         two_shard_fec: true,
     };
     let hello_bytes = hello.encode_framed()?;
@@ -2897,22 +2703,6 @@ async fn run_quic_multiplex_loop(
                                 let should_close =
                                     matches!(&msg, ControlMessage::Disconnect { .. });
                                 match &msg {
-                                    ControlMessage::Hello {
-                                        resume_key: Some(key),
-                                        ..
-                                    } if role == SessionRole::Client && is_fingerprint(key) => {
-                                        let mut snapshot = telemetry.lock().await;
-                                        if snapshot.phase == ConnectionPhase::Connected
-                                            && let Some(peer) = snapshot.trusted_peer.as_mut()
-                                        {
-                                            peer.resume_key = Some(key.to_ascii_lowercase());
-                                            snapshot.peer_savable = true;
-                                            let _ = events.send(NetworkEvent::TelemetryUpdated(
-                                                Box::new(snapshot.clone()),
-                                            ));
-                                        }
-                                        continue;
-                                    }
                                     ControlMessage::Ping { client_ts_us } => {
                                         let _ = ctrl_reply.try_send(ControlMessage::Pong {
                                             client_ts_us: *client_ts_us,
@@ -3458,7 +3248,6 @@ async fn run_raw_udp_loop(
         role: format!("{role:?}"),
         max_bitrate_bps: config.max_bitrate_bps,
         target_fps: config.target_fps,
-        resume_key: None,
         two_shard_fec: false,
     };
     if let Ok(dgram) = hello.encode_datagram() {
@@ -4641,7 +4430,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saved_session_requires_approval_and_reuses_verified_identities() {
+    async fn rehosting_keeps_the_same_invite_and_identity() {
         async fn wait_for(handle: &SessionHandle, ready: impl Fn(&NetworkTelemetry) -> bool) {
             timeout(Duration::from_secs(8), async {
                 loop {
@@ -4686,28 +4475,8 @@ mod tests {
         let client = start_client_session(client_cfg.clone(), uri.clone())
             .await
             .unwrap();
-        wait_for(&client, |snapshot| snapshot.peer_savable).await;
-        wait_for(&host, |snapshot| snapshot.peer_savable).await;
-        let saved_host = client.telemetry.lock().await.trusted_peer.clone().unwrap();
-        let saved_client = host.telemetry.lock().await.trusted_peer.clone().unwrap();
-        let resume_key = saved_host.resume_key.clone().unwrap();
-        assert_eq!(
-            saved_host.fingerprint,
-            load_identity(Some(host_file.clone()))
-                .unwrap()
-                .fingerprint_hex
-        );
-        assert_eq!(
-            saved_client.fingerprint,
-            load_identity(Some(client_file.clone()))
-                .unwrap()
-                .fingerprint_hex
-        );
-        assert!(
-            !serde_json::to_string(&*client.telemetry.lock().await)
-                .unwrap()
-                .contains(&resume_key)
-        );
+        wait_for(&client, |snapshot| snapshot.phase == ConnectionPhase::Connected).await;
+        wait_for(&host, |snapshot| snapshot.phase == ConnectionPhase::Connected).await;
         client.tx.close();
         host.tx.close();
         let _ = client.join_handle.await;
@@ -4731,113 +4500,6 @@ mod tests {
         let _ = rejoined.join_handle.await;
         let _ = rehosted.join_handle.await;
 
-        use crate::signaling::FriendCommand;
-        let endpoint = &server.ws_url;
-        let request = FriendCommand::Request {
-            host: saved_host.fingerprint.clone(),
-        };
-        assert!(
-            !friend_relay_command(client_file.clone(), endpoint, request.clone())
-                .await
-                .unwrap()
-                .1
-        );
-        friend_relay_command(client_file.clone(), endpoint, request)
-            .await
-            .unwrap();
-        let inbox = FriendCommand::Inbox { clients: vec![] };
-        assert!(
-            friend_relay_command(client_file.clone(), endpoint, inbox.clone())
-                .await
-                .unwrap()
-                .0
-                .is_empty()
-        );
-        assert_eq!(
-            friend_relay_command(host_file.clone(), endpoint, inbox.clone())
-                .await
-                .unwrap()
-                .0,
-            vec![saved_client.fingerprint.clone()]
-        );
-        let status = FriendCommand::Status {
-            host: saved_host.fingerprint.clone(),
-        };
-        assert!(
-            !friend_relay_command(client_file.clone(), endpoint, status.clone())
-                .await
-                .unwrap()
-                .1
-        );
-        let approved = FriendCommand::Inbox {
-            clients: vec![saved_client.fingerprint.clone()],
-        };
-        assert!(
-            friend_relay_command(host_file.clone(), endpoint, approved)
-                .await
-                .unwrap()
-                .0
-                .is_empty()
-        );
-        assert!(
-            friend_relay_command(client_file.clone(), endpoint, status.clone())
-                .await
-                .unwrap()
-                .1
-        );
-        friend_relay_command(host_file.clone(), endpoint, inbox)
-            .await
-            .unwrap();
-        assert!(
-            !friend_relay_command(client_file.clone(), endpoint, status)
-                .await
-                .unwrap()
-                .1
-        );
-
-        let host = start_host_session(NetworkConfig {
-            saved_clients: Some(vec![saved_client.fingerprint]),
-            ..host_cfg
-        })
-        .await
-        .unwrap();
-        let rejected = timeout(Duration::from_secs(4), async {
-            loop {
-                let result = signal_as_client(
-                    &server.ws_url,
-                    format!("saved-{resume_key}"),
-                    "f".repeat(64),
-                    Vec::new(),
-                )
-                .await;
-                match result {
-                    Err(SignalingError::RemoteError(message)) if message.contains("offline") => {
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
-                    Err(SignalingError::RemoteError(message)) => break message,
-                    _ => panic!("unapproved client was not rejected"),
-                }
-            }
-        })
-        .await
-        .unwrap();
-        assert!(rejected.contains("no permission"));
-        let client = start_saved_client_session(client_cfg, saved_host.fingerprint, resume_key)
-            .await
-            .unwrap();
-        wait_for(&client, |snapshot| {
-            snapshot.saved_session && snapshot.peer_savable
-        })
-        .await;
-        wait_for(&host, |snapshot| {
-            snapshot.saved_session && snapshot.peer_savable
-        })
-        .await;
-        assert!(host.telemetry.lock().await.invite_uri.is_none());
-        client.tx.close();
-        host.tx.close();
-        let _ = client.join_handle.await;
-        let _ = host.join_handle.await;
         std::fs::remove_file(host_file).unwrap();
         std::fs::remove_file(client_file).unwrap();
     }

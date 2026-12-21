@@ -474,7 +474,7 @@ fn pick_lan_ip(routed: Option<IpAddr>, candidates: &[LanCandidate]) -> Option<Ip
     }
 }
 
-fn looks_physical(interface: &netdev::Interface) -> bool {
+pub(crate) fn looks_physical(interface: &netdev::Interface) -> bool {
     // Hyper-V and WSL adapters use this prefix; netdev's own list misses it.
     const HYPER_V_OUI: [u8; 3] = [0x00, 0x15, 0x5d];
     const VIRTUAL_HINTS: &[&str] = &[

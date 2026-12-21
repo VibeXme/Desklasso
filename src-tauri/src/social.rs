@@ -83,10 +83,20 @@ pub enum SocialMessage {
     Games { on: bool, first: bool, list: Vec<crate::games::Game> },
     /// A guest wants the host to start one of them.
     StartGame { id: u32 },
+    /// What the host can take from this guest, sent once after its `Hello`.
+    Features { pen: bool, draw: bool },
+    /// Part of a line a guest draws on the host's shared screen, in 65535ths of the picture.
+    Draw { line: u32, points: Vec<[u16; 2]> },
     /// The host started a game for someone.
     GameStarted { name: String },
     #[serde(other)]
     Unknown,
+}
+
+impl SocialMessage {
+    pub fn features() -> Self {
+        Self::Features { pen: cfg!(any(target_os = "windows", target_os = "linux")), draw: crate::drawing::possible() }
+    }
 }
 
 pub enum Body<'a> {
@@ -291,15 +301,12 @@ impl Social {
                     SocialMessage::Unknown | SocialMessage::Hello => return None,
                     SocialMessage::Clipboard { id, part, of, picture, text } => {
                         // Between the host and a guest, never from one guest to another.
-                        #[cfg(desktop)]
                         if crate::clipboard::sharing() && (self.hosting() || from == HOST) {
                             let whole = self.copied.lock().ok()?.entry(from).or_default().add(*id, *part, *of, *picture, std::mem::take(text));
                             if let Some(copied) = whole {
                                 crate::clipboard::receive(app, copied);
                             }
                         }
-                        #[cfg(not(desktop))]
-                        let _ = (id, part, of, picture, text);
                         return None;
                     }
                     SocialMessage::AskGames => {
@@ -310,6 +317,17 @@ impl Social {
                         self.games(app, from, Some(*id));
                         return None;
                     }
+                    SocialMessage::Draw { line, points } => {
+                        #[cfg(desktop)]
+                        if self.hosting() && from != HOST {
+                            crate::drawing::draw(app, from, *line, points);
+                        }
+                        #[cfg(not(desktop))]
+                        let _ = (line, points);
+                        return None;
+                    }
+                    SocialMessage::Features { .. } if from != HOST => return None,
+                    SocialMessage::Features { .. } => {}
                     // Only the host has games to show.
                     SocialMessage::Games { .. } | SocialMessage::GameStarted { .. } if from != HOST => return None,
                     SocialMessage::Games { .. } | SocialMessage::GameStarted { .. } => {}
@@ -585,6 +603,15 @@ pub async fn ask_start_game(state: State<'_, AppState>, id: u32) -> Result<(), S
     sent(session(&state).await?.send_social(message(HOST, &SocialMessage::StartGame { id })))
 }
 
+/// Part of a line on the host's shared screen. No points: drawing is about to begin.
+#[tauri::command]
+pub async fn send_drawing(state: State<'_, AppState>, line: u32, points: Vec<[u16; 2]>) -> Result<(), String> {
+    if points.len() > crate::drawing::MAX_POINTS {
+        return Err("Too many points at once.".into());
+    }
+    sent(session(&state).await?.send_social(message(HOST, &SocialMessage::Draw { line, points })))
+}
+
 #[tauri::command]
 pub async fn answer_file(app: AppHandle, state: State<'_, AppState>, from: u8, id: u32, accept: bool) -> Result<(), String> {
     let tx = session(&state).await?;
@@ -728,6 +755,8 @@ mod tests {
         let preview = Some(format!("data:image/jpeg;base64,{}", "A".repeat(MAX_AVATAR - 23)));
         for widest in [
             SocialMessage::Games { on: true, first: true, list },
+            SocialMessage::Draw { line: u32::MAX, points: vec![[u16::MAX; 2]; crate::drawing::MAX_POINTS] },
+            SocialMessage::features(),
             SocialMessage::Clipboard { id: 1, part: 0, of: 2, picture: false, text: copied },
             SocialMessage::Clipboard { id: 1, part: 899, of: 900, picture: true, text: "A".repeat(6_000) },
             SocialMessage::FileOffer { id: 1, name: "\u{6c49}".repeat(120), size: MAX_FILE, preview },

@@ -5,6 +5,7 @@ import {
   BUTTON_LABELS, CONTROLS, controlName, controlPosition, isStick,
   type Button, type Control, type ControllerLayout, type Point, type Stick,
 } from "../config/touchController";
+import { addSticks, gyroStick } from "../config/gyro";
 import "./TouchGamepad.css";
 
 type TouchReport = { buttons: Button[]; left: Point; right: Point };
@@ -38,6 +39,32 @@ export function TouchGamepad({ layout, opacity, size, editor }: {
   const [display, setDisplay] = useState(NEUTRAL);
   const [portrait, setPortrait] = useState(false);
   const editing = Boolean(editor);
+  const gyro = useRef<Point>(CENTER);
+
+  function send() {
+    const now = report.current;
+    sendReport(now && { ...now, right: addSticks(now.right, gyro.current) });
+  }
+
+  // Turning the phone aims, on top of the thumb. Phones without the sensor never report.
+  const { gyro: gyroMode = "off", gyroSensitivity = 100 } = layout;
+  useEffect(() => {
+    if (editing || gyroMode === "off") return;
+    const turned = ({ rotationRate }: DeviceMotionEvent) => {
+      const aiming = gyroMode === "always" || report.current?.buttons.includes("lt");
+      const next = aiming && rotationRate
+        ? gyroStick({ x: rotationRate.alpha ?? 0, y: rotationRate.beta ?? 0, z: rotationRate.gamma ?? 0 }, screen.orientation?.angle ?? 0, gyroSensitivity)
+        : CENTER;
+      if (next[0] === gyro.current[0] && next[1] === gyro.current[1]) return;
+      gyro.current = next;
+      if (report.current) send();
+    };
+    window.addEventListener("devicemotion", turned);
+    return () => {
+      window.removeEventListener("devicemotion", turned);
+      gyro.current = CENTER;
+    };
+  }, [editing, gyroMode, gyroSensitivity]);
 
   useEffect(() => {
     if (!area.current) return;
@@ -65,7 +92,7 @@ export function TouchGamepad({ layout, opacity, size, editor }: {
     }
     report.current = next;
     setDisplay(visual);
-    sendReport(report.current);
+    send();
   }
 
   useEffect(() => {
@@ -97,7 +124,7 @@ export function TouchGamepad({ layout, opacity, size, editor }: {
     }
     activate();
     const refresh = window.setInterval(() => {
-      if (report.current && !document.hidden) sendReport(report.current);
+      if (report.current && !document.hidden) send();
     }, REFRESH_MS);
     window.addEventListener("blur", reset);
     window.addEventListener("focus", activate);

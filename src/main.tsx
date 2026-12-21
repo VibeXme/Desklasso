@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { GameOverlay } from "./components/GameOverlay";
+import { Drawing } from "./components/Drawing";
 import { OVERLAY_LABEL } from "./lib/gameOverlay";
 import { startLanguage } from "./lib/languages";
 
@@ -12,6 +13,6 @@ startLanguage();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {label === OVERLAY_LABEL ? <GameOverlay /> : <App />}
+    {label === OVERLAY_LABEL ? <GameOverlay /> : label === "drawing" ? <Drawing /> : <App />}
   </React.StrictMode>,
 );

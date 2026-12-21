@@ -463,14 +463,17 @@ impl HostControl {
             let mut slots = self.0.slots.lock().unwrap();
             let Some(player) = slots[slot].as_mut() else { return };
             match message {
-                SocialMessage::Hello => player.can_chat = true,
+                SocialMessage::Hello => {
+                    player.can_chat = true;
+                    let _ = player.social.try_send(social::message(from, &SocialMessage::features()));
+                }
                 SocialMessage::Voice { joined, muted } => {
                     player.can_chat = true;
                     player.voice = *joined;
                     player.muted = *muted;
                 }
                 // Only the host says who is here.
-                SocialMessage::Roster { .. } => return,
+                SocialMessage::Roster { .. } | SocialMessage::Features { .. } => return,
                 _ => {
                     drop(slots);
                     self.pass_on(&bytes, from);

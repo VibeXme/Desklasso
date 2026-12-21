@@ -33,7 +33,7 @@ export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: 
   const here = "__TAURI_INTERNALS__" in window;
 
   useEffect(() => {
-    if (here && !PHONE) void invoke("set_clipboard_sharing", { on: clipboard && active }).catch(() => {});
+    if (here) void invoke("set_clipboard_sharing", { on: clipboard && active }).catch(() => {});
   }, [clipboard, active, here]);
   useEffect(() => {
     if (here) void invoke("share_games", { on: shareGames }).catch(() => {});

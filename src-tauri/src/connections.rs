@@ -1,4 +1,3 @@
-use crate::network::SessionRole;
 use crate::signaling::validate_signaling_url;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, io, io::Write, path::Path};
@@ -12,53 +11,13 @@ pub struct SavedNetwork {
     pub endpoint: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedDevice {
-    pub name: String,
-    pub role: SessionRole,
-    pub fingerprint: String,
-    pub endpoint: String,
-    pub automatic: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resume_key: Option<String>,
-}
-
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SavedConnections {
     pub networks: Vec<SavedNetwork>,
-    pub devices: Vec<SavedDevice>,
-    pub auto_host_endpoint: Option<String>,
 }
 
 impl SavedConnections {
-    pub fn view(mut self) -> Self {
-        for device in &mut self.devices {
-            device.resume_key = None;
-        }
-        self
-    }
-
-    pub fn remember(&mut self, device: SavedDevice) -> Result<(), String> {
-        if let Some(existing) = self
-            .devices
-            .iter_mut()
-            .find(|entry| entry.role == device.role && entry.fingerprint == device.fingerprint)
-        {
-            let automatic = existing.automatic && existing.endpoint == device.endpoint;
-            *existing = SavedDevice {
-                automatic,
-                ..device
-            };
-        } else if self.devices.len() < MAX_SAVED {
-            self.devices.push(device);
-        } else {
-            return Err("Remove a saved device before adding another.".into());
-        }
-        Ok(())
-    }
-
     pub fn save_network(&mut self, name: String, endpoint: String) -> Result<(), String> {
         let endpoint = normalize_endpoint(&endpoint)?;
         let name = normalize_name(&name)?;
@@ -73,44 +32,6 @@ impl SavedConnections {
         } else {
             return Err("Remove a saved network before adding another.".into());
         }
-        Ok(())
-    }
-
-    pub fn allowed_clients(&self, endpoint: &str) -> Vec<String> {
-        self.devices
-            .iter()
-            .filter(|peer| {
-                peer.role == SessionRole::Client && peer.automatic && peer.endpoint == endpoint
-            })
-            .map(|peer| peer.fingerprint.clone())
-            .collect()
-    }
-
-    pub fn set_device_automatic(
-        &mut self,
-        role: SessionRole,
-        fingerprint: &str,
-        enabled: bool,
-    ) -> Result<(), String> {
-        let index = self
-            .devices
-            .iter()
-            .position(|peer| peer.role == role && peer.fingerprint == fingerprint)
-            .ok_or_else(|| "Saved device no longer exists.".to_string())?;
-        if enabled && role == SessionRole::Host && self.devices[index].resume_key.is_none() {
-            return Err("Reconnect with a fresh invite to save this host again.".into());
-        }
-        if enabled && role == SessionRole::Host {
-            for peer in self
-                .devices
-                .iter_mut()
-                .filter(|peer| peer.role == SessionRole::Host)
-            {
-                peer.automatic = false;
-            }
-            self.auto_host_endpoint = None;
-        }
-        self.devices[index].automatic = enabled;
         Ok(())
     }
 }
@@ -195,6 +116,15 @@ fn write_json_atomic(path: &Path, value: &impl Serialize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn networks_survive_a_file_from_when_devices_were_saved_too() {
+        let old = r#"{"networks":[{"name":"Home","endpoint":"wss://a.example/"}],
+            "devices":[{"name":"PC","role":"host","fingerprint":"f","endpoint":"wss://a.example/","automatic":true}],
+            "autoHostEndpoint":"wss://a.example/"}"#;
+        let saved: SavedConnections = serde_json::from_str(old).unwrap();
+        assert_eq!(saved.networks[0].name, "Home");
+    }
 
     #[test]
     fn competing_identity_creators_keep_the_first_complete_value() {

@@ -11,6 +11,26 @@ pub const LABEL: &str = "game-overlay";
 #[cfg(target_os = "windows")]
 pub static WEBVIEW_ARGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// A window that shows only what its page draws and never takes the focus. The caller lets clicks
+/// through with `set_ignore_cursor_events`.
+#[cfg(desktop)]
+pub fn see_through<'a>(app: &'a tauri::AppHandle, label: &str, title: &str) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::default())
+        .title(title)
+        .inner_size(300.0, 420.0)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false);
+    #[cfg(target_os = "windows")]
+    let builder = builder.additional_browser_args(WEBVIEW_ARGS.get().map_or("", String::as_str));
+    builder
+}
+
 /// Opens, moves or closes the overlay. The host's goes on the main screen, where games run; a
 /// viewer's goes on the screen that shows the stream.
 // Async: building a window inside a blocking command deadlocks on Windows.
@@ -47,21 +67,7 @@ pub async fn set_game_overlay(app: tauri::AppHandle, on: bool, host: bool, corne
             place(&window);
             return Ok(());
         }
-        let builder = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::default())
-            .title("Desklasso overlay")
-            .inner_size(300.0, 420.0)
-            .transparent(true)
-            .decorations(false)
-            .shadow(false)
-            .resizable(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .content_protected(true)
-            .focused(false)
-            .focusable(false);
-        #[cfg(target_os = "windows")]
-        let builder = builder.additional_browser_args(WEBVIEW_ARGS.get().map_or("", String::as_str));
-        let window = builder.build().map_err(|error| error.to_string())?;
+        let window = see_through(&app, LABEL, "Desklasso overlay").content_protected(true).build().map_err(|error| error.to_string())?;
         if let Err(error) = window.set_ignore_cursor_events(true) {
             // Better no overlay than one that swallows clicks meant for the game.
             let _ = window.destroy();

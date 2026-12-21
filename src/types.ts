@@ -55,8 +55,6 @@ export interface NetworkTelemetry {
   /** Viewers watching this host, with the name each gave and its ping. */
   guests?: GuestTelemetry[];
   player_slot?: number | null;
-  saved_session: boolean;
-  peer_savable: boolean;
   cert_fingerprint: string | null;
   rtt_ms: number;
   min_rtt_ms: number;
@@ -84,18 +82,8 @@ export interface SavedNetwork {
   endpoint: string;
 }
 
-export interface SavedDevice {
-  name: string;
-  role: "host" | "client";
-  fingerprint: string;
-  endpoint: string;
-  automatic: boolean;
-}
-
 export interface SavedConnections {
   networks: SavedNetwork[];
-  devices: SavedDevice[];
-  autoHostEndpoint: string | null;
 }
 
 /** A hosting peer found by scanning the local network. */
@@ -114,12 +102,7 @@ export interface RelayRoom {
 
 export type SavedConnectionUpdate =
   | { kind: "save_network"; name: string; endpoint: string }
-  | { kind: "remove_network"; endpoint: string }
-  | { kind: "remember_peer"; name: string }
-  | { kind: "set_device_automatic"; role: SavedDevice["role"]; fingerprint: string; enabled: boolean }
-  | { kind: "remove_device"; role: SavedDevice["role"]; fingerprint: string }
-  | { kind: "accept_friend_request"; fingerprint: string }
-  | { kind: "set_auto_host"; endpoint: string | null };
+  | { kind: "remove_network"; endpoint: string };
 
 export interface LocalRelayStatus {
   running: boolean;
@@ -158,6 +141,7 @@ export type TouchAction = "tap" | "down" | "up" | "context" | "drag";
 export type RemoteInputPayload =
   | { kind: "mouse_move_rel"; dx: number; dy: number }
   | { kind: "mouse_move_abs"; xNorm: number; yNorm: number }
+  | { kind: "pen"; xNorm: number; yNorm: number; pressure: number; tiltX: number; tiltY: number; state: number }
   | { kind: "touch_pointer"; xNorm: number; yNorm: number; action: TouchAction; tapId: number }
   | { kind: "mouse_button"; button: number; pressed: boolean }
   | { kind: "mouse_wheel"; deltaX: number; deltaY: number }

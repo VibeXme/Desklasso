@@ -21,7 +21,12 @@ pub mod encoder_recovery;
 mod clipboard;
 mod file_picker;
 mod games;
+mod drawing;
 mod game_overlay;
+mod matroska;
+#[cfg(target_os = "windows")]
+mod privacy;
+pub mod recording;
 mod virtual_display;
 pub mod graphics;
 pub mod handshake;
@@ -80,6 +85,8 @@ mod wifi_tuning;
 
 #[cfg(target_os = "android")]
 pub mod android_jni;
+#[cfg(target_os = "android")]
+mod phone;
 
 use commands::AppState;
 use getrandom;
@@ -395,6 +402,12 @@ fn call_android_screen(_: &tauri::WebviewWindow, _: &'static str, _: bool) -> Re
 #[tauri::command]
 async fn set_stream_immersive(window: tauri::WebviewWindow, active: bool) -> Result<(), String> {
     call_android_screen(&window, "setStreaming", active)
+}
+
+/// Goes on showing the stream in a small window over other Android apps.
+#[tauri::command]
+async fn enter_small_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    call_android_screen(&window, "setSmallWindow", true)
 }
 
 /// Captures a USB or Bluetooth mouse on an Android viewer, or releases it.
@@ -788,6 +801,7 @@ pub fn run() {
             set_remote_keyboard,
             set_stream_immersive,
             set_mouse_capture,
+            enter_small_window,
             commands::start_host_session,
             commands::list_host_displays,
             commands::list_encoder_gpus,
@@ -803,9 +817,6 @@ pub fn run() {
             commands::stop_session,
             commands::get_network_snapshot,
             commands::get_saved_connections,
-            commands::friend_inbox,
-            commands::friend_access,
-            commands::dismiss_friend_request,
             commands::update_saved_connections,
             commands::toggle_local_signaling,
             commands::scan_lan_hosts,
@@ -828,12 +839,19 @@ pub fn run() {
             file_picker::close_picked,
             game_overlay::set_game_overlay,
             clipboard::set_clipboard_sharing,
+            recording::start_recording,
+            #[cfg(target_os = "windows")]
+            privacy::set_privacy,
+            recording::stop_recording,
+            recording::whole_picture,
+            recording::save_screenshot,
             games::share_games,
             games::list_games,
             games::start_game,
             virtual_display::virtual_display,
             social::ask_games,
             social::ask_start_game,
+            social::send_drawing,
             voice::set_push_to_talk,
             voice::push_to_talk_down,
             voice::set_app_keys,

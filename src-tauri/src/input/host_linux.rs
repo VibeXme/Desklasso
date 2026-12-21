@@ -1,7 +1,7 @@
 //! Remote keyboard and mouse on a Linux host, through kernel virtual devices (uinput).
 //! One path covers X11 and Wayland; the desktop sees ordinary hardware.
 use super::DesktopArea;
-use crate::protocol::{InputEvent, TouchAction};
+use crate::protocol::{InputEvent, PEN_BARREL, PEN_CONTACT, PEN_ERASER, PEN_IN_RANGE, TouchAction};
 use evdev::uinput::VirtualDevice;
 use evdev::{
     AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, EventType, InputEvent as Raw, InputId,
@@ -17,6 +17,8 @@ struct Devices {
     mouse: VirtualDevice,
     /// Separate from `mouse`: a device with both relative and absolute axes is read as a joystick.
     pointer: VirtualDevice,
+    /// A drawing tablet, made for the first guest with a pen.
+    tablet: Option<VirtualDevice>,
 }
 
 static DEVICES: Mutex<Option<Devices>> = Mutex::new(None);
@@ -58,7 +60,24 @@ fn open() -> std::io::Result<Devices> {
             .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_X))?
             .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_Y))?
             .build()?,
+        tablet: None,
     })
+}
+
+fn open_tablet() -> std::io::Result<VirtualDevice> {
+    // Without a size in units per millimetre the desktop refuses a tablet.
+    let axis = |code, from, to, per_mm| UinputAbsSetup::new(code, AbsInfo::new(0, from, to, 0, 0, per_mm));
+    let tools = [KeyCode::BTN_TOOL_PEN, KeyCode::BTN_TOOL_RUBBER, KeyCode::BTN_TOUCH, KeyCode::BTN_STYLUS];
+    VirtualDevice::builder()?
+        .name("VmaX pen")
+        .input_id(InputId::new(BusType::BUS_VIRTUAL, 0x1209, 4, 1))
+        .with_keys(&tools.into_iter().collect::<AttributeSet<KeyCode>>())?
+        .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_X, 0, ABS_MAX, 100))?
+        .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_Y, 0, ABS_MAX, 100))?
+        .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_PRESSURE, 0, 1024, 0))?
+        .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_TILT_X, -90, 90, 57))?
+        .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_TILT_Y, -90, 90, 57))?
+        .build()
 }
 
 /// Creates the devices ahead of the first event: the desktop needs a moment to notice them.
@@ -193,6 +212,28 @@ pub(super) fn type_us(character: char) {
 
 pub(super) fn inject(event: &InputEvent, area: Option<DesktopArea>) -> bool {
     with_devices(|devices| match *event {
+        InputEvent::Pen { x_norm, y_norm, pressure, tilt_x, tilt_y, state } => {
+            if devices.tablet.is_none() {
+                devices.tablet = Some(open_tablet()?);
+            }
+            let Some(tablet) = devices.tablet.as_mut() else { return Ok(()) };
+            let near = state & (PEN_IN_RANGE | PEN_CONTACT) != 0;
+            let down = state & PEN_CONTACT != 0;
+            let rubber = state & PEN_ERASER != 0;
+            let axis = |code: AbsoluteAxisCode, value: i32| Raw::new(EventType::ABSOLUTE.0, code.0, value);
+            // A pen that is lifted because its guest left stays where it was.
+            let mut events = if near { absolute(x_norm, y_norm, area).to_vec() } else { Vec::new() };
+            events.extend([
+                axis(AbsoluteAxisCode::ABS_PRESSURE, if down { i32::from(pressure.clamp(1, 1024)) } else { 0 }),
+                axis(AbsoluteAxisCode::ABS_TILT_X, i32::from(tilt_x).clamp(-90, 90)),
+                axis(AbsoluteAxisCode::ABS_TILT_Y, i32::from(tilt_y).clamp(-90, 90)),
+                key(KeyCode::BTN_TOOL_PEN, near && !rubber),
+                key(KeyCode::BTN_TOOL_RUBBER, near && rubber),
+                key(KeyCode::BTN_TOUCH, down),
+                key(KeyCode::BTN_STYLUS, state & PEN_BARREL != 0),
+            ]);
+            tablet.emit(&events)
+        }
         InputEvent::MouseMoveRel { dx, dy } => devices.mouse.emit(&[
             rel(RelativeAxisCode::REL_X, dx),
             rel(RelativeAxisCode::REL_Y, dy),

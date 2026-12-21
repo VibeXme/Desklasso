@@ -318,12 +318,20 @@ mod win {
                 pressed,
                 modifiers,
             },
-            InputEvent::GamepadState { .. } => return None,
+            InputEvent::GamepadState { .. } | InputEvent::Pen { .. } => return None,
         })
+    }
+
+    /// When a guest last used the lock screen or an administrator prompt.
+    static LAST_TYPED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+    pub fn guest_typed_lately() -> bool {
+        LAST_TYPED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed().as_secs() < 30)
     }
 
     pub fn inject_input(event: &InputEvent, bounds: Option<RECT>) -> Option<bool> {
         let wire = to_wire_input(event)?;
+        *LAST_TYPED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         let bounds = bounds.map(|r| [r.left, r.top, r.right, r.bottom]);
         let req = PipeRequest::InjectInput { bounds, event: wire };
         match with_pipe(|conn| conn.request(&req)) {
@@ -411,6 +419,6 @@ mod win {
 
 #[cfg(target_os = "windows")]
 pub use win::{
-    capture_frame, inject_input, is_secure_desktop_active, probe_status, query_status, run_action,
+    capture_frame, guest_typed_lately, inject_input, is_secure_desktop_active, probe_status, query_status, run_action,
     set_secure_desktop_active,
 };

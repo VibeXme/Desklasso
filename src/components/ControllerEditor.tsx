@@ -4,6 +4,7 @@ import {
   BUTTONS, CONTROLS, commitLayout, controlName, defaultLayout, isStick, redoLayout, undoLayout,
   type Button, type Control, type ControllerLayout, type LayoutHistory, type Placement,
 } from "../config/touchController";
+import type { GyroMode } from "../config/gyro";
 import { TouchGamepad } from "./TouchGamepad";
 
 type Gesture = {
@@ -180,6 +181,21 @@ export function ControllerEditor({ initial, opacity, size, onSave, onClose }: {
               <input type="range" min={20} max={100} step={5} value={layout.opacity ?? opacity}
                 onChange={(event) => commit({ ...layout, opacity: Number(event.target.value) }, "opacity")} />
             </label>
+            {"DeviceMotionEvent" in window && (
+              <label title="Turn the phone to move the right stick"><span>Aim by turning the phone</span>
+                <select value={layout.gyro ?? "off"} onChange={(event) => commit({ ...layout, gyro: event.target.value as GyroMode })}>
+                  <option value="off">Off</option>
+                  <option value="aim">While LT is held</option>
+                  <option value="always">Always</option>
+                </select>
+              </label>
+            )}
+            {layout.gyro && layout.gyro !== "off" && (
+              <label><span>Turning speed <b>{layout.gyroSensitivity ?? 100}%</b></span>
+                <input type="range" min={25} max={300} step={5} value={layout.gyroSensitivity ?? 100}
+                  onChange={(event) => commit({ ...layout, gyroSensitivity: Number(event.target.value) }, "gyro")} />
+              </label>
+            )}
             <div className="controller-editor-buttons">
               <button type="button" aria-pressed={layout.preset === "mirrored"} title="Swap the left and right sides"
                 onClick={() => commit({ ...layout, preset: layout.preset === "mirrored" ? "default" : "mirrored", placements: {} })}>Mirror</button>

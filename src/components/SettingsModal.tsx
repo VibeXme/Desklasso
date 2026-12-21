@@ -102,7 +102,7 @@ const CATEGORY_GROUPS: readonly {
   { title: "Connection", items: [
     { id: "network", label: "Network", about: "How devices reach each other and recover lost data.", icon: Network },
     { id: "relay", label: "Relays", about: "Your own backup servers for when a direct connection is blocked.", icon: Server },
-    { id: "connections", label: "Friends", about: "People and networks you saved.", icon: Users },
+    { id: "connections", label: "Saved networks", about: "Relay addresses you saved.", icon: Users },
   ] },
 ];
 

@@ -38,7 +38,7 @@ interface FriendsPageProps {
   /** Joins with an invite (wake links included), showing my friend name to the host. */
   onConnect: (invite: string, friend: Friend, computer: FriendComputer) => Promise<void>;
   /** Computers saved from earlier invite joins. */
-  savedComputers: ReactNode;
+  invites: ReactNode;
 }
 
 function ago(seconds: number): string {
@@ -133,8 +133,8 @@ export function FriendsPage(props: FriendsPageProps) {
     return (
       <section className="vmax-empty vmax-glass-card" aria-label="Friends">
         <h2>Friends need a Desklasso account</h2>
-        <p>This build has no account service set up. Saved computers below still work.</p>
-        {props.savedComputers}
+        <p>This build has no account service set up. Invite links below still work.</p>
+        {props.invites}
       </section>
     );
   }
@@ -148,7 +148,7 @@ export function FriendsPage(props: FriendsPageProps) {
           <p>See who is online and connect in one click.</p>
           <button type="button" className="vmax-primary" onClick={props.onSignIn}>Sign in</button>
         </section>
-        {props.savedComputers}
+        {props.invites}
       </>
     );
   }
@@ -363,7 +363,7 @@ export function FriendsPage(props: FriendsPageProps) {
         </section>
       )}
 
-      {props.savedComputers}
+      {props.invites}
     </>
   );
 }

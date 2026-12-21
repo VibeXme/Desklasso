@@ -15,6 +15,8 @@ import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   Activity,
+  Camera,
+  Circle,
   ChevronDown,
   Crosshair,
   Gamepad2,
@@ -27,9 +29,11 @@ import {
   Monitor,
   Minimize,
   MousePointer2,
+  Pencil,
+  PictureInPicture2,
   Settings,
   SlidersHorizontal,
-  Users,
+  Square,
   X,
 } from "lucide-react";
 import { nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
@@ -69,7 +73,10 @@ import {
 import { hevcSequence, type VideoSize } from "../config/hevc";
 import { useDesktopTouch, type StreamPoint } from "./useDesktopTouch";
 
-import type { Social } from "../lib/useSocial";
+import { toBase64, type Social } from "../lib/useSocial";
+import { FPS_PICKS, loadProfiles, profileFor, storeProfiles, type GameProfile, type GameProfiles } from "../lib/gameProfiles";
+import { DrawLayer } from "./DrawLayer";
+import { usePen } from "./usePen";
 import type { GameOverlayControl } from "../lib/gameOverlay";
 import type { StreamTools } from "../lib/useStreamTools";
 import { SocialPanel } from "./SocialPanel";
@@ -104,7 +111,6 @@ interface StreamViewerProps {
   videoFramesReceived: number;
   windowModeError?: string | null;
   onOpenSettings: () => void;
-  onOpenFriends?: () => void;
   onDisconnect: () => void;
   /** Six digits the host sees too, while it decides. */
   pairingPin: string | null;
@@ -399,7 +405,6 @@ export function StreamViewer({
   onToggleFullscreen,
   windowModeError,
   onOpenSettings,
-  onOpenFriends,
   onDisconnect,
   social,
   gameOverlay,
@@ -510,7 +515,35 @@ export function StreamViewer({
   const [editingController, setEditingController] = useState(false);
   const [controllerLayout, setControllerLayout] = useState(loadControllerLayout);
   // The layout can also be changed in Settings.
-  useEffect(() => { if (!settingsOpen) setControllerLayout(loadControllerLayout()); }, [settingsOpen]);
+  useEffect(() => { if (!settingsOpen && !gameRef.current) setControllerLayout(loadControllerLayout()); }, [settingsOpen]);
+
+  // Settings that belong to one game, and what was used before it.
+  const [profiles, setProfiles] = useState<GameProfiles>(loadProfiles);
+  const [game, setGame] = useState<string | null>(null);
+  const gameRef = useRef(game);
+  gameRef.current = game;
+  const beforeGame = useRef({ mbps: MAX_STREAM_BITRATE_MBPS, fps: 0 });
+  const [fpsLimit, setFpsLimit] = useState(0);
+  const fpsLimitRef = useRef(fpsLimit);
+  fpsLimitRef.current = fpsLimit;
+  const reportScreen = useRef<(() => void) | null>(null);
+  useEffect(() => reportScreen.current?.(), [fpsLimit]);
+
+  const [drawing, setDrawing] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [savingPicture, setSavingPicture] = useState(false);
+  /** Decodes one whole picture with this device's own decoder settings. */
+  const decodeStill = useRef<((bytes: Uint8Array) => Promise<Blob>) | null>(null);
+  useEffect(() => {
+    if (!hasTauriRuntime()) return;
+    const finished = listen<{ saved: string | null; files: number; error: string | null }>("vmax://recording", ({ payload: { saved, files, error } }) => {
+      setRecording(false);
+      if (error) onNotice(`Recording stopped: ${error}`);
+      if (saved) onNotice(`Saved to ${saved}${files > 1 ? ` and ${files - 1} more, because the stream changed size` : ""}`);
+      else if (!error) onNotice("Nothing was recorded.");
+    });
+    return () => void finished.then((stop) => stop()).catch(() => {});
+  }, [onNotice]);
   const touchControllerAvailable = touchAvailable && hasTauriRuntime();
   // On a touch-screen PC a tap should land where the finger is, like a pen or mouse.
   const [mouseMode, setMouseMode] = useState<"trackpad" | "direct">(() => (touchFirst ? "trackpad" : "direct"));
@@ -751,7 +784,8 @@ export function StreamViewer({
         picture: pixels(bounds.rect.x + bounds.x, bounds.rect.y + bounds.y, bounds.width, bounds.height),
         controls,
         sharpness: Math.round(Math.max(0, Math.min(100, viewerSharpness))),
-        visible: connected && !document.hidden && (!windowsClient || !inputBlocked),
+        // Android may call the page hidden while the stream plays on in a small window.
+        visible: connected && (!document.hidden || document.documentElement.classList.contains("vmax-small-window")) && (!windowsClient || !inputBlocked),
       };
       const key = JSON.stringify([layout, nativeVideoRef.current]);
       if (key === lastLayout) return;
@@ -786,7 +820,8 @@ export function StreamViewer({
   }, [connected, inputBlocked, touchFirst]);
 
   function saveControllerLayout(layout: ControllerLayout) {
-    if (!storeControllerLayout(layout)) return false;
+    if (game) keepForGame({ layout });
+    else if (!storeControllerLayout(layout)) return false;
     setControllerLayout(layout);
     setEditingController(false);
     return true;
@@ -1209,6 +1244,7 @@ export function StreamViewer({
       preferred.push("h264");
       const scale = window.devicePixelRatio || 1;
       await invoke("report_client_capabilities", {
+        fpsLimit: fpsLimitRef.current || null,
         codecs: preferred,
         nativeDecoder: includeNative,
         display: {
@@ -1224,6 +1260,7 @@ export function StreamViewer({
         },
       });
     }
+    reportScreen.current = () => { if (subscribed) void reportCapabilities(isAndroid).catch(() => {}); };
     let h264Config: DecoderConfigWithLatency = {
       codec: H264_CANDIDATE_STRINGS[0],
       optimizeForLatency: true,
@@ -1425,6 +1462,52 @@ export function StreamViewer({
       requestSyncKeyframe(reason);
     };
 
+    const configFor = (codecByte: number, size: VideoSize | null, fullChroma: string | null): VideoDecoderConfig | null => {
+      if (codecByte === CODEC_H264) return h264Config;
+      if (codecByte === CODEC_AV1) return av1Config;
+      const hevc = codecByte === CODEC_HEVC_444
+        ? hevc444Config && { ...hevc444Config, codec: fullChroma ?? hevc444Config.codec }
+        : codecByte === CODEC_HEVC_MAIN10 ? hevcMain10Config : isHevc(codecByte) ? hevcConfig : null;
+      return hevc && size
+        ? {
+            ...hevc,
+            codedWidth: size.width,
+            codedHeight: size.height,
+            displayAspectWidth: size.width,
+            displayAspectHeight: size.height,
+          }
+        : hevc;
+    };
+
+    decodeStill.current = async (bytes) => {
+      const codecByte = bytes[12];
+      const data = bytes.subarray(HEADER_SIZE_BYTES);
+      const size = isHevc(codecByte) ? hevcSequence(data) : null;
+      const config = configFor(codecByte, size, size?.chroma === 3 ? size.codec : null);
+      if (!config || typeof VideoDecoder === "undefined") throw new Error("This device can’t save a picture of this stream.");
+      const canvas = document.createElement("canvas");
+      let problem: unknown = new Error("The picture could not be decoded.");
+      const still = new VideoDecoder({
+        output: (frame) => {
+          canvas.width = frame.displayWidth;
+          canvas.height = frame.displayHeight;
+          canvas.getContext("2d")?.drawImage(frame, 0, 0);
+          frame.close();
+          problem = null;
+        },
+        error: (error) => { problem = error; },
+      });
+      try {
+        still.configure(config);
+        still.decode(new EncodedVideoChunk({ type: "key", timestamp: 0, data }));
+        await still.flush().catch(() => {});
+      } finally {
+        if (still.state !== "closed") still.close();
+      }
+      if (problem) throw problem;
+      return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("The picture could not be saved.")), "image/png"));
+    };
+
     const ensureDecoderForCodec = (codecByte: number): VideoDecoder | null => {
       if (rejectedCodecs.has(codecByte)) return null;
       if (typeof VideoDecoder === "undefined") {
@@ -1440,25 +1523,7 @@ export function StreamViewer({
         }
       }
 
-      const hevc = codecByte === CODEC_HEVC_444
-        ? hevc444Config && { ...hevc444Config, codec: fullChromaCodec ?? hevc444Config.codec }
-        : codecByte === CODEC_HEVC_MAIN10 ? hevcMain10Config : hevcConfig;
-      const config = isHevc(codecByte)
-        ? hevc &&
-          (hevcSize
-            ? {
-                ...hevc,
-                codedWidth: hevcSize.width,
-                codedHeight: hevcSize.height,
-                displayAspectWidth: hevcSize.width,
-                displayAspectHeight: hevcSize.height,
-              }
-            : hevc)
-        : codecByte === CODEC_H264
-          ? h264Config
-          : codecByte === CODEC_AV1
-            ? av1Config
-            : null;
+      const config = configFor(codecByte, hevcSize, fullChromaCodec);
       if (!config) {
         handleDecodeFailure(codecByte, "unsupported_codec");
         return null;
@@ -1884,7 +1949,12 @@ export function StreamViewer({
     return clearMouseMotion;
   }, [connected, inputBlocked, clearMouseMotion]);
 
+  const pointOnStream = useCallback((x: number, y: number) =>
+    canvasRef.current ? mapCanvasPointerNormalized(canvasRef.current, x, y, true) : null, []);
+  const pen = usePen(connected && !inputBlocked && !pointerLocked && !drawing && social.features.pen, pointOnStream);
+
   const handleCanvasPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (pen.take(event)) return;
     if (event.pointerType === "touch") {
       desktopTouch.move(event);
       return;
@@ -1915,6 +1985,7 @@ export function StreamViewer({
 
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     setOverlayVisible(false);
+    if (pen.take(event)) return;
     if (event.pointerType === "touch") {
       // On a Windows touch-screen PC a tap, like a click, sends Alt+Tab and Win to the host.
       keptByUser.current = false;
@@ -1979,6 +2050,7 @@ export function StreamViewer({
   };
 
   const handleCanvasPointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (pen.take(event)) return;
     if (event.pointerType === "touch") {
       desktopTouch.end(event);
       return;
@@ -2039,7 +2111,94 @@ export function StreamViewer({
     event.preventDefault();
   }, []);
 
+  /** Changes the settings of the game in use. */
+  function keepForGame(change: Partial<GameProfile>, name = game) {
+    if (!name) return;
+    const now = profiles[name] ?? { layout: controllerLayout, mbps: bitrateLimit >= MAX_STREAM_BITRATE_MBPS ? null : bitrateLimit, fps: fpsLimit };
+    const next = { ...profiles, [name]: { ...now, ...change } };
+    setProfiles(next);
+    storeProfiles(next);
+  }
+
+  function chooseGame(name: string | null) {
+    if (name === game) return;
+    if (!game) beforeGame.current = { mbps: bitrateLimit, fps: fpsLimit };
+    const { layout, mbps, fps } = name ? profiles[name] : { layout: loadControllerLayout(), ...beforeGame.current };
+    setGame(name);
+    setControllerLayout(layout);
+    setFpsLimit(fps);
+    const limit = Math.min(mbps ?? MAX_STREAM_BITRATE_MBPS, MAX_STREAM_BITRATE_MBPS);
+    if (limit !== bitrateLimit) void askForBitrate(limit);
+  }
+
+  function forgetGame(name: string) {
+    chooseGame(null);
+    const { [name]: _, ...rest } = profiles;
+    setProfiles(rest);
+    storeProfiles(rest);
+  }
+
+  // The host started a game from the Games list: its settings come with it.
+  const startGameSettings = useRef<(name: string) => void>(() => {});
+  startGameSettings.current = (name) => {
+    const known = profileFor(profiles, name);
+    if (!known || known === game) return;
+    chooseGame(known);
+    onNotice(`Using your settings for ${known}`);
+  };
+  useEffect(() => { if (social.playing) startGameSettings.current(social.playing); }, [social.playing]);
+
+  async function saveScreenshot() {
+    setSavingPicture(true);
+    try {
+      const bytes = normalizeBinaryFrame(await invoke("whole_picture"));
+      if (!bytes || !decodeStill.current) throw new Error("No picture arrived. Try again.");
+      const png = await toBase64(await decodeStill.current(bytes));
+      onNotice(`Saved to ${await invoke<string>("save_screenshot", { png })}`);
+    } catch (error) {
+      onNotice(`No screenshot: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setSavingPicture(false);
+    }
+  }
+
+  async function toggleRecording() {
+    try {
+      // The notice with the file's place comes once it is written.
+      if (recording) return await invoke("stop_recording");
+      await invoke("start_recording");
+      setRecording(true);
+      onNotice("Recording on this device.");
+    } catch (error) {
+      onNotice(`Not recording: ${String(error)}`);
+    }
+  }
+
+  const drawingFailed = useCallback((error: unknown) => {
+    setDrawing(false);
+    onNotice(`Can’t draw: ${String(error)}`);
+  }, [onNotice]);
+
+  const actions = [
+    { label: "Take a screenshot", short: "Screenshot", icon: <Camera size={18} className="shrink-0" />, disabled: savingPicture || !hasFirstFrame, run: () => void saveScreenshot() },
+    { label: recording ? "Stop recording" : "Record the stream", short: recording ? "Stop recording" : "Record", pressed: recording, icon: recording ? <Square size={17} /> : <Circle size={18} />, run: () => void toggleRecording() },
+    ...social.features.draw ? [{ label: "Draw on the host’s screen", short: "Draw", pressed: drawing, icon: <Pencil size={18} />, run: () => {
+      if (document.pointerLockElement) document.exitPointerLock();
+      setDrawing(!drawing);
+      closeOverlay();
+    } }] : [],
+    ...androidClient ? [{ label: "Small window", short: "Small window", icon: <PictureInPicture2 size={18} />, run: () => {
+      closeOverlay();
+      void invoke("enter_small_window").catch((error) => onNotice(String(error)));
+    } }] : [],
+  ];
+
   async function chooseBitrate(mbps: number) {
+    keepForGame({ mbps: mbps >= MAX_STREAM_BITRATE_MBPS ? null : mbps });
+    await askForBitrate(mbps);
+  }
+
+  async function askForBitrate(mbps: number) {
     setBitrateLimit(mbps);
     setBitrateFeedback(null);
     try {
@@ -2203,9 +2362,11 @@ export function StreamViewer({
           onAuxClick={(event) => event.preventDefault()}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={(event) => {
+            if (pen.take(event)) return;
             if (event.pointerType === "touch") desktopTouch.end(event, true);
             else releaseMouse();
           }}
+          onPointerLeave={(event) => void pen.take(event)}
           onLostPointerCapture={(event) => {
             if (event.pointerType === "touch") desktopTouch.end(event, true);
           }}
@@ -2239,6 +2400,12 @@ export function StreamViewer({
           </div>
         )}
       </div>
+
+      {connected && drawing && !inputBlocked && <>
+        <DrawLayer map={pointOnStream} onError={drawingFailed} />
+        <button type="button" data-stream-controls className="vmax-secondary absolute bottom-4 left-1/2 z-30 -translate-x-1/2"
+          onClick={() => setDrawing(false)}><Pencil size={15} /> Stop drawing</button>
+      </>}
 
       {touchAvailable && (
         <textarea
@@ -2521,16 +2688,6 @@ export function StreamViewer({
                   <Monitor size={19} />
                 </button>
               )}
-              {onOpenFriends && (
-                <button
-                  type="button"
-                  aria-label="Friends"
-                  title="Friends"
-                  onClick={onOpenFriends}
-                >
-                  <Users size={19} />
-                </button>
-              )}
               {fullscreen !== undefined && onToggleFullscreen && (
                 <button
                   type="button"
@@ -2550,6 +2707,14 @@ export function StreamViewer({
               >
                 <LogOut size={20} />
               </button>
+            </div>
+          )}
+          {overlayVisible && touchFirst && (
+            <div className="stream-toolbar col-span-3" role="toolbar" aria-label="Picture and drawing">
+              {actions.map(({ label, icon, run, ...state }) => (
+                <button key={label} type="button" aria-label={label} title={label} disabled={"disabled" in state && state.disabled}
+                  aria-pressed={"pressed" in state ? state.pressed : undefined} onClick={run}>{icon}</button>
+              ))}
             </div>
           )}
 
@@ -2643,6 +2808,54 @@ export function StreamViewer({
 
             {panelTab === "stream" && (
             <section className="stream-panel-section">
+              {!touchFirst && (
+                <div className="grid grid-cols-2 gap-2">
+                  {actions.map(({ label, short, icon, run, ...state }) => (
+                    <button key={label} type="button" className={touchButton} title={label} disabled={"disabled" in state && state.disabled}
+                      aria-pressed={"pressed" in state ? state.pressed : undefined} onClick={run}>{icon} {short}</button>
+                  ))}
+                </div>
+              )}
+              <label className="stream-setting">
+                Settings for
+                <select value={game ?? ""} onChange={(event) => chooseGame(event.target.value || null)}>
+                  <option value="">Every game</option>
+                  {Object.keys(profiles).sort().map((name) => <option key={name} value={name} translate="no">{name}</option>)}
+                </select>
+              </label>
+              {game ? (
+                <div className="stream-setting">
+                  <span className="text-xs text-zinc-400">Changes to the bitrate, frame rate and touch controller stay with this game.</span>
+                  <button type="button" className="vmax-secondary stream-small-button" onClick={() => forgetGame(game)}>Forget</button>
+                </div>
+              ) : (
+                <form className="stream-setting" key={social.playing} onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = String(new FormData(event.currentTarget).get("game")).trim();
+                  if (!name) return;
+                  beforeGame.current = { mbps: bitrateLimit, fps: fpsLimit };
+                  keepForGame({}, name);
+                  setGame(name);
+                }}>
+                  <label htmlFor="stream-game-name">Game</label>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <input id="stream-game-name" name="game" className="stream-number stream-game-name" maxLength={80} required placeholder="Name" defaultValue={social.playing ?? ""} />
+                    <button type="submit" className="vmax-secondary stream-small-button">Add</button>
+                  </span>
+                </form>
+              )}
+              <div className="stream-setting">
+                <span id="stream-fps-label">Frame rate</span>
+                <span className="text-zinc-400">{fpsLimit ? `At most ${fpsLimit} FPS` : "As fast as this screen"}</span>
+              </div>
+              <div className="stream-chips" role="group" aria-labelledby="stream-fps-label">
+                {FPS_PICKS.map((fps) => (
+                  <button key={fps} type="button" aria-pressed={fpsLimit === fps} onClick={() => {
+                    keepForGame({ fps });
+                    setFpsLimit(fps);
+                  }}>{fps || "Max"}</button>
+                ))}
+              </div>
               <div className="stream-setting">
                 <span id="stream-bitrate-label">Bitrate cap</span>
                 <span className="text-zinc-400">{bitrateLimit >= MAX_STREAM_BITRATE_MBPS ? "Host’s limit" : `${bitrateLimit} Mbps`}</span>
@@ -2815,7 +3028,6 @@ export function StreamViewer({
             </div>
             {!touchFirst && (
               <div className="stream-panel-foot">
-                {onOpenFriends && <button type="button" className="vmax-icon-button" aria-label="Friends" title="Friends" onClick={onOpenFriends}><Users size={16} /></button>}
                 <button type="button" className="vmax-icon-button" aria-label="Open settings" title="Settings" onClick={onOpenSettings}><Settings size={16} /></button>
                 <button type="button" className="vmax-secondary vmax-danger-button" data-danger aria-label="Disconnect" onClick={onDisconnect}><LogOut size={15} /> Disconnect</button>
               </div>

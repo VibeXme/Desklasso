@@ -37,12 +37,26 @@ pub mod text_focus_linux;
 pub mod touch_gamepad;
 #[cfg(target_os = "windows")]
 pub mod host_activity;
+#[cfg(target_os = "windows")]
+mod pen_windows;
 pub mod turn;
 
 /// Typed IPC input payload sent from Client frontend (`StreamViewer`) to Rust backend.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FrontendInputPayload {
+    Pen {
+        #[serde(rename = "xNorm")]
+        x_norm: f32,
+        #[serde(rename = "yNorm")]
+        y_norm: f32,
+        pressure: u16,
+        #[serde(rename = "tiltX")]
+        tilt_x: i8,
+        #[serde(rename = "tiltY")]
+        tilt_y: i8,
+        state: u8,
+    },
     MouseMoveRel {
         dx: i32,
         dy: i32,
@@ -83,6 +97,9 @@ pub enum FrontendInputPayload {
 impl From<FrontendInputPayload> for InputEvent {
     fn from(value: FrontendInputPayload) -> Self {
         match value {
+            FrontendInputPayload::Pen { x_norm, y_norm, pressure, tilt_x, tilt_y, state } => {
+                Self::Pen { x_norm, y_norm, pressure, tilt_x, tilt_y, state }
+            }
             FrontendInputPayload::MouseMoveRel { dx, dy } => Self::MouseMoveRel { dx, dy },
             FrontendInputPayload::MouseMoveAbs { x_norm, y_norm } => {
                 Self::MouseMoveAbs { x_norm, y_norm }
@@ -155,6 +172,9 @@ impl Default for DesktopArea {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub use cursor_linux::desktop_size;
+
 /// Where a tap lands in desktop pixels, when the desktop reports its size (X11).
 #[cfg(target_os = "linux")]
 pub fn tapped_pixel(x_norm: f32, y_norm: f32, area: Option<DesktopArea>) -> Option<(i32, i32)> {
@@ -181,6 +201,8 @@ use host_linux::inject as inject_native;
 pub struct HeldRemoteInputs {
     keys: std::collections::HashSet<u32>,
     buttons: std::collections::HashSet<u8>,
+    /// The state of a pen that is on or near the screen.
+    pen: Option<u8>,
     /// Highest sequence already applied from the unordered datagram lane, kept apart for
     /// mouse movement and each controller: a controller report must not make a mouse
     /// movement that left the viewer at the same moment look old and drop it.
@@ -464,7 +486,9 @@ pub fn desktop_point(
 impl HeldRemoteInputs {
     /// A key or mouse button is down right now.
     pub fn holding(&self) -> bool {
-        !self.keys.is_empty() || !self.buttons.is_empty()
+        !self.keys.is_empty()
+            || !self.buttons.is_empty()
+            || self.pen.is_some_and(|state| state & crate::protocol::PEN_CONTACT != 0)
     }
 
     pub fn release_all(&mut self) {
@@ -495,6 +519,10 @@ impl HeldRemoteInputs {
     }
 
     pub fn release_mouse(&mut self) {
+        if self.pen.take().is_some() {
+            let away = InputEvent::Pen { x_norm: 0.0, y_norm: 0.0, pressure: 0, tilt_x: 0, tilt_y: 0, state: 0 };
+            inject_native(&away, None);
+        }
         for button in self.buttons.drain() {
             inject_native(
                 &InputEvent::MouseButton {
@@ -549,6 +577,7 @@ impl HeldRemoteInputs {
             );
         }
         match *event {
+            InputEvent::Pen { state, .. } => self.pen = Some(state).filter(|state| *state != 0),
             InputEvent::Key {
                 scan_code, pressed, ..
             } if scan_code != 0 => {
@@ -726,6 +755,7 @@ mod win32 {
             return ok;
         }
         match *event {
+            InputEvent::Pen { .. } => super::pen_windows::inject(event, bounds),
             // Without NOCOALESCE Windows merges moves that queue up and a game that reads
             // the cursor sees uneven steps.
             InputEvent::MouseMoveRel { dx, dy } => {

@@ -56,7 +56,7 @@ pub fn is_annex_b_keyframe(codec: VideoCodec, data: &[u8]) -> bool {
 }
 
 /// Reads an AV1 `leb128` length, returning the value and the byte after it.
-fn read_leb128(data: &[u8], mut index: usize) -> Option<(usize, usize)> {
+pub(crate) fn read_leb128(data: &[u8], mut index: usize) -> Option<(usize, usize)> {
     let mut value = 0usize;
     let mut shift = 0u32;
     loop {
@@ -1760,6 +1760,48 @@ pub mod win {
                 "   {frames}/420 frames, encode median {:.1} ms, p95 {:.1} ms, worst {:.1} ms",
                 times[210], times[399], times[419]
             );
+        }
+
+        /// Writes a three second recording with sound per codec into VMAX_RECORDINGS, to try in a player.
+        #[test]
+        #[ignore]
+        fn recordings_to_play() {
+            use opus1::{Application, Channels, OpusEncoder, SampleRate};
+            let folder = std::path::PathBuf::from(std::env::var("VMAX_RECORDINGS").unwrap());
+            let _screen = crate::capture::win::test_screen();
+            let mut capturer = DxgiCapturer::new(1280, 720, None).unwrap();
+            let (w, h) = (capturer.encode_width as usize, capturer.encode_height as usize);
+            for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
+                let Some(mut encoder) = try_nvenc(&capturer, &[codec], 60, 8_000_000, Default::default()) else {
+                    eprintln!("no {codec:?} encoder; skipping");
+                    continue;
+                };
+                let mut sound = OpusEncoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio).unwrap();
+                let mut out = None;
+                for n in 0..180usize {
+                    // A white bar walks over a colour ramp.
+                    let picture: Vec<u8> = (0..w * h)
+                        .flat_map(|i| if (i % w).abs_diff(n * 7) < 20 { [255; 4] } else { [(i % w / 5) as u8, (i / w / 3) as u8, 60, 255] })
+                        .collect();
+                    unsafe { capturer.context.UpdateSubresource(capturer.texture(), 0, None, picture.as_ptr().cast(), (w * 4) as u32, 0) };
+                    let at = n as u64 * 1000 / 60;
+                    if let Some(unit) = encoder.encode(&mut capturer, at * 1000).unwrap() {
+                        let out = out.get_or_insert_with(|| {
+                            let setup = crate::matroska::decoder_setup(codec, &unit.payload).unwrap();
+                            let file = std::fs::File::create(folder.join(format!("{codec:?}.mkv"))).unwrap();
+                            crate::matroska::Matroska::new(file, codec, &setup, w as u16, h as u16).unwrap()
+                        });
+                        out.video(at, unit.is_keyframe, &unit.payload).unwrap();
+                    }
+                    if let Some(out) = &mut out {
+                        let tone: Vec<f32> = (0..960).flat_map(|i| [((n * 960 + i) as f32 * 0.0576).sin() * 0.3; 2]).collect();
+                        let mut packet = vec![0; 1500];
+                        let length = sound.encode(&tone, 960, &mut packet).unwrap();
+                        if n * 20 < 3000 { out.sound(n as u64 * 20, &packet[..length]).unwrap(); }
+                    }
+                }
+                out.unwrap().finish().unwrap();
+            }
         }
 
         /// Benchmark: 1080p30 moving frames through the MF encoder. Run with --ignored --nocapture.

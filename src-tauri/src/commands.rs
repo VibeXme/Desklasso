@@ -8,7 +8,7 @@ use crate::capture::{
     set_constant_fps, fit_resolution,
 };
 use crate::connections::{
-    SavedConnections, SavedDevice, normalize_endpoint, normalize_name, read_json, write_json,
+    SavedConnections, normalize_endpoint, read_json, write_json,
 };
 use crate::encoder::EncoderModePreference;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -26,7 +26,6 @@ use crate::network::{
     ConnectionPhase, CongestionSensitivity, NetworkConfig, NetworkEvent, NetworkTelemetry,
     OutboundVideoFrame, SessionHandle, SessionRole, SessionTx, TransportProtocol,
     start_client_session as net_start_client, start_host_session as net_start_host,
-    start_saved_client_session as net_start_saved_client,
 };
 use crate::protocol::{AudioCodec, AudioPacket, AudioPacketHeader, ControlMessage, InputEvent, InputPacket,
     VideoCodec, audio_flags};
@@ -842,7 +841,8 @@ fn guest_input_category(event: &InputEvent) -> u8 {
     match event {
         InputEvent::Key { .. } | InputEvent::Unicode { .. } => GUEST_KEYBOARD,
         InputEvent::GamepadState { .. } => GUEST_CONTROLLER,
-        InputEvent::MouseMoveRel { .. }
+        InputEvent::Pen { .. }
+        | InputEvent::MouseMoveRel { .. }
         | InputEvent::MouseMoveAbs { .. }
         | InputEvent::MouseButton { .. }
         | InputEvent::MouseWheel { .. }
@@ -919,8 +919,7 @@ impl ActivePipelineHandles {
 #[derive(Clone)]
 struct LastHostConfig {
     params: StartSessionParams,
-    saved_only: Option<bool>,
-    room_code: Option<String>,
+    room_code: String,
 }
 
 struct VideoDelivery {
@@ -979,6 +978,13 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The screen guests see, while hosting.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn shared_bounds(&self) -> Option<crate::input::DesktopBounds> {
+        let pipeline = self.active_pipeline.lock().ok()?;
+        *pipeline.as_ref()?.host_controls.as_ref()?.desktop_bounds.lock().ok()?
+    }
+
     pub fn stop_internet_on_exit(&self) {
         self.host_auto_rehost.store(false, Ordering::Release);
         #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
@@ -1269,7 +1275,7 @@ pub fn save_relay_secrets(
 
 /// Serializes a reassembled video frame with a fixed 16-byte header for zero-overhead
 /// binary IPC delivery into WebCodecs (`[u32 frame_id BE][u64 ts_us BE][u8 codec][u8 keyframe][u16 host_encode_us_div10 BE]`).
-fn build_video_ipc_frame(
+pub(crate) fn build_video_ipc_frame(
     frame_id: u32,
     timestamp_us: u64,
     codec: u8,
@@ -2420,6 +2426,9 @@ fn register_session<'a>(
         #[cfg(target_os = "android")]
         let touch = state.touch_gamepad.clone();
         let forwarder = tauri::async_runtime::spawn(async move {
+            let _recording = (ctx.role == SessionRole::Client).then_some(crate::recording::EndWithStream);
+            #[cfg(target_os = "windows")]
+            let _privacy = (ctx.role == SessionRole::Host).then_some(crate::privacy::ShowWhenDone);
             let mut guest_connected = false;
             let mut video_rx_count: u64 = 0;
             let mut audio_rx_count: u64 = 0;
@@ -2817,6 +2826,8 @@ fn register_session<'a>(
                     }
                     NetworkEvent::PlayerPresence(presence) => {
                         let _ = ctx.app.emit(crate::net::host::PLAYER_PRESENCE_EVENT, presence);
+                        #[cfg(target_os = "windows")]
+                        crate::privacy::guest(presence.slot, presence.joined);
                         // Whoever takes the seat next starts without the last guest's limits.
                         if let Some(host) = ctx.host_controls.as_ref() {
                             let blocked = presence.limits.map_or(host.default_blocked, |may| slot_block_mask(may.keyboard, may.mouse, may.controller));
@@ -2876,6 +2887,8 @@ fn register_session<'a>(
                         let is_live = phase == ConnectionPhase::Connected;
                         if ctx.role == SessionRole::Host && session_tx.hybrid.is_none() && guest_connected != is_live {
                             guest_connected = is_live;
+                            #[cfg(target_os = "windows")]
+                            crate::privacy::guest(0, is_live);
                             let _ = ctx.app.emit(
                                 "vmax://player-presence",
                                 serde_json::json!({ "slot": 0, "joined": is_live }),
@@ -2955,6 +2968,12 @@ fn register_session<'a>(
                             metadata.codec_id = crate::nvenc::CodecId::for_codec(codec).wire_id();
                         }
                         client_metrics.on_frame_meta(metadata);
+                        if ctx.role == SessionRole::Client && crate::recording::picture(&frame) {
+                            let _ = session_tx.control_tx.try_send(ControlMessage::RequestKeyframe {
+                                last_good_frame_id: None,
+                                reason: "recording".into(),
+                            });
+                        }
 
                         #[cfg(target_os = "android")]
                         if ctx.role == SessionRole::Client
@@ -3079,6 +3098,7 @@ fn register_session<'a>(
                     }
                     NetworkEvent::AudioPacketReceived(pkt) => {
                         audio_rx_count += 1;
+                        crate::recording::sound(&pkt);
                         if let Some(ref sink) = ctx.playback_sink
                             && let Ok(guard) = sink.lock()
                             && let Some(ref playback) = *guard
@@ -3461,6 +3481,8 @@ fn register_session<'a>(
             crate::social::end(&social, &voice);
             if ctx.role == SessionRole::Host && session_tx.hybrid.is_none() {
                 if guest_connected {
+                    #[cfg(target_os = "windows")]
+                    crate::privacy::guest(0, false);
                     let _ = ctx.app.emit(
                         "vmax://player-presence",
                         serde_json::json!({ "slot": 0, "joined": false }),
@@ -3498,7 +3520,6 @@ fn register_session<'a>(
                                     app_rehost.clone(),
                                     &state,
                                     cfg.params.clone(),
-                                    cfg.saved_only,
                                     Some(cfg.room_code.clone()),
                                     None,
                                     false,
@@ -3806,8 +3827,7 @@ async fn start_host_session_internal(
     app: AppHandle,
     state: &AppState,
     #[cfg_attr(not(target_os = "android"), allow(unused_mut))] mut params: StartSessionParams,
-    saved_only: Option<bool>,
-    rehost_room: Option<Option<String>>,
+    rehost_room: Option<String>,
     invited_client: Option<String>,
     owner_viewer: bool,
 ) -> Result<NetworkTelemetry, String> {
@@ -3848,19 +3868,10 @@ async fn start_host_session_internal(
     }
     let profile_endpoint = normalize_endpoint(&params.signaling_url)?;
     let auto = parse_transport_protocol(&params.protocol) == TransportProtocol::Auto
-        && !saved_only.unwrap_or(false) && invited_client.is_none();
+        && invited_client.is_none();
     if params.relay_only && !auto && !profile_endpoint.starts_with("wss://") {
         return Err("Relay-only hosting requires a wss:// Desklasso relay endpoint.".into());
     }
-    let saved_clients = if saved_only.unwrap_or(false) {
-        let clients = load_saved_connections(&app)?.allowed_clients(&profile_endpoint);
-        if clients.is_empty() {
-            return Err("Approve at least one saved client for this network first.".into());
-        }
-        Some(clients)
-    } else {
-        None
-    };
     let identity_file = app_data_file(&app, "device-identity.json")?;
     stop_active_internal(state).await;
 
@@ -3890,21 +3901,10 @@ async fn start_host_session_internal(
     cfg.host_codec = Some(codec);
     cfg.relay_only = params.relay_only;
     cfg.identity_file = Some(identity_file);
-    cfg.profile_endpoint = Some(profile_endpoint);
-    cfg.saved_clients = saved_clients;
     cfg.invited_client = invited_client.clone();
-    let room_code = if cfg.saved_clients.is_none() {
-        Some(
-            rehost_room
-                .flatten()
-                .unwrap_or_else(crate::signaling::generate_room_code),
-        )
-    } else {
-        None
-    };
-    cfg.host_room_code = room_code.clone();
+    let room_code = rehost_room.unwrap_or_else(crate::signaling::generate_room_code);
+    cfg.host_room_code = Some(room_code.clone());
     if !auto && (managed_tunnel
-        || cfg.saved_clients.is_some()
         || cfg.invited_client.is_some()
         || cfg.relay_only)
     {
@@ -4029,7 +4029,6 @@ async fn start_host_session_internal(
     if let Ok(mut last_cfg) = state.last_host_config.lock() {
         *last_cfg = Some(LastHostConfig {
             params,
-            saved_only,
             room_code,
         });
     }
@@ -4063,9 +4062,8 @@ pub async fn start_host_session(
     app: AppHandle,
     state: State<'_, AppState>,
     params: StartSessionParams,
-    saved_only: Option<bool>,
 ) -> Result<NetworkTelemetry, String> {
-    start_host_session_internal(app, &state, params, saved_only, None, None, false).await
+    start_host_session_internal(app, &state, params, None, None, false).await
 }
 
 pub(crate) async fn expire_waiting_invite(app: &AppHandle, route: &str) {
@@ -4086,7 +4084,7 @@ pub(crate) async fn host_approved_device(
     same_account: bool,
 ) -> Result<String, String> {
     let state = app.state::<AppState>();
-    start_host_session_internal(app.clone(), &state, params, None, None, Some(fingerprint), same_account).await?;
+    start_host_session_internal(app.clone(), &state, params, None, Some(fingerprint), same_account).await?;
     let route = tokio::time::timeout(Duration::from_secs(12), async {
         loop {
             let snapshot = get_network_snapshot(app.state::<AppState>()).await?;
@@ -4125,42 +4123,20 @@ pub async fn join_session(
     state: State<'_, AppState>,
     invite_input: String,
     params: StartSessionParams,
-    saved_host: Option<String>,
 ) -> Result<NetworkTelemetry, String> {
     state.host_auto_rehost.store(false, Ordering::Release);
     let _lifecycle = state.session_lifecycle.lock().await;
-    let device = if let Some(fingerprint) = saved_host {
-        let device = load_saved_connections(&app)?
-            .devices
-            .into_iter()
-            .find(|peer| peer.role == SessionRole::Host && peer.fingerprint == fingerprint)
-            .ok_or_else(|| "Saved host no longer exists.".to_string())?;
-        let key = device
-            .resume_key
-            .ok_or_else(|| "This host needs a new invite before reconnecting.".to_string())?;
-        Some((device.endpoint, device.fingerprint, key))
-    } else {
-        None
-    };
     let identity_file = app_data_file(&app, "device-identity.json")?;
     stop_active_internal(&state).await;
 
-    let endpoint = device
-        .as_ref()
-        .map_or_else(|| params.signaling_url.clone(), |device| device.0.clone());
-    let mut cfg = build_network_config(endpoint, &params, SessionRole::Client);
+    let mut cfg = build_network_config(params.signaling_url.clone(), &params, SessionRole::Client);
     cfg.viewer_codecs = state.client_codecs.lock().ok().map(|codecs| codecs.clone()).unwrap_or_default();
     cfg.identity_file = Some(identity_file);
-    if device.is_some() {
-        cfg.protocol = TransportProtocol::Quic;
-    }
     let protocol = cfg.protocol;
 
-    let handle = match device {
-        Some((_, fingerprint, key)) => net_start_saved_client(cfg, fingerprint, key).await,
-        None => net_start_client(cfg, invite_input).await,
-    }
-    .map_err(|e| e.to_string())?;
+    let handle = net_start_client(cfg, invite_input)
+        .await
+        .map_err(|e| e.to_string())?;
     let initial = handle.telemetry.lock().await.clone();
 
     let playback = match start_client_audio_playback() {
@@ -4277,151 +4253,6 @@ pub enum SavedConnectionUpdate {
     RemoveNetwork {
         endpoint: String,
     },
-    RememberPeer {
-        name: String,
-    },
-    SetDeviceAutomatic {
-        role: SessionRole,
-        fingerprint: String,
-        enabled: bool,
-    },
-    RemoveDevice {
-        role: SessionRole,
-        fingerprint: String,
-    },
-    SetAutoHost {
-        endpoint: Option<String>,
-    },
-    AcceptFriendRequest {
-        fingerprint: String,
-    },
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FriendInbox {
-    requests: Vec<String>,
-    error: Option<String>,
-}
-
-#[tauri::command]
-pub async fn friend_inbox(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<FriendInbox, String> {
-    let saved = load_saved_connections(&app)?;
-    let identity = app_data_file(&app, "device-identity.json")?;
-    let mut endpoints = std::collections::BTreeMap::<String, Vec<String>>::new();
-    for friend in saved
-        .devices
-        .iter()
-        .filter(|peer| peer.role == SessionRole::Client)
-    {
-        let clients = endpoints.entry(friend.endpoint.clone()).or_default();
-        if friend.automatic {
-            clients.push(friend.fingerprint.clone());
-        }
-    }
-    let results =
-        futures_util::future::join_all(endpoints.into_iter().map(|(endpoint, clients)| {
-            let identity = identity.clone();
-            let app = &app;
-            let state = &*state;
-            async move {
-                let effective = ensure_local_relay_if_local(app, state, &endpoint).await?;
-                let (requests, _) = crate::network::friend_relay_command(
-                    identity,
-                    &effective,
-                    crate::signaling::FriendCommand::Inbox { clients },
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-                Ok::<_, String>((endpoint, requests))
-            }
-        }))
-        .await;
-    let mut inbox = FriendInbox {
-        requests: Vec::new(),
-        error: None,
-    };
-    for result in results {
-        match result {
-            Ok((endpoint, requests)) => {
-                inbox
-                    .requests
-                    .extend(requests.into_iter().filter(|fingerprint| {
-                        saved.devices.iter().any(|friend| {
-                            friend.role == SessionRole::Client
-                                && !friend.automatic
-                                && friend.endpoint == endpoint
-                                && &friend.fingerprint == fingerprint
-                        })
-                    }))
-            }
-            Err(error) => inbox.error = Some(error),
-        }
-    }
-    Ok(inbox)
-}
-
-#[tauri::command]
-pub async fn friend_access(
-    app: AppHandle,
-    fingerprint: String,
-    request: bool,
-) -> Result<bool, String> {
-    let peer = load_saved_connections(&app)?
-        .devices
-        .into_iter()
-        .find(|peer| {
-            peer.role == SessionRole::Host
-                && peer.fingerprint == fingerprint
-                && peer.resume_key.is_some()
-        })
-        .ok_or_else(|| {
-            "Join this friend's invite and save them before requesting access.".to_string()
-        })?;
-    let command = if request {
-        crate::signaling::FriendCommand::Request {
-            host: peer.fingerprint,
-        }
-    } else {
-        crate::signaling::FriendCommand::Status {
-            host: peer.fingerprint,
-        }
-    };
-    crate::network::friend_relay_command(
-        app_data_file(&app, "device-identity.json")?,
-        &peer.endpoint,
-        command,
-    )
-    .await
-    .map(|(_, approved)| approved)
-    .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub async fn dismiss_friend_request(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    fingerprint: String,
-) -> Result<(), String> {
-    let peer = load_saved_connections(&app)?
-        .devices
-        .into_iter()
-        .find(|peer| peer.role == SessionRole::Client && peer.fingerprint == fingerprint)
-        .ok_or_else(|| "This friend is no longer saved.".to_string())?;
-    let endpoint = ensure_local_relay_if_local(&app, &state, &peer.endpoint).await?;
-    crate::network::friend_relay_command(
-        app_data_file(&app, "device-identity.json")?,
-        &endpoint,
-        crate::signaling::FriendCommand::Resolve {
-            client: peer.fingerprint,
-        },
-    )
-    .await
-    .map(|_| ())
-    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -4430,7 +4261,7 @@ pub async fn get_saved_connections(
     state: State<'_, AppState>,
 ) -> Result<SavedConnections, String> {
     let _lifecycle = state.session_lifecycle.lock().await;
-    Ok(load_saved_connections(&app)?.view())
+    load_saved_connections(&app)
 }
 
 #[tauri::command]
@@ -4441,14 +4272,6 @@ pub async fn update_saved_connections(
 ) -> Result<SavedConnections, String> {
     let _lifecycle = state.session_lifecycle.lock().await;
     let mut saved = load_saved_connections(&app)?;
-    let original = saved.clone();
-    let accepting_request = matches!(&update, SavedConnectionUpdate::AcceptFriendRequest { .. });
-    let snapshot = if let Some(telemetry) = state.telemetry.lock().await.clone() {
-        telemetry.lock().await.clone()
-    } else {
-        NetworkTelemetry::default()
-    };
-
     match update {
         SavedConnectionUpdate::SaveNetwork { name, endpoint } => {
             saved.save_network(name, endpoint)?
@@ -4458,126 +4281,10 @@ pub async fn update_saved_connections(
                 .networks
                 .retain(|network| network.endpoint != endpoint);
         }
-        SavedConnectionUpdate::RememberPeer { name } => {
-            if snapshot.phase != ConnectionPhase::Connected || !snapshot.peer_savable {
-                return Err("Connect over authenticated QUIC before saving this device.".into());
-            }
-            let peer = snapshot
-                .trusted_peer
-                .as_ref()
-                .ok_or_else(|| "Peer identity unavailable.".to_string())?;
-            let role = match snapshot.role {
-                Some(SessionRole::Host) => SessionRole::Client,
-                Some(SessionRole::Client) => SessionRole::Host,
-                None => return Err("No active peer.".into()),
-            };
-            saved.remember(SavedDevice {
-                name: normalize_name(&name)?,
-                role,
-                fingerprint: peer.fingerprint.clone(),
-                endpoint: normalize_endpoint(&peer.endpoint)?,
-                automatic: false,
-                resume_key: peer.resume_key.clone(),
-            })?;
-        }
-        SavedConnectionUpdate::SetDeviceAutomatic {
-            role,
-            fingerprint,
-            enabled,
-        } => {
-            saved.set_device_automatic(role, &fingerprint, enabled)?;
-        }
-        SavedConnectionUpdate::RemoveDevice { role, fingerprint } => {
-            saved
-                .devices
-                .retain(|peer| peer.role != role || peer.fingerprint != fingerprint);
-        }
-        SavedConnectionUpdate::AcceptFriendRequest { fingerprint } => {
-            if !cfg!(any(target_os = "windows", target_os = "linux")) {
-                return Err("Hosting requires a Windows or Linux PC.".into());
-            }
-            let endpoint = saved
-                .devices
-                .iter()
-                .find(|peer| peer.role == SessionRole::Client && peer.fingerprint == fingerprint)
-                .map(|peer| peer.endpoint.clone())
-                .ok_or_else(|| "This friend is no longer saved.".to_string())?;
-            saved.set_device_automatic(SessionRole::Client, &fingerprint, true)?;
-            saved.auto_host_endpoint = Some(endpoint);
-        }
-        SavedConnectionUpdate::SetAutoHost { endpoint } => {
-            if let Some(endpoint) = endpoint {
-                if !cfg!(any(target_os = "windows", target_os = "linux")) {
-                    return Err("Automatic hosting requires a Windows or Linux PC.".into());
-                }
-                let endpoint = normalize_endpoint(&endpoint)?;
-                if saved.allowed_clients(&endpoint).is_empty() {
-                    return Err("Approve a saved client for this network first.".into());
-                }
-                saved.auto_host_endpoint = Some(endpoint);
-                for peer in saved
-                    .devices
-                    .iter_mut()
-                    .filter(|peer| peer.role == SessionRole::Host)
-                {
-                    peer.automatic = false;
-                }
-            } else {
-                saved.auto_host_endpoint = None;
-            }
-        }
-    }
-    if saved
-        .auto_host_endpoint
-        .as_ref()
-        .is_some_and(|endpoint| saved.allowed_clients(endpoint).is_empty())
-    {
-        saved.auto_host_endpoint = None;
     }
     write_json(&app_data_file(&app, "saved-connections.json")?, &saved)
         .map_err(|err| err.to_string())?;
-    if accepting_request
-        && snapshot.role == Some(SessionRole::Host)
-        && snapshot.phase == ConnectionPhase::Connected
-        && let Some(endpoint) = saved.auto_host_endpoint.as_ref()
-        && let Ok(mut config) = state.last_host_config.lock()
-        && let Some(config) = config.as_mut()
-    {
-        config.params.signaling_url = endpoint.clone();
-        config.params.relay_only &= endpoint.starts_with("wss://");
-        config.saved_only = Some(true);
-    }
-    let approved = |profiles: &SavedConnections| {
-        profiles
-            .devices
-            .iter()
-            .filter(|peer| peer.role == SessionRole::Client && peer.automatic)
-            .map(|peer| (peer.fingerprint.clone(), peer.endpoint.clone()))
-            .collect::<Vec<_>>()
-    };
-    if snapshot.role == Some(SessionRole::Host)
-        && (snapshot.saved_session || accepting_request)
-        && (!accepting_request || snapshot.phase == ConnectionPhase::WaitingForPeer)
-        && (approved(&saved) != approved(&original)
-            || saved.auto_host_endpoint != original.auto_host_endpoint)
-    {
-        state.host_auto_rehost.store(false, Ordering::Release);
-        stop_active_internal(&state).await;
-        let _ = app.emit(
-            "vmax://telemetry",
-            NetworkTelemetry {
-                phase: ConnectionPhase::Disconnected,
-                role: Some(SessionRole::Host),
-                saved_session: true,
-                ..NetworkTelemetry::default()
-            },
-        );
-        let _ = app.emit(
-            "vmax://hardware-telemetry",
-            HardwareTelemetryPayload::default(),
-        );
-    }
-    Ok(saved.view())
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -4744,7 +4451,7 @@ pub async fn send_input_event(
     let pkt = build_input_packet(seq, input);
     // A position is replaced by the next one, so a full queue may drop it. Relative
     // movement adds up: dropping it would lose part of a turn, so it waits for room.
-    if matches!(pkt.event, InputEvent::MouseMoveAbs { .. })
+    if matches!(pkt.event, InputEvent::MouseMoveAbs { .. } | InputEvent::Pen { state: crate::protocol::PEN_IN_RANGE, .. })
         || matches!(
             pkt.event,
             InputEvent::TouchPointer {
@@ -5197,6 +4904,7 @@ pub async fn report_client_capabilities(
     codecs: Vec<VideoCodec>,
     display: Option<crate::handshake::ClientDisplay>,
     native_decoder: Option<bool>,
+    fps_limit: Option<u16>,
 ) -> Result<(), String> {
     let mut normalized = codecs;
     // The WebView's measured rate is often 60 on a 120 Hz phone, which capped streams at 60 FPS.
@@ -5220,6 +4928,13 @@ pub async fn report_client_capabilities(
     });
     #[cfg(not(target_os = "android"))]
     let _ = native_decoder;
+    // Hosts pace the stream by the viewer's screen, so a slower screen is a frame rate limit.
+    let display = display.map(|mut display| {
+        if let Some(limit) = fps_limit.filter(|limit| *limit >= 30) {
+            display.max_refresh_hz = if display.max_refresh_hz == 0 { limit } else { display.max_refresh_hz.min(limit) };
+        }
+        display
+    });
     if !normalized.contains(&VideoCodec::H264) {
         normalized.push(VideoCodec::H264);
     }

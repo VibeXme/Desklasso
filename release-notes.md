@@ -1,3 +1,20 @@
+## Desklasso 7.13.0
+
+**Nine new things, for hosts and viewers.** They are new and haven't been tried on many devices yet. Tell us if one doesn't work for you.
+- Screenshots and recordings: save the stream you are watching, with sound, on your own device. Recordings are .mkv files.
+- Point and draw: draw on the shared screen without taking control. Lines fade after a few seconds.
+- Settings per game: each game can have its own bitrate, frame rate and on-screen controller. They are used by themselves when you start the game from the Games list.
+- Wake up: start a sleeping PC of yours from the Connect page. Its network card must allow it, and from outside your home another of your devices has to be on there with Desklasso open.
+- Hide this screen (Windows hosts): your monitor stays black while someone is connected. The Start menu and notifications can still show.
+- Lock when guests leave (Windows hosts).
+- Aim by turning the phone, on top of the on-screen controller. Turn it on in the controller's editor.
+- On Android, the stream goes on in a small window over other apps, and the shared clipboard works for text.
+- Pens keep their pressure, tilt and eraser on the host.
+
+Drawing and pens need this version on both sides.
+
+**Saved devices are gone.** Connect to people through Friends or an invite link instead. Your own signed-in devices still show up as before.
+
 ## Desklasso 7.12.0
 
 **Desklasso now has a Chromebook version, for Intel, AMD and ARM models.**

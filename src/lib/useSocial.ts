@@ -12,7 +12,7 @@ import { chatAvatar, chatPreview } from "./avatar";
 const PART_BYTES = 64 * 1024;
 const VOICE_OFF = { joined: false, muted: false, deafened: false };
 
-function toBase64(part: Blob): Promise<string> {
+export function toBase64(part: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");

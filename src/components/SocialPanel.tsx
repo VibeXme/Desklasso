@@ -122,11 +122,8 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
             <button type="button" className="vmax-secondary" disabled={social.voiceBusy} title="Headphones stop echo"
               onClick={() => void setVoice({ joined: true, muted: false, deafened: false })}><Mic size={15} /> Join voice</button>
           )}
-          {/* A phone picks its own microphone and speaker, so there it only has volumes. */}
-          {(!PHONE || (voice.joined && others.length > 0)) && (
-            <button type="button" className="vmax-icon-button" aria-label="Voice and sharing options" title="Voice and sharing options" aria-expanded={options} aria-pressed={options}
-              onClick={() => setOpen(options ? null : "options")}><SlidersHorizontal size={16} /></button>
-          )}
+          <button type="button" className="vmax-icon-button" aria-label="Voice and sharing options" title="Voice and sharing options" aria-expanded={options} aria-pressed={options}
+            onClick={() => setOpen(options ? null : "options")}><SlidersHorizontal size={16} /></button>
           <button type="button" className="vmax-icon-button" aria-label="Games" title="Games on the host" aria-expanded={open === "games"} aria-pressed={open === "games"}
             onClick={() => setOpen(open === "games" ? null : "games")}><Gamepad2 size={16} /></button>
           {!PHONE && (
@@ -139,8 +136,9 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
       {open === "games" && <Games social={social} tools={tools} />}
       {options && (
         <div className="vmax-voice-options" role="group" aria-label="Voice and sharing options">
+          <Check label="Shared clipboard" hint={PHONE ? "Text you copy goes to the others in the stream." : "Text and pictures you copy go to the others in the stream."} checked={tools.clipboard} onChange={tools.setClipboard} />
+          {/* A phone picks its own microphone and speaker. */}
           {!PHONE && <>
-            <Check label="Shared clipboard" hint="Text and pictures you copy go to the others in the stream." checked={tools.clipboard} onChange={tools.setClipboard} />
             <SoundDevices />
             <div className="vmax-row-tight">
               <Check label="Push to talk" checked={tools.pushToTalk} onChange={tools.setPushToTalk} />

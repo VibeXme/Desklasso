@@ -19,6 +19,7 @@ object VmaxScreen {
     @JvmStatic
     fun setStreaming(activity: Activity, webView: WebView, active: Boolean) {
         VmaxGamepad.setStreaming(activity, active)
+        VmaxPhone.setStreaming(activity, webView, active)
         val window = activity.window ?: return
         val controller = WindowCompat.getInsetsController(window, webView)
         val observer = window.decorView.viewTreeObserver
@@ -54,6 +55,12 @@ object VmaxScreen {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    /** Puts the stream in a small window over other apps. */
+    @JvmStatic
+    fun setSmallWindow(activity: Activity, webView: WebView, active: Boolean) {
+        if (active) VmaxPhone.enterSmallWindow(activity)
     }
 
     /** Captures a USB or Bluetooth mouse for the stream, or releases it. */

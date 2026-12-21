@@ -1220,3 +1220,7 @@ html.vmax-game-overlay :is(body, #root)::before, html.vmax-game-overlay :is(body
 .game-overlay p[data-speaking="true"] .vmax-avatar { box-shadow: 0 0 0 2px #3ddc84; }
 .game-overlay .game-overlay-stats { padding: 2px 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .game-overlay-line span:last-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+
+/* Android shows the whole app in a small window: only the picture fits. */
+html.vmax-small-window .vmax-stream > :not(:first-child) { display: none !important; }
+.stream-game-name { width: 9rem; min-width: 0; text-align: left; }

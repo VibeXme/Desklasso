@@ -41,11 +41,14 @@ export type SocialEvent =
     | { type: "file_offer"; id: number; name: string; size: number; preview?: string | null }
     | { type: "games"; on: boolean; first: boolean; list: Game[] }
     | { type: "game_started"; name: string }
+    | ({ type: "features" } & HostFeatures)
     | { type: "file_accept" | "file_cancel"; id: number }
     | { type: "voice" } }
   | { from: number; id: number; received: number; path: string | null };
 
 export interface Game { id: number; name: string }
+/** What this host takes from a guest besides mouse, keyboard and controller. */
+export interface HostFeatures { pen: boolean; draw: boolean }
 
 export interface SocialState {
   /** My own id, or null without a room that can chat. */
@@ -54,9 +57,12 @@ export interface SocialState {
   items: ChatItem[];
   /** The host's games once asked for; `on` is false while the host does not share them. */
   games: { on: boolean; list: Game[] } | null;
+  /** The game the host started last because someone here asked. */
+  playing: string | null;
+  features: HostFeatures;
 }
 
-export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [], games: null };
+export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [], games: null, playing: null, features: { pen: false, draw: false } };
 /** Old lines go first. */
 const MAX_ITEMS = 300;
 
@@ -117,7 +123,9 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
     case "games":
       return { ...state, games: { on: message.on, list: message.first ? message.list : [...state.games?.list ?? [], ...message.list] } };
     case "game_started":
-      return addItem(state, { ...about, kind: "text", text: `started ${message.name}` });
+      return { ...addItem(state, { ...about, kind: "text", text: `started ${message.name}` }), playing: message.name };
+    case "features":
+      return { ...state, features: { pen: message.pen === true, draw: message.draw === true } };
     case "file_cancel":
       return setTransfer(state, from, message.id, "stopped");
     default:

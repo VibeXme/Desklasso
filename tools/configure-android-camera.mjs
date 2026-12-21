@@ -48,6 +48,10 @@ updatedManifest = updatedManifest.replace(configChanges, (_, current) => {
   const extra = ["navigation", "touchscreen", "density", "fontScale", "layoutDirection", "colorMode"];
   return `android:configChanges="${[...new Set([...current.split("|"), ...extra])].join("|")}"`;
 });
+// A stream can go on in a small window over other apps (VmaxPhone).
+if (!updatedManifest.includes("android:supportsPictureInPicture")) {
+  updatedManifest = updatedManifest.replace(configChanges, (all) => `android:supportsPictureInPicture="true"\n            ${all}`);
+}
 if (!updatedManifest.includes("VmaxHost$SharingService")) {
   const service = `        <service android:name=".VmaxHost$SharingService" android:exported="false" android:foregroundServiceType="mediaProjection" />\n`;
   const end = updatedManifest.lastIndexOf("    </application>");
@@ -79,6 +83,7 @@ copyFileSync(new URL("./VmaxScreen.kt", import.meta.url), new URL("./java/com/vm
 copyFileSync(new URL("./VmaxUpdater.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxUpdater.kt", manifest));
 copyFileSync(new URL("./VmaxHost.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxHost.kt", manifest));
 copyFileSync(new URL("./VmaxGamepad.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxGamepad.kt", manifest));
+copyFileSync(new URL("./VmaxPhone.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxPhone.kt", manifest));
 copyFileSync(new URL("./VmaxPointer.kt", import.meta.url), new URL("./java/com/vmax/app/VmaxPointer.kt", manifest));
 
 // The PC's icon. Without an adaptive icon Android puts the picture on a white plate.
@@ -125,6 +130,7 @@ const screenRule = `
     public static void setStreaming(android.app.Activity, android.webkit.WebView, boolean);
     public static void setKeyboard(android.app.Activity, android.webkit.WebView, boolean);
     public static void setMouseCapture(android.app.Activity, android.webkit.WebView, boolean);
+    public static void setSmallWindow(android.app.Activity, android.webkit.WebView, boolean);
 }
 `;
 if (!readFileSync(proguard, "utf8").includes(screenRule)) appendFileSync(proguard, screenRule);
@@ -144,6 +150,13 @@ const pointerRule = `
 }
 `;
 if (!readFileSync(proguard, "utf8").includes(pointerRule)) appendFileSync(proguard, pointerRule);
+const phoneRule = `
+# Rust uses the small window, the clipboard and the gallery by these names.
+-keep class com.vmax.app.VmaxPhone {
+    public static *;
+}
+`;
+if (!readFileSync(proguard, "utf8").includes(phoneRule)) appendFileSync(proguard, phoneRule);
 const existingRules = readFileSync(proguard, "utf8");
 const priorRule = /\n# Rust resolves these static callbacks by their JVM names and descriptors\.\r?\n-keep class com\.vmax\.app\.VmaxLowLatencyDecoder \{[^}]*\}\r?\n/;
 if (!existingRules.includes(decoderRule)) {

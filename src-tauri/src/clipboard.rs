@@ -1,21 +1,18 @@
 //! Shares copied text and pictures between the host and its viewers. Off until the user turns it
 //! on, and then only for what is copied from that moment on.
-//! shortcut: not on Android, where the clipboard needs its own plugin.
+//! shortcut: text only on Android, whose clipboard hands out pictures as links to other apps' files;
+//! read those through its content resolver if someone asks for it.
 
-#[cfg(desktop)]
 use crate::{commands::AppState, social::{self, SocialMessage}};
-#[cfg(desktop)]
 use std::{
     sync::{Mutex, atomic::{AtomicU32, Ordering}},
     time::Duration,
 };
 
 /// Odd while sharing. Each change ends the watcher of the one before.
-#[cfg(desktop)]
 static TURN: AtomicU32 = AtomicU32::new(0);
 /// What was copied or received last (a picture as its hash), so nothing is sent back to where it
 /// came from.
-#[cfg(desktop)]
 static LAST: Mutex<String> = Mutex::new(String::new());
 
 /// In characters. One packet holds a part even when every character needs escaping.
@@ -78,59 +75,61 @@ impl Parts {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(target_os = "android")]
+static PHONE: Mutex<Option<std::sync::Arc<crate::phone::Phone>>> = Mutex::new(None);
+
+#[cfg(target_os = "android")]
+fn phone() -> Option<std::sync::Arc<crate::phone::Phone>> {
+    PHONE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn sharing() -> bool {
     TURN.load(Ordering::Acquire) % 2 == 1
 }
 
 #[tauri::command]
 pub async fn set_clipboard_sharing(app: tauri::AppHandle, on: bool) -> Result<(), String> {
-    #[cfg(desktop)]
-    {
-        let turn = TURN.load(Ordering::Acquire);
-        if (turn % 2 == 1) == on {
-            return Ok(());
-        }
-        TURN.store(turn + 1, Ordering::Release);
-        if on {
-            std::thread::Builder::new()
-                .name("vmax-clipboard".into())
-                .spawn(move || watch(&app, turn + 1))
-                .map_err(|error| error.to_string())?;
-        }
-        Ok(())
+    let turn = TURN.load(Ordering::Acquire);
+    if (turn % 2 == 1) == on {
+        return Ok(());
     }
-    #[cfg(not(desktop))]
-    {
-        let _ = app;
-        if on { Err("The shared clipboard is for computers".into()) } else { Ok(()) }
+    #[cfg(target_os = "android")]
+    if on {
+        let phone = crate::phone::Phone::new(&app).await?;
+        *PHONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(phone.into());
     }
+    TURN.store(turn + 1, Ordering::Release);
+    if on {
+        std::thread::Builder::new()
+            .name("vmax-clipboard".into())
+            .spawn(move || watch(&app, turn + 1))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// Something another person in the stream copied.
-#[cfg(desktop)]
 pub fn receive(app: &tauri::AppHandle, copied: Copied) {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
     let app = app.clone();
     std::thread::spawn(move || {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if !sharing() {
             return;
         }
-        let written = match &copied {
-            Copied::Text(text) if *text == *last => return,
-            Copied::Text(text) => app.clipboard().write_text(text.clone()).map_err(|error| error.to_string()),
-            Copied::Picture(png) => unpack(png).and_then(|(rgba, width, height)| {
-                app.clipboard()
-                    .write_image(&tauri::image::Image::new_owned(rgba, width, height))
-                    .map_err(|error| error.to_string())
-            }),
-        };
+        if matches!(&copied, Copied::Text(text) if *text == *last) {
+            return;
+        }
+        let written = write(&app, &copied);
         if let Err(error) = written {
             tracing::warn!(%error, "what someone copied could not be put on this clipboard");
             return;
         }
+        #[cfg(target_os = "android")]
+        if let Copied::Text(text) = copied {
+            *last = text;
+        }
         // The system may give it back with other line ends or transparency.
+        #[cfg(desktop)]
         if let Some((mark, _)) = read(&app) {
             *last = mark;
         }
@@ -138,8 +137,28 @@ pub fn receive(app: &tauri::AppHandle, copied: Copied) {
 }
 
 #[cfg(desktop)]
+fn write(app: &tauri::AppHandle, copied: &Copied) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    match copied {
+        Copied::Text(text) => app.clipboard().write_text(text.clone()).map_err(|error| error.to_string()),
+        Copied::Picture(png) => {
+            let (rgba, width, height) = unpack(png)?;
+            app.clipboard().write_image(&tauri::image::Image::new_owned(rgba, width, height)).map_err(|error| error.to_string())
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn write(_: &tauri::AppHandle, copied: &Copied) -> Result<(), String> {
+    match copied {
+        Copied::Text(text) => phone().ok_or("not sharing")?.copy(text),
+        Copied::Picture(_) => Err("pictures are for computers".into()),
+    }
+}
+
 enum Content {
     Text,
+    #[cfg(desktop)]
     Picture(Vec<u8>, u32, u32),
 }
 
@@ -157,6 +176,11 @@ fn read(app: &tauri::AppHandle) -> Option<(String, Content)> {
     let (width, height) = (image.width(), image.height());
     let mark = format!("picture {width} {}", hex::encode(sha2::Sha256::digest(image.rgba())));
     Some((mark, Content::Picture(image.rgba().to_vec(), width, height)))
+}
+
+#[cfg(target_os = "android")]
+fn read(_: &tauri::AppHandle) -> Option<(String, Content)> {
+    phone()?.copied_text().filter(|text| !text.is_empty()).map(|text| (text, Content::Text))
 }
 
 /// PNG in base64, or `None` when it is too big to share.
@@ -192,7 +216,6 @@ fn unpack(text: &str) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((rgba, width, height))
 }
 
-#[cfg(desktop)]
 fn watch(app: &tauri::AppHandle, turn: u32) {
     use tauri::Manager;
     let mut change = None;
@@ -201,6 +224,12 @@ fn watch(app: &tauri::AppHandle, turn: u32) {
         let now = change_number();
         if now.is_none() || now != change {
             change = now;
+            // Android says so on screen when an app reads the clipboard: only for a new copy.
+            if first && cfg!(target_os = "android") {
+                first = now.is_none();
+                std::thread::sleep(Duration::from_millis(300));
+                continue;
+            }
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
             let copied = if is_secret() { None } else { read(app) };
             // Asked again: a password may have been copied while this was read.
@@ -211,6 +240,7 @@ fn watch(app: &tauri::AppHandle, turn: u32) {
                 if !first {
                     let (picture, parts) = match content {
                         Content::Text => (false, split(&mark)),
+                        #[cfg(desktop)]
                         Content::Picture(rgba, width, height) => {
                             (true, pack(&rgba, width, height).map(|text| split_picture(&text)).unwrap_or_default())
                         }
@@ -224,7 +254,6 @@ fn watch(app: &tauri::AppHandle, turn: u32) {
     }
 }
 
-#[cfg(desktop)]
 async fn send(state: &AppState, picture: bool, parts: Vec<String>) {
     if !picture && parts.len() > MAX_PARTS {
         return;
@@ -245,16 +274,17 @@ async fn send(state: &AppState, picture: bool, parts: Vec<String>) {
 }
 
 /// Goes up with every copy; `None` where the system does not count them.
-#[cfg(desktop)]
-fn change_number() -> Option<u32> {
+fn change_number() -> Option<i64> {
     #[cfg(target_os = "windows")]
-    return Some(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() });
-    #[cfg(not(target_os = "windows"))]
+    return Some(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }.into());
+    #[cfg(target_os = "android")]
+    return phone()?.clipboard_stamp();
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     None
 }
 
-/// Password managers mark what they copy as not for clipboard tools.
-#[cfg(desktop)]
+/// Password managers mark what they copy as not for clipboard tools. On Android those never get
+/// this far, see `readClipboard` in tools/VmaxPhone.kt.
 fn is_secret() -> bool {
     #[cfg(target_os = "windows")]
     {

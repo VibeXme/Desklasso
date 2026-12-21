@@ -7,7 +7,6 @@ import {
   ArrowRight,
   ChevronDown,
   Globe,
-  Star,
   Link2,
   Megaphone,
   Monitor,
@@ -16,7 +15,6 @@ import {
   ScanLine,
   Radio,
   RefreshCw,
-  Search,
   Share2,
   Shield,
   SlidersHorizontal,
@@ -73,7 +71,6 @@ import type {
   RelayRoom,
   SavedConnections,
   SavedConnectionUpdate,
-  SavedDevice,
   SyncStatus,
   VmaXConfig,
 } from "./types";
@@ -87,8 +84,6 @@ const EMPTY_TELEMETRY: NetworkTelemetry = {
   public_reflexive_addr: null,
   active_peer_addr: null,
   relayed: false,
-  saved_session: false,
-  peer_savable: false,
   cert_fingerprint: null,
   rtt_ms: 0,
   min_rtt_ms: 0,
@@ -120,7 +115,7 @@ type AppView = "lobby" | "hosting" | "streaming";
 
 const DEFAULT_SIGNALING_URL = "ws://127.0.0.1:8787";
 const SIGNALING_STORAGE_KEY = "vmax.signaling-url";
-const EMPTY_SAVED: SavedConnections = { networks: [], devices: [], autoHostEndpoint: null };
+const EMPTY_SAVED: SavedConnections = { networks: [] };
 
 function savedSignalingUrl(): string {
   try {
@@ -135,6 +130,11 @@ const DEVICE_STALE_SECONDS = 15 * 60;
 
 function deviceReady(device: AccountDevice): boolean {
   return !!device.invite && Date.now() / 1000 - device.updated < DEVICE_STALE_SECONDS;
+}
+
+/** Asleep, but its last entry says which network card wakes it. */
+function deviceAsleep(device: AccountDevice): boolean {
+  return !deviceReady(device) && !!device.invite?.startsWith("vmax://wake") && device.invite.includes("mac=");
 }
 
 /** Settings as stored in the account. The TURN login is left out: it syncs encrypted with the Sync PIN. */
@@ -293,13 +293,6 @@ export function App() {
   const [page, setPage] = useState<Page>("home");
   const [queuedLink, setQueuedLink] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const value: unknown = JSON.parse(localStorage.getItem("vmax.favorites") ?? "[]");
-      return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
-    } catch { return []; }
-  });
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const theme = config.customization.theme;
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   const [signalingUrl, setSignalingUrl] = useState(savedSignalingUrl);
@@ -339,6 +332,15 @@ export function App() {
   const [guestControllerOnly, setGuestControllerOnly] = useState(() => storedFlag("vmax.guestControllerOnly"));
   // One person at a time on the keyboard and mouse, the host first.
   const [exclusiveInput, setExclusiveInput] = useState(() => !storedFlag("vmax.everyoneControls"));
+  /** While someone is connected this PC's screens are black, and it locks when they leave. */
+  const [privacy, setPrivacy] = useState(() => ({ hide: storedFlag("vmax.hideScreen"), lock: storedFlag("vmax.lockAfter") }));
+  const canHide = hasTauriRuntime() && /Windows/i.test(navigator.userAgent);
+  const changePrivacy = useCallback(async (next: typeof privacy) => {
+    await invoke("set_privacy", next);
+    setPrivacy(next);
+    storeFlag("vmax.hideScreen", next.hide);
+    storeFlag("vmax.lockAfter", next.lock);
+  }, []);
   // Automatic hosting after a restart must keep these limits.
   useEffect(() => {
     storeFlag("vmax.hostOnlyInput", hostOnlyInput);
@@ -398,6 +400,12 @@ export function App() {
     if (hasTauriRuntime()) void applySoundChoice(loadSoundChoice()).catch(() => {});
   }, []);
   const [uiError, setUiError] = useState<string | null>(null);
+  // Before hosting can start by itself.
+  useEffect(() => {
+    if (canHide && (privacy.hide || privacy.lock)) void changePrivacy(privacy).catch((error) => setUiError(String(error)));
+    // Only what was saved; later changes are sent when they are made.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => installWindowsPicker(setUiError), []);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<SavedConnections>(EMPTY_SAVED);
@@ -412,32 +420,18 @@ export function App() {
   const thisDevice = useRef(deviceId());
   // Set while a session runs that a wake request started: it ends when the guest leaves.
   const wakeSession = useRef<{ sawGuest: boolean; hosting?: boolean; timer?: number } | null>(null);
-  const [lastFriend, setLastFriend] = useState<string | null>(null);
-  const [lastJoin, setLastJoin] = useState<{ fingerprint: string } | { code: string; endpoint: string } | null>(null);
+  const [lastJoin, setLastJoin] = useState<{ code: string; endpoint: string } | null>(null);
   const pendingJoin = useRef<typeof lastJoin>(null);
   // Rejoins made after a streaming client session broke; null when not armed.
   const [dropRetries, setDropRetries] = useState<number | null>(null);
   const clientPhase = useRef<string>("idle");
   const rejoinInFlight = useRef(false);
-  const [friendRequests, setFriendRequests] = useState<string[]>([]);
-  const [friendInboxError, setFriendInboxError] = useState<string | null>(null);
-  const [friendAccess, setFriendAccess] = useState<Record<string, boolean>>({});
-  const [requestedFriends, setRequestedFriends] = useState<string[]>([]);
-  const [friendAction, setFriendAction] = useState<string | null>(null);
-  const savedHosts = saved.devices.filter((device) => device.role === "host");
-  const [friendSearch, setFriendSearch] = useState("");
-  const friendQuery = friendSearch.trim().toLowerCase();
-  const visibleHosts = (favoritesOnly ? savedHosts.filter((device) => favorites.includes(device.fingerprint)) : savedHosts)
-    .filter((device) => !friendQuery || device.name.toLowerCase().includes(friendQuery));
-  const [autoSuspended, setAutoSuspended] = useState(false);
   const [joinTab, setJoinTab] = useState<"invite" | "discover">("invite");
   const [discoveredHosts, setDiscoveredHosts] = useState<DiscoveredHost[]>([]);
   const [relayRooms, setRelayRooms] = useState<RelayRoom[]>([]);
   const [relayListNote, setRelayListNote] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
-  const pendingSavedJoin = useRef(false);
-  const [automaticAttempts, setAutomaticAttempts] = useState(0);
   const stopping = useRef(false);
 
   const isConnected = telemetry.phase === "connected";
@@ -561,60 +555,6 @@ export function App() {
   }, [isStreaming, autoUpdate]);
 
   useEffect(() => {
-    if (!canHost || !hasTauriRuntime() || !saved.devices.some((friend) => friend.role === "client")) return;
-    let active = true;
-    let pending = false;
-    const refresh = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const inbox = await invoke<{ requests: string[]; error: string | null }>("friend_inbox");
-        if (active) {
-          // A new list with the same requests would redraw the whole app, stream included.
-          setFriendRequests((previous) => previous.length === inbox.requests.length
-            && previous.every((request, index) => request === inbox.requests[index]) ? previous : inbox.requests);
-          setFriendInboxError(inbox.error);
-        }
-      } catch (error) {
-        if (active) setFriendInboxError(String(error));
-      } finally {
-        pending = false;
-      }
-    };
-    if (!isStreaming) void refresh();
-    // Each check opens a new connection to the relay; during a stream once a minute is enough.
-    const timer = window.setInterval(refresh, isStreaming ? 60_000 : 10_000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [canHost, saved, isStreaming]);
-
-  useEffect(() => {
-    if (!hasTauriRuntime() || view !== "lobby"
-      || (page !== "friends" && !(isAndroid && page === "home") && !settingsOpen && requestedFriends.length === 0)) return;
-    let active = true;
-    let pending = false;
-    const refresh = async () => {
-      if (pending || document.hidden) return;
-      pending = true;
-      const results = await Promise.all(saved.devices.filter((friend) => friend.role === "host").map(async (friend) => {
-        try {
-          return [friend.fingerprint, await invoke<boolean>("friend_access", { fingerprint: friend.fingerprint, request: false })] as const;
-        } catch {
-          return [friend.fingerprint, null] as const;
-        }
-      }));
-      if (active) {
-        const next = Object.fromEntries(results.filter((entry) => entry[1] !== null)) as Record<string, boolean>;
-        setFriendAccess((previous) => Object.keys(previous).length === Object.keys(next).length
-          && Object.entries(next).every(([id, access]) => previous[id] === access) ? previous : next);
-      }
-      pending = false;
-    };
-    void refresh();
-    const timer = window.setInterval(refresh, 10_000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [saved, page, view, isAndroid, settingsOpen, requestedFriends.length]);
-
-  useEffect(() => {
     if (hasTauriRuntime()) {
       void invoke<SavedConnections>("get_saved_connections").then(setSaved).catch((error) => setUiError(String(error)));
     }
@@ -648,12 +588,6 @@ export function App() {
       }
       if (event.payload.phase === "connected") {
         if (event.payload.role === "client" && pendingJoin.current) setLastJoin(pendingJoin.current);
-        setAutomaticAttempts(0);
-        if (pendingSavedJoin.current && event.payload.role === "client" && event.payload.saved_session) {
-          pendingSavedJoin.current = false;
-          setRequestedFriends([]);
-          setView("streaming");
-        }
         setPingHistory((prev) => [...prev.slice(-23), event.payload.rtt_ms]);
       } else if (
         event.payload.phase === "idle" ||
@@ -668,7 +602,6 @@ export function App() {
         event.payload.role === "client" &&
         (event.payload.phase === "disconnected" || event.payload.phase === "failed")
       ) {
-        pendingSavedJoin.current = false;
         setHardware(IDLE_HARDWARE);
         setView("lobby");
         void invoke("stop_session").catch(() => {});
@@ -802,7 +735,7 @@ export function App() {
   }
 
 
-  async function handleStartHost(savedEndpoint?: string, automatic = false) {
+  async function handleStartHost(automatic = false) {
     setUiError(null);
     if (config.audio.streamComputerAudio && config.audio.gameOnly && !config.audio.excludeDiscord
       && (!/^[1-9]\d{0,9}$/.test(config.audio.gamePid) || Number(config.audio.gamePid) > 0xffffffff)) {
@@ -814,15 +747,13 @@ export function App() {
       return;
     }
 
-    if (!automatic) setAutoSuspended(true);
     setDropRetries(null);
     setBusy(true);
-    if (savedEndpoint) setView("hosting");
     const revision = telemetryRevision.current;
     try {
-      let endpoint = savedEndpoint;
-      const auto = !endpoint && config.network.protocol === "auto";
-      if (!endpoint && !auto) {
+      let endpoint: string | undefined;
+      const auto = config.network.protocol === "auto";
+      if (!auto) {
         endpoint = await invoke<string>("prepare_internet", {
           preferredRelay: /^wss:\/\//i.test(signalingUrl.trim()) ? signalingUrl.trim() : null,
           additionalRelays: saved.networks.map((network) => network.endpoint),
@@ -836,16 +767,11 @@ export function App() {
           direct_only: directOnly && !relayOnly,
           unattended: automatic,
         },
-        savedOnly: !!savedEndpoint,
       });
       if (revision === telemetryRevision.current) {
         setTelemetry(snap);
-        if (savedEndpoint && (snap.phase === "failed" || snap.phase === "disconnected")) {
-          setView("lobby");
-          void invoke("stop_session").catch(() => {});
-        }
       }
-      if (!savedEndpoint) setView("hosting");
+      setView("hosting");
     } catch (err) {
       setUiError(String(err));
       setView("lobby");
@@ -854,7 +780,7 @@ export function App() {
     }
   }
 
-  async function handleJoin(device?: SavedDevice, automatic = false, override?: { code?: string; endpoint?: string }) {
+  async function handleJoin(override?: { code?: string; endpoint?: string }) {
     setUiError(null);
     setPairingPin(null);
     // A friend join shows my friend name to the host; every other join uses the usual name.
@@ -862,11 +788,11 @@ export function App() {
     friendJoin.current = false;
     if (!asFriend && hasTauriRuntime()) await invoke("set_viewer_label", { label: null }).catch(() => {});
     const trimmed = (override?.code ?? inviteInput).trim();
-    if (!device && !trimmed) {
+    if (!trimmed) {
       setUiError("Paste a Desklasso invite URI or room code to join.");
       return;
     }
-    if (!device && trimmed.startsWith("vmax://join/cloud/")) {
+    if (trimmed.startsWith("vmax://join/cloud/")) {
       setUiError("This is an old account link. Ask the host for their Desklasso invite link or QR code.");
       return;
     }
@@ -875,46 +801,26 @@ export function App() {
       return;
     }
 
-    if (!automatic) {
-      setAutoSuspended(!device?.automatic);
-      setAutomaticAttempts(0);
-      if (!rejoinInFlight.current) setDropRetries(null);
-    }
+    if (!rejoinInFlight.current) setDropRetries(null);
     setBusy(true);
-    pendingSavedJoin.current = !!device;
-    if (device) {
-      setLastFriend(device.fingerprint);
-      setPage("friends");
-      setMode("join");
-    } else {
-      setView("streaming");
-    }
+    setView("streaming");
     const revision = telemetryRevision.current;
     try {
-      const paramsEndpoint = override?.endpoint ?? device?.endpoint ?? signalingUrl;
-      const route = trimmed;
-      pendingJoin.current = device ? { fingerprint: device.fingerprint } : { code: trimmed, endpoint: paramsEndpoint };
+      const paramsEndpoint = override?.endpoint ?? signalingUrl;
+      pendingJoin.current = { code: trimmed, endpoint: paramsEndpoint };
       const snap = await invoke<NetworkTelemetry>("join_session", {
-        inviteInput: device ? "" : route,
-        savedHost: device?.fingerprint,
+        inviteInput: trimmed,
         params: buildStartSessionParams(paramsEndpoint),
       });
       if (revision === telemetryRevision.current) {
         setTelemetry(snap);
         if (snap.phase === "connected" && pendingJoin.current) setLastJoin(pendingJoin.current);
-        if (device && snap.phase === "connected") {
-          pendingSavedJoin.current = false;
-          setRequestedFriends([]);
-          setView("streaming");
-        }
         if (snap.phase === "failed" || snap.phase === "disconnected") {
-          pendingSavedJoin.current = false;
           setView("lobby");
           void invoke("stop_session").catch(() => {});
         }
       }
     } catch (err) {
-      pendingSavedJoin.current = false;
       setUiError(String(err));
       setView("lobby");
     } finally {
@@ -940,64 +846,23 @@ export function App() {
     setMode("join");
     setJoinTab("invite");
     setInviteInput(link);
-    void handleJoin(undefined, false, { code: link });
+    void handleJoin({ code: link });
   }, [queuedLink, busy, isSessionActive]);
 
   function rejoinLastStream() {
     if (!lastJoin || busy || isSessionActive) return;
-    if ("fingerprint" in lastJoin) {
-      const host = saved.devices.find((device) => device.role === "host" && device.fingerprint === lastJoin.fingerprint);
-      if (host) void handleJoin(host);
-      return;
-    }
     setPage("home");
     setMode("join");
     setJoinTab("invite");
     setInviteInput(lastJoin.code);
-    void handleJoin(undefined, false, lastJoin);
+    void handleJoin(lastJoin);
   }
 
-  async function requestFriendAccess(friend: SavedDevice) {
-    setFriendAction(friend.fingerprint);
-    setUiError(null);
-    try {
-      const approved = await invoke<boolean>("friend_access", { fingerprint: friend.fingerprint, request: true });
-      setFriendAccess((previous) => ({ ...previous, [friend.fingerprint]: approved }));
-      if (approved) await handleJoin(friend);
-      else setRequestedFriends((previous) => [...new Set([...previous, friend.fingerprint])]);
-    } catch (error) {
-      setUiError(String(error));
-    } finally {
-      setFriendAction(null);
-    }
-  }
-
-  async function resolveFriendRequest(fingerprint: string, accept: boolean) {
-    setFriendAction(fingerprint);
-    setFriendInboxError(null);
-    try {
-      if (accept) {
-        await updateSavedConnections({ kind: "accept_friend_request", fingerprint });
-        setSettingsOpen(false);
-      } else {
-        await invoke("dismiss_friend_request", { fingerprint });
-      }
-      setFriendRequests((previous) => previous.filter((request) => request !== fingerprint));
-    } catch (error) {
-      setFriendInboxError(String(error));
-    } finally {
-      setFriendAction(null);
-    }
-  }
-
-  async function handleStop(keepApprovedHosting = false) {
+  async function handleStop() {
     if (stopping.current) return;
     stopping.current = true;
     if (view === "streaming" && isConnected) captureStreamPalette();
-    setRequestedFriends([]);
-    setAutoSuspended(!keepApprovedHosting);
     setDropRetries(null);
-    pendingSavedJoin.current = false;
     pendingJoin.current = null;
     telemetryRevision.current += 1;
     setBusy(true);
@@ -1086,7 +951,8 @@ export function App() {
     platform: /Windows/i.test(navigator.userAgent) ? "windows" : "linux",
     hosting: hostingNow,
     players: hostingNow ? activePlayers : 0,
-    invite: hostInvite ?? wakeLink,
+    // Friends don't need to know this PC's network card.
+    invite: hostInvite ?? wakeLink?.replace(/&mac=[^&]*/, "") ?? null,
   } : null, [canHost, thisComputerName, hostingNow, activePlayers, hostInvite, wakeLink]);
   const friendsState = useFriends({
     signedIn,
@@ -1163,7 +1029,7 @@ export function App() {
     let code = invite;
     if (code.startsWith("vmax://wake")) code = await invoke<string>("wake_device", { link: code });
     friendJoin.current = true;
-    await handleJoin(undefined, false, { code });
+    await handleJoin({ code });
   }
   // Each page opens at its top.
   useEffect(() => { document.querySelector(".vmax-workspace-content")?.scrollTo({ top: 0 }); }, [page]);
@@ -1211,7 +1077,7 @@ export function App() {
     // Nobody joined (the device gave up): stop again.
     session.timer = window.setTimeout(() => { if (wakeSession.current === session && !session.sawGuest) void handleStop(); }, 120_000);
     wakeSession.current = session;
-    void handleStartHost(undefined, true);
+    void handleStartHost(true);
   };
   useEffect(() => {
     if (!hasTauriRuntime()) return;
@@ -1247,7 +1113,9 @@ export function App() {
       setUiError(null);
       setWakingDevice(device.id);
       try {
-        invite = await invoke<string>("wake_device", { link: invite });
+        // One of these next to a sleeping PC can wake it.
+        const helpers = otherDevices.filter((other) => other.id !== device.id && deviceReady(other) && other.invite?.startsWith("vmax://wake")).map((other) => other.invite);
+        invite = await invoke<string>("wake_device", { link: invite, helpers });
       } catch (error) {
         setUiError(`Could not wake ${device.name}: ${String(error)}`);
         return;
@@ -1255,7 +1123,7 @@ export function App() {
         setWakingDevice(null);
       }
     }
-    void handleJoin(undefined, false, { code: invite });
+    void handleJoin({ code: invite });
   }
 
   async function refreshAccountDevices() {
@@ -1324,15 +1192,6 @@ export function App() {
   async function updateSavedConnections(update: SavedConnectionUpdate) {
     const next = await invoke<SavedConnections>("update_saved_connections", { update });
     setSaved(next);
-    if (update.kind === "remember_peer" && telemetry.role === "client") {
-      setPage("friends");
-      setMode("join");
-    }
-    if (update.kind === "accept_friend_request" || (update.kind === "set_auto_host" && update.endpoint)
-      || (update.kind === "set_device_automatic" && update.role === "host" && update.enabled)) {
-      setAutomaticAttempts(0);
-      setAutoSuspended(false);
-    }
   }
 
   function openSettings(tab: SettingsTab = "general") {
@@ -1347,41 +1206,7 @@ export function App() {
   }
 
   useEffect(() => {
-    if (!hasTauriRuntime() || settingsOpen || qrOpen || busy || !!friendAction || isSessionActive || view !== "lobby") return;
-    const approvedRequest = saved.devices.find((device) => device.role === "host"
-      && requestedFriends.includes(device.fingerprint) && friendAccess[device.fingerprint]);
-    if (autoSuspended && !approvedRequest) return;
-    const host = approvedRequest ?? saved.devices.find((device) => device.role === "host" && device.automatic);
-    const endpoint = canHost && !approvedRequest ? saved.autoHostEndpoint : null;
-    if (!host && !endpoint) return;
-    let started = false;
-    const connect = () => {
-      // Do not gate networking on WebView visibility. A minimized/unfocused
-      // Desklasso window must still establish its approved automatic session and
-      // keep the native transport alive; Windows background scheduling is
-      // handled by the Rust process policy, not by pausing the UI loop.
-      if (started || stopping.current) return;
-      started = true;
-      setAutomaticAttempts((attempts) => attempts + 1);
-      if (endpoint) void handleStartHost(endpoint, true);
-      else if (host) void handleJoin(host, true);
-    };
-    const delay = Math.min(30_000, 1_000 * 2 ** Math.min(automaticAttempts, 5));
-    const timer = window.setTimeout(connect, delay);
-    document.addEventListener("visibilitychange", connect);
-    window.addEventListener("online", connect);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", connect);
-      window.removeEventListener("online", connect);
-    };
-  }, [saved, autoSuspended, automaticAttempts, settingsOpen, qrOpen, busy, friendAction, friendAccess, requestedFriends, isSessionActive, view, config, enableStun, relayOnly, directOnly, canHost]);
-
-  useEffect(() => {
     if (dropRetries === null || dropRetries >= 5 || !lastJoin || settingsOpen || qrOpen || busy || isSessionActive || view !== "lobby") return;
-    // Saved hosts marked automatic are already retried by the effect above.
-    if ("fingerprint" in lastJoin && saved.devices.some((device) => device.role === "host"
-      && device.fingerprint === lastJoin.fingerprint && device.automatic)) return;
     let started = false;
     const rejoin = () => {
       if (started || stopping.current) return;
@@ -1400,7 +1225,7 @@ export function App() {
       window.clearTimeout(timer);
       window.removeEventListener("online", rejoin);
     };
-  }, [dropRetries, lastJoin, saved, settingsOpen, qrOpen, busy, isSessionActive, view]);
+  }, [dropRetries, lastJoin, settingsOpen, qrOpen, busy, isSessionActive, view]);
 
   // Scan automatically the first time the Discover tab is opened, and refresh
   // whenever the session returns to idle so the list reflects live hosts.
@@ -1501,20 +1326,6 @@ export function App() {
           </div>
         </aside>
       )}
-      {canHost && friendRequests.length > 0 && (
-        <aside aria-label="Friend requests" className="fixed z-[70] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-2 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
-          <h2 className="font-semibold">Join requests</h2>
-          {friendRequests.map((fingerprint) => {
-            const friend = saved.devices.find((device) => device.role === "client" && device.fingerprint === fingerprint);
-            return friend && <div className="vmax-chip-row" key={fingerprint}>
-              <span>{friend.name} wants to join</span>
-              <button type="button" className="vmax-primary" disabled={!!friendAction || busy || view === "streaming"} onClick={() => void resolveFriendRequest(fingerprint, true)}>Accept</button>
-              <button type="button" className="vmax-secondary" disabled={!!friendAction} onClick={() => void resolveFriendRequest(fingerprint, false)}>Decline</button>
-            </div>;
-          })}
-          {friendInboxError && <p role="alert">{friendInboxError}</p>}
-        </aside>
-      )}
       {canHost && friendsState.knocks.length > 0 && (
         <aside aria-label="Friends asking to connect" className="vmax-knocks vmax-glass-card fixed z-[75] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-3 p-4 text-sm">
           {friendsState.knocks.map((request) => (
@@ -1569,7 +1380,6 @@ export function App() {
             onToggleFullscreen={() => setWindowPreference({ fullscreen: !streamFullscreen })}
             windowModeError={windowModeError}
             onOpenSettings={() => openSettings()}
-            onOpenFriends={isConnected ? () => openSettings("connections") : undefined}
             onDisconnect={() => void handleStop()}
             pairingPin={pairingPin}
             social={social}
@@ -1608,14 +1418,14 @@ export function App() {
                   await invoke("set_exclusive_input", { enabled });
                   setExclusiveInput(enabled);
                 }}
+                privacy={canHide ? privacy : null}
+                onPrivacy={changePrivacy}
                 social={social}
                 gameOverlay={gameOverlay} tools={tools}
                 onToggleHostOnly={async () => {
                   await invoke("set_host_only_input", { enabled: !hostOnlyInput });
                   setHostOnlyInput(!hostOnlyInput);
                 }}
-                switchingToApprovedHosting={!!saved.autoHostEndpoint && !telemetry.saved_session && !autoSuspended}
-                onOpenFriends={isConnected && telemetry.peer_savable ? () => openSettings("connections") : undefined}
                 slotPermissions={friendsState.slotPermissions}
                 onSlotPermissions={async (slot, permissions) => {
                   await invoke("set_guest_slot_permissions", { slot, ...permissions });
@@ -1627,7 +1437,7 @@ export function App() {
                 friendSlots={friendsState.friendSlots}
                 friends={friendsState.friends}
                 resolutionLabel={config.video.resolution === "native" ? "Native" : config.video.resolution}
-                onStopHosting={() => { void handleStop(!!saved.autoHostEndpoint && !telemetry.saved_session && !autoSuspended); }}
+                onStopHosting={() => { void handleStop(); }}
               />
           ) : (
           <main className="vmax-lobby vmax-workspace-content">
@@ -1671,10 +1481,10 @@ export function App() {
                   )}
                   {otherDevices.length > 0 && <div className="vmax-list">{otherDevices.map((device) => (
                     <div className="vmax-computer" key={device.id}>
-                      <Monitor size={20} /><div><strong>{device.name}</strong><small>{deviceReady(device) ? "Ready to connect" : "Not hosting right now"}</small></div>
+                      <Monitor size={20} /><div><strong>{device.name}</strong><small>{deviceReady(device) ? "Ready to connect" : wakingDevice === device.id ? "This can take a minute" : deviceAsleep(device) ? "Asleep or off" : "Not hosting right now"}</small></div>
                       <div className="vmax-chip-row">
-                        <button type="button" className="vmax-primary" disabled={!deviceReady(device) || busy || isSessionActive || !!wakingDevice}
-                          onClick={() => void connectToDevice(device)}>{wakingDevice === device.id ? "Waking…" : "Connect"}</button>
+                        <button type="button" className="vmax-primary" disabled={!(deviceReady(device) || deviceAsleep(device)) || busy || isSessionActive || !!wakingDevice}
+                          onClick={() => void connectToDevice(device)}>{wakingDevice === device.id ? "Waking…" : deviceAsleep(device) ? "Wake up" : "Connect"}</button>
                       </div>
                     </div>
                   ))}</div>}
@@ -1685,7 +1495,6 @@ export function App() {
                 <>
                   <header className="vmax-home">
                     <div><p className="vmax-kicker">Friends</p><h1>Friends</h1><p>See who’s online, connect to their computers in one click, and choose what each friend can control on yours.</p></div>
-                    {savedHosts.length > 0 && <button type="button" className="vmax-secondary" onClick={() => openSettings("connections")}>Manage saved</button>}
                   </header>
                   <FriendsPage
                     signedIn={signedIn}
@@ -1703,8 +1512,8 @@ export function App() {
                     canConnect={!busy && !isSessionActive && view === "lobby"}
                     onSignIn={() => openSettings("account")}
                     onConnect={(invite) => connectToFriend(invite)}
-                    savedComputers={<>
-                      <h2 className="vmax-section-title">Saved computers and invites</h2>
+                    invites={<>
+                      <h2 className="vmax-section-title">Invites</h2>
               {canShare && (
                 <section className="vmax-form" aria-label="This computer">
                   <div className="vmax-computer vmax-this-computer">
@@ -1712,65 +1521,8 @@ export function App() {
                     <div><strong>This computer</strong><small>Share a link or QR code</small></div>
                     <div className="vmax-chip-row">
                       <button type="button" className="vmax-primary" disabled={busy || isSessionActive} onClick={() => void handleStartHost()}><Share2 size={16} /> Share</button>
-                      {saved.autoHostEndpoint && (
-                        <button type="button" className="vmax-secondary" disabled={busy || isSessionActive}
-                          title="Only friends you accepted before can join"
-                          onClick={() => {
-                            setAutoSuspended(false);
-                            setAutomaticAttempts(0);
-                            if (saved.autoHostEndpoint) void handleStartHost(saved.autoHostEndpoint, true);
-                          }}><Radio size={16} /> Friends only</button>
-                      )}
                     </div>
                   </div>
-                </section>
-              )}
-              {savedHosts.length === 0 && (
-                <section className="vmax-empty" aria-label="Friends">
-                  <h2>No saved computers yet</h2>
-                  <p>Join a friend once with their invite link or code below and their computer shows up here.</p>
-                </section>
-              )}
-              {savedHosts.length > 0 && (
-                <section className="vmax-form" aria-label="Friends">
-                  <div className="vmax-field-row vmax-friend-tools">
-                    {savedHosts.length > 3 && (
-                      <label className="vmax-search">
-                        <Search size={15} aria-hidden="true" />
-                        <input type="search" aria-label="Search friends’ computers" placeholder="Search" value={friendSearch}
-                          onChange={(event) => setFriendSearch(event.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-                      </label>
-                    )}
-                    <div className="vmax-switch" aria-label="Filter friends">
-                      <button type="button" aria-pressed={!favoritesOnly} onClick={() => setFavoritesOnly(false)}>All</button>
-                      <button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}>Favorites</button>
-                    </div>
-                  </div>
-                  {visibleHosts.length === 0 && <p className="vmax-status">{friendQuery ? "No computer matches that name." : "Star a computer to pin it here."}</p>}
-                  {visibleHosts.length > 0 && <div className="vmax-list">{visibleHosts.map((device) => (
-                    <div className="vmax-computer" key={device.fingerprint}>
-                      <Monitor size={20} /><div><strong>{device.name}</strong><small>{device.endpoint.startsWith("wss:") ? "Internet" : "Local network"}{requestedFriends.includes(device.fingerprint) ? " · request sent" : ""}</small></div>
-                      <button type="button" className="vmax-secondary" aria-label={favorites.includes(device.fingerprint) ? "Remove favorite" : "Add favorite"} aria-pressed={favorites.includes(device.fingerprint)} onClick={() => {
-                        const next = favorites.includes(device.fingerprint) ? favorites.filter((id) => id !== device.fingerprint) : [...favorites, device.fingerprint];
-                        setFavorites(next);
-                        try { localStorage.setItem("vmax.favorites", JSON.stringify(next)); } catch { /* Keep the current selection. */ }
-                      }}><Star size={15} fill={favorites.includes(device.fingerprint) ? "currentColor" : "none"} /></button>
-                      <div className="vmax-chip-row">
-                        {requestedFriends.includes(device.fingerprint) && (
-                          <button type="button" className="vmax-secondary" onClick={() => setRequestedFriends((previous) => previous.filter((id) => id !== device.fingerprint))}>Stop waiting</button>
-                        )}
-                        {friendAccess[device.fingerprint] !== false && (
-                          <button type="button" className="vmax-primary" disabled={busy || isSessionActive || !!friendAction} onClick={() => void handleJoin(device)}>{lastFriend === device.fingerprint ? "Reconnect" : "Connect"}</button>
-                        )}
-                        {friendAccess[device.fingerprint] !== true && (
-                          <button type="button" className="vmax-secondary" disabled={busy || isSessionActive || !!friendAction} onClick={() => void requestFriendAccess(device)}>
-                            {requestedFriends.includes(device.fingerprint) ? "Request sent · Resend" : "Request to join"}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}</div>}
-                  {friendInboxError && !friendRequests.length && <p className="vmax-status">{friendInboxError}</p>}
                 </section>
               )}
               {(
@@ -1834,6 +1586,18 @@ export function App() {
                       <input type="checkbox" checked={hostOnlyInput} disabled={busy || isSessionActive}
                         onChange={(event) => setHostOnlyInput(event.target.checked)} />
                     </label>
+                    {canHide && <>
+                      <label className="vmax-row">
+                        <span><strong>Hide this screen</strong><small>Black here while someone is connected. They still see it. Win+L and signing in shows it again.</small></span>
+                        <input type="checkbox" checked={privacy.hide}
+                          onChange={(event) => void changePrivacy({ ...privacy, hide: event.target.checked }).catch((error) => setUiError(String(error)))} />
+                      </label>
+                      <label className="vmax-row">
+                        <span><strong>Lock when guests leave</strong><small>Unless you are using the PC yourself</small></span>
+                        <input type="checkbox" checked={privacy.lock}
+                          onChange={(event) => void changePrivacy({ ...privacy, lock: event.target.checked }).catch((error) => setUiError(String(error)))} />
+                      </label>
+                    </>}
                     <label className="vmax-row">
                       <span><strong>Always available</strong><small>{signedIn
                         ? "Your devices and friends can start a session"
@@ -1880,12 +1644,12 @@ export function App() {
                       {scanError && <p className="vmax-error" role="alert">{scanError}</p>}
                       {discoveredHosts.length + relayRooms.length > 0 && <div className="vmax-list">
                       {discoveredHosts.map((host) => (
-                        <button key={host.endpoint + host.code} type="button" className="vmax-device" disabled={busy || isSessionActive} onClick={() => void handleJoin(undefined, false, { code: host.code, endpoint: host.endpoint })}>
+                        <button key={host.endpoint + host.code} type="button" className="vmax-device" disabled={busy || isSessionActive} onClick={() => void handleJoin({ code: host.code, endpoint: host.endpoint })}>
                           <Wifi size={17} /><span>{host.name ?? "Desklasso host"}<small>{host.code}</small></span><ArrowRight size={15} />
                         </button>
                       ))}
                       {relayRooms.map((room) => (
-                        <button key={room.code} type="button" className="vmax-device" disabled={busy || isSessionActive} onClick={() => void handleJoin(undefined, false, { code: room.code })}>
+                        <button key={room.code} type="button" className="vmax-device" disabled={busy || isSessionActive} onClick={() => void handleJoin({ code: room.code })}>
                           <Globe size={17} /><span>{room.name ?? "Desklasso host"}<small>{room.code}</small></span><ArrowRight size={15} />
                         </button>
                       ))}
@@ -1932,7 +1696,7 @@ export function App() {
               )}
               {busy && <p role="status" className="vmax-status">Connecting…</p>}
               {(uiError || telemetry.last_error) && <p role="alert" className="vmax-error">{uiError ?? telemetry.last_error}</p>}
-              {lastJoin && !isSessionActive && (!('fingerprint' in lastJoin) || savedHosts.some((host) => host.fingerprint === lastJoin.fingerprint)) && (
+              {lastJoin && !isSessionActive && (
                 <button type="button" className="vmax-secondary" disabled={busy} onClick={rejoinLastStream}>Rejoin last stream</button>
               )}
 
@@ -2036,7 +1800,7 @@ export function App() {
       {qrOpen && <QrScanner onClose={() => setQrOpen(false)} onInvite={(invite) => {
         setQrOpen(false);
         setInviteInput(invite);
-        if (!busy && !isSessionActive) void handleJoin(undefined, false, { code: invite });
+        if (!busy && !isSessionActive) void handleJoin({ code: invite });
       }} />}
       <SettingsModal
         open={settingsOpen}
@@ -2106,31 +1870,10 @@ export function App() {
           <SavedConnectionsPanel
             saved={saved}
             endpoint={signalingUrl.trim() || DEFAULT_SIGNALING_URL}
-            peerRole={telemetry.peer_savable && isConnected
-              ? telemetry.role === "host" ? "client" : "host"
-              : null}
-            canHost={canHost}
             canConnect={!busy && !isSessionActive && view === "lobby"}
-            paused={autoSuspended}
-            friendAccess={friendAccess}
             onUpdate={updateSavedConnections}
             onSelect={(endpoint) => {
               chooseSignalingUrl(endpoint);
-              setSettingsOpen(false);
-            }}
-            onConnect={(host) => {
-              setSettingsOpen(false);
-              void handleJoin(host);
-            }}
-            onRequest={(host) => {
-              setPage("friends");
-              setMode("join");
-              setSettingsOpen(false);
-              void requestFriendAccess(host);
-            }}
-            onResume={() => {
-              setAutomaticAttempts(0);
-              setAutoSuspended(false);
               setSettingsOpen(false);
             }}
           />

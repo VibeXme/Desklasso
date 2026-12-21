@@ -1,3 +1,5 @@
+import type { GyroMode } from "./gyro";
+
 export const BUTTON_LABELS = {
   a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT",
   up: "▲", down: "▼", left: "◀", right: "▶", view: "View", menu: "Menu", l3: "L3", r3: "R3",
@@ -14,6 +16,10 @@ export type ControllerLayout = {
   placements: Partial<Record<Control, Placement>>;
   bindings: Partial<Record<Button, Button>>;
   swapSticks: boolean;
+  /** Turning the phone moves the right stick: never, while LT is held, or always. */
+  gyro?: GyroMode;
+  /** In percent. */
+  gyroSensitivity?: number;
 };
 
 export function defaultLayout(preset: ControllerLayout["preset"] = "default"): ControllerLayout {
@@ -77,11 +83,22 @@ const bounded = (value: unknown, min: number, max: number) =>
 
 export function loadControllerLayout(): ControllerLayout {
   try {
-    const stored = JSON.parse(localStorage.getItem(CONTROLLER_LAYOUT_KEY) ?? "null") as Partial<ControllerLayout> | null;
+    return readControllerLayout(JSON.parse(localStorage.getItem(CONTROLLER_LAYOUT_KEY) ?? "null"));
+  } catch {
+    return defaultLayout();
+  }
+}
+
+/** A layout from storage, with anything unusable left out. */
+export function readControllerLayout(saved: unknown): ControllerLayout {
+  try {
+    const stored = saved as Partial<ControllerLayout> | null;
     if (!stored) return defaultLayout();
     const layout = defaultLayout(stored.preset === "mirrored" ? "mirrored" : "default");
     layout.opacity = bounded(stored.opacity, 20, 100);
     layout.swapSticks = stored.swapSticks === true;
+    if (stored.gyro === "aim" || stored.gyro === "always") layout.gyro = stored.gyro;
+    layout.gyroSensitivity = bounded(stored.gyroSensitivity, 25, 300);
     for (const id of CONTROLS) {
       const placement = stored.placements?.[id];
       if (placement) {

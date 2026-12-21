@@ -21,7 +21,7 @@ try {
 }
 // The classes Rust calls; none of their method names overlap.
 const classes = dex.split(/^Class #\d+/m).filter((entry) =>
-  /^\s*Class descriptor\s*:\s*'Lcom\/vmax\/app\/(VmaxLowLatencyDecoder|VmaxUpdater|VmaxScreen|VmaxHost);'\s*$/m.test(entry)
+  /^\s*Class descriptor\s*:\s*'Lcom\/vmax\/app\/(VmaxLowLatencyDecoder|VmaxUpdater|VmaxScreen|VmaxHost|VmaxPhone);'\s*$/m.test(entry)
 );
 const methods = new Map(
   [...classes.join("\n").matchAll(
@@ -50,6 +50,11 @@ for (const [name, descriptor] of [
   ["nativeEncoded", "([BZIII)V"],
   ["nativeEncoderFailed", "()V"],
   ["nativeSharingEnded", "()V"],
+  ["setSmallWindow", "(Landroid/app/Activity;Landroid/webkit/WebView;Z)V"],
+  ["clipboardStamp", "(Landroid/app/Activity;)J"],
+  ["readClipboard", "(Landroid/app/Activity;)Ljava/lang/String;"],
+  ["writeClipboard", "(Landroid/app/Activity;Ljava/lang/String;)V"],
+  ["toGallery", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)Z"],
   ["install", "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;"],
 ]) {
   if (methods.get(name) !== descriptor) {

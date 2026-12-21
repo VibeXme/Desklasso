@@ -1,13 +1,13 @@
 # Desklasso Privacy Policy
 
-Last updated: 12 December 2026
+Last updated: 22 December 2026
 
 Desklasso is provided by VibeXme ("we", "us"). This policy explains what information Desklasso and its website handle. Questions or requests: vibework12@gmail.com.
 
 ## The short version
 
 - You can use Desklasso without an account.
-- Your screen, sound, keyboard, mouse and controller input go to the people you connect with. We don't record or store them.
+- Your screen, sound, keyboard, mouse and controller input go to the people you connect with. We don't record or store them, but the people you connect with can.
 - Desklasso has no ads and no analytics, and we don't sell your information.
 - If you sign in, we store your email, your device list and your settings so your devices can find each other.
 
@@ -25,6 +25,8 @@ You can delete them by removing Desklasso and its app data folder.
 
 The host's screen, computer sound and app state go to the connected viewers. Viewers' input goes to the host. If you use a relay, the relay passes this traffic along.
 
+Viewers can take screenshots and record the stream on their own device, and Desklasso doesn't tell the host. We never receive those files.
+
 Sessions are encrypted with the default connection setting. The optional "Legacy Raw UDP" setting does **not** encrypt the session.
 
 To connect, devices share network details, including IP addresses. **The people you connect with may be able to see your IP address.**
@@ -40,7 +42,7 @@ We store this in Google Firebase:
 | Email address and account ID | To sign you in |
 | Password, if you use email sign-in | Handled by Google Firebase. We can't see it |
 | Device names, device type, a device ID and when each was last active | To show your devices |
-| A live invite link while your PC is hosting, or a wake link while "Always available" is on | So your own devices can connect without a code |
+| A live invite link while your PC is hosting, or a wake link while "Always available" is on. The wake link includes the hardware (MAC) address of the PC's network cards | So your own devices can connect without a code, and wake the PC when it sleeps |
 | App settings | To keep them the same on each device |
 | Relay keys and monthly relay usage, if you upload them | To use them on your other devices |
 
