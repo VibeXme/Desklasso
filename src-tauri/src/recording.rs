@@ -62,7 +62,7 @@ pub fn picture(frame: &ReassembledFrame) -> bool {
 }
 
 pub fn sound(packet: &AudioPacket) {
-    if packet.header.codec == AudioCodec::Opus as u8
+    if [AudioCodec::Opus as u8, AudioCodec::PcmI16 as u8].contains(&packet.header.codec)
         && let Some(recording) = recording().as_ref()
     {
         let _ = recording.parts.try_send(Part::Sound(packet.clone(), Instant::now()));
@@ -97,6 +97,50 @@ impl Track {
         });
         self.last = self.last.max(at);
         self.last
+    }
+}
+
+/// 20 ms of stereo at 48 kHz.
+const SOUND_FRAME: usize = 960;
+
+/// Home networks carry plain samples; the file holds Opus either way.
+#[derive(Default)]
+struct Compressor {
+    encoder: Option<opus1::OpusEncoder>,
+    samples: Vec<f32>,
+    next: Option<u32>,
+    stamp: u64,
+}
+
+impl Compressor {
+    /// Compressed sound and when the host took it, once there is enough.
+    fn add(&mut self, packet: &AudioPacket) -> Option<(u64, Vec<u8>)> {
+        // A lost packet leaves a pause instead of moving what follows.
+        if self.next.replace(packet.header.seq.wrapping_add(1)) != Some(packet.header.seq) {
+            self.samples.clear();
+        }
+        if self.samples.is_empty() {
+            self.stamp = packet.header.timestamp_us;
+        }
+        let copies = if packet.header.channels == 1 { 2 } else { 1 };
+        self.samples.extend(packet.payload.chunks_exact(2).flat_map(|pair| {
+            std::iter::repeat_n(f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0, copies)
+        }));
+        if self.samples.len() < SOUND_FRAME * 2 {
+            return None;
+        }
+        if self.encoder.is_none() {
+            use opus1::{Application, Bitrate, Channels, OpusEncoder, SampleRate};
+            let mut encoder = OpusEncoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio).ok()?;
+            encoder.set_bitrate(Bitrate::BitsPerSecond(std::num::NonZeroU32::new(160_000)?));
+            self.encoder = Some(encoder);
+        }
+        let mut out = vec![0; 1_500];
+        let length = self.encoder.as_mut()?.encode(&self.samples[..SOUND_FRAME * 2], SOUND_FRAME, &mut out);
+        // Packets are 5 or 10 ms long, so nothing is left over.
+        self.samples.clear();
+        out.truncate(length.ok()?);
+        Some((self.stamp, out))
     }
 }
 
@@ -142,6 +186,7 @@ struct Output {
     started: Instant,
     pictures: Track,
     sounds: Track,
+    compressor: Compressor,
 }
 
 impl Output {
@@ -167,8 +212,8 @@ fn write_part(folder: &Path, part: Part, output: &mut Option<Output>, done: &mut
                 let (width, height) = (size(frame.meta.width, 1920), size(frame.meta.height, 1080));
                 let file = Matroska::new(BufWriter::with_capacity(1 << 20, file), codec, &setup, width, height)
                     .map_err(|e| e.to_string())?;
-                let (pictures, sounds) = Default::default();
-                *output = Some(Output { file, path, codec: frame.codec, setup, started: arrived, pictures, sounds });
+                let (pictures, sounds, compressor) = Default::default();
+                *output = Some(Output { file, path, codec: frame.codec, setup, started: arrived, pictures, sounds, compressor });
             }
             if let Some(output) = output {
                 let arrived = output.arrived(arrived);
@@ -178,9 +223,15 @@ fn write_part(folder: &Path, part: Part, output: &mut Option<Output>, done: &mut
         }
         Part::Sound(packet, arrived) => {
             if let Some(output) = output {
+                let (stamp, sound) = if packet.header.codec == AudioCodec::PcmI16 as u8 {
+                    let Some(sound) = output.compressor.add(&packet) else { return Ok(()) };
+                    sound
+                } else {
+                    (packet.header.timestamp_us, packet.payload.to_vec())
+                };
                 let arrived = output.arrived(arrived);
-                let at = output.sounds.at(packet.header.timestamp_us, arrived);
-                output.file.sound(at, &packet.payload).map_err(|e| e.to_string())?;
+                let at = output.sounds.at(stamp, arrived);
+                output.file.sound(at, &sound).map_err(|e| e.to_string())?;
             }
         }
     }
@@ -285,6 +336,24 @@ mod tests {
         assert_eq!(track.at(10, 400), 400, "the host counts from zero again");
         assert_eq!(track.at(16_010, 401), 416);
         assert_eq!(track.at(15_010, 401), 416, "never backwards");
+    }
+
+    #[test]
+    fn plain_sound_from_a_home_network_is_compressed() {
+        let packet = |seq: u32, channels: u8, samples: usize| AudioPacket {
+            header: crate::protocol::AudioPacketHeader {
+                codec: AudioCodec::PcmI16 as u8, flags: 0, channels, seq, timestamp_us: u64::from(seq) * 5_000,
+            },
+            payload: vec![1; samples * usize::from(channels) * 2].into(),
+        };
+        let mut compressor = Compressor::default();
+        let made: Vec<_> = (0..8).filter_map(|seq| compressor.add(&packet(seq, 2, 240))).collect();
+        assert_eq!(made.iter().map(|(stamp, _)| *stamp).collect::<Vec<_>>(), [0, 20_000]);
+        let mut decoder = opus1::OpusDecoder::new(opus1::SampleRate::Hz48000, opus1::Channels::Stereo).unwrap();
+        assert_eq!(decoder.decode(&made[0].1, SOUND_FRAME, &mut [0f32; SOUND_FRAME * 2]).unwrap(), SOUND_FRAME);
+        // Packet 8 is lost; mono packets are twice as long.
+        assert!(compressor.add(&packet(9, 1, 480)).is_none());
+        assert_eq!(compressor.add(&packet(10, 1, 480)).unwrap().0, 45_000);
     }
 
     #[test]
