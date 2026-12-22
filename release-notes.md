@@ -1,3 +1,10 @@
+## Desklasso 7.13.3
+
+- Better picture on connections that lose packets: the host no longer mistakes lost video for a full line, which could cut a fast connection to 1 Mbps and pause the picture again and again. In our simulations a fast line losing 3 to 12% of its packets went from as many as 19 pauses a minute to 8 or fewer. **The host PC needs this update for it to work.**
+- A pause to let the line empty now ends after a fraction of a second. Where the delay stayed high, it could freeze the picture for about 6 seconds.
+- Heavy packet loss can still lower the picture quality a lot, and very slow lines can show a few more small stutters.
+- The files named VmaX are gone. Versions up to 7.13.0 can't update to this one by themselves: download this version once from this page.
+
 ## Desklasso 7.13.2
 
 - Shorter freezes when the connection drops out for a few seconds: the host no longer holds the picture back after the gap because of late replies, and one lost frame no longer freezes the picture until the viewer can be heard again. In our tests the freezing beyond the gaps themselves fell by about 30%. **The host PC needs this update for it to work.**

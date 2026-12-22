@@ -378,12 +378,10 @@ jobs:
           $notes = (Get-Content release-notes.md -Raw) -split '(?m)^(?=## )' | Where-Object { $_ -match "^## Desklasso $([regex]::Escape($version))\s" } | Select-Object -First 1
           if (-not $notes) { throw "release-notes.md has no '## Desklasso $version' section." }
           Set-Content -Path current-notes.md -Value $notes.Trim() -NoNewline
-          # shortcut: apps up to 7.13.0 update only from these VmaX names, drop $old once they have moved to 7.13.1.
-          $old = 'VmaX.exe', 'VmaX-Android-arm64.apk', 'VmaX-Chromebook.apk', 'VmaX-Linux-x86_64.AppImage', 'VmaX-Linux-amd64.deb', 'VmaX-Linux-x86_64.rpm'
-          $downloads = $old + 'VmaX-Setup.exe' + 'VmaX-Relay-Linux-x86_64.tar.gz' | ForEach-Object {
+          $downloads = 'VmaX.exe', 'VmaX-Android-arm64.apk', 'VmaX-Chromebook.apk', 'VmaX-Linux-x86_64.AppImage', 'VmaX-Linux-amd64.deb', 'VmaX-Linux-x86_64.rpm', 'VmaX-Setup.exe', 'VmaX-Relay-Linux-x86_64.tar.gz' | ForEach-Object {
             $new = $_ -replace '^VmaX', 'Desklasso'
             Copy-Item -LiteralPath $_ -Destination $new -Force
             $new
           }
-          gh release create $tag @downloads @old PKGBUILD vmax.install --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
+          gh release create $tag @downloads PKGBUILD vmax.install --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
