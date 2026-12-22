@@ -1,3 +1,8 @@
+## Desklasso 7.13.2
+
+- Shorter freezes when the connection drops out for a few seconds: the host no longer holds the picture back after the gap because of late replies, and one lost frame no longer freezes the picture until the viewer can be heard again. In our tests the freezing beyond the gaps themselves fell by about 30%. **The host PC needs this update for it to work.**
+- The files named VmaX are only here so versions up to 7.13.0 can still update. A later release leaves them out.
+
 ## Desklasso 7.13.1
 
 - Smoother on weak 2.4 GHz Wi-Fi and mobile data: about 40% fewer visible stutters in our tests, from the first second on, for up to 15 ms more delay on such links. Good connections stay as fast as before.
