@@ -196,3 +196,12 @@ jobs:
           pacman -U --noconfirm /tmp/pkg/*.pkg.tar.zst
           test -f /usr/lib/udev/rules.d/60-vmax-uinput.rules
           if ldd /usr/bin/vmax | grep 'not found'; then exit 1; fi
+      - name: Start the installed Arch app and host a screen with it
+        run: |
+          start() { su builder -c "cd /tmp && dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24' $1"; }
+          start '/usr/bin/vmax --self-test'
+          # 124: still running when the time was up.
+          start 'timeout 25 /usr/bin/vmax' > /tmp/app.log 2>&1 && code=0 || code=$?
+          cat /tmp/app.log
+          test "$code" = 124
+          if grep -iE 'panicked|segmentation' /tmp/app.log; then exit 1; fi

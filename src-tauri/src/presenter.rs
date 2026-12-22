@@ -32,6 +32,8 @@ pub(crate) struct Playout {
     peak_second: [u64; Self::SECONDS],
     /// Delay in use; follows `delay_us` gradually.
     applied_us: u32,
+    /// Frames until the start of a stream is over.
+    starting: u32,
 }
 
 impl Playout {
@@ -48,6 +50,11 @@ impl Playout {
     const MOVED: usize = 64;
     /// Occasional lateness under half a 60 Hz frame is not visible, so it earns no delay.
     const VISIBLE_US: u32 = 8_000;
+    /// The next stall is often a little longer than the last ones.
+    const MARGIN_US: u32 = 8_000;
+    /// A stream's first frames (2 s at 60 FPS) take every stall seriously and build the buffer
+    /// quickly: waiting for a second one cost 10 hitches at every start on crowded 2.4 GHz, now 4.
+    const START: u32 = 120;
 
     pub(crate) fn new() -> Self {
         Self {
@@ -59,6 +66,7 @@ impl Playout {
             peaks: [0; Self::SECONDS],
             peak_second: [u64::MAX; Self::SECONDS],
             applied_us: 0,
+            starting: Self::START,
         }
     }
 
@@ -81,6 +89,7 @@ impl Playout {
         self.lateness[self.next] = late;
         self.next = (self.next + 1) % self.lateness.len();
         self.filled = (self.filled + 1).min(self.lateness.len());
+        self.starting = self.starting.saturating_sub(1);
         let second = sent_us / 1_000_000;
         let slot = (second % Self::SECONDS as u64) as usize;
         if self.peak_second[slot] != second {
@@ -108,8 +117,9 @@ impl Playout {
     /// or skip a picture. Call once per frame.
     pub(crate) fn next_delay(&mut self) -> u32 {
         let target = self.delay_us();
+        let step = if self.starting > 0 { 4_000 } else { 1_000 };
         self.applied_us = if target > self.applied_us {
-            (self.applied_us + 1_000).min(target)
+            (self.applied_us + step).min(target)
         } else {
             self.applied_us.saturating_sub(50).max(target)
         };
@@ -123,6 +133,12 @@ impl Playout {
     /// on crowded 2.4 GHz, for 13 to 20 ms more delay there and none on a clean link.
     /// A single stall still costs nothing.
     pub(crate) fn delay_us(&self) -> u32 {
+        if self.starting > 0 && self.filled >= 4 {
+            let worst = self.lateness[..self.filled].iter().copied().max().unwrap_or(0);
+            if worst > Self::VISIBLE_US {
+                return worst.min(Self::MAX_DELAY_US);
+            }
+        }
         if self.filled < 16 {
             return 0;
         }
@@ -134,7 +150,7 @@ impl Playout {
         peaks.sort_unstable_by(|a, b| b.cmp(a));
         let recurring = peaks[1];
         if recurring > Self::VISIBLE_US {
-            return recurring.min(Self::MAX_DELAY_US);
+            return (recurring + Self::MARGIN_US).min(Self::MAX_DELAY_US);
         }
         if p95 <= Self::CLEAN_US { 0 } else { p95.min(Self::MAX_DELAY_US) }
     }
@@ -320,6 +336,20 @@ mod playout_tests {
         assert!(hitches <= 8, "{hitches} hitches: only the first stalls may show");
         let (_, delay) = replay(1_000);
         assert!(delay < Duration::from_millis(1), "{delay:?}");
+    }
+
+    #[test]
+    fn a_stream_that_starts_on_bad_wifi_is_smooth_within_moments() {
+        let start = Instant::now();
+        // From the tenth frame on, the radio holds packets for 45 ms three times a second.
+        let frames: Vec<_> = (0..120u64)
+            .map(|i| {
+                let late = if i < 10 { 0 } else { 45_000u64.saturating_sub((i - 10) % 20 * 16_667) };
+                (start + Duration::from_micros(i * 16_667 + late), i * 16_667)
+            })
+            .collect();
+        let (hitches, _) = replay_playout(&frames, Duration::from_micros(16_667));
+        assert!(hitches <= 1, "{hitches} hitches: only the first stall may show");
     }
 
     #[test]

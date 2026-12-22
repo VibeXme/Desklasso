@@ -101,6 +101,9 @@ object VmaxLowLatencyDecoder {
     private object Playout {
         private const val CLEAN_NS = 2_000_000L
         private const val VISIBLE_NS = 8_000_000L
+        private const val MARGIN_NS = 8_000_000L
+        /** A stream's first frames take every stall seriously and build the buffer quickly. */
+        private const val START = 120
         private const val SECONDS = 8
         private const val MOVED = 64
         private const val MOVED_NS = 4_000_000L
@@ -110,6 +113,7 @@ object VmaxLowLatencyDecoder {
         private val peaks = LongArray(SECONDS)
         private val peakSecond = LongArray(SECONDS) { -1L }
         private var appliedNs = 0L
+        private var starting = START
         private var lastPtsUs = 0L
         private var intervalNs = 0L
         private val lateness = LongArray(512)
@@ -121,6 +125,7 @@ object VmaxLowLatencyDecoder {
             peaks.fill(0)
             peakSecond.fill(-1L)
             appliedNs = 0
+            starting = START
             lastPtsUs = 0
             intervalNs = 0
             lateness.fill(0)
@@ -170,19 +175,22 @@ object VmaxLowLatencyDecoder {
             }
             // Approach the target a little per frame: a jump would itself hold or skip a picture.
             val target = minOf(delayNs(), MAX_SCHEDULED * intervalNs)
-            appliedNs = if (target > appliedNs) minOf(appliedNs + 1_000_000L, target)
+            val step = if (starting > 0) 4_000_000L else 1_000_000L
+            appliedNs = if (target > appliedNs) minOf(appliedNs + step, target)
             else maxOf(appliedNs - 50_000L, target)
+            if (starting > 0) starting--
         }
 
         fun delayNs(): Long {
-            if (filled < 16) return 0
             val recent = lateness.copyOf(filled)
             recent.sort()
+            if (starting > 0 && filled >= 4 && recent.last() > VISIBLE_NS) return minOf(recent.last(), MAX_DELAY_NS)
+            if (filled < 16) return 0
             val p95 = recent[(filled * 95 + 99) / 100 - 1]
             val worst = peaks.copyOf()
             worst.sort()
             val recurring = worst[worst.size - 2]
-            if (recurring > VISIBLE_NS) return minOf(recurring, MAX_DELAY_NS)
+            if (recurring > VISIBLE_NS) return minOf(recurring + MARGIN_NS, MAX_DELAY_NS)
             return if (p95 <= CLEAN_NS) 0 else minOf(p95, MAX_DELAY_NS)
         }
 

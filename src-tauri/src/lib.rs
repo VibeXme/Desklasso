@@ -618,6 +618,18 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// WebKitGTK's DMA-BUF renderer shows a blank window, or ends with a Wayland error, on NVIDIA's own
+/// driver. The WebKitGTK inside the AppImage cannot use it on newer distros at all.
+#[cfg(target_os = "linux")]
+fn avoid_blank_window() {
+    const RENDERER: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    let nvidia = std::path::Path::new("/proc/driver/nvidia/version").exists();
+    if (nvidia || std::env::var_os("APPIMAGE").is_some()) && std::env::var_os(RENDERER).is_none_or(|value| value.is_empty()) {
+        // SAFETY: called first in `run`, before any other thread exists.
+        unsafe { std::env::set_var(RENDERER, "1") };
+    }
+}
+
 /// The AppImage carries GStreamer 1.20 and its plugins; the system may have another GStreamer.
 #[cfg(target_os = "linux")]
 fn prepare_appimage_environment() {
@@ -634,10 +646,6 @@ fn prepare_appimage_environment() {
     unsafe {
         if bundled && unset("GST_REGISTRY_1_0") && unset("GST_REGISTRY") && let Some(cache) = cache {
             std::env::set_var("GST_REGISTRY_1_0", cache.join("vmax/gstreamer-1.0-appimage.bin"));
-        }
-        // The bundled WebKitGTK cannot use newer distros' DMA-BUF renderer and shows a blank window.
-        if unset("WEBKIT_DISABLE_DMABUF_RENDERER") {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
     }
     // libva comes from the system, to match its graphics drivers. Software decoding needs it too,
@@ -680,6 +688,7 @@ pub fn run() {
             // SAFETY: first in `run`, before any other thread exists.
             unsafe { std::env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID") };
         }
+        avoid_blank_window();
         prepare_appimage_environment();
         if std::env::args_os().any(|arg| arg == "--self-test") {
             std::process::exit(commands::linux_self_test());

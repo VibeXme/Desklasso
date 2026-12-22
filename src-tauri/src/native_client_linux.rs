@@ -46,11 +46,19 @@ struct Shared {
     previous_id: Option<u32>,
     /// Arrival and host time of each buffer in `appsrc`, in the same order.
     waiting: VecDeque<(Instant, u64)>,
-    /// When the decoder was first given something it has not answered with a picture.
+    /// When the decoder was first given something it has not answered with a picture, and how
+    /// many frames it got since.
     unanswered: Option<Instant>,
+    given: u32,
 }
 
 impl Shared {
+    /// Some drivers accept a stream and then show nothing, without an error. A pause of the
+    /// stream looks alike to a decoder that holds a few frames back, so those count too.
+    fn silent(&self) -> bool {
+        self.given >= 45 && self.unanswered.is_some_and(|since| since.elapsed() > Duration::from_secs(3))
+    }
+
     /// Asks at once, and again every 2 s in case the request or the keyframe was lost.
     fn request_keyframe(&mut self) {
         if self.asked_keyframe.is_none_or(|asked| asked.elapsed() >= Duration::from_secs(2)) {
@@ -62,7 +70,8 @@ impl Shared {
 
 /// One pipeline per codec, because a host may change codec in the middle of a stream.
 pub struct Viewer {
-    /// H.264, then H.265 where a graphics card decodes it.
+    /// H.264, then H.265 where a graphics card decodes it, then H.264 without the graphics card
+    /// for when the first one fails.
     screens: Vec<Screen>,
     /// The codec arriving, and the one on screen. They differ until its first picture is there.
     current: AtomicUsize,
@@ -96,12 +105,18 @@ impl Viewer {
                 Err(error) => tracing::warn!(%error, "H.265 viewing is unavailable"),
             }
         }
+        if let Some(decoder) = ["avdec_h264", "openh264dec"].into_iter().find(|name| gst::ElementFactory::find(name).is_some()) {
+            match Screen::start(&area, decoder, "videoconvert ! gtksink", VideoCodec::H264) {
+                Ok(screen) => screens.push(screen),
+                Err(error) => tracing::warn!(%error, "H.264 has no software spare"),
+            }
+        }
         Ok(Self { screens, current: AtomicUsize::new(0), shown: AtomicUsize::new(0), layout: Mutex::new(None) })
     }
 
     /// Whether the host may send H.265. Not any more once it has failed here.
     pub fn takes_hevc(&self) -> bool {
-        self.screens.get(1).is_some_and(|screen| !screen.playback().failed)
+        self.screens.iter().any(|screen| screen.codec == VideoCodec::Hevc && !screen.playback().failed)
     }
 
     fn current(&self) -> &Screen {
@@ -119,9 +134,16 @@ impl Viewer {
 
     pub fn offer(&self, frame: &ReassembledFrame) -> bool {
         let codec = VideoCodec::from_u8(frame.codec);
-        let Some(index) = self.screens.iter().position(|screen| Some(screen.codec) == codec) else {
-            return false;
-        };
+        // Each one that fails here hands this frame to the next.
+        let accepted = (0..self.screens.len()).any(|index| {
+            let screen = &self.screens[index];
+            Some(screen.codec) == codec && !screen.playback().failed && self.offer_to(index, frame)
+        });
+        // The WebView decodes H.264 at best: H.265 that failed here waits for the host to switch.
+        accepted || codec == Some(VideoCodec::Hevc) && self.screens.iter().any(|screen| Some(screen.codec) == codec)
+    }
+
+    fn offer_to(&self, index: usize, frame: &ReassembledFrame) -> bool {
         let screen = &self.screens[index];
         if self.current.swap(index, Ordering::AcqRel) != index {
             screen.shared.lock().unwrap().playback.size = None;
@@ -138,8 +160,7 @@ impl Viewer {
                 });
             }
         }
-        // The WebView decodes H.264 at best: H.265 that failed here waits for the host to switch.
-        accepted || codec == Some(VideoCodec::Hevc)
+        accepted
     }
 
     pub fn playback(&self) -> Playback {
@@ -184,7 +205,7 @@ impl Screen {
             if gst::ElementFactory::find(factory).is_none() {
                 continue;
             }
-            match Self::start(area, sink, codec) {
+            match Self::start(area, "decodebin", sink, codec) {
                 Ok(screen) => {
                     tracing::info!(sink = factory, ?codec, "Linux native viewer started");
                     return Ok(screen);
@@ -198,12 +219,12 @@ impl Screen {
         Err(last_error)
     }
 
-    fn start(area: &gtk::Fixed, sink: &str, codec: VideoCodec) -> Result<Self, String> {
+    fn start(area: &gtk::Fixed, decoder: &str, sink: &str, codec: VideoCodec) -> Result<Self, String> {
         let name = if codec == VideoCodec::Hevc { "h265" } else { "h264" };
         let pipeline = gst::parse_launch(&format!(
             "appsrc name=in is-live=true do-timestamp=true format=time max-bytes=0 \
              caps=\"video/x-{name},stream-format=byte-stream,alignment=au\" \
-             ! {name}parse ! decodebin name=decode ! {sink} name=view sync=false force-aspect-ratio=false"
+             ! {name}parse ! {decoder} name=decode ! {sink} name=view sync=false force-aspect-ratio=false"
         ))
         .map_err(|e| e.to_string())?
         .downcast::<gst::Pipeline>()
@@ -213,7 +234,7 @@ impl Screen {
         // A decoder fed pictures before its first keyframe can raise an error and end playback.
         let shared = Arc::new(Mutex::new(Shared { awaiting_keyframe: true, ..Default::default() }));
 
-        if let Some(decode) = pipeline.by_name("decode") {
+        if let Some(decode) = pipeline.by_name("decode").filter(|_| decoder == "decodebin") {
             decode.connect("element-added", false, |values| {
                 if let Some(factory) = values[1].get::<gst::Element>().ok().and_then(|e| e.factory()) {
                     tracing::info!(element = %factory.name(), "Linux native viewer decode chain");
@@ -245,6 +266,7 @@ impl Screen {
                 match &info.data {
                     Some(gst::PadProbeData::Buffer(_)) => {
                         shared.unanswered = None;
+                        shared.given = 0;
                         shared.playback.size = *size.lock().unwrap();
                         shared.playback.decoded += 1;
                         shared.playback.presented += 1;
@@ -265,7 +287,7 @@ impl Screen {
         let errors = shared.clone();
         pipeline.bus().unwrap().set_sync_handler(move |_, message| {
             if let gst::MessageView::Error(error) = message.view() {
-                tracing::warn!(error = %error.error(), debug = ?error.debug(), "Linux native playback switched to WebCodecs");
+                tracing::warn!(error = %error.error(), debug = ?error.debug(), "Linux native decoder failed");
                 errors.lock().unwrap().playback.failed = true;
             }
             gst::BusSyncReply::Drop
@@ -291,9 +313,8 @@ impl Screen {
         if shared.playback.failed {
             return false;
         }
-        // Some drivers claim H.265 and then show nothing, without an error.
-        if self.codec == VideoCodec::Hevc && shared.unanswered.is_some_and(|since| since.elapsed() > Duration::from_secs(3)) {
-            tracing::warn!("The H.265 decoder shows nothing; going back to H.264");
+        if shared.silent() {
+            tracing::warn!(codec = ?self.codec, "The decoder shows nothing; trying another one");
             shared.playback.failed = true;
             return false;
         }
@@ -313,6 +334,7 @@ impl Screen {
         }
         shared.waiting.push_back((Instant::now(), frame.timestamp_us));
         shared.unanswered.get_or_insert_with(Instant::now);
+        shared.given += 1;
         drop(shared);
         self.source.push_buffer(gst::Buffer::from_slice(frame.payload.clone())).is_ok()
     }
@@ -423,7 +445,7 @@ mod tests {
         let area = video_area(&window_box).unwrap();
         assert_eq!(window_box.children().len(), 1, "the WebView moved into the overlay");
         assert_eq!(webview.parent(), area.parent(), "the WebView is stacked over the video");
-        assert_eq!(area.children().len(), 1 + usize::from(h265));
+        assert_eq!(area.children().len(), 2 + usize::from(h265), "with the software spare");
         viewer.layout(wanted()).unwrap();
 
         let mut sent = 0;
@@ -440,6 +462,16 @@ mod tests {
         } else {
             println!("x265enc is missing: H.265 not tried");
         }
+
+        // A graphics decoder that shows nothing hands over to the software one.
+        {
+            let mut shared = viewer.screens[0].shared.lock().unwrap();
+            shared.unanswered = Instant::now().checked_sub(Duration::from_secs(4));
+            assert!(!shared.silent(), "a pause is not a failure");
+            shared.given = 45;
+        }
+        shows(&viewer, VideoCodec::H264, (320, 240), &mut sent);
+        assert!(viewer.screens[0].playback().failed);
 
         // A frame after a gap is not decoded, and a keyframe is asked for once.
         assert!(viewer.offer(&picture(sent + 5, VideoCodec::H264, false, vec![0; 8])));
@@ -485,7 +517,10 @@ mod tests {
         .unwrap();
         let out = encoder.by_name("out").unwrap().downcast::<AppSink>().unwrap();
         encoder.set_state(gst::State::Playing).unwrap();
-        let index = viewer.screens.iter().position(|screen| screen.codec == codec).unwrap();
+        let index = viewer.screens.iter().position(|screen| {
+            let shared = screen.shared.lock().unwrap();
+            screen.codec == codec && !shared.playback.failed && !shared.silent()
+        }).unwrap();
         let screen = &viewer.screens[index];
         let before = screen.playback().presented;
         let first = *sent;
