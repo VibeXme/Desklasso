@@ -2000,7 +2000,20 @@ mod tests {
             burst: 4.0,
             ..Link::default()
         };
-        for link in crate::presenter::screen_sim::links().into_iter().chain([gaps]) {
+        // The 2026-12-23 report: hardly any silence, but steady loss and a delay that swings.
+        let steady_loss = Link {
+            name: "steady loss",
+            one_way: 30_000.0,
+            jitter: 10_000.0,
+            swing: 100_000.0,
+            loss: 0.03,
+            burst: 3.0,
+            outage_every: 20_000_000.0,
+            outage_len: 4_000_000.0,
+            outage_loss: 0.12,
+            ..Link::default()
+        };
+        for link in crate::presenter::screen_sim::links().into_iter().chain([gaps, steady_loss]) {
             if std::env::var("WIFI").is_ok_and(|name| name != link.name) {
                 continue;
             }

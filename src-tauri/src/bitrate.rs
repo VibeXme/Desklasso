@@ -1147,10 +1147,8 @@ impl StreamRate {
         // (5G, busy Wi-Fi), not from this stream filling the link. Cutting to what a calm
         // screen used left the next movement starved at 1 to 2 Mbps. A stream using its whole
         // target that creeps past the link still brakes.
-        if !long_queue
-            && underused
-            && report.sent_bps.is_some_and(|sent| u64::from(received) * 100 >= u64::from(sent) * KEPT_UP_PERCENT)
-        {
+        let kept_up = report.sent_bps.is_some_and(|sent| u64::from(received) * 100 >= u64::from(sent) * KEPT_UP_PERCENT);
+        if !long_queue && underused && kept_up {
             self.overuse_streak = 0;
             return None;
         }
@@ -1163,7 +1161,8 @@ impl StreamRate {
         // second or more, or less than that arriving twice within 10 s. Jitter alone proves neither.
         // Nor does a calm screen that lost packets on Wi-Fi: it sent under 1 Mbps, so under
         // 1 Mbps arrived, and that set the stream to 2 Mbps for half a minute on a 43 ms link.
-        let under = carried < u64::from(SOFT_FLOOR) && !underused;
+        // Nor does a stream already at 5 Mbps of which nearly everything arrived.
+        let under = carried < u64::from(SOFT_FLOOR) && !underused && (long_queue || !kept_up);
         let proven_slow = under
             && (long_queue || self.under_floor.is_some_and(|at| now.saturating_duration_since(at) <= UNDER_FLOOR_WINDOW));
         if under {
@@ -1308,6 +1307,8 @@ pub struct QueueEstimate {
     carried: Option<u32>,
     /// Reports in a row where almost nothing arrived.
     stalled: u8,
+    /// How long each recent report covered and the bits it added, newest first.
+    added: std::collections::VecDeque<(Duration, f64)>,
 }
 
 /// A probe this close to the base RTT shows an empty queue.
@@ -1337,9 +1338,22 @@ impl QueueEstimate {
         // wait for a keyframe to the stall. A stall that lasts counts in full from then on.
         let passing = stalled && self.stalled <= STALL_REPORTS && self.carried.is_some();
         self.short = if report.short_delivery() && !passing { self.short.saturating_add(1) } else { 0 };
-        if !passing {
-            self.bits = (self.bits + (f64::from(sent) - f64::from(received)) * elapsed.as_secs_f64()).max(0.0);
-        }
+        let added = if passing { 0.0 } else { (f64::from(sent) - f64::from(received)) * elapsed.as_secs_f64() };
+        self.bits = (self.bits + added).max(0.0);
+        // A probe waits behind the queue it finds, so no more waits than that and what came
+        // since it left. Without this, packets lost on the way counted as waiting: a few
+        // percent of loss with an unsteady delay read as a full link, which paused the stream
+        // up to 19 times a minute and took it to 1 Mbps on a link with room to spare.
+        let drain_rate = f64::from(usual.max(MIN_VIDEO_BITRATE_BPS / 4));
+        self.added.push_front((elapsed, added.max(0.0)));
+        self.added.truncate(SentHistory::KEEP);
+        let mut covered = Duration::ZERO;
+        let since: f64 = self.added.iter().take_while(|(length, _)| {
+            let after_probe = covered < report.rtt + elapsed;
+            covered += *length;
+            after_probe
+        }).map(|(_, bits)| bits).sum();
+        self.bits = self.bits.min(report.queue().as_secs_f64() * drain_rate + since);
         // The two rates cover 200 ms windows that do not line up: a keyframe that left in
         // one window arrives in the viewer's next one, so a single short report is timing.
         // A probe that came back at the base RTT went through an empty queue, so with no
@@ -1357,7 +1371,6 @@ impl QueueEstimate {
         if self.short < 2 && (clean || !probe_queue) {
             return Some(Duration::ZERO);
         }
-        let drain_rate = f64::from(usual.max(MIN_VIDEO_BITRATE_BPS / 4));
         Some(Duration::from_secs_f64((self.bits / drain_rate).min(30.0)))
     }
 }
@@ -1448,9 +1461,11 @@ impl DrainGate {
         }
         if let Some(since) = self.since {
             let paused = now.saturating_duration_since(since);
-            // Only a probe sent after the pause started can show the queue is gone.
+            // A probe sent after the pause started waited behind all of our video, so once it is
+            // back that video is gone, however long the trip took. Waiting for a short trip kept
+            // the picture frozen for `MAX_DRAIN` on links whose delay is never steady.
             let cleared = estimate.is_some_and(|queue| queue <= DRAIN_CLEAR)
-                || probe.is_some_and(|(queue, at)| at >= since && queue <= DRAIN_CLEAR);
+                || probe.is_some_and(|(_, at)| at >= since);
             let limit = if estimate.is_some() { MAX_DRAIN } else { MAX_BLIND_DRAIN };
             if cleared || paused >= limit {
                 self.since = None;
@@ -1791,7 +1806,7 @@ mod brake_tests {
     }
 
     #[test]
-    fn drain_pauses_until_a_fresh_probe_shows_an_empty_queue() {
+    fn drain_pauses_until_a_fresh_probe_is_back() {
         let start = Instant::now();
         let ms = |n| start + Duration::from_millis(n);
         let q = Duration::from_millis;
@@ -1801,13 +1816,27 @@ mod brake_tests {
         // A reply to a probe sent before the pause says nothing about the queue now.
         assert!(gate.update(ms(400), None, Some((q(10), ms(150)))));
         assert!(gate.update(ms(600), None, None));
-        assert!(!gate.update(ms(800), None, Some((q(30), ms(500)))));
+        // One sent during the pause came after all of our video, even when its own trip was long.
+        assert!(!gate.update(ms(800), None, Some((q(280), ms(500)))));
         // Never longer than MAX_BLIND_DRAIN with no word at all.
         let mut gate = DrainGate::default();
         gate.update(ms(0), None, Some((Duration::from_secs(3), ms(0))));
         assert!(gate.update(ms(200), None, Some((Duration::from_secs(3), ms(200)))));
         assert!(gate.update(ms(2100), None, None));
         assert!(!gate.update(ms(2200), None, None));
+    }
+
+    #[test]
+    fn a_delay_that_stays_does_not_hold_the_picture_for_seconds() {
+        // Round trips of 300 ms on a 50 ms link, whether or not video is sent.
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut gate = DrainGate::default();
+        let held = (5..100u64).filter(|n| {
+            let probe = (Duration::from_millis(250), ms(n * 200 - 300));
+            gate.update(ms(n * 200), Some(Duration::from_millis(200)), Some(probe))
+        }).count();
+        assert!((1..=2).contains(&held), "paused for {held} reports of 200 ms");
     }
 
     #[test]
@@ -2103,7 +2132,7 @@ mod brake_tests {
             tick_sent = 0.0;
             tick_delivered = 0.0;
             let queue = estimate.update(Duration::from_secs_f64(0.2), &report);
-            gate.update(now, queue, Some((report.queue(), now)));
+            gate.update(now, queue, Some((report.queue(), now - rtt)));
             if gate.draining() && !was_draining { out.pauses += 1; }
             was_draining = gate.draining();
             let min = min_rtt.unwrap();
@@ -2155,14 +2184,15 @@ mod moving_screen_tests {
     }
 
     /// Five minutes of host ticks. `capacity` is what the link carries; above it a router
-    /// queue fills and the probes see it. Returns the lowest rate, the rate at the end and
-    /// the longest queue.
-    fn stream(capacity: f64, loss: f64, jitter_ms: f64, calm_bps: f64) -> (u32, u32, f64) {
+    /// queue fills and the probes see it. Returns the lowest rate, the rate at the end, the
+    /// longest queue and how often the stream paused.
+    fn stream(capacity: f64, loss: f64, jitter_ms: f64, calm_bps: f64) -> (u32, u32, f64, u32) {
         let start = Instant::now();
         let mut wobble = Wobble(0x9e37_79b9_7f4a_7c15);
         let (mut abr, mut estimate, mut gate) = (StreamRate::default(), QueueEstimate::default(), DrainGate::default());
         let (mut rate, ceiling) = (20_000_000u32, 30_000_000u32);
         let (mut queued, mut last_sent, mut lowest, mut longest) = (0f64, 0f64, u32::MAX, 0f64);
+        let (mut paused, mut pauses) = (false, 0);
         for tick in 0..1500u32 {
             let now = start + Duration::from_millis(200 * u64::from(tick));
             // A calm desktop, moving for a second every five (Alt+Tab, a scroll, a game menu).
@@ -2185,16 +2215,31 @@ mod moving_screen_tests {
                 sent_bps: Some(sent as u32),
             };
             let queue = estimate.update(Duration::from_millis(200), &report);
-            if gate.update(now, queue, Some((report.queue(), now))) {
+            let pause = gate.update(now, queue, Some((report.queue(), now - rtt)));
+            if pause {
                 queued = 0.0;
             }
+            pauses += u32::from(pause && !paused);
+            paused = pause;
             rate = match abr.brake(now, rate, ceiling, Some(report), queue) {
                 Some(rate) => rate,
                 None => abr.update(now, rate, ceiling, (video * 0.2) as u64, report.congested(queue)),
             };
             lowest = lowest.min(rate);
         }
-        (lowest, rate, longest)
+        (lowest, rate, longest, pauses)
+    }
+
+    #[test]
+    fn packets_lost_on_an_unsteady_link_are_not_a_queue() {
+        // The 2026-12-23 report: moving pictures, 3 to 12% loss, round trips swinging by 100 ms
+        // and more, held at 1 Mbps with pauses on top.
+        for loss in [0.03, 0.06, 0.12] {
+            let (lowest, _, _, pauses) = stream(100e6, loss, 200.0, f64::MAX);
+            println!("{loss} loss: {pauses} pauses in five minutes, lowest {lowest}");
+            assert!(pauses <= 5, "{loss} loss: {pauses} pauses in five minutes");
+        }
+        assert!(stream(100e6, 0.03, 200.0, f64::MAX).0 >= SOFT_FLOOR);
     }
 
     #[test]
@@ -2203,7 +2248,7 @@ mod moving_screen_tests {
         // screen. One report at each start of motion read as a second of queue and cut the
         // stream to 1 Mbps, which drew 1080p in blocks.
         for (loss, jitter) in [(0.0, 60.0), (0.03, 40.0), (0.08, 40.0)] {
-            let (lowest, _, _) = stream(100e6, loss, jitter, 300_000.0);
+            let (lowest, ..) = stream(100e6, loss, jitter, 300_000.0);
             assert!(lowest >= SOFT_FLOOR, "{loss} loss, {jitter} ms jitter: fell to {lowest}");
         }
     }
@@ -2211,7 +2256,7 @@ mod moving_screen_tests {
     #[test]
     fn a_link_that_really_is_slow_still_brings_the_rate_down() {
         for capacity in [8e6, 3e6] {
-            let (_, end, longest) = stream(capacity, 0.0, 10.0, 300_000.0);
+            let (_, end, longest, _) = stream(capacity, 0.0, 10.0, 300_000.0);
             // It starts at the 30 Mbps ceiling, so ending under the link proves it came down.
             assert!(f64::from(end) <= capacity, "{capacity}: still sending {end}");
             assert!(longest < 1.5, "{capacity}: a {longest} s queue");
