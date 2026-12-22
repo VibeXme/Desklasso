@@ -1,3 +1,7 @@
+## Desklasso 7.13.1
+
+- Updates now use the files named Desklasso. The VmaX files are only here so older versions can update one last time; a later release leaves them out.
+
 ## Desklasso 7.13.0
 
 **Nine new things, for hosts and viewers.** They are new and haven't been tried on many devices yet. Tell us if one doesn't work for you.

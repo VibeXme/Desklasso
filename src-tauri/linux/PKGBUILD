@@ -19,7 +19,7 @@ optdepends=('intel-media-driver: hardware video on Intel graphics (Broadwell and
             'libayatana-appindicator: tray icon')
 options=('!strip' '!debug')
 install=vmax.install
-source=("VmaX-$pkgver.deb::https://github.com/VibeXme/Desklasso/releases/download/v$pkgver/VmaX-Linux-amd64.deb")
+source=("Desklasso-$pkgver.deb::https://github.com/VibeXme/Desklasso/releases/download/v$pkgver/Desklasso-Linux-amd64.deb")
 sha256sums=('SKIP')
 
 package() {

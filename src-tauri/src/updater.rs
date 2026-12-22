@@ -119,20 +119,20 @@ fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
         return None;
     }
     #[cfg(windows)]
-    return Some(("VmaX.exe", Some(std::env::current_exe().ok()?)));
+    return Some(("Desklasso.exe", Some(std::env::current_exe().ok()?)));
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
-    return Some(("VmaX-Android-arm64.apk", None));
+    return Some(("Desklasso-Android-arm64.apk", None));
     #[cfg(all(target_os = "android", target_arch = "x86_64"))]
-    return Some(("VmaX-Chromebook.apk", None));
+    return Some(("Desklasso-Chromebook.apk", None));
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         use tauri::{Manager, utils::{config::BundleType, platform::bundle_type}};
         match bundle_type()? {
-            BundleType::AppImage => Some(("VmaX-Linux-x86_64.AppImage", Some(app.env().appimage?.into()))),
+            BundleType::AppImage => Some(("Desklasso-Linux-x86_64.AppImage", Some(app.env().appimage?.into()))),
             // The Arch package (PKGBUILD) reuses the .deb but has no apt to install an update with.
             BundleType::Deb if !Path::new("/usr/bin/apt-get").exists() => None,
-            BundleType::Deb => Some(("VmaX-Linux-amd64.deb", None)),
-            BundleType::Rpm => Some(("VmaX-Linux-x86_64.rpm", None)),
+            BundleType::Deb => Some(("Desklasso-Linux-amd64.deb", None)),
+            BundleType::Rpm => Some(("Desklasso-Linux-x86_64.rpm", None)),
             _ => None,
         }
     }
@@ -572,8 +572,8 @@ mod tests {
 
     #[test]
     fn downloads_come_only_from_our_repository() {
-        assert!(our_download("https://github.com/VibeXme/Desklasso/releases/download/v8.0.0/VmaX.exe"));
-        for url in ["https://github.com/VibeXme/VmaX/releases/download/v8.0.0/VmaX.exe", "https://github.com/Other/Desklasso/releases/download/v8.0.0/VmaX.exe", "http://github.com/VibeXme/Desklasso/releases/download/v8.0.0/VmaX.exe", "https://github.com/VibeXme/Desklasso2/releases/download/v8.0.0/VmaX.exe"] {
+        assert!(our_download("https://github.com/VibeXme/Desklasso/releases/download/v8.0.0/Desklasso.exe"));
+        for url in ["https://github.com/VibeXme/VmaX/releases/download/v8.0.0/Desklasso.exe", "https://github.com/Other/Desklasso/releases/download/v8.0.0/Desklasso.exe", "http://github.com/VibeXme/Desklasso/releases/download/v8.0.0/Desklasso.exe", "https://github.com/VibeXme/Desklasso2/releases/download/v8.0.0/Desklasso.exe"] {
             assert!(!our_download(url), "{url}");
         }
     }
@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn a_changed_or_unverifiable_file_is_refused() {
         let asset = |digest: Option<&str>| Asset {
-            name: "VmaX.exe".into(),
+            name: "Desklasso.exe".into(),
             size: 3,
             digest: digest.map(str::to_owned),
             browser_download_url: DOWNLOADS.into(),
@@ -599,7 +599,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("vmax-swap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let program = dir.join("VmaX-Linux-x86_64.AppImage");
+        let program = dir.join("Desklasso-Linux-x86_64.AppImage");
         std::fs::write(&program, "old").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         swap_in(&program, b"new").unwrap();
@@ -685,15 +685,15 @@ mod tests {
     fn the_release_page_gives_each_file_and_its_digest() {
         let digest = format!("sha256:{}", "ab".repeat(32));
         let html = format!(
-            r#"<a href="/x">VmaX.exe</a><clipboard-copy aria-label="Copy to clipboard digest for VmaX.exe" type="button" value="{digest}">
+            r#"<a href="/x">Desklasso.exe</a><clipboard-copy aria-label="Copy to clipboard digest for Desklasso.exe" type="button" value="{digest}">
             <clipboard-copy aria-label="Copy to clipboard digest for ../evil" type="button" value="{digest}">
             <clipboard-copy aria-label="Copy to clipboard digest for short.apk" type="button" value="sha256:12">"#
         );
         let assets = page_assets("v9.0.0", &html);
         assert_eq!(assets.len(), 1, "odd names and short digests are skipped");
-        assert_eq!(assets[0].name, "VmaX.exe");
+        assert_eq!(assets[0].name, "Desklasso.exe");
         assert_eq!(assets[0].digest.as_deref(), Some(digest.as_str()));
-        assert_eq!(assets[0].browser_download_url, format!("{DOWNLOADS}v9.0.0/VmaX.exe"));
+        assert_eq!(assets[0].browser_download_url, format!("{DOWNLOADS}v9.0.0/Desklasso.exe"));
         assert_eq!(assets[0].size, 0);
     }
 
@@ -704,15 +704,15 @@ mod tests {
         crate::signaling::ensure_rustls_provider();
         let release = from_release_page(&clients().unwrap().system).await.unwrap();
         assert!(newer(&release.tag_name, &Version::new(6, 0, 0)).is_some(), "{}", release.tag_name);
-        for name in ["VmaX.exe", "VmaX-Android-arm64.apk", "VmaX-Chromebook.apk", "VmaX-Linux-x86_64.AppImage", "VmaX-Linux-amd64.deb", "VmaX-Linux-x86_64.rpm"] {
+        for name in ["Desklasso.exe", "Desklasso-Android-arm64.apk", "Desklasso-Chromebook.apk", "Desklasso-Linux-x86_64.AppImage", "Desklasso-Linux-amd64.deb", "Desklasso-Linux-x86_64.rpm"] {
             assert!(release.assets.iter().any(|asset| asset.name == name), "{name} missing");
         }
         // The smallest file, end to end: downloaded without a known size, checked by its digest.
-        let relay = release.assets.iter().find(|asset| asset.name == "VmaX-Relay-Linux-x86_64.tar.gz").unwrap();
+        let relay = release.assets.iter().find(|asset| asset.name == "Desklasso-Relay-Linux-x86_64.tar.gz").unwrap();
         download(&clients().unwrap(), relay, None).await.unwrap();
     }
 
-    /// The real thing: downloads the published VmaX.exe and swaps it in for a running program.
+    /// The real thing: downloads the published Desklasso.exe and swaps it in for a running program.
     #[cfg(windows)]
     #[tokio::test]
     #[ignore = "downloads the latest release from GitHub"]
@@ -720,14 +720,14 @@ mod tests {
         crate::signaling::ensure_rustls_provider();
         let dir = std::env::temp_dir().join(format!("vmax-update-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let program = dir.join("VmaX.exe");
+        let program = dir.join("Desklasso.exe");
         std::fs::copy(r"C:\Windows\System32\PING.EXE", &program).unwrap();
         let mut running = std::process::Command::new(&program).args(["-n", "900", "127.0.0.1"])
             .stdout(std::process::Stdio::null()).spawn().unwrap();
 
         let client = clients().unwrap();
         let release = latest(&client).await.unwrap();
-        let asset = release.assets.iter().find(|asset| asset.name == "VmaX.exe").unwrap();
+        let asset = release.assets.iter().find(|asset| asset.name == "Desklasso.exe").unwrap();
         let bytes = download(&client, asset, None).await.unwrap();
         swap_in(&program, &bytes).unwrap();
 
