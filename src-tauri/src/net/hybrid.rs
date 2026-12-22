@@ -51,6 +51,11 @@ fn close_text(error: &anyhow::Error) -> String {
     text[..end].to_owned()
 }
 const INVITE_PATH: &str = "/auto";
+/// Viewers report five times a second; this long without one is a gap in the link.
+const SILENT: Duration = Duration::from_millis(600);
+const LONG_SILENCE: Duration = Duration::from_secs(3);
+/// Time between the keyframes a silent viewer gets.
+const UNASKED_KEYFRAME: Duration = Duration::from_millis(500);
 const PLI_INTERVAL: Duration = Duration::from_millis(200);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const BUFFER: usize = 32;
@@ -262,10 +267,22 @@ struct Probes {
     /// A sample that arrived since the last tick, and when its probe left.
     fresh: Option<(Duration, Instant)>,
     last: Option<Duration>,
+    /// When the viewer was heard again after a silence. Probes from before it only measured that.
+    since: Option<Instant>,
 }
 
 impl Probes {
     const MAX_WAITING: usize = 64;
+
+    /// Measures afresh from `now`.
+    fn restart(&mut self, now: Instant) {
+        *self = Self { since: Some(now), ..Self::default() };
+    }
+
+    /// Nothing measured yet since the silence. A probe out for `SILENT` counts by itself.
+    fn unsettled(&self, now: Instant) -> bool {
+        self.last.is_none() && self.since.is_some_and(|since| now.saturating_duration_since(since) < SILENT)
+    }
 
     fn stamp(&mut self) -> u64 {
         let stamp = probe_stamp(Instant::now());
@@ -279,6 +296,9 @@ impl Probes {
 
     fn answer(&mut self, stamp: u64) {
         let Some(left) = probe_instant(stamp) else { return };
+        if self.since.is_some_and(|since| left < since) {
+            return;
+        }
         // A later answer also settles probes that were lost on the way.
         while self.waiting.front().is_some_and(|at| *at <= left) {
             self.waiting.pop_front();
@@ -295,6 +315,7 @@ impl Probes {
         let overdue = self.waiting.get(1).map(|left| now.saturating_duration_since(*left));
         match (self.last, overdue) {
             (Some(last), Some(overdue)) => Some(last.max(overdue)),
+            (None, Some(overdue)) if self.since.is_some() => Some(overdue),
             (last, _) => last,
         }
     }
@@ -857,24 +878,30 @@ impl Room {
                     last_tick = now;
                     let packets = link.take_sent_packets();
                     self.state.0.backlog.note_raw_packets(packets);
+                    let silent;
                     let (pause, stamp) = {
                         let mut slots = self.state.0.slots.lock().unwrap();
                         let player = slots[index].as_mut().unwrap();
                         let mut path = link.path();
                         path.loss = path.loss.max(player.remote_loss);
+                        let waited = player.received_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+                        silent = waited >= SILENT;
                         // The transport's own RTT is smoothed over seconds; the probes show a
                         // queue as it builds, including probes still waiting for an answer.
                         if let Some(rtt) = player.probes.rtt(now) {
                             path.rtt = rtt;
                         }
-                        if !path.rtt.is_zero() {
+                        // A queue delays the viewer's reports but they keep coming; a radio gap stops
+                        // them. The late answers after one are no queue, and pausing for them only
+                        // made the freeze longer. Past `LONG_SILENCE` the video may well pile up.
+                        let gap = silent && waited < LONG_SILENCE || player.probes.unsettled(now);
+                        if !path.rtt.is_zero() && !gap {
                             track_min_rtt(&mut player.min_rtt, &mut player.rtt_window, path.rtt, now);
                         }
                         let base = player.min_rtt.unwrap_or(path.rtt);
                         player.sent.push(now, elapsed, packets * WIRE_PACKET_BITS);
                         // The viewer's report counts video that left a base round trip before
                         // the report arrived.
-                        let waited = player.received_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
                         let sent_bps = player.sent.rate(now, elapsed, base + waited);
                         let report = LinkReport {
                             rtt: path.rtt,
@@ -883,10 +910,10 @@ impl Room {
                             sent_bps: Some(sent_bps),
                         }
                         .without_foreign_delay(player.drain.foreign_delay(now));
-                        let queue = player.estimate.update(elapsed, &report);
+                        let queue = if gap { None } else { player.estimate.update(elapsed, &report) };
                         let probe = player.probes.fresh.take().map(|(rtt, at)| (rtt.saturating_sub(base), at));
                         let pause = player.drain.update(now, queue, probe);
-                        player.report = (!path.rtt.is_zero()).then_some(report);
+                        player.report = (!path.rtt.is_zero() && !gap).then_some(report);
                         player.queue = queue;
                         player.path = Some(path);
                         (pause, player.probes.stamp())
@@ -897,7 +924,10 @@ impl Room {
                         waiting_for_keyframe = true;
                     }
                     draining = pause;
-                    if waiting_for_keyframe && !draining && !link.keyframe_in_flight() {
+                    // A viewer that can't be heard can't ask for a keyframe either, and one lost
+                    // frame would freeze its picture until it is.
+                    let unasked = silent && last_pli.is_none_or(|at| at.elapsed() >= UNASKED_KEYFRAME);
+                    if (waiting_for_keyframe || unasked) && !draining && !link.keyframe_in_flight() {
                         self.request_idr(&mut last_pli);
                     }
                     link.send(ControlMessage::Ping { client_ts_us: stamp }.encode_datagram()?).await?;
@@ -995,7 +1025,10 @@ impl Room {
                     player.remote_loss = loss_pct;
                     // 0 means the viewer does not report it (before 7.0), not that nothing arrived.
                     player.received_bps = (received_bps != 0).then_some(received_bps);
-                    player.received_at = Some(Instant::now());
+                    let now = Instant::now();
+                    if player.received_at.replace(now).is_some_and(|at| now.duration_since(at) >= SILENT) {
+                        player.probes.restart(now);
+                    }
                 }
                 ControlMessage::Disconnect { .. } => bail!("Viewer disconnected"),
                 message @ ControlMessage::ReconnectGamepad => {
@@ -1726,6 +1759,25 @@ fn bitrate_decision(rate: u32, path: Option<Path>) -> BitrateDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_answers_from_a_gap_in_the_link_are_not_a_queue() {
+        let mut probes = Probes::default();
+        let old = probes.stamp();
+        std::thread::sleep(Duration::from_millis(5));
+        let heard_again = Instant::now();
+        probes.restart(heard_again);
+        probes.answer(old);
+        assert!(probes.fresh.is_none() && probes.unsettled(heard_again));
+        // Answers that stay away afterwards are a queue again.
+        probes.stamp();
+        probes.stamp();
+        assert!(probes.rtt(heard_again + Duration::from_secs(2)) > Some(Duration::from_secs(1)));
+        assert!(!probes.unsettled(heard_again + SILENT));
+        let new = probes.stamp();
+        probes.answer(new);
+        assert!(probes.fresh.is_some() && !probes.unsettled(heard_again));
+    }
 
     #[tokio::test]
     async fn a_viewer_that_gave_up_does_not_block_the_next_one() {

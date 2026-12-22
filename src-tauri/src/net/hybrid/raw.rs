@@ -1989,7 +1989,18 @@ mod tests {
         #[cfg(target_os = "windows")]
         let _timer = crate::capture::WindowsTimerPeriod::new();
         let mbps = std::env::var("MBPS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
-        for link in crate::presenter::screen_sim::links() {
+        // The 2026-12-22 report: gaps of one to three seconds, then everything at once.
+        let gaps = Link {
+            name: "gaps",
+            one_way: 50_000.0,
+            jitter: 5_000.0,
+            stall_every: 6_000_000.0,
+            stall_len: (1_000_000.0, 3_000_000.0),
+            loss: 0.02,
+            burst: 4.0,
+            ..Link::default()
+        };
+        for link in crate::presenter::screen_sim::links().into_iter().chain([gaps]) {
             if std::env::var("WIFI").is_ok_and(|name| name != link.name) {
                 continue;
             }
