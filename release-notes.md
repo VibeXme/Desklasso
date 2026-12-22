@@ -1,5 +1,10 @@
 ## Desklasso 7.13.1
 
+- Smoother on weak 2.4 GHz Wi-Fi and mobile data: about 40% fewer visible stutters in our tests, from the first second on, for up to 15 ms more delay on such links. Good connections stay as fast as before.
+- Direct connections no longer fail when Wi-Fi loses one packet at the wrong moment.
+- Linux viewers: when the graphics card's decoder fails or shows nothing, the picture goes on in software.
+- Linux hosts: a graphics card whose encoder keeps failing is replaced by software encoding.
+- Linux with NVIDIA's driver: no blank window at the start.
 - Updates now use the files named Desklasso. The VmaX files are only here so older versions can update one last time; a later release leaves them out.
 
 ## Desklasso 7.13.0

@@ -40,6 +40,8 @@ const LOSSY_FOR: Duration = Duration::from_secs(10);
 /// Loss the viewer reports (in percent) that gives every group `MAX_PARITY` at once.
 const REPORTED_LOSS_PCT: f64 = 0.5;
 const MAX_SHARDS: usize = 4096;
+/// ENet repeats a lost greeting after 0.5, 1.5 and 3.5 s.
+const START_LIMIT: Duration = Duration::from_secs(5);
 const KEYFRAME_AGE: Duration = Duration::from_secs(5);
 const KEYFRAME_PACING_MARGIN: Duration = Duration::from_millis(350);
 // This is a recovery cutoff, not a playout buffer. Complete frames are
@@ -282,7 +284,7 @@ impl RawLink {
             front: None,
             last_video: Instant::now(),
         };
-        tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::time::timeout(START_LIMIT, async {
             while link.peer.is_none() {
                 link.pump().await?;
             }
@@ -290,6 +292,21 @@ impl RawLink {
         })
         .await??;
         Ok(link)
+    }
+
+    /// Keeps answering the peer until `done`. The peer repeats its greeting when our answer to it
+    /// was lost, and gives this link up when nobody listens.
+    pub(super) async fn answer_until<T>(&mut self, done: impl Future<Output = T>) -> T {
+        tokio::pin!(done);
+        // With something received the peer is past its greeting, and `pump` would not wait.
+        while self.input.is_empty() {
+            tokio::select! {
+                biased;
+                done = &mut done => return done,
+                pumped = self.pump() => if pumped.is_err() { break },
+            }
+        }
+        done.await
     }
 
     async fn packet(&mut self, bytes: &[u8]) -> Result<()> {
@@ -1718,6 +1735,43 @@ mod tests {
         frame.identify(40, false);
         assert_eq!(frame.request(arrived, Duration::from_millis(60)), None, "asked again for packets still on their way");
         assert!(frame.request(arrived + Duration::from_millis(61), Duration::from_millis(60)).is_some());
+    }
+
+    /// Every connection makes the viewer answer the host's greeting once; Wi-Fi may lose that.
+    #[tokio::test]
+    async fn a_lost_answer_does_not_cost_the_direct_link() -> Result<()> {
+        let (host, viewer) = (UdpSocket::bind("127.0.0.1:0").await?, UdpSocket::bind("127.0.0.1:0").await?);
+        let (host_addr, viewer_addr) = (host.local_addr()?, viewer.local_addr()?);
+        let (to_host, to_viewer) = (UdpSocket::bind("127.0.0.1:0").await?, UdpSocket::bind("127.0.0.1:0").await?);
+        let (host_side, viewer_side) = (to_host.local_addr()?, to_viewer.local_addr()?);
+        tokio::spawn(async move {
+            let (mut up, mut down, mut sent) = ([0; 1500], [0; 1500], 0);
+            loop {
+                tokio::select! {
+                    Ok(len) = to_viewer.recv(&mut up) => {
+                        sent += 1;
+                        // The first packet asks, the second one answers.
+                        if sent != 2 {
+                            let _ = to_host.send_to(&up[..len], host_addr).await;
+                        }
+                    }
+                    Ok(len) = to_host.recv(&mut down) => { let _ = to_viewer.send_to(&down[..len], viewer_addr).await; }
+                }
+            }
+        });
+        let (ready, host_ready) = oneshot::channel();
+        let hosting = async {
+            let link = RawLink::new(host, host_side, [1; 32], [2; 32], true).await;
+            let _ = ready.send(link.is_ok());
+            link
+        };
+        let viewing = async {
+            let mut link = RawLink::new(viewer, viewer_side, [2; 32], [1; 32], false).await?;
+            Ok(link.answer_until(host_ready).await?)
+        };
+        let (_host, answered) = tokio::try_join!(hosting, viewing)?;
+        assert!(answered);
+        Ok(())
     }
 
     #[tokio::test]

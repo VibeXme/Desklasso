@@ -455,6 +455,7 @@ mod tests {
             shows(&viewer, VideoCodec::Hevc, (640, 360), &mut sent);
             shows(&viewer, VideoCodec::H264, (320, 240), &mut sent);
             // H.265 that stopped working is not asked for any more, and never reaches the WebView.
+            viewer.current.store(1, Ordering::Release);
             viewer.screens[1].shared.lock().unwrap().playback.failed = true;
             assert!(!viewer.takes_hevc());
             assert!(viewer.offer(&picture(sent, VideoCodec::Hevc, true, vec![0; 8])));

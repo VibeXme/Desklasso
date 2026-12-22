@@ -1041,6 +1041,13 @@ impl Drop for Encoder {
     }
 }
 
+/// Notes an encoder failure; true at the third within half a minute.
+fn failing_again(failures: &mut Vec<Instant>, now: Instant) -> bool {
+    failures.retain(|at| now.duration_since(*at) < Duration::from_secs(30));
+    failures.push(now);
+    failures.len() >= 3
+}
+
 /// Codecs a Linux host can send to this viewer, the preferred one first.
 fn codec_order(viewer: &[VideoCodec], preferred: &str) -> Vec<VideoCodec> {
     let mut codecs: Vec<_> = viewer
@@ -1145,7 +1152,12 @@ fn run(
             controls.desired_max_h.load(Ordering::Relaxed),
         )
     };
-    let mode = || encoder_mode_from_u8(controls.desired_encoder_mode.load(Ordering::Relaxed));
+    // A graphics card that starts and then fails again and again is left alone until hosting restarts.
+    let broken_hardware = std::cell::Cell::new(false);
+    let mode = || match broken_hardware.get() {
+        true => EncoderModePreference::Software,
+        false => encoder_mode_from_u8(controls.desired_encoder_mode.load(Ordering::Relaxed)),
+    };
     let gpu = || controls.desired_encoder_gpu.lock().map(|gpu| gpu.clone()).unwrap_or_default();
     // More pictures than the viewer's screen can show are dropped there unevenly.
     let stream_fps = || {
@@ -1187,6 +1199,7 @@ fn run(
     let mut last_idr: Option<(Instant, Duration)> = None;
     let mut fresh = true;
     let mut encode_errors = 0;
+    let mut failures: Vec<Instant> = Vec::new();
     let mut cpu = None;
     let (mut second, mut tick) = (started, started);
     let (mut encoded, mut shown) = (0u32, 0u32);
@@ -1390,6 +1403,10 @@ fn run(
             || codecs_changed
             || encode_errors >= 3
         {
+            if encode_errors >= 3 && !encoder_lost && encoder.kind.hardware && failing_again(&mut failures, now) {
+                broken_hardware.set(true);
+                emit_packet_log(app, "VIDEO", "WARN", format!("{} keeps failing; encoding in software", encoder.label()));
+            }
             // Graphics cards allow few encoders at once, so the old one goes first.
             let _ = encoder.pipeline.set_state(gst::State::Null);
             match Encoder::start(&picture, ceiling, &codecs, mode(), &gpu(), fps, target_bps) {
@@ -1617,6 +1634,14 @@ pub(crate) fn self_test() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_encoder_that_fails_again_and_again_is_given_up() {
+        let (start, mut failures) = (Instant::now(), Vec::new());
+        let mut fails = |second| failing_again(&mut failures, start + Duration::from_secs(second));
+        assert!(!fails(0) && !fails(20) && !fails(45), "now and then");
+        assert!(!fails(100) && !fails(101) && fails(102));
+    }
 
     #[test]
     fn graphics_cards_are_listed_by_name_like_windows() {

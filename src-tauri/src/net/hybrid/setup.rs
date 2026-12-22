@@ -434,12 +434,15 @@ pub(super) async fn negotiate(
             let rtc = RtcLink::connect(socket, carrier, signaling, config, host, relay_only).await?;
             return Ok((Transport::Rtc(rtc), why("A direct address was refused as not the peer's")));
         }
-        let raw = RawLink::new(socket, peer, media_key(key), media_key(remote.key), host).await.map(|mut raw| {
+        let mut raw = RawLink::new(socket, peer, media_key(key), media_key(remote.key), host).await.map(|mut raw| {
             raw.balance_groups(remote.balanced_groups);
             raw
         });
         signaling.send(&raw.is_ok()).await?;
-        let remote_ready: bool = signaling.recv().await?;
+        let remote_ready: bool = match &mut raw {
+            Ok(raw) => raw.answer_until(signaling.recv()).await?,
+            Err(_) => signaling.recv().await?,
+        };
         if let Ok(raw) = raw
             && remote_ready
         {
