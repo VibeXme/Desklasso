@@ -54,6 +54,8 @@ export interface StreamDiagnostics {
   relayReason?: string | null;
   /** True when the Android MediaCodec surface feeds the screen instead of WebCodecs. */
   nativePath?: boolean;
+  /** Why the Windows viewer plays through WebCodecs instead. */
+  nativeProblem?: string | null;
   sharpness?: number | null;
   /** True when the client is decoding on the GPU rather than in software. */
   hardwareDecode?: boolean | null;
@@ -171,6 +173,7 @@ export function buildDiagnosticsReport(
     "",
     "[client]",
     line("decoder", decoder),
+    snapshot.nativeProblem ? line("why", snapshot.nativeProblem) : null,
     line("decode", ms(snapshot.decodeMs)),
     line("encode", ms(snapshot.encodeMs)),
     line("present", `${present}${superseded}`),

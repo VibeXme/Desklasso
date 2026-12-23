@@ -13,6 +13,8 @@ test("the codec line follows the host's encoder when the page never sees frames"
 test("the report names the network and where frames went, and shows unknown as a dash", () => {
   const report = buildDiagnosticsReport({ natType: "symmetric", jitterMs: 3.25, drops: { "lost": 4, "decoder": null } }, { now: new Date(0) });
   assert.match(report, /nat +symmetric/);
+  assert.doesNotMatch(report, / why /);
+  assert.match(buildDiagnosticsReport({ nativePath: false, nativeProblem: "No decoder" }), /decoder +WebCodecs\n +why +No decoder/);
   assert.match(report, /jitter +3\.25 ms/);
   assert.match(report, /\[drops\]\n +lost +4\n +decoder +—/);
   const host = buildHostReport({ pipeline: "Hardware H.265", encodeMs: 4, fps: 60, targetMbps: 20, path: "Direct", rttMs: null, lossPct: 0, guestsMs: [12.4], events: [] });

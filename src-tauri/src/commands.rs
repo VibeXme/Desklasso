@@ -2406,6 +2406,16 @@ fn native_route_state(playback: native_client::Playback) -> NativeVideoState {
     }
 }
 
+/// Why the graphics card isn't playing the stream directly, while it isn't.
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub fn native_video_problem(state: State<'_, AppState>) -> Option<String> {
+    if !crate::graphics::native_d3d11_allowed() {
+        return Some("Viewer graphics isn't set to Direct3D 11, or it doesn't work on this PC".into());
+    }
+    state.native_viewer.lock().unwrap().as_ref().and_then(native_client::Viewer::problem)
+}
+
 #[cfg(target_os = "windows")]
 #[tauri::command]
 pub fn native_d3d11_backend_state(state: State<'_, AppState>) -> crate::native_d3d11::NativeD3D11BackendState {

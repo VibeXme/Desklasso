@@ -911,6 +911,8 @@ pub fn run() {
 
             #[cfg(target_os = "windows")]
             commands::native_d3d11_backend_state,
+            #[cfg(target_os = "windows")]
+            commands::native_video_problem,
             #[cfg(any(target_os = "windows", target_os = "android", target_os = "linux"))]
             commands::layout_native_video,
 

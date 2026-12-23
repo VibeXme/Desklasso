@@ -1,3 +1,11 @@
+## Desklasso 7.15.1
+
+**Fixes the missing "One on each monitor" button on Windows.** Only the PC you watch on needs this update. The host needs 7.15.0 or newer for the monitor views.
+- 10-bit H.265 video, which many NVIDIA hosts send, now plays directly on the graphics card. Before, Desklasso switched to its backup player, and that hid the button.
+- After a playback error, Desklasso goes back to the graphics card by itself instead of staying on the backup player until you reconnect.
+- When "One on each monitor" can't be used, the button stays visible, and the reason is written under it. The diagnostics report names the reason too.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
 ## Desklasso 7.15.0
 
 **The host PC needs this update for the monitor views and the smoother Wi-Fi, and your own PC needs it for the menu and the rotate button.** The Wi-Fi numbers are from our network simulator, not from real connections.

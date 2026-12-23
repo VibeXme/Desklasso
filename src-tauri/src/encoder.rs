@@ -222,7 +222,7 @@ pub mod win {
         data4: [u8; 8],
     }
 
-    fn preset_p4_guid() -> mini_nvcodec::nvenc_sys::GUID {
+    pub(crate) fn preset_p4_guid() -> mini_nvcodec::nvenc_sys::GUID {
         let raw = RawGuid {
             data1: 0x90a7_b826,
             data2: 0xdf06,

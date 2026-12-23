@@ -60,6 +60,8 @@ struct Pending {
     sharpness: u8,
     spread: Option<Spread>,
     playback: Playback,
+    /// Why the last run ended, while WebCodecs plays the stream.
+    problem: Option<String>,
 }
 
 /// The picture cut into pieces, and the size of the window they go on.
@@ -88,10 +90,24 @@ impl Viewer {
             .name("vmax-d3d11-viewer".into())
             .spawn(move || {
                 let hwnd = HWND(raw as *mut _);
-                if let Err(error) = play(hwnd, &input) {
-                    tracing::warn!(%error, "Windows native playback switched to WebCodecs");
-                    input.0.lock().unwrap().playback.failed = true;
+                let mut tries = 0;
+                loop {
+                    let shown = input.0.lock().unwrap().playback.presented;
+                    let Err(error) = play(hwnd, &input) else { return };
+                    tracing::warn!(%error, tries, "Windows native playback switched to WebCodecs");
+                    let mut pending = input.0.lock().unwrap();
+                    let wait = retry_after(&mut tries, pending.playback.presented - shown);
+                    pending.playback.failed = true;
+                    pending.playback.size = None;
+                    pending.problem = Some(error);
+                    pending.frames.clear();
                     let _ = unsafe { PostMessageW(Some(hwnd), WM_APP + 1, WPARAM(0), LPARAM(0)) };
+                    let Some(wait) = wait else { return };
+                    let (mut pending, _) = input.1.wait_timeout_while(pending, wait, |pending| !pending.stopped).unwrap();
+                    if pending.stopped {
+                        return;
+                    }
+                    pending.playback.failed = false;
                 }
             })
         {
@@ -225,9 +241,23 @@ impl Viewer {
         self.pending.0.lock().unwrap().playback
     }
 
+    pub fn problem(&self) -> Option<String> {
+        let pending = self.pending.0.lock().unwrap();
+        pending.playback.failed.then(|| pending.problem.clone()).flatten()
+    }
+
     pub fn take_keyframe_request(&self) -> bool {
         std::mem::take(&mut self.pending.0.lock().unwrap().playback.needs_keyframe)
     }
+}
+
+/// How long WebCodecs plays before this player tries again. Each try costs a keyframe, so a
+/// player that keeps failing within seconds gives up for the session.
+fn retry_after(tries: &mut u32, shown: u64) -> Option<Duration> {
+    // Ten seconds of video at 60 FPS: it works on this PC, so the count starts over.
+    *tries = if shown >= 600 { 1 } else { *tries + 1 };
+    // Never under 2 s: the session has to see the failure to ask for a keyframe.
+    [3, 15, 60].get(*tries as usize - 1).map(|&seconds| Duration::from_secs(seconds))
 }
 
 impl Drop for Viewer {
@@ -345,6 +375,14 @@ mod decoder_tests {
     }
     use crate::encoder::win::{MftVideoEncoder, WinVideoEncoder};
 
+    #[test]
+    fn a_failed_player_tries_again_but_not_forever() {
+        let mut tries = 0;
+        let waits: Vec<_> = [0, 0, 0, 0].map(|shown| retry_after(&mut tries, shown).map(|wait| wait.as_secs())).into();
+        assert_eq!(waits, [Some(3), Some(15), Some(60), None]);
+        assert_eq!(retry_after(&mut tries, 600).map(|wait| wait.as_secs()), Some(3), "one that worked starts over");
+    }
+
     /// Every GPU in this PC decodes what the AMD/Intel encoder path makes.
     /// Run with --ignored --nocapture.
     #[test]
@@ -355,6 +393,142 @@ mod decoder_tests {
             let mut capturer = crate::capture::win::DxgiCapturer::new(1920, 1080, Some(&display.id)).unwrap();
             eprintln!("== display on {}", capturer.adapter_name);
             check_every_gpu(&mut capturer);
+        }
+    }
+
+    /// The whole player shows every kind of video the NVIDIA encoder makes, 10-bit included.
+    /// Its window sits outside all monitors. Run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn the_player_shows_every_nvidia_format() {
+        use crate::encoder::win::NvencD3d11Encoder;
+        let parent = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP | WS_VISIBLE,
+                -20_000, -20_000, 1280, 720, None, None, None, None,
+            )
+        }.unwrap();
+        let mut results = Vec::new();
+        for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::HevcMain10] {
+            let mut capturer = crate::capture::win::DxgiCapturer::new(1920, 1080, None).unwrap();
+            let (w, h) = (capturer.encode_width as usize, capturer.encode_height as usize);
+            let mut encoder = match NvencD3d11Encoder::new(&capturer, codec, 60, 20_000_000, crate::encoder::win::preset_p4_guid(), Default::default()) {
+                Ok(encoder) => encoder,
+                Err(error) => { eprintln!("{codec:?}: no encoder: {error}"); continue }
+            };
+            let viewer = Viewer::new(parent).unwrap();
+            viewer.pending.0.lock().unwrap().visible = true;
+            unsafe { let _ = SetWindowPos(HWND(viewer.hwnd as *mut _), None, 0, 0, 1280, 720, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+            for n in 0..180u32 {
+                let row: Vec<u8> = (0..w * 4).map(|i| (i / 4 + n as usize * 4) as u8).collect();
+                let picture = row.repeat(h);
+                unsafe { capturer.context.UpdateSubresource(capturer.texture(), 0, None, picture.as_ptr().cast(), (w * 4) as u32, 0) };
+                if let Some(unit) = encoder.encode(&mut capturer, 0).unwrap() {
+                    viewer.offer(&ReassembledFrame {
+                        frame_id: n, codec: codec as u8, timestamp_us: u64::from(n) * 16_667, is_keyframe: unit.is_keyframe,
+                        fec_recovered_shards: 0, payload: unit.payload.into(),
+                        meta: crate::telemetry::FrameTelemetry { width: w as u16, height: h as u16, ..Default::default() },
+                    });
+                }
+                let mut message = MSG::default();
+                while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe { DispatchMessageW(&message); }
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            let playback = viewer.playback();
+            eprintln!("{codec:?} via {}: {playback:?}", encoder.pipeline_label());
+            results.push((codec, playback.failed, playback.decoded));
+
+            // A frame it can't take ends the run; it says why, waits, and plays again.
+            let mut frame = ReassembledFrame {
+                frame_id: 180, codec: codec as u8, timestamp_us: 180 * 16_667, is_keyframe: true, fec_recovered_shards: 0,
+                payload: Vec::new().into(), meta: crate::telemetry::FrameTelemetry { width: 8, height: 8, ..Default::default() },
+            };
+            viewer.offer(&frame);
+            thread::sleep(Duration::from_millis(500));
+            assert!(viewer.playback().failed && viewer.playback().size.is_none() && !viewer.offer(&frame));
+            assert_eq!(viewer.problem().as_deref(), Some("Unsupported video dimensions"));
+            thread::sleep(Duration::from_secs(3));
+            encoder.force_keyframe();
+            for n in 200..260u32 {
+                let unit = encoder.encode(&mut capturer, 0).unwrap().unwrap();
+                frame = ReassembledFrame {
+                    frame_id: n, timestamp_us: u64::from(n) * 16_667, is_keyframe: unit.is_keyframe, payload: unit.payload.into(),
+                    meta: crate::telemetry::FrameTelemetry { width: w as u16, height: h as u16, ..Default::default() }, ..frame
+                };
+                viewer.offer(&frame);
+                thread::sleep(Duration::from_millis(16));
+            }
+            let again = viewer.playback();
+            eprintln!("   after an error: {} more shown, problem {:?}", again.presented - playback.presented, viewer.problem());
+            assert!(!again.failed && again.size.is_some() && again.presented > playback.presented + 30 && viewer.problem().is_none());
+        }
+        assert!(results.iter().all(|(_, failed, decoded)| !failed && *decoded > 100), "{results:?}");
+    }
+
+    /// What lands in the window has the colours the host sent, also in 10-bit and in pieces.
+    #[test]
+    #[ignore]
+    fn the_window_has_the_hosts_colours() {
+        use crate::encoder::win::NvencD3d11Encoder;
+        let _mf = MediaFoundation::start().unwrap();
+        for codec in [VideoCodec::Hevc, VideoCodec::HevcMain10] {
+            let mut capturer = crate::capture::win::DxgiCapturer::new(1920, 1080, None).unwrap();
+            let (w, h) = (capturer.encode_width, capturer.encode_height);
+            let mut encoder = NvencD3d11Encoder::new(&capturer, codec, 60, 40_000_000, crate::encoder::win::preset_p4_guid(), Default::default()).unwrap();
+            // Blue, green, red, white, black and grey bars.
+            let bars = [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255], [0, 0, 0, 255], [90, 90, 90, 255]];
+            let row: Vec<u8> = (0..w as usize).flat_map(|x| bars[x * bars.len() / w as usize]).collect();
+            let picture = row.repeat(h as usize);
+            let full = Piece { from: [0.0, 0.0, 1.0, 1.0], to: [0, 0, w as i32, h as i32], turn: 0 };
+            for spread in [None, Some(Spread { size: (w, h), pieces: vec![full] })] {
+                let window = unsafe {
+                    CreateWindowExW(
+                        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP | WS_VISIBLE,
+                        -20_000, -20_000, 1280, 720, None, None, None, None,
+                    )
+                }.unwrap();
+                let mut renderer = Renderer::new(window).unwrap();
+                let format = Format { codec, width: w, height: h, full_range: true };
+                let decoder = Decoder::new(&renderer.device, format).unwrap();
+                encoder.force_keyframe();
+                for n in 0..12u32 {
+                    unsafe { capturer.context.UpdateSubresource(capturer.texture(), 0, None, picture.as_ptr().cast(), w * 4, 0) };
+                    let unit = encoder.encode(&mut capturer, 0).unwrap().unwrap();
+                    let sample = decoder.decode(&ReassembledFrame {
+                        frame_id: n, codec: codec as u8, timestamp_us: u64::from(n) * 16_667, is_keyframe: unit.is_keyframe,
+                        fec_recovered_shards: 0, payload: unit.payload.into(), meta: Default::default(),
+                    }).unwrap().unwrap();
+                    renderer.present(&sample, format, 0, spread.clone()).unwrap();
+                    thread::sleep(Duration::from_millis(20));
+                }
+                let seen: Vec<[i32; 3]> = unsafe {
+                    let shown: ID3D11Texture2D = renderer.swap_chain.GetBuffer(0).unwrap();
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    shown.GetDesc(&mut desc);
+                    let staging = crate::capture::win::create_capture_texture(&renderer.device, desc.Width, desc.Height, true, desc.Format).unwrap();
+                    renderer.context.CopyResource(&staging, &shown);
+                    let mut mapped = Default::default();
+                    renderer.context.Map(&staging, 0, windows::Win32::Graphics::Direct3D11::D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+                    eprintln!("{codec:?} pieces={} drawn as {:?}", spread.is_some(), desc.Format);
+                    (0..bars.len()).map(|bar| {
+                        let x = (bar * 2 + 1) * w as usize / (bars.len() * 2);
+                        let pixel = (mapped.pData as *const u8).add(h as usize / 2 * mapped.RowPitch as usize + x * 4).cast::<u32>().read_unaligned();
+                        if desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM {
+                            [pixel >> 22 & 255, pixel >> 12 & 255, pixel >> 2 & 255].map(|value| value as i32)
+                        } else {
+                            [pixel & 255, pixel >> 8 & 255, pixel >> 16 & 255].map(|value| value as i32)
+                        }
+                    }).collect()
+                };
+                eprintln!("   blue, green, red of each bar: {seen:?}");
+                for (bar, seen) in bars.iter().zip(&seen) {
+                    assert!((0..3).all(|i| (i32::from(bar[i]) - seen[i]).abs() <= 5), "{codec:?}: sent {bar:?}, got {seen:?}");
+                }
+                drop(renderer);
+                let _ = unsafe { DestroyWindow(window) };
+            }
         }
     }
 
@@ -721,7 +895,11 @@ impl Decoder {
                 input.SetUINT32(&attribute, value as u32)?;
             }
             transform.SetInputType(0, &input, 0)?;
-            Self::select_output(&transform, output_type)?;
+            // Before it has seen the stream, the H.265 decoder offers 8-bit output only. It reports a
+            // stream change at the first 10-bit keyframe, and `drain` picks the right output then.
+            if Self::select_output(&transform, output_type).is_err() {
+                transform.SetOutputType(0, &transform.GetOutputAvailableType(0, 0)?, 0)?;
+            }
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             Ok(transform)

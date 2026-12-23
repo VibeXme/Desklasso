@@ -648,6 +648,8 @@ export function StreamViewer({
 
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [nativeVideo, setNativeVideo] = useState(false);
+  /** Why the graphics card isn't playing the stream directly. */
+  const [nativeProblem, setNativeProblem] = useState<string | null>(null);
   /** Quarter turns clockwise. On Android the phone's own picture turns instead. */
   const [turn, setTurn] = useState(0);
   const turnRef = useRef(turn);
@@ -765,6 +767,17 @@ export function StreamViewer({
       void stop.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
+
+  useEffect(() => {
+    if (!windowsClient || !connected || nativeVideo) {
+      setNativeProblem(null);
+      return;
+    }
+    const read = () => void invoke<string | null>("native_video_problem").then(setNativeProblem).catch(() => {});
+    read();
+    const timer = window.setInterval(read, 2000);
+    return () => window.clearInterval(timer);
+  }, [windowsClient, connected, nativeVideo]);
 
   // Linux draws native video under the WebView, so the page must let it show through.
   useEffect(() => {
@@ -2315,6 +2328,7 @@ export function StreamViewer({
         transport: pathLabel,
         relayReason: pathLabel === "Relay" ? relayReason ?? null : null,
         nativePath: nativeVideo,
+        nativeProblem,
         sharpness: viewerSharpness,
       },
       {
@@ -2777,12 +2791,16 @@ export function StreamViewer({
                       <button type="button" aria-pressed={isAllScreens(hostScreens) && !perMonitor} disabled={!screensOpen}
                         onClick={() => void chooseScreen(ALL_SCREENS)}>All screens in one picture</button>
                     )}
-                    {hostScreens.can_combine && onSpan && windowsClient && nativeVideo && (
-                      <button type="button" aria-pressed={isAllScreens(hostScreens) && perMonitor} disabled={!screensOpen}
+                    {hostScreens.can_combine && onSpan && windowsClient && (
+                      <button type="button" aria-pressed={isAllScreens(hostScreens) && perMonitor} disabled={!screensOpen || !nativeVideo}
+                        aria-describedby={nativeVideo ? undefined : "stream-span-problem"}
                         title="Their main screen on your main monitor, the next one on your next monitor"
                         onClick={() => void chooseScreen(ALL_SCREENS, true)}>One on each monitor <small>Experimental</small></button>
                     )}
                   </div>
+                  {hostScreens.can_combine && onSpan && windowsClient && !nativeVideo && (
+                    <p id="stream-span-problem" className="text-xs text-zinc-400">One on each monitor needs the graphics card to play the stream directly, and it isn’t right now.{nativeProblem && ` Reason: ${nativeProblem}.`}</p>
+                  )}
                   {!hostScreens.can_switch && hostScreens.displays.length > 1 && (
                     <p role="status" className="text-xs text-zinc-400">{screenAsked ? "Asked the host. Waiting for an answer."
                       : hostScreens.can_ask ? "The host is asked first." : "The host hasn’t allowed you to change screens."}</p>
