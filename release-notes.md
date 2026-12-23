@@ -1,3 +1,11 @@
+## Desklasso 7.14.1
+
+**Better picture on connections with an uneven ping.** The numbers are from our network simulator, not from real connections. **The host PC needs this update for it to work.**
+- The host no longer lowers the quality only because the ping jumps around while everything it sends arrives. A fast line with such a ping kept 20 Mbps instead of 8.
+- A signal gap of about 0.2 seconds no longer pauses the stream or cuts a fast line to 1 Mbps. With short gaps every few seconds, a fast line kept about 13 Mbps instead of 4.
+- On a line whose speed itself keeps swinging, the picture is sharper than before but can stutter more.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
 ## Desklasso 7.14.0
 
 **Much better on connections that lose packets.** The numbers are from our network simulator, not from real connections.
