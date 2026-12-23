@@ -919,12 +919,6 @@ impl LinkReport {
         self.rtt.saturating_sub(self.base_rtt)
     }
 
-    /// The queue is long for this link. A long base RTT (mobile, far away) jitters more,
-    /// so the bar rises with it.
-    pub fn overused(&self) -> bool {
-        self.queue() >= OVERUSE_QUEUE.max(self.base_rtt) || self.short_delivery()
-    }
-
     /// Much less arrives than leaves. The viewer's report comes back over the quiet
     /// direction, so this shows a queue filling one queue's time before a round trip can.
     pub fn short_delivery(&self) -> bool {
@@ -940,9 +934,15 @@ impl LinkReport {
     /// fallen short for more than one report (`estimate`, from [`QueueEstimate`]). A single
     /// short report is often a keyframe the viewer has not counted yet, so it does not
     /// count here; it held every climb back for two seconds after each keyframe.
+    ///
+    /// A long round trip counts only while at least half of it is video still missing on the
+    /// way. On a phone or busy Wi-Fi the delay swings by 100 ms while everything sent arrives;
+    /// each swing that lasted two reports cut the rate, from 20 to 5 Mbps in half a minute.
+    /// A long base RTT (mobile, far away) jitters more, so the bar rises with it.
     pub fn congested(&self, estimate: Option<Duration>) -> bool {
         let bar = OVERUSE_QUEUE.max(self.base_rtt);
-        self.queue() >= bar || estimate.is_some_and(|queue| queue >= bar)
+        let ours = estimate.is_none_or(|queue| queue * 2 >= self.queue());
+        self.queue() >= bar && ours || estimate.is_some_and(|queue| queue >= bar)
     }
 
     /// The same report without the delay other traffic causes; a queue on top of it still shows.
@@ -1127,7 +1127,7 @@ impl StreamRate {
         }
         let long_queue = queue.is_some_and(|queue| queue >= DRAIN_QUEUE);
         let Some(report) = report.filter(|report| {
-            long_queue || report.overused() || queue.is_some_and(|queue| queue >= OVERUSE_QUEUE.max(report.base_rtt))
+            long_queue || report.short_delivery() || report.congested(queue)
         }) else {
             self.overuse_streak = 0;
             return None;
@@ -1357,18 +1357,22 @@ impl QueueEstimate {
         let reference = sent.max(self.carried.unwrap_or(0));
         let stalled = reference >= MIN_VIDEO_BITRATE_BPS && u64::from(received) * 100 < u64::from(reference) * STALL_PERCENT;
         self.stalled = if stalled { self.stalled.saturating_add(1) } else { 0 };
-        let usual = match self.carried {
-            Some(carried) if stalled && self.stalled <= STALL_REPORTS => carried,
-            _ => received,
-        };
+        let before = self.carried;
         if !stalled && sent >= MIN_VIDEO_BITRATE_BPS {
             self.carried = Some(received);
         }
         // What waits in the radio during a short stall arrives in a burst once it is over, at
         // the link's usual speed, so it is not a queue to pause for: pausing then only added a
         // wait for a keyframe to the stall. A stall that lasts counts in full from then on.
-        let passing = stalled && self.stalled <= STALL_REPORTS && self.carried.is_some();
+        let passing = stalled && self.stalled <= STALL_REPORTS && before.is_some();
         self.short = if report.short_delivery() && !passing { self.short.saturating_add(1) } else { 0 };
+        // A gap that covers most of one report, but not all of it, lets a little through. Read as
+        // the link's speed, that little made 200 ms of video a queue of many seconds, which paused
+        // a fast line and took it to 1 Mbps. A line that really slowed is short again next time.
+        let usual = match before {
+            Some(carried) if passing || self.short == 1 => carried.max(received),
+            _ => received,
+        };
         let added = if passing { 0.0 } else { (f64::from(sent) - f64::from(received)) * elapsed.as_secs_f64() };
         self.bits = (self.bits + added).max(0.0);
         // A probe waits behind the queue it finds, so no more waits than that and what came
@@ -1569,6 +1573,52 @@ mod brake_tests {
         assert!(!gate.update(later, Some(Duration::ZERO), Some((Duration::ZERO, later))));
         assert!(!gate.update(later, Some(Duration::ZERO), Some((DRAIN_QUEUE, later))));
         assert!(gate.update(later, Some(Duration::ZERO), Some((DRAIN_QUEUE, later))));
+    }
+
+    #[test]
+    fn one_report_across_a_radio_gap_does_not_take_a_fast_line_to_the_floor() {
+        // 10 Mbps of video on a line with room to spare, then most of one report without signal
+        // while the round trip swings. 7.14.0 paused and went to 1 Mbps, which would fit the
+        // 2026-12-23 report: 10 Mbps arriving at a target of 1.
+        let (start, tick) = (Instant::now(), Duration::from_millis(200));
+        for arrived in [300_000, 500_000, 2_000_000] {
+            let (mut rate, mut abr, mut estimate, mut gate) = (StreamRate::default(), 10_000_000, QueueEstimate::default(), DrainGate::default());
+            for n in 0..20u32 {
+                let now = start + tick * n;
+                let gap = n == 10;
+                let report = LinkReport {
+                    rtt: Duration::from_millis(if gap { 160 } else { 50 }),
+                    base_rtt: Duration::from_millis(45),
+                    received_bps: Some(if gap { arrived } else if n == 11 { 21_000_000 } else { 11_000_000 }),
+                    sent_bps: Some(11_000_000),
+                };
+                let queue = estimate.update(tick, &report);
+                assert!(!gate.update(now, queue, None), "{arrived}: paused on report {n}");
+                abr = rate.brake(now, abr, 30_000_000, Some(report), queue).unwrap_or(abr);
+            }
+            assert!(abr >= SOFT_FLOOR, "{arrived}: cut to {abr}");
+        }
+    }
+
+    #[test]
+    fn a_wobbling_ping_alone_does_not_lower_the_rate() {
+        // Everything sent arrives while the round trip is long for two reports out of four.
+        let (start, tick) = (Instant::now(), Duration::from_millis(200));
+        let (mut rate, mut abr, mut estimate) = (StreamRate::default(), 20_000_000, QueueEstimate::default());
+        for n in 0..150u32 {
+            let now = start + tick * n;
+            let report = LinkReport {
+                rtt: Duration::from_millis(if n % 4 < 2 { 130 } else { 25 }),
+                base_rtt: Duration::from_millis(12),
+                received_bps: Some(23_000_000),
+                sent_bps: Some(23_000_000),
+            };
+            let queue = estimate.update(tick, &report);
+            abr = rate
+                .brake(now, abr, 20_000_000, Some(report), queue)
+                .unwrap_or_else(|| rate.update(now, abr, 20_000_000, 4_000_000, report.congested(queue)));
+        }
+        assert_eq!(abr, 20_000_000);
     }
 
     #[test]
@@ -1800,11 +1850,11 @@ mod brake_tests {
     #[test]
     fn a_long_base_rtt_needs_a_longer_queue() {
         // 120 ms mobile link: 80 ms of jitter is not overuse, 130 ms of queue is.
-        assert!(!report(200, 120, None).unwrap().overused());
-        assert!(report(250, 120, None).unwrap().overused());
+        assert!(!report(200, 120, None).unwrap().congested(None));
+        assert!(report(250, 120, None).unwrap().congested(None));
         // A 5 ms LAN: 60 ms of queue is.
-        assert!(report(66, 5, None).unwrap().overused());
-        assert!(!report(40, 5, None).unwrap().overused());
+        assert!(report(66, 5, None).unwrap().congested(None));
+        assert!(!report(40, 5, None).unwrap().congested(None));
     }
 
     #[test]
@@ -1819,12 +1869,12 @@ mod brake_tests {
     #[test]
     fn a_filling_queue_shows_in_the_received_rate_before_the_round_trip() {
         let mut fresh = report(25, 20, Some(3_000_000)).unwrap();
-        assert!(!fresh.overused());
+        assert!(!fresh.short_delivery());
         fresh.sent_bps = Some(34_000_000);
-        assert!(fresh.overused());
+        assert!(fresh.short_delivery());
         // Repair packets and jitter: 80% arriving is not a queue.
         fresh.received_bps = Some(27_200_000);
-        assert!(!fresh.overused());
+        assert!(!fresh.short_delivery());
     }
 
     #[test]
@@ -2467,9 +2517,11 @@ mod slow_wifi_tests {
         println!("1.1 s of foreign delay: {seen:?}");
         assert!(seen.mean_mbps > 12.0 && seen.pauses_per_min <= 2.0, "{seen:?}");
         // The same delay on a link that is really slow must not overfill it.
-        let slow = watch_over((4e6, 4e6), 1.5, 1_000_000.0, 1, 1.1, 0.0);
+        // One minute alone swings between 130 and 450 ms late, so this is the mean of six.
+        let slow: Vec<_> = (1..=6).map(|seed| watch_over((4e6, 4e6), 1.5, 1_000_000.0, seed, 1.1, 0.0)).collect();
         println!("on a 4 Mbps link: {slow:?}");
-        assert!(slow.mean_mbps < 5.5 && slow.late_ms < 400.0, "{slow:?}");
+        let mean = |f: fn(&Seen) -> f64| slow.iter().map(f).sum::<f64>() / slow.len() as f64;
+        assert!(mean(|s| s.mean_mbps) < 5.5 && mean(|s| s.late_ms) < 400.0, "{slow:?}");
     }
 
     #[test]
