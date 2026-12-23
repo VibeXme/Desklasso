@@ -1,3 +1,18 @@
+## Desklasso 7.17.0
+
+**Invite links you can tap in any chat, and a round of fixes for buttons and pop-ups.** Checked on test pages and in automatic tests, not yet between two real PCs.
+- "Copy invite link" now copies a normal web link, so it can be tapped in WhatsApp, Discord and other chats. The page opens Desklasso, or offers the download. The secret part of the link stays in the browser and is never sent to our website. Treat the link like a password, as before.
+- Windows and Linux: a notification tells you when someone wants to connect while Desklasso is in the tray or behind other windows.
+- New "Check this network" button under Host options: shows whether others can reach you directly or will need a relay.
+- Error messages now show on every page, also while you host or watch, and can be closed. Before, they were hidden at the bottom of one page.
+- Requests from several people no longer cover each other's buttons.
+- If the window has to reload while you host, the hosting page and its Stop button come back. An error on a page now shows a message with a Reload button instead of an empty window.
+- When a stream connects but no picture arrives, you can ask for it again or disconnect.
+- Desklasso remembers the monitor you share, "Match the viewer's screen" and full screen after a restart.
+- "Reset all settings" asks for a second press. The copied room code shows again after two seconds.
+- Phones: friend requests no longer squeeze the name, and small switches are easier to hit. In small windows the stream bar shows all of its numbers.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
 ## Desklasso 7.16.1
 
 **Better mouse control, and three new controls in the stream menu.** Checked on test pages and in automatic tests, not yet between two real PCs.

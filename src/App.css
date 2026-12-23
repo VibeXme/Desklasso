@@ -360,6 +360,25 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
 .vmax-disclosure[open] summary > svg:last-child { rotate: 180deg; }
 .vmax-disclosure > div { padding: 4px 0 8px; }
 
+/* Messages over any page */
+.vmax-toast {
+  position: fixed; z-index: 85; top: calc(3.5rem + env(safe-area-inset-top)); left: 50%; translate: -50% 0;
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(34rem, calc(100vw - 2rem)); padding: 10px 10px 10px 14px;
+  border: 1px solid var(--vmax-danger); border-radius: var(--vmax-radius-lg); background: var(--vmax-surface); color: var(--vmax-text);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 35%); font-size: 13px; overflow-wrap: anywhere;
+}
+.vmax-toast span { min-width: 0; }
+.vmax-toast button { flex: none; }
+/* Everyone who waits for an answer, one card under the other. */
+.vmax-requests {
+  position: fixed; z-index: 90; right: 1rem; bottom: 1rem; display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+  max-width: calc(100vw - 2rem); max-height: calc(100dvh - 5rem); overflow-y: auto;
+}
+.vmax-requests > * { flex: none; max-width: 100%; }
+.vmax-crash { display: grid; align-content: center; justify-items: start; gap: 14px; min-height: 100dvh; max-width: 40rem; margin: auto; padding: 24px; color: var(--vmax-text); }
+.vmax-crash h1 { font-size: 22px; font-weight: 650; }
+.vmax-crash pre { max-width: 100%; max-height: 30dvh; overflow: auto; padding: 10px 12px; border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius); color: var(--vmax-muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* ---------- Hosting dashboard ---------- */
 
 .vmax-invite > .vmax-one-time { grid-column: 1 / -1; }
@@ -1153,6 +1172,9 @@ html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file):
   .vmax-friend-me { grid-template-columns: auto minmax(0, 1fr); }
   .vmax-friend-me > :last-child:not(.vmax-friend-me-text) { grid-column: 1 / -1; }
   .vmax-friend-head { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; }
+  /* A name with two buttons: the buttons get their own line. */
+  .vmax-computer:has(> .vmax-chip-row > button + button) { grid-template-columns: auto minmax(0, 1fr); }
+  .vmax-computer > .vmax-chip-row:has(> button + button) { grid-column: 1 / -1; }
   .vmax-device-row { grid-template-columns: auto minmax(0, 1fr); }
   .vmax-device-row > :last-child { grid-column: 1 / -1; }
   .vmax-guest-list > li { grid-template-columns: auto minmax(0, 1fr); }
@@ -1165,6 +1187,14 @@ html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file):
   .vmax-preview-buttons { grid-template-columns: repeat(2, 24px); gap: 6px; }
   .vmax-preview-buttons i { width: 24px; height: 24px; }
 }
+
+/* Small switches and dots keep their looks and get room for a thumb. */
+@media (pointer: coarse) {
+  :is([role="switch"], .vmax-swatch:not(.vmax-swatch-custom))::after { content: ""; position: absolute; inset: -8px -4px; }
+  .vmax-swatch { position: relative; }
+  .vmax-seg button { min-height: 38px; }
+}
+.vmax-stream-page:has(.vmax-titlebar) { --stream-title: 2.5rem; }
 
 /* ---------- 7.3.1: simpler Appearance ---------- */
 .vmax-page-head h1 { margin: 0; }

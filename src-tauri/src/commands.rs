@@ -4748,6 +4748,25 @@ pub async fn nat_type() -> String {
     .into()
 }
 
+/// Tells the person at this computer that someone waits for them, unless Desklasso is in front of them.
+#[tauri::command]
+pub fn notify_if_away(app: AppHandle, title: String, body: String) {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let window = app.get_webview_window("main");
+        if window.as_ref().is_some_and(|window| window.is_focused().unwrap_or(false)) {
+            return;
+        }
+        let _ = app.notification().builder().title(title).body(body).show();
+        if let Some(window) = window {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, title, body);
+}
+
 /// Saves a diagnostics report in Downloads and says where.
 #[tauri::command]
 pub async fn save_diagnostics(app: AppHandle, report: String) -> Result<String, String> {

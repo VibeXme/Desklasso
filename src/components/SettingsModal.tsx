@@ -91,7 +91,7 @@ const CATEGORY_GROUPS: readonly {
   { title: "Desklasso", items: [
     { id: "general", label: "General", about: "Updates and how Desklasso starts.", icon: Settings },
     { id: "customization", label: "Appearance", about: "Pick a look for Desklasso.", icon: Palette },
-    { id: "account", label: "Account", about: "Sign in to find your own devices.", icon: CircleUser },
+    { id: "account", label: "Account", about: "Your sign-in, your picture and your own devices.", icon: CircleUser },
   ] },
   { title: "Streaming", items: [
     { id: "video", label: "Video", about: "What this device sends when it hosts.", icon: Monitor },
@@ -304,6 +304,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const desktop = !/Android|iPhone|iPad/i.test(navigator.userAgent);
   const [presetName, setPresetName] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
   const activePreset = presets.find((preset) => preset.id === activePresetId) ?? null;
   const [autostart, setAutostart] = useState(false);
   const [autostartError, setAutostartError] = useState("");
@@ -667,7 +668,7 @@ export function SettingsModal({
                 <SettingGroup title="Picture">
                   <SettingRow
                     title="Resolution"
-                    hint="Target capture and display canvas size"
+                    hint="The largest picture this device sends."
                   >
                     <SelectControl
                       id="vmax-resolution"
@@ -1436,11 +1437,15 @@ export function SettingsModal({
         <div className="vmax-settings-footer shrink-0 flex items-center justify-between gap-3 border-t border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)]/80 px-4 sm:px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
-            onClick={onReset}
+            onClick={() => {
+              setConfirmReset(!confirmReset);
+              if (confirmReset) onReset();
+            }}
+            onBlur={() => setConfirmReset(false)}
             className="vmax-secondary vmax-danger-button"
           >
             <RotateCcw className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-            <span>Reset all settings</span>
+            <span>{confirmReset ? "Press again to reset" : "Reset all settings"}</span>
           </button>
 
           <button

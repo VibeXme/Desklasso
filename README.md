@@ -66,8 +66,8 @@ To show the Chromebook's screen, open **Host**, press **Start hosting** and allo
 ## Your first stream
 
 1. **On the PC you want to share,** open **Host** and press **Start hosting**. On Linux with Wayland, your desktop asks which screen to share.
-2. **Send the invite.** Copy the invite link, show the QR code, or read out the short code.
-3. **On the other device,** open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
+2. **Send the invite.** Copy the invite link and send it in any chat, show the QR code, or read out the short code.
+3. **On the other device,** tap the link and press **Open Desklasso**. Or open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
 
 Someone who types only the short code waits until you allow them in, and both screens show the same number so you know it's them. The [first stream guide](https://vibexme.github.io/Desklasso/start.html) walks through it with pictures.
 

@@ -215,6 +215,9 @@
   justify-content: safe center;
 }
 
+/* The arrow stays, whatever has to be cut. */
+.stream-handle > svg { flex: none; }
+
 .stream-handle[data-compact="true"] {
   min-width: 66px;
   min-height: 30px;
@@ -254,7 +257,7 @@
   display: flex;
   flex-direction: column;
   width: min(21rem, calc(100vw - 1.5rem));
-  max-height: min(44rem, calc(100dvh - 4.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  max-height: min(44rem, calc(100dvh - 4.5rem - var(--stream-title, 0px) - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   overflow: hidden;
   border: 1px solid var(--vmax-line);
   border-radius: 14px;

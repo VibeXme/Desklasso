@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Copy, Link2 } from "lucide-react";
+import { ChevronDown, Copy, Link2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import { webInvite } from "../lib/inviteLink";
 import type { GuestPermissions } from "./HostingDashboard";
 
 const DEVICES = [["controller", "Controller"], ["keyboard", "Keyboard"], ["mouse", "Mouse"]] as const;
@@ -16,7 +17,7 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
 
   async function copy(value: string) {
     try {
-      await navigator.clipboard.writeText(value);
+      await navigator.clipboard.writeText(webInvite(value));
       setNote("Copied. It works for one person.");
     } catch {
       setNote("Select the link and copy it manually.");
@@ -35,7 +36,7 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
 
   return (
     <details className="vmax-disclosure vmax-one-time">
-      <summary>One-time link</summary>
+      <summary>One-time link<ChevronDown size={15} /></summary>
       <div className="vmax-form">
         <div className="vmax-chip-row" role="group" aria-label="What this guest can use">
           {DEVICES.map(([device, label]) => (
@@ -52,7 +53,7 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
         </label>
         {link ? <>
           <div className="vmax-qr"><QRCodeSVG value={link} size={124} level="M" /></div>
-          <input aria-label="One-time link" readOnly value={link} onFocus={(event) => event.currentTarget.select()} />
+          <input aria-label="One-time link" readOnly value={webInvite(link)} onFocus={(event) => event.currentTarget.select()} />
           <div className="vmax-chip-row">
             <button type="button" className="vmax-primary" onClick={() => void copy(link)}><Copy size={16} /> Copy</button>
             <button type="button" className="vmax-secondary" onClick={() => void create()}><Link2 size={16} /> New link</button>

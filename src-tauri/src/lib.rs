@@ -593,6 +593,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             presence::create_invite_token(app.clone())
                                 .await
                                 .and_then(|link| {
+                                    // The same web form as webInvite in src/lib/inviteLink.ts.
+                                    let link = link.replacen("vmax://join/", "https://vibexme.github.io/Desklasso/join.html#", 1);
                                     app.clipboard().write_text(link).map_err(|e| e.to_string())
                                 });
                         if let Err(error) = result {
@@ -892,6 +894,7 @@ pub fn run() {
             commands::remove_guest,
             commands::one_time_invite,
             commands::nat_type,
+            commands::notify_if_away,
             commands::save_diagnostics,
             commands::set_viewer_label,
             commands::account_friends,

@@ -649,6 +649,14 @@ export function StreamViewer({
   }, []);
 
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
+  /** Connected for a while and still no picture: offer a way on instead of an endless wait. */
+  const [noPicture, setNoPicture] = useState(false);
+  useEffect(() => {
+    setNoPicture(false);
+    if (!connected || hasFirstFrame) return;
+    const timer = window.setTimeout(() => setNoPicture(true), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [connected, hasFirstFrame]);
   const [nativeVideo, setNativeVideo] = useState(false);
   /** Why the graphics card isn't playing the stream directly. */
   const [nativeProblem, setNativeProblem] = useState<string | null>(null);
@@ -2529,6 +2537,13 @@ export function StreamViewer({
             {!connected && (
               <button type="button" data-stream-controls className="vmax-secondary pointer-events-auto" onClick={onDisconnect}>Cancel</button>
             )}
+            {connected && noPicture && <>
+              <p className="max-w-xs text-center text-xs text-zinc-400">Connected, but the host’s picture hasn’t arrived. Its screen may be asleep or still starting.</p>
+              <div data-stream-controls className="vmax-chip-row pointer-events-auto">
+                <button type="button" className="vmax-primary" onClick={() => void invoke("request_keyframe", { reason: "no picture yet", lastGoodFrameId: null }).catch(() => {})}>Ask again</button>
+                <button type="button" className="vmax-secondary" onClick={onDisconnect}>Disconnect</button>
+              </div>
+            </>}
           </div>
         )}
       </div>
@@ -2652,7 +2667,7 @@ export function StreamViewer({
             )
               event.preventDefault();
           }}
-          className="pointer-events-none absolute top-[calc(var(--main-top)+4px)] left-[calc(var(--main-left)+12px)] z-40 grid w-max grid-cols-[auto_auto_1fr] *:pointer-events-auto max-w-[calc(100vw-1.5rem)] items-start justify-items-start gap-2 pt-[env(safe-area-inset-top)]"
+          className="pointer-events-none absolute top-[calc(var(--main-top)+4px)] left-[calc(var(--main-left)+12px)] z-40 grid w-max grid-cols-[minmax(0,max-content)_auto_minmax(0,1fr)] *:pointer-events-auto max-w-[calc(100vw-1.5rem)] items-start justify-items-start gap-2 pt-[env(safe-area-inset-top)]"
         >
           <button
             type="button"

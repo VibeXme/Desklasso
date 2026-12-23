@@ -26,6 +26,7 @@ import "./App.css";
 import { AdminPrompts } from "./components/AdminPrompts";
 import { HostingDashboard } from "./components/HostingDashboard";
 import { HostSetup } from "./components/HostSetup";
+import { ConnectionCheck } from "./components/ConnectionCheck";
 import { AccountPanel } from "./components/AccountPanel";
 import { INSTALL_NOTE, UpdateButton, UpdatePanel, type AppUpdate } from "./components/UpdatePanel";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
@@ -60,6 +61,7 @@ import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
 import { useSocial } from "./lib/useSocial";
 import { useGameOverlay } from "./lib/gameOverlay";
 import { useStreamTools } from "./lib/useStreamTools";
+import { readInvite } from "./lib/inviteLink";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
@@ -285,7 +287,8 @@ export function App() {
     // Only a new palette moves the accent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamPalette]);
-  const [windowPreference, setWindowPreference] = useState({ fullscreen: false });
+  const [windowPreference, setWindowPreference] = useState(() => ({ fullscreen: storedFlag("vmax.fullscreen") }));
+  useEffect(() => { storeFlag("vmax.fullscreen", windowPreference.fullscreen); }, [windowPreference]);
   const [streamFullscreen, setStreamFullscreen] = useState(false);
   const [windowModeError, setWindowModeError] = useState<string | null>(null);
   const windowModeRequest = useRef(Promise.resolve());
@@ -324,8 +327,12 @@ export function App() {
     }
   }
   const [displays, setDisplays] = useState<{ id: string; width: number; height: number; x: number; y: number }[]>([]);
-  const [captureDisplay, setCaptureDisplay] = useState("");
-  const [matchViewerDisplay, setMatchViewerDisplay] = useState(false);
+  const [captureDisplay, setCaptureDisplay] = useState(() => localStorage.getItem("vmax.captureDisplay") ?? "");
+  const [matchViewerDisplay, setMatchViewerDisplay] = useState(() => storedFlag("vmax.matchViewer"));
+  useEffect(() => {
+    localStorage.setItem("vmax.captureDisplay", captureDisplay);
+    storeFlag("vmax.matchViewer", matchViewerDisplay);
+  }, [captureDisplay, matchViewerDisplay]);
   /** Saved, because a PC without a monitor hosts again by itself after a restart. */
   const [virtualDisplay, setVirtualDisplay] = useState(() => localStorage.getItem("vmax.virtualDisplay") === "1");
   const [virtualDriver, setVirtualDriver] = useState(false);
@@ -627,7 +634,14 @@ export function App() {
     const revision = telemetryRevision.current;
     void unlistenTel.then(() => invoke<NetworkTelemetry>("get_network_snapshot"))
       .then((snapshot) => {
-        if (revision === telemetryRevision.current) setTelemetry(snapshot);
+        if (revision !== telemetryRevision.current) return;
+        // The page was reloaded in the middle of a session. Hosting goes on; a stream has to be joined again.
+        if (snapshot.role === "client" && snapshot.phase !== "idle") {
+          void invoke("stop_session").catch(() => {});
+          return;
+        }
+        setTelemetry(snapshot);
+        if (snapshot.role === "host" && !["idle", "disconnected", "failed"].includes(snapshot.phase)) setView("hosting");
       })
       .catch(() => {});
 
@@ -766,7 +780,7 @@ export function App() {
 
     setDropRetries(null);
     setBusy(true);
-    const revision = telemetryRevision.current;
+    const revision = ++telemetryRevision.current;
     try {
       let endpoint: string | undefined;
       const auto = config.network.protocol === "auto";
@@ -777,6 +791,14 @@ export function App() {
         }).catch(() => DEFAULT_SIGNALING_URL);
       }
       const params = buildStartSessionParams(endpoint);
+      if (params.capture_display) {
+        const screens = await invoke<typeof displays>("list_host_displays").catch(() => null);
+        if (screens && !screens.some((screen) => screen.id === params.capture_display)) {
+          params.capture_display = null;
+          params.match_viewer_display = false;
+          notify("The monitor you chose isn’t connected. Sharing the main one.");
+        }
+      }
       const snap = await invoke<NetworkTelemetry>("start_host_session", {
         params: {
           ...params,
@@ -804,9 +826,9 @@ export function App() {
     const asFriend = friendJoin.current;
     friendJoin.current = false;
     if (!asFriend && hasTauriRuntime()) await invoke("set_viewer_label", { label: null }).catch(() => {});
-    const trimmed = (override?.code ?? inviteInput).trim();
+    const trimmed = readInvite(override?.code ?? inviteInput);
     if (!trimmed) {
-      setUiError("Paste a Desklasso invite URI or room code to join.");
+      setUiError("Paste an invite link or a code to join.");
       return;
     }
     if (trimmed.startsWith("vmax://join/cloud/")) {
@@ -821,7 +843,7 @@ export function App() {
     if (!rejoinInFlight.current) setDropRetries(null);
     setBusy(true);
     setView("streaming");
-    const revision = telemetryRevision.current;
+    const revision = ++telemetryRevision.current;
     try {
       const paramsEndpoint = override?.endpoint ?? signalingUrl;
       pendingJoin.current = { code: trimmed, endpoint: paramsEndpoint };
@@ -1258,7 +1280,7 @@ export function App() {
     try {
       const text = await navigator.clipboard.readText();
       if (text.trim()) {
-        setInviteInput(text.trim());
+        setInviteInput(readInvite(text));
         setUiError(null);
       }
     } catch {
@@ -1266,6 +1288,14 @@ export function App() {
       setUiError(isAndroid ? "Touch and hold the invite field to paste." : "Use Ctrl+V in the invite field.");
     }
   }
+
+  const asking = !!viewerRequest || (isConnected && view === "hosting" && screenRequests.length > 0) || (canHost && friendsState.knocks.length > 0);
+  // Someone waits for a yes: say so outside the window too, once for each of them.
+  const waitingFor = viewerRequest ? "Someone wants to connect" : canHost && friendsState.knocks.length > 0 ? `${friendsState.knocks[friendsState.knocks.length - 1].name} wants to connect`
+    : view === "hosting" && screenRequests.length > 0 ? "A guest wants to change the screen" : null;
+  useEffect(() => {
+    if (waitingFor && canHost && hasTauriRuntime()) void invoke("notify_if_away", { title: waitingFor, body: "Open Desklasso to answer." }).catch(() => {});
+  }, [waitingFor, viewerRequest, canHost]);
 
   const titleBar = (
     <TitleBar
@@ -1301,6 +1331,15 @@ export function App() {
         }} />
       )}
       {social.dropping && <div className="vmax-drop-hint" data-native-video-overlay role="status">Drop to offer it to everyone here</div>}
+      {uiError && (
+        <div role="alert" data-native-video-overlay data-stream-controls className="vmax-toast">
+          <span>{uiError}</span>
+          <button type="button" className="vmax-icon-button" aria-label="Dismiss" onClick={() => {
+            setUiError(null);
+            setTelemetry((now) => now.last_error ? { ...now, last_error: null } : now);
+          }}><X size={15} /></button>
+        </div>
+      )}
       <div role="log" aria-label="Player activity" className="pointer-events-none fixed inset-x-4 top-14 z-[80] flex flex-col items-end gap-2">
         {playerNotices.map(({ id, text }) => (
           <div key={id} data-native-video-overlay className="max-w-sm break-words rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 shadow-lg">
@@ -1308,7 +1347,7 @@ export function App() {
           </div>
         ))}
       </div>
-      {update && !updateDismissed && !isStreaming && !busy && !settingsOpen && (
+      {update && !updateDismissed && !isStreaming && !busy && !settingsOpen && !asking && (
         <aside role="status" className="fixed z-[60] bottom-4 left-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">Desklasso {update.version} is {update.ready ? "ready" : "available"}</h2>
           {update.ready ? <p>It starts the next time you open Desklasso.</p> : update.installable && <p>{INSTALL_NOTE}</p>}
@@ -1319,8 +1358,9 @@ export function App() {
           </div>
         </aside>
       )}
+      {asking && <div data-native-video-overlay data-stream-controls className="vmax-requests">
       {viewerRequest && (
-        <aside role="alertdialog" aria-label="Viewer wants to connect" className="fixed z-[90] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
+        <aside role="alertdialog" aria-label="Viewer wants to connect" className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">Someone wants to connect</h2>
           {viewerRequest.pin && <>
             <output aria-label="Their number" className="vmax-pin">{viewerRequest.pin}</output>
@@ -1334,7 +1374,7 @@ export function App() {
         </aside>
       )}
       {isConnected && view === "hosting" && screenRequests.length > 0 && (
-        <aside role="alertdialog" aria-label="Guest wants to change the screen" className="fixed z-[90] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
+        <aside role="alertdialog" aria-label="Guest wants to change the screen" className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
           <h2 className="font-semibold">{telemetry.guests?.find((guest) => guest.slot === screenRequests[0])?.name ?? `Player ${screenRequests[0] + 1}`} wants to change the screen</h2>
           <p>They can then switch between this PC’s screens until they leave.</p>
           <div className="vmax-chip-row">
@@ -1344,7 +1384,7 @@ export function App() {
         </aside>
       )}
       {canHost && friendsState.knocks.length > 0 && (
-        <aside aria-label="Friends asking to connect" className="vmax-knocks vmax-glass-card fixed z-[75] bottom-4 right-4 max-w-[calc(100vw-2rem)] space-y-3 p-4 text-sm">
+        <aside aria-label="Friends asking to connect" className="vmax-knocks vmax-glass-card space-y-3 p-4 text-sm">
           {friendsState.knocks.map((request) => (
             <div key={request.friendUid} className="space-y-2">
               <p><strong>{request.name}</strong> wants to connect to this PC.</p>
@@ -1362,6 +1402,7 @@ export function App() {
           ))}
         </aside>
       )}
+      </div>}
       {view === "streaming" ? (
         <div className="vmax-stream-page flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-black">
           {canChangeStreamWindow && !streamFullscreen && monitors.length === 0 && (
@@ -1489,6 +1530,7 @@ export function App() {
                   <div><p className="vmax-kicker">Connect</p><h1>Connect to a computer</h1></div>
                 </header>
               )}
+              {page === "home" && view === "hosting" && <p className="vmax-status">You are hosting. Stop hosting to connect to another computer.</p>}
               {page === "home" && signedIn && (
                 <section className="vmax-form" aria-label="My devices">
                   <div className="vmax-row">
@@ -1548,7 +1590,7 @@ export function App() {
                 <form className="vmax-form" aria-label="Join a friend" onSubmit={(event) => { event.preventDefault(); if (!busy && !isSessionActive) void handleJoin(); }}>
                   <label htmlFor="vmax-friend-invite">Join with an invite link or code</label>
                   <div className="vmax-field-row vmax-friend-invite-row">
-                    <input id="vmax-friend-invite" value={inviteInput} onChange={(event) => setInviteInput(event.target.value)} placeholder="XXXX-XXXX or vmax://join/…" inputMode="url" enterKeyHint="go" autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy || isSessionActive} />
+                    <input id="vmax-friend-invite" value={inviteInput} onChange={(event) => setInviteInput(event.target.value)} placeholder="XXXX-XXXX or an invite link" inputMode="url" enterKeyHint="go" autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy || isSessionActive} />
                     <button type="button" className="vmax-secondary" disabled={busy || isSessionActive} onClick={pasteInvite}>Paste</button>
                     <button type="button" className="vmax-secondary" aria-label="Scan QR" title="Scan QR" disabled={busy || isSessionActive} onClick={() => setQrOpen(true)}><ScanLine size={17} /></button>
                     <button type="submit" className="vmax-primary" disabled={busy || isSessionActive || !inviteInput.trim()}><ArrowRight size={17} /> Join</button>
@@ -1641,7 +1683,7 @@ export function App() {
                     <form className="vmax-form" onSubmit={(event) => { event.preventDefault(); if (!busy && !isSessionActive) void handleJoin(); }}>
                       <label htmlFor="vmax-invite">Invite link or code</label>
                       <div className="vmax-field-row vmax-invite-row">
-                        <input id="vmax-invite" value={inviteInput} onChange={(event) => setInviteInput(event.target.value)} placeholder="XXXX-XXXX or vmax://join/…" inputMode="url" enterKeyHint="go" autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy || isSessionActive} />
+                        <input id="vmax-invite" value={inviteInput} onChange={(event) => setInviteInput(event.target.value)} placeholder="XXXX-XXXX or an invite link" inputMode="url" enterKeyHint="go" autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy || isSessionActive} />
                         <button type="button" className="vmax-secondary" disabled={busy || isSessionActive} onClick={pasteInvite}>Paste</button>
                         <button type="button" className="vmax-secondary" aria-label="Scan QR" title="Scan QR" disabled={busy || isSessionActive} onClick={() => setQrOpen(true)}><ScanLine size={17} /></button>
                       </div>
@@ -1714,16 +1756,17 @@ export function App() {
                 />
               )}
               {busy && <p role="status" className="vmax-status">Connecting…</p>}
-              {(uiError || telemetry.last_error) && <p role="alert" className="vmax-error">{uiError ?? telemetry.last_error}</p>}
+              {!uiError && telemetry.last_error && <p role="alert" className="vmax-error">{telemetry.last_error}</p>}
               {lastJoin && !isSessionActive && (
                 <button type="button" className="vmax-secondary" disabled={busy} onClick={rejoinLastStream}>Rejoin last stream</button>
               )}
 
               {(page === "home" || page === "sessions") && <details className="vmax-disclosure">
-                <summary><SlidersHorizontal size={16} /> {page === "sessions" && mode === "host" ? "Host options" : "Network & Relay Options"}<ChevronDown size={15} /></summary>
+                <summary><SlidersHorizontal size={16} /> {page === "sessions" && mode === "host" ? "Host options" : "Network and relay options"}<ChevronDown size={15} /></summary>
                 <div className="vmax-form vmax-options">
                   <p className="vmax-section-label">Connection</p>
                   <div className="vmax-group">
+                    <ConnectionCheck disabled={busy || isSessionActive} />
                     <div className="vmax-row vmax-row-stack">
                       <span><strong><label htmlFor="vmax-endpoint">Relay address</label></strong><small>Finds peers online</small></span>
                       <div className="vmax-field-row">
