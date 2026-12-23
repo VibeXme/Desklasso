@@ -183,6 +183,15 @@ fn read(_: &tauri::AppHandle) -> Option<(String, Content)> {
     phone()?.copied_text().filter(|text| !text.is_empty()).map(|text| (text, Content::Text))
 }
 
+/// The text on this device's clipboard, whether or not it is shared.
+pub async fn text(app: &tauri::AppHandle) -> Option<String> {
+    #[cfg(desktop)]
+    let text = tauri_plugin_clipboard_manager::ClipboardExt::clipboard(app).read_text().ok();
+    #[cfg(target_os = "android")]
+    let text = crate::phone::Phone::new(app).await.ok()?.copied_text();
+    text.filter(|text| !text.is_empty())
+}
+
 /// PNG in base64, or `None` when it is too big to share.
 #[cfg(desktop)]
 fn pack(rgba: &[u8], width: u32, height: u32) -> Option<String> {

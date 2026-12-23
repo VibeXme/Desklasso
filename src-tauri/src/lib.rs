@@ -758,6 +758,8 @@ pub fn run() {
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .args(["--minimized"])
+                // The old name, or copies that already start with the system would start twice.
+                .app_name("VmaX")
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())

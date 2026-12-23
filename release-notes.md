@@ -1,10 +1,11 @@
-## Desklasso 7.16.0
+## Desklasso 7.16.1
 
 **Better mouse control, and three new controls in the stream menu.** Checked on test pages and in automatic tests, not yet between two real PCs.
 - Aiming on bad Wi-Fi: when packets with mouse movement get lost, the host now catches up on all of it. Before, losing more than about two in a row lost part of your turn. **Both devices need this version for it.** Mixing it with an older version still works.
 - A click now always comes after the mouse movement before it, so it lands where you aimed.
 - The desktop pointer reaches the host sooner: its position is sent up to 250 times a second instead of once per screen refresh.
 - New on Windows and Linux, under Controls: "Locked mouse speed" from 25% to 300% for games that lock the mouse, and "Reverse scrolling".
+- Windows now shows the app as Desklasso, not VmaX, in Task Manager and permission prompts.
 - New "Type text" button: types the text you copied on the host, for places where pasting does not work. Each new line presses Enter.
 - Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
 
