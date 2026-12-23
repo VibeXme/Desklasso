@@ -1,3 +1,12 @@
+## Desklasso 7.14.0
+
+**Much better on connections that lose packets.** The numbers are from our network simulator, not from real connections.
+- Stronger repair: on a line that keeps losing packets, the host sends up to twice as much repair data, so fewer pictures have to be sent again. Visible stutters fell by about a quarter to a half on such a line, and by about a fifth on crowded 2.4 GHz Wi-Fi. **Both devices need this version for it, and it works on direct connections only.**
+- The bitrate stays up: the host tests whether it causes the loss itself, and no longer lowers the picture when it doesn't. A fast line losing 12% of its packets kept 17 Mbps instead of 5.5. The host PC needs this version for it.
+- The first contact between two devices is sent in quick copies, so a bad connection is less likely to cost you the direct link.
+- A line that is both slow and loses packets can freeze slightly more than before.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
 ## Desklasso 7.13.3
 
 - Better picture on connections that lose packets: the host no longer mistakes lost video for a full line, which could cut a fast connection to 1 Mbps and pause the picture again and again. In our simulations a fast line losing 3 to 12% of its packets went from as many as 19 pauses a minute to 8 or fewer. **The host PC needs this update for it to work.**
