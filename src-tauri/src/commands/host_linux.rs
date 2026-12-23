@@ -161,6 +161,8 @@ fn host_displays(app: &AppHandle) -> Option<Vec<crate::protocol::HostDisplay>> {
                 id: d.id,
                 width: d.width,
                 height: d.height,
+                x: 0,
+                y: 0,
             })
             .collect(),
     )
@@ -915,7 +917,7 @@ impl Encoder {
     ) -> Result<Self, String> {
         let input = sample.caps_owned().ok_or("picture without a format")?;
         let info = gstreamer_video::VideoInfo::from_caps(&input).map_err(|e| e.to_string())?;
-        let size = fit_resolution(info.width(), info.height(), ceiling.0, ceiling.1);
+        let size = crate::capture::fit_resolution(info.width(), info.height(), ceiling.0, ceiling.1);
         let (media, parser) = match kind.codec {
             VideoCodec::Hevc => ("video/x-h265", "h265parse"),
             _ => ("video/x-h264", "h264parse"),

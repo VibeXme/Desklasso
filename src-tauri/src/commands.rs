@@ -5,7 +5,7 @@ use crate::bitrate::FramePacing;
 use crate::capture::{
     HardwareTelemetryPayload, latest_decode_latency_ms, parse_resolution_ceiling,
     record_decode_latency_us, record_encode_latency_us, record_network_rtt_us, sample_cpu_load_pct,
-    set_constant_fps, fit_resolution,
+    set_constant_fps,
 };
 use crate::connections::{
     SavedConnections, normalize_endpoint, read_json, write_json,
@@ -720,6 +720,9 @@ struct HostRuntimeControls {
     screen_requests: Arc<StdMutex<std::collections::HashMap<usize, Option<String>>>>,
 }
 
+/// Asked for instead of one screen's name: all of them in one picture.
+pub(crate) const ALL_SCREENS: &str = "*all*";
+
 const SCREENS_ASK: u8 = 0;
 const SCREENS_ALLOWED: u8 = 1;
 const SCREENS_REFUSED: u8 = 2;
@@ -780,6 +783,7 @@ impl HostRuntimeControls {
             current: screens.current.clone(),
             can_switch: choice && right == SCREENS_ALLOWED,
             can_ask: choice && right == SCREENS_ASK,
+            can_combine: choice && cfg!(target_os = "windows"),
         }
     }
 
@@ -819,7 +823,10 @@ impl HostRuntimeControls {
     /// Queues a screen to show. Refuses screens the host does not have.
     fn request_display(&self, id: Option<String>) -> bool {
         let known = self.screens.lock().is_ok_and(|screens| {
-            id.as_ref().is_none_or(|id| screens.list.iter().any(|screen| &screen.id == id))
+            id.as_ref().is_none_or(|id| {
+                screens.list.iter().any(|screen| &screen.id == id)
+                    || cfg!(target_os = "windows") && id == ALL_SCREENS && screens.list.len() > 1
+            })
         });
         if known && let Ok(mut pending) = self.switch_display.lock() {
             *pending = Some(id);
@@ -1574,7 +1581,7 @@ async fn spawn_host_capture_thread(
                 if let Some(choice) = controls.take_display_switch() {
                     let next = choice.clone().or_else(|| params.capture_display.clone());
                     if next != selected_display {
-                        emit_packet_log(&app_thread, "CAPTURE", "SCREEN", format!("Showing {}", next.as_deref().unwrap_or("the main screen")));
+                        emit_packet_log(&app_thread, "CAPTURE", "SCREEN", format!("Showing {}", match next.as_deref() { None => "the main screen", Some(ALL_SCREENS) => "all screens", Some(id) => id }));
                         selected_display = next;
                         drop(encoder.take());
                         drop(capturer.take());
@@ -1646,7 +1653,7 @@ async fn spawn_host_capture_thread(
                     controls.publish_screens(list_screens(), Some(None));
                 }
                 // The virtual screen already has the viewer's size.
-                if let Some(monitor) = selected_display.as_deref().filter(|_| params.match_viewer_display && virtual_screen.is_none()) {
+                if let Some(monitor) = selected_display.as_deref().filter(|id| params.match_viewer_display && virtual_screen.is_none() && *id != ALL_SCREENS) {
                     let requested = controls.connected.load(Ordering::Relaxed).then(|| {
                         controls.client_display.lock().ok().and_then(|display| *display)
                     }).flatten()
@@ -1807,12 +1814,7 @@ async fn spawn_host_capture_thread(
                     let dims_changed = if retry_capture {
                         true
                     } else if let Some(cap_ref) = capturer.as_ref() {
-                        let (new_w, new_h) = fit_resolution(
-                            cap_ref.native_width,
-                            cap_ref.native_height,
-                            next_max_w,
-                            next_max_h,
-                        );
+                        let (new_w, new_h) = cap_ref.fitted(next_max_w, next_max_h);
                         new_w != cap_ref.encode_width || new_h != cap_ref.encode_height
                     } else {
                         false
@@ -3410,11 +3412,11 @@ fn register_session<'a>(
                                 .emit("vmax://host-encode-ms", f64::from(round_2dp(smooth_ms)));
                         }
                         if ctx.role == SessionRole::Client
-                            && let ControlMessage::HostDisplays { displays, current, can_switch, can_ask } = &msg
+                            && let ControlMessage::HostDisplays { displays, current, can_switch, can_ask, can_combine } = &msg
                         {
                             let _ = ctx.app.emit(
                                 "vmax://host-displays",
-                                serde_json::json!({ "displays": displays, "current": current, "can_switch": can_switch, "can_ask": can_ask }),
+                                serde_json::json!({ "displays": displays, "current": current, "can_switch": can_switch, "can_ask": can_ask, "can_combine": can_combine }),
                             );
                         }
                         if let ControlMessage::ClientBitrateLimit { mbps } = &msg
@@ -5428,8 +5430,8 @@ fn a_guest_asks_before_changing_screens_and_the_hosts_own_account_does_not() {
     assert!(!host.viewer_picked_display(0, None), "not even let in yet");
     host.viewer_allowed.store(true, Ordering::Release);
     host.publish_screens(Some(vec![
-        crate::protocol::HostDisplay { id: "a".into(), width: 1920, height: 1080, main: true },
-        crate::protocol::HostDisplay { id: "b".into(), width: 1920, height: 1080, main: false },
+        crate::protocol::HostDisplay { id: "a".into(), width: 1920, height: 1080, main: true, x: 0, y: 0 },
+        crate::protocol::HostDisplay { id: "b".into(), width: 1920, height: 1080, main: false, x: 1920, y: 0 },
     ]), None);
     let menu = |host: &HostRuntimeControls, slot| match host.screens_message(slot) {
         ControlMessage::HostDisplays { can_switch, can_ask, .. } => (can_switch, can_ask),

@@ -133,7 +133,6 @@ export const TEXTS: Record<string, readonly [string, string, string, string, str
   "Stream": ["Transmisión", "Transmissão", "Flux", "Stream", "स्ट्रीम"],
   "Disconnect": ["Desconectar", "Desconectar", "Déconnecter", "Trennen", "डिस्कनेक्ट करें"],
   "Exit fullscreen": ["Salir de pantalla completa", "Sair da tela cheia", "Quitter le plein écran", "Vollbild beenden", "पूरी स्क्रीन से निकलें"],
-  "Trackpad": ["Panel táctil", "Trackpad", "Pavé tactile", "Trackpad", "ट्रैकपैड"],
   "Direct touch": ["Toque directo", "Toque direto", "Toucher direct", "Direkte Berührung", "सीधा टच"],
   "Shortcut keys": ["Teclas rápidas", "Teclas de atalho", "Raccourcis", "Tastenkürzel", "शॉर्टकट कुंजियाँ"],
   "Chat and voice": ["Chat y voz", "Chat e voz", "Chat et voix", "Chat und Sprache", "चैट और आवाज़"],

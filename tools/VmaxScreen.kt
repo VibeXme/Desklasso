@@ -57,6 +57,13 @@ object VmaxScreen {
         }
     }
 
+    /** Turns the phone's picture upright, or back on its side. */
+    @JvmStatic
+    fun setUpright(activity: Activity, webView: WebView, active: Boolean) {
+        activity.requestedOrientation = if (active) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+
     /** Puts the stream in a small window over other apps. */
     @JvmStatic
     fun setSmallWindow(activity: Activity, webView: WebView, active: Boolean) {

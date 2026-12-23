@@ -922,9 +922,11 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-sound-devices select { width: 100%; max-width: none; background: var(--vmax-base); text-overflow: ellipsis; }
 .vmax-host-social { height: 22rem; }
 .vmax-host-social:has(.vmax-voice-options) { height: 34rem; }
+/* How far the main monitor is from the edges of a stream that covers several. */
+.vmax-stream { --main-left: 0px; --main-top: 0px; --main-right: 0px; --main-bottom: 0px; }
 /* Solid, like the stats bar: anything see-through shows black over native video. */
 .stream-social {
-  position: absolute; top: 4px; right: 12px; bottom: 12px; z-index: 40;
+  position: absolute; top: calc(var(--main-top) + 4px); right: calc(var(--main-right) + 12px); bottom: calc(var(--main-bottom) + 12px); z-index: 40;
   width: min(19rem, calc(100vw - 1.5rem)); max-height: 40rem; padding: 10px;
   border: 1px solid var(--vmax-line); border-radius: 6px; background: var(--vmax-base);
 }
@@ -1205,8 +1207,8 @@ select option { background-color: var(--vmax-surface); color: var(--vmax-text); 
     --key-edge: var(--vmax-line);
   }
 }
-html[data-overlay-side="right"] [data-native-video-group] { left: auto; right: .75rem; grid-template-columns: 1fr auto auto; justify-items: end; }
-html[data-overlay-side="right"] .stream-social { right: auto; left: 12px; }
+html[data-overlay-side="right"] [data-native-video-group] { left: auto; right: calc(var(--main-right) + .75rem); grid-template-columns: 1fr auto auto; justify-items: end; }
+html[data-overlay-side="right"] .stream-social { right: auto; left: calc(var(--main-left) + 12px); }
 
 /* The see-through window over a game. Its own dark pills stay readable on any game and theme. */
 html.vmax-game-overlay, html.vmax-game-overlay :is(body, #root) { background: transparent !important; overflow: hidden; }

@@ -25,6 +25,8 @@ mod drawing;
 mod game_overlay;
 mod matroska;
 #[cfg(target_os = "windows")]
+mod monitor_span;
+#[cfg(target_os = "windows")]
 mod privacy;
 pub mod recording;
 mod virtual_display;
@@ -402,6 +404,12 @@ fn call_android_screen(_: &tauri::WebviewWindow, _: &'static str, _: bool) -> Re
 #[tauri::command]
 async fn set_stream_immersive(window: tauri::WebviewWindow, active: bool) -> Result<(), String> {
     call_android_screen(&window, "setStreaming", active)
+}
+
+/// Turns an Android viewer upright while a stream plays, or back on its side.
+#[tauri::command]
+async fn set_stream_upright(window: tauri::WebviewWindow, active: bool) -> Result<(), String> {
+    call_android_screen(&window, "setUpright", active)
 }
 
 /// Goes on showing the stream in a small window over other Android apps.
@@ -811,6 +819,9 @@ pub fn run() {
             set_stream_immersive,
             set_mouse_capture,
             enter_small_window,
+            set_stream_upright,
+            #[cfg(target_os = "windows")]
+            monitor_span::span_monitors,
             commands::start_host_session,
             commands::list_host_displays,
             commands::list_encoder_gpus,

@@ -41,6 +41,7 @@ import { StreamPreview } from "./components/StreamPreview";
 import { measureRefreshHz, recommendPreset, type EncoderGpu, type Recommendation } from "./config/recommend";
 import { loadLocalAvatar, saveLocalAvatar } from "./lib/avatar";
 import { installWindowsPicker } from "./lib/pickFile";
+import type { Edges } from "./lib/picture";
 import {
   BASE_THEMES,
   applyAppearance,
@@ -435,7 +436,12 @@ export function App() {
   const stopping = useRef(false);
 
   const isConnected = telemetry.phase === "connected";
-  const wantsFullscreen = canChangeStreamWindow && view === "streaming" && isConnected && windowPreference.fullscreen;
+  /** How many monitors the stream wants to cover, and where they are once it does. */
+  const [spanWanted, setSpanWanted] = useState(0);
+  const [monitors, setMonitors] = useState<Edges[]>([]);
+  const span = canChangeStreamWindow && view === "streaming" && isConnected ? spanWanted : 0;
+  const spanned = useRef(false);
+  const wantsFullscreen = canChangeStreamWindow && view === "streaming" && isConnected && windowPreference.fullscreen && span === 0;
 
   useEffect(() => {
     if (isAndroid && hasTauriRuntime()) {
@@ -475,8 +481,19 @@ export function App() {
       if (superseded) return;
       try {
         const appWindow = getCurrentWindow();
+        if (span === 0 && spanned.current) {
+          spanned.current = false;
+          setMonitors([]);
+          await invoke("span_monitors", { count: 0 });
+        }
         if (await appWindow.isFullscreen() !== wantsFullscreen) {
           await appWindow.setFullscreen(wantsFullscreen);
+        }
+        if (span > 0) {
+          const covered = await invoke<Edges[]>("span_monitors", { count: span });
+          spanned.current = covered.length > 1;
+          setMonitors(covered);
+          if (!spanned.current) notify("This needs a second monitor on this PC. Showing all screens in one picture.");
         }
         if (!superseded) {
           setStreamFullscreen(wantsFullscreen);
@@ -487,7 +504,7 @@ export function App() {
       }
     });
     return () => { superseded = true; };
-  }, [canChangeStreamWindow, wantsFullscreen, windowPreference]);
+  }, [canChangeStreamWindow, wantsFullscreen, windowPreference, span]);
 
   useEffect(() => {
     if (hasTauriRuntime()) {
@@ -1347,7 +1364,7 @@ export function App() {
       )}
       {view === "streaming" ? (
         <div className="vmax-stream-page flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-black">
-          {canChangeStreamWindow && !streamFullscreen && (
+          {canChangeStreamWindow && !streamFullscreen && monitors.length === 0 && (
             <div data-stream-controls>
               {titleBar}
             </div>
@@ -1378,6 +1395,8 @@ export function App() {
             settingsOpen={settingsOpen}
             fullscreen={canChangeStreamWindow ? streamFullscreen : undefined}
             onToggleFullscreen={() => setWindowPreference({ fullscreen: !streamFullscreen })}
+            monitors={monitors}
+            onSpan={canChangeStreamWindow ? setSpanWanted : undefined}
             windowModeError={windowModeError}
             onOpenSettings={() => openSettings()}
             onDisconnect={() => void handleStop()}

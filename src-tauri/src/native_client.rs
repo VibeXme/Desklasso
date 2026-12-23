@@ -2,7 +2,7 @@
 //! video processor renders into an HWND swap chain on the same device.
 
 use crate::{
-    capture::win::VideoScaler,
+    capture::win::{VideoScaler, create_bgra_texture},
     protocol::{ReassembledFrame, VideoCodec},
 };
 use std::{
@@ -14,8 +14,8 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{
-        CloseHandle, DXGI_STATUS_OCCLUDED, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0,
-        WPARAM,
+        CloseHandle, DXGI_STATUS_OCCLUDED, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT,
+        WAIT_OBJECT_0, WPARAM,
     },
     Graphics::{
         Direct3D::D3D_DRIVER_TYPE_HARDWARE,
@@ -36,7 +36,7 @@ use windows_core::{Interface, w};
 #[path = "native_client/cas.rs"]
 mod cas;
 
-use crate::native_d3d11::SurfaceLayout;
+use crate::native_d3d11::{Piece, SurfaceLayout};
 use crate::presenter::{Cadence, Playout, frame_interval};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -58,7 +58,15 @@ struct Pending {
     stopped: bool,
     visible: bool,
     sharpness: u8,
+    spread: Option<Spread>,
     playback: Playback,
+}
+
+/// The picture cut into pieces, and the size of the window they go on.
+#[derive(Clone, Debug, PartialEq)]
+struct Spread {
+    size: (u32, u32),
+    pieces: Vec<Piece>,
 }
 
 pub struct Viewer {
@@ -102,6 +110,10 @@ impl Viewer {
                 let mut pending = self.pending.0.lock().unwrap();
                 pending.visible = visible;
                 pending.sharpness = layout.sharpness.min(100);
+                pending.spread = (!layout.pieces.is_empty()).then(|| Spread {
+                    size: (picture.width.max(1) as u32, picture.height.max(1) as u32),
+                    pieces: layout.pieces.iter().take(16).copied().collect(),
+                });
             }
             if !visible || self.playback().failed {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -474,7 +486,7 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
     const MAX_RESTARTS: u32 = 3;
     let mut restarts = 0u32;
     loop {
-        let ((frame, arrival), sharpness) = {
+        let ((frame, arrival), sharpness, spread) = {
             let mut guard = input
                 .1
                 .wait_while(input.0.lock().map_err(|_| "Viewer lock poisoned".to_string())?, |pending| {
@@ -506,7 +518,7 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
             behind = cadence.drop_late(lag, interval_us, newer_due);
             interval_us = frame_interval(interval_us, previous_sent, item.0.timestamp_us);
             previous_sent = Some(item.0.timestamp_us);
-            (item, guard.sharpness)
+            (item, guard.sharpness, guard.spread.clone())
         };
         playout.observe(arrival, frame.timestamp_us);
         let format = Format {
@@ -585,7 +597,7 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
             continue;
         }
         let render_started = Instant::now();
-        let displayed = output.present(&sample, format, sharpness)?;
+        let displayed = output.present(&sample, format, sharpness, spread)?;
         let render_submit_us = render_started.elapsed().as_micros() as u64;
         let mut state = input.0.lock().unwrap();
         state.playback.decoded += 1;
@@ -793,6 +805,9 @@ struct Renderer {
     flags: DXGI_SWAP_CHAIN_FLAG,
     present_flags: DXGI_PRESENT,
     converter: Option<(Format, VideoScaler, Option<u8>)>,
+    /// The whole picture, and what takes each piece of it to the window.
+    pieces: Option<(ID3D11Texture2D, ID3D11RenderTargetView, Vec<VideoScaler>)>,
+    spread: Option<Spread>,
     cas_shaders: Option<cas::Shaders>,
     cas_pass: Option<cas::Pass>,
 }
@@ -869,6 +884,8 @@ impl Renderer {
                 flags,
                 present_flags,
                 converter: None,
+                pieces: None,
+                spread: None,
                 cas_shaders,
                 cas_pass: None,
             })
@@ -880,6 +897,7 @@ impl Renderer {
         sample: &IMFSample,
         format: Format,
         sharpness: u8,
+        spread: Option<Spread>,
     ) -> Result<Option<bool>, String> {
         unsafe {
             // Up to one 60 Hz refresh: two frames bunched into one refresh show on two, instead of losing one.
@@ -907,19 +925,23 @@ impl Renderer {
                 .converter
                 .as_ref()
                 .is_none_or(|(current, _, _)| *current != format)
+                || self.spread != spread
             {
                 self.converter = None;
+                self.pieces = None;
+                self.spread = spread;
+                let (width, height) = self.spread.as_ref().map_or((format.width, format.height), |spread| spread.size);
                 self.cas_pass = None;
                 self.context.ClearState();
-                let preferred_format = if format.codec == VideoCodec::HevcMain10 {
+                let preferred_format = if format.codec == VideoCodec::HevcMain10 && self.spread.is_none() {
                     DXGI_FORMAT_R10G10B10A2_UNORM
                 } else {
                     DXGI_FORMAT_B8G8R8A8_UNORM
                 };
                 if let Err(err) = self.swap_chain.ResizeBuffers(
                     2,
-                    format.width,
-                    format.height,
+                    width,
+                    height,
                     preferred_format,
                     self.flags,
                 ) {
@@ -928,8 +950,8 @@ impl Renderer {
                         self.swap_chain
                             .ResizeBuffers(
                                 2,
-                                format.width,
-                                format.height,
+                                width,
+                                height,
                                 DXGI_FORMAT_B8G8R8A8_UNORM,
                                 self.flags,
                             )
@@ -938,7 +960,27 @@ impl Renderer {
                         return Err(err.to_string());
                     }
                 }
-                let target = self.swap_chain.GetBuffer(0).map_err(|e| e.to_string())?;
+                let mut target: ID3D11Texture2D = self.swap_chain.GetBuffer(0).map_err(|e| e.to_string())?;
+                if let Some(spread) = &self.spread {
+                    let whole = create_bgra_texture(&self.device, format.width, format.height, false)?;
+                    let mut view = None;
+                    self.device.CreateRenderTargetView(&target, None, Some(&mut view)).map_err(|e| e.to_string())?;
+                    let movers = spread.pieces.iter().map(|piece| {
+                        let mover = VideoScaler::new(&self.device, &self.context, &target, format.width, format.height, width, height)?;
+                        let edge = |at: f32, length: u32| (at.clamp(0.0, 1.0) * length as f32).round() as i32;
+                        let [left, top, right, bottom] = piece.from;
+                        let from = RECT { left: edge(left, format.width), top: edge(top, format.height), right: edge(right, format.width), bottom: edge(bottom, format.height) };
+                        let [left, top, right, bottom] = piece.to;
+                        let to = RECT { left: left.max(0), top: top.max(0), right: right.min(width as i32), bottom: bottom.min(height as i32) };
+                        if from.right <= from.left || from.bottom <= from.top || to.right <= to.left || to.bottom <= to.top {
+                            return Err("A piece of the picture has no size".to_string());
+                        }
+                        mover.place(from, to, piece.turn);
+                        Ok(mover)
+                    }).collect::<Result<Vec<_>, String>>()?;
+                    self.pieces = Some((whole.clone(), view.ok_or("No view of the video window")?, movers));
+                    target = whole;
+                }
                 self.cas_pass = self.cas_shaders.as_ref().and_then(|_| {
                     cas::Pass::new(&self.device, &target, format.width, format.height)
                         .map_err(|error| tracing::warn!(%error, "Native CAS surface unavailable"))
@@ -965,6 +1007,12 @@ impl Renderer {
             converter.scale_slice(&texture, slice)?;
             if let (Some(pass), Some(shaders)) = (&mut self.cas_pass, &self.cas_shaders) {
                 pass.draw(&self.context, shaders, sharpness);
+            }
+            if let Some((whole, view, movers)) = &self.pieces {
+                self.context.ClearRenderTargetView(view, &[0.0, 0.0, 0.0, 1.0]);
+                for mover in movers {
+                    mover.scale(whole)?;
+                }
             }
             let status = self.swap_chain.Present(
                 crate::native_d3d11::PRESENT_SYNC_INTERVAL,

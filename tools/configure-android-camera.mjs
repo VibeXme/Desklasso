@@ -129,6 +129,7 @@ const screenRule = `
 -keep class com.vmax.app.VmaxScreen {
     public static void setStreaming(android.app.Activity, android.webkit.WebView, boolean);
     public static void setKeyboard(android.app.Activity, android.webkit.WebView, boolean);
+    public static void setUpright(android.app.Activity, android.webkit.WebView, boolean);
     public static void setMouseCapture(android.app.Activity, android.webkit.WebView, boolean);
     public static void setSmallWindow(android.app.Activity, android.webkit.WebView, boolean);
 }

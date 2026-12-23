@@ -1,3 +1,14 @@
+## Desklasso 7.15.0
+
+**The host PC needs this update for the monitor views and the smoother Wi-Fi, and your own PC needs it for the menu and the rotate button.** The Wi-Fi numbers are from our network simulator, not from real connections.
+- See all of the host's monitors at once: choose "All screens in one picture" in the stream menu. The host must be a Windows PC, and it sends about twice the picture for two monitors.
+- Experimental: "One on each monitor" puts the host's main screen on your main monitor and the next one on your next monitor. Both PCs need Windows and two or more monitors. Tried on one PC so far, not between two.
+- New Rotate button in the stream menu. On Android it turns the phone's picture upright. The Linux app can't rotate a hardware-decoded picture yet.
+- The stream menu on phones is one panel with named buttons instead of two rows of icons, and it no longer runs off the bottom of the screen. On a PC, screen and picture settings come first.
+- Shorter freezes on shaky Wi-Fi: a fast line that has one bad second gets its sharp picture back in about 4 seconds instead of minutes.
+- The mouse pointer now shows on host monitors that stand upright.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
 ## Desklasso 7.14.1
 
 **Better picture on connections with an uneven ping.** The numbers are from our network simulator, not from real connections. **The host PC needs this update for it to work.**

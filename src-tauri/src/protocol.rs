@@ -618,6 +618,11 @@ pub struct HostDisplay {
     /// The screen Automatic shows.
     #[serde(default)]
     pub main: bool,
+    /// Its place on the host's desktop. Both 0 from hosts before 7.15.
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
 }
 
 /// A viewer's computer name made safe to show: one line, no control characters, 40 at most.
@@ -707,6 +712,9 @@ pub enum ControlMessage {
         /// This viewer may ask for another screen; the host's owner then says yes or no.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         can_ask: bool,
+        /// The host can show all of its screens in one picture: `SwitchDisplay` with "*all*".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_combine: bool,
     },
     /// Show another of the host's screens. `None` goes back to Automatic.
     SwitchDisplay {
@@ -1889,12 +1897,13 @@ mod display_switch_tests {
     fn display_list_and_switch_round_trip() {
         let list = ControlMessage::HostDisplays {
             displays: vec![
-                HostDisplay { id: r"\\.\DISPLAY1".into(), width: 2560, height: 1440, main: true },
-                HostDisplay { id: r"\\.\DISPLAY2".into(), width: 1920, height: 1080, main: false },
+                HostDisplay { id: r"\\.\DISPLAY1".into(), width: 2560, height: 1440, main: true, x: 0, y: 0 },
+                HostDisplay { id: r"\\.\DISPLAY2".into(), width: 1920, height: 1080, main: false, x: 2560, y: 0 },
             ],
             current: Some(r"\\.\DISPLAY2".into()),
             can_switch: true,
             can_ask: false,
+            can_combine: true,
         };
         let ControlMessage::HostDisplays { displays, current, can_switch, .. } = round_trip(&list) else {
             panic!("wrong message");

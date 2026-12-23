@@ -15,9 +15,23 @@ pub struct SurfaceRect {
     pub ry: i32,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub struct Piece {
+    /// Left, top, right and bottom in the stream's picture, from 0 to 1.
+    pub from: [f32; 4],
+    /// The same edges on the video window, in pixels.
+    pub to: [i32; 4],
+    /// Quarter turns clockwise.
+    pub turn: u8,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct SurfaceLayout {
     pub picture: SurfaceRect,
+    /// Parts of the picture and where each goes, when it is turned or spread over monitors.
+    #[cfg(target_os = "windows")]
+    #[serde(default)]
+    pub pieces: Vec<Piece>,
     #[cfg(target_os = "windows")]
     pub controls: Vec<SurfaceRect>,
     #[cfg(target_os = "windows")]

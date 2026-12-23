@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, onesh
 
 use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, Limits, MAX_PLAYERS, PlayerPresence};
 use crate::{
-    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, FULL_LINK_FOR, codec_floor, steady_loss, without_loss},
+    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, START_BITRATE_BPS, FULL_LINK_FOR, codec_floor, steady_loss, without_loss},
     net::regional,
     network::{
         ConnectionPath, ConnectionPhase, NetworkConfig, NetworkError, NetworkEvent,
@@ -1264,6 +1264,8 @@ pub(crate) async fn run_host(
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     let mut previous = None;
     let mut previous_rate = room.config.initial_bitrate_bps;
+    // A full link drops packets too; those say nothing the brake does not know already.
+    let queue_grows = |link: Option<LinkReport>, queue| link.is_some_and(|link| link.congested(queue));
     // Viewers are told the host's target, so their diagnostics can tell a calm screen that
     // needs few bits from a host that is holding the rate down.
     let mut told_viewers = 0usize;
@@ -1327,10 +1329,11 @@ pub(crate) async fn run_host(
                     };
                     let link = LinkReport::worst(slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.report));
                     let queue = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.queue).max();
-                    let congested = congested || link.is_some_and(|link| link.congested(queue));
+                    let congested = congested || queue_grows(link, queue);
                     // A relay path's own estimate already reacts to loss.
                     let loss = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.path)
                         .filter(|path| path.estimate.is_none()).map(|path| path.loss).fold(0.0, f64::max);
+                    let loss = if queue_grows(link, queue) { 0.0 } else { loss };
                     (count, path, codecs, ceiling, congested, display, link, queue, fixed, loss)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
@@ -1342,7 +1345,12 @@ pub(crate) async fn run_host(
                     ceiling = ceiling.min(cap);
                 }
                 room.state.0.radio_loss.store(loss_probe.radio_loss(Instant::now()), Ordering::Relaxed);
-                let rate = if count == 0 || fixed { ceiling } else {
+                if count == 0 {
+                    // The next guest may be on a very different link.
+                    abr = StreamRate::default();
+                }
+                abr.note_sent(sent_bits, link);
+                let rate = if fixed { ceiling } else if count == 0 { ceiling.min(START_BITRATE_BPS) } else {
                     let now = Instant::now();
                     match abr.brake(now, previous_rate, ceiling, link, queue) {
                         Some(rate) => {

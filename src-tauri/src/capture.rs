@@ -307,6 +307,8 @@ pub mod win {
     mod display_mode { include!("capture/display_mode.rs"); }
     mod hdr { include!("capture/hdr.rs"); }
     mod gdi { include!("capture/gdi.rs"); }
+    mod combined { include!("capture/combined.rs"); }
+    use crate::commands::ALL_SCREENS;
     pub(crate) use display_mode::DisplayMode;
     use super::{fit_resolution, is_constant_fps};
     use std::time::{Duration, Instant};
@@ -523,6 +525,18 @@ pub mod win {
             };
         }
 
+        /// Takes only `from` of the source to `to` of the target, turned clockwise in quarters.
+        /// The rest of the target stays as it is.
+        pub(crate) fn place(&self, from: RECT, to: RECT, turn: u8) {
+            use windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_ROTATION;
+            unsafe {
+                self.video_context.VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&from));
+                self.video_context.VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&to));
+                self.video_context.VideoProcessorSetOutputTargetRect(&self.processor, true, Some(&to));
+                self.video_context.VideoProcessorSetStreamRotation(&self.processor, 0, turn % 4 != 0, D3D11_VIDEO_PROCESSOR_ROTATION(i32::from(turn % 4)));
+            }
+        }
+
         pub(crate) fn scale(&self, src_tex: &ID3D11Texture2D) -> Result<(), String> {
             self.scale_slice(src_tex, 0)
         }
@@ -654,6 +668,10 @@ pub mod win {
         gdi: Option<gdi::ScreenGrab>,
         /// The screen is read through GDI: slower, paced by the capture thread.
         pub compatibility: bool,
+        /// Every screen of a combined picture; empty when showing one.
+        parts: Vec<combined::Part>,
+        /// Their places on the desktop.
+        screens: Vec<RECT>,
     }
 
     unsafe impl Send for DxgiCapturer {}
@@ -891,6 +909,10 @@ pub mod win {
     }
 
     impl CaptureDisplay {
+        fn area(&self) -> RECT {
+            RECT { left: self.x, top: self.y, right: self.x + self.width, bottom: self.y + self.height }
+        }
+
         /// As a viewer's screen menu shows it. Windows puts the main screen at (0, 0).
         pub(crate) fn host_display(&self) -> crate::protocol::HostDisplay {
             crate::protocol::HostDisplay {
@@ -898,6 +920,8 @@ pub mod win {
                 width: self.width.max(0) as u32,
                 height: self.height.max(0) as u32,
                 main: self.x == 0 && self.y == 0,
+                x: self.x,
+                y: self.y,
             }
         }
     }
@@ -1041,6 +1065,19 @@ pub mod win {
 
     impl DxgiCapturer {
         pub fn new(max_width: u32, max_height: u32, display: Option<&str>) -> Result<Self, String> {
+            if display == Some(ALL_SCREENS) {
+                return Self::all_screens(max_width, max_height);
+            }
+            Self::open(max_width, max_height, display, None)
+        }
+
+        /// `shared` is a graphics device to reuse for a screen on the same card.
+        fn open(
+            max_width: u32,
+            max_height: u32,
+            display: Option<&str>,
+            shared: Option<(ID3D11Device, ID3D11DeviceContext, i64)>,
+        ) -> Result<Self, String> {
             unsafe {
                 let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             }
@@ -1113,7 +1150,12 @@ pub mod win {
                     };
                     let name = String::from_utf16_lossy(&adapter_desc.Description);
                     let name = name.trim_end_matches('\0');
-                    let (device, context) = match create_d3d11_for_adapter(&adapter) {
+                    let luid = luid_to_i64(adapter_desc.AdapterLuid.LowPart, adapter_desc.AdapterLuid.HighPart);
+                    let ready = match &shared {
+                        Some((device, context, card)) if *card == luid => Ok((device.clone(), context.clone())),
+                        _ => create_d3d11_for_adapter(&adapter),
+                    };
+                    let (device, context) = match ready {
                         Ok(pair) => pair,
                         Err(error) => {
                             tracing::warn!(gpu = name, %error, "No DirectX 11 device");
@@ -1281,6 +1323,8 @@ pub mod win {
                 to_sdr: None,
                 gdi: None,
                 compatibility: false,
+                parts: Vec::new(),
+                screens: Vec::new(),
             })
         }
 
@@ -1346,6 +1390,8 @@ pub mod win {
                 to_sdr: None,
                 gdi: None,
                 compatibility: false,
+                parts: Vec::new(),
+                screens: Vec::new(),
             })
         }
 
@@ -1408,6 +1454,8 @@ pub mod win {
                 to_sdr: None,
                 gdi: Some(grab),
                 compatibility: true,
+                parts: Vec::new(),
+                screens: Vec::new(),
             })
         }
 
@@ -1438,6 +1486,51 @@ pub mod win {
             Ok(true)
         }
 
+        /// `source` without its hold on the screen: same device and size, another texture.
+        fn view_of(source: &Self, work_tex: ID3D11Texture2D) -> Self {
+            Self {
+                device: source.device.clone(),
+                context: source.context.clone(),
+                work_tex,
+                rotation: source.rotation,
+                desktop_bounds: source.desktop_bounds,
+                native_width: source.native_width,
+                native_height: source.native_height,
+                encode_width: source.encode_width,
+                encode_height: source.encode_height,
+                adapter_vendor_id: source.adapter_vendor_id,
+                adapter_luid: source.adapter_luid,
+                vram_total_gb: source.vram_total_gb,
+                adapter_name: source.adapter_name.clone(),
+                acquired_frame: None,
+                capture_discontinuity: false,
+                duplication: None,
+                output1: None,
+                staging_tex: None,
+                scaler: None,
+                has_valid_frame: false,
+                surface_size: (0, 0),
+                static_screen: false,
+                refinement_frames_left: 0,
+                last_picture: Instant::now(),
+                pointer_shape: None,
+                pointer_position: (0, 0),
+                pointer_visible: false,
+                pointer_overlay: true,
+                pointer_staging: None,
+                gdi_name: source.gdi_name,
+                full_depth: source.full_depth,
+                picture: source.picture,
+                display: source.display,
+                display_checked: None,
+                to_sdr: None,
+                gdi: None,
+                compatibility: source.compatibility,
+                parts: Vec::new(),
+                screens: source.screens.clone(),
+            }
+        }
+
         pub fn texture(&self) -> &ID3D11Texture2D {
             &self.work_tex
         }
@@ -1454,6 +1547,7 @@ pub mod win {
         }
 
         pub fn set_sharpness(&mut self, level: u8) {
+            self.each_part(|part| part.set_sharpness(level));
             if let Some(scaler) = self.scaler.as_mut() {
                 scaler.set_sharpness(level);
             }
@@ -1467,6 +1561,7 @@ pub mod win {
         /// correct when the client paints its own pointer.
         pub fn set_pointer_overlay(&mut self, enabled: bool) {
             self.pointer_overlay = enabled;
+            self.each_part(|part| part.set_pointer_overlay(enabled));
         }
 
         /// True when the current frame needs re-encoding purely because the
@@ -1627,6 +1722,9 @@ pub mod win {
         ) -> Result<bool, String> {
             if self.gdi.is_some() {
                 return self.capture_gdi(force_frame);
+            }
+            if !self.parts.is_empty() {
+                return self.capture_parts(force_frame);
             }
             if self.duplication.is_none() && !self.reacquire_duplication(Duration::ZERO) {
                 if let Some(captured) = self.capture_service_desktop(force_frame) {
@@ -1825,11 +1923,7 @@ pub mod win {
         /// caller must have put a pointer-free frame into the texture first.
         /// Returns whether anything was drawn.
         pub fn draw_pointer(&mut self) -> Result<bool, String> {
-            // A rotated display requires transformed pointer coordinates.
-            if !self.pointer_overlay
-                || !self.pointer_visible
-                || self.rotation != DXGI_MODE_ROTATION_IDENTITY
-            {
+            if !self.pointer_overlay || !self.pointer_visible {
                 return Ok(false);
             }
             let Some(shape) = self.pointer_shape.clone() else {
