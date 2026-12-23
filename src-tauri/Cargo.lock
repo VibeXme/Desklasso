@@ -7941,7 +7941,7 @@ dependencies = [
 
 [[package]]
 name = "vmax"
-version = "7.15.1"
+version = "7.16.0"
 dependencies = [
  "anyhow",
  "ashpd",

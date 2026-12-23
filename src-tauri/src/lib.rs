@@ -850,6 +850,7 @@ pub fn run() {
             commands::send_input_event,
             commands::set_fullscreen_keyboard_capture,
             commands::send_remote_text,
+            commands::type_clipboard,
             commands::set_stream_input_paused,
             commands::set_host_only_input,
             commands::is_chromebook,

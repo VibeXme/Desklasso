@@ -4628,6 +4628,7 @@ pub async fn send_remote_text(state: State<'_, AppState>, text: String) -> Resul
     for character in text.chars() {
         let scan_code = match character {
             '\u{8}' => 0x0e,
+            '\t' => 0x0f,
             '\n' => 0x1c,
             _ => 0,
         };
@@ -4656,6 +4657,20 @@ pub async fn send_remote_text(state: State<'_, AppState>, text: String) -> Resul
         }
     }
     Ok(())
+}
+
+/// Types this device's clipboard on the host, for places where pasting does not work.
+#[tauri::command]
+pub async fn type_clipboard(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let text = app.clipboard().read_text().unwrap_or_default();
+    if text.is_empty() {
+        return Err("There is no text on this device's clipboard.".into());
+    }
+    if text.len() > 4096 {
+        return Err("The copied text is too long to type. Copy a shorter part.".into());
+    }
+    send_remote_text(state, text).await
 }
 
 /// Limits one guest (player slot) to the listed devices.

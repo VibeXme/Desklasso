@@ -23,6 +23,8 @@ import {
   Gauge,
   Command,
   Keyboard,
+  ArrowDownUp,
+  ClipboardPaste,
   LogOut,
   Maximize,
   MessageCircle,
@@ -38,7 +40,7 @@ import {
 } from "lucide-react";
 import { ALL_SCREENS, isAllScreens, nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
 import { onePerMonitor, pointIn, unturn, unturnMotion, type Edges, type Piece } from "../lib/picture";
-import { MotionSender, RelativeMotion, countsPerUnit, lockPointer, type LockKind } from "../lib/rawMouse";
+import { MOUSE_SPEEDS, MotionSender, RelativeMotion, countsPerUnit, lockPointer, readMouseSpeed, type LockKind } from "../lib/rawMouse";
 import { cornerRadius } from "../lib/videoHoles";
 import {
   characterToCode,
@@ -281,14 +283,14 @@ function normalizeBinaryFrame(payload: unknown): Uint8Array | null {
 
 let inputTransitions: Promise<void> = Promise.resolve();
 
-/** `inOrder` waits for the keys and buttons before it, as a position just before a click must. */
-function dispatchRemoteInput(input: RemoteInputPayload, inOrder = input.kind === "key" || input.kind === "mouse_button") {
+/** `inOrder` waits for the keys and buttons before it, as a position just before a click must, and for `after`. */
+function dispatchRemoteInput(input: RemoteInputPayload, inOrder = input.kind === "key" || input.kind === "mouse_button", after?: Promise<void>) {
   if (!hasTauriRuntime()) {
     return Promise.resolve();
   }
   const send = () => invoke<void>("send_input_event", { input }).catch(() => {});
   if (inOrder) {
-    inputTransitions = inputTransitions.then(send);
+    inputTransitions = inputTransitions.then(() => after).then(send);
     return inputTransitions;
   }
   return send();
@@ -1819,7 +1821,17 @@ export function StreamViewer({
         ? { ...next, dx: queued.dx + next.dx, dy: queued.dy + next.dy }
         : next,
   );
-  const flushMouseMotion = useCallback(() => mouseSender.current!.flush(), []);
+  /** A press or release lands where the movement before it ended. */
+  const sendMouseButton = useCallback((button: number, pressed: boolean) => {
+    void dispatchRemoteInput({ kind: "mouse_button", button, pressed }, true, mouseSender.current!.flush());
+  }, []);
+  const pushPointerPosition = useCallback((canvas: HTMLCanvasElement, clientX: number, clientY: number) => {
+    const coords = mapCanvasPointerNormalized(canvas, clientX, clientY, true);
+    if (coords) mouseSender.current!.push({ kind: "mouse_move_abs", xNorm: coords.xNorm, yNorm: coords.yNorm });
+  }, []);
+  const [mouseSpeed, setMouseSpeed] = useState(() => readMouseSpeed(localStorage.getItem("vmax.mouse-speed")));
+  relativeMotion.current.speed = mouseSpeed / 100;
+  const [reverseScroll, setReverseScroll] = useState(() => localStorage.getItem("vmax.reverse-scroll") === "1");
   const clearMouseMotion = useCallback(() => {
     mouseSender.current!.clear();
     relativeMotion.current.reset();
@@ -1841,13 +1853,18 @@ export function StreamViewer({
   const rawUpdates = useRef(false);
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!pointerLocked || !canvas || !connected || inputBlocked) {
-      rawUpdates.current = false;
-      return;
-    }
+    if (!canvas || !connected || inputBlocked) return;
+    let sentAt = 0;
     const onRaw = (event: Event) => {
       const pointer = event as PointerEvent;
-      if (pointer.pointerType !== "mouse" || document.pointerLockElement !== canvas) return;
+      if (pointer.pointerType !== "mouse") return;
+      if (document.pointerLockElement !== canvas) {
+        // Positions replace each other, so 250 a second is plenty; pointermove sends the last one.
+        if (pointer.timeStamp - sentAt < 4) return;
+        sentAt = pointer.timeStamp;
+        pushPointerPosition(canvas, pointer.clientX, pointer.clientY);
+        return;
+      }
       rawUpdates.current = true;
       pushRelativeMotion(pointer.movementX, pointer.movementY);
     };
@@ -1856,7 +1873,7 @@ export function StreamViewer({
       canvas.removeEventListener("pointerrawupdate", onRaw);
       rawUpdates.current = false;
     };
-  }, [pointerLocked, connected, inputBlocked, pushRelativeMotion]);
+  }, [connected, inputBlocked, pushRelativeMotion, pushPointerPosition]);
   useEffect(() => {
     if (!pointerLocked) setMouseLockKind(null);
   }, [pointerLocked]);
@@ -1957,9 +1974,7 @@ export function StreamViewer({
 
     const onMouseUp = (event: MouseEvent) => {
       if (pressedMouse.current.delete(event.button)) {
-        // The release has to land where the drag ended.
-        void flushMouseMotion();
-        void dispatchRemoteInput({ kind: "mouse_button", button: event.button, pressed: false });
+        sendMouseButton(event.button, false);
       }
     };
 
@@ -1993,7 +2008,7 @@ export function StreamViewer({
       window.removeEventListener("mouseup", onMouseUp, true);
       onBlur();
     };
-  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers, setAndroidCapture]);
+  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, sendMouseButton, holdModifiers, setAndroidCapture]);
 
   useEffect(() => {
     if (!connected || inputBlocked) clearMouseMotion();
@@ -2024,14 +2039,7 @@ export function StreamViewer({
       return;
     }
 
-    const coords = mapCanvasPointerNormalized(canvas, event.clientX, event.clientY, true);
-    if (coords) {
-      mouseSender.current!.push({
-        kind: "mouse_move_abs",
-        xNorm: coords.xNorm,
-        yNorm: coords.yNorm,
-      });
-    }
+    pushPointerPosition(canvas, event.clientX, event.clientY);
   };
 
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -2095,9 +2103,7 @@ export function StreamViewer({
     if (!connected || inputBlocked || event.button < 0 || event.button > 4) return;
     event.preventDefault();
     pressedMouse.current.add(event.button);
-    // The press has to land where the movement before it ended.
-    void flushMouseMotion();
-    void dispatchRemoteInput({ kind: "mouse_button", button: event.button, pressed: true });
+    sendMouseButton(event.button, true);
   };
 
   const handleCanvasPointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -2114,12 +2120,13 @@ export function StreamViewer({
         return;
       }
       const scale = event.deltaMode === 1 ? 40 : 1.2;
+      const way = reverseScroll ? -1 : 1;
       const clampI16 = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v)));
       // wheelDelta is 120 a notch everywhere. deltaY shrinks with Windows' display scaling and
       // scroll lines, and games ignore less than a whole notch.
       const native = event.nativeEvent as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
-      const deltaX = clampI16(native.wheelDeltaX ? -native.wheelDeltaX : event.deltaX * scale);
-      const deltaY = clampI16(native.wheelDeltaY ? -native.wheelDeltaY : event.deltaY * scale);
+      const deltaX = clampI16(way * (native.wheelDeltaX ? -native.wheelDeltaX : event.deltaX * scale));
+      const deltaY = clampI16(way * (native.wheelDeltaY ? -native.wheelDeltaY : event.deltaY * scale));
       if (deltaX !== 0 || deltaY !== 0) {
         dispatchRemoteInput({
           kind: "mouse_wheel",
@@ -2128,7 +2135,7 @@ export function StreamViewer({
         });
       }
     },
-    [inputBlocked],
+    [inputBlocked, reverseScroll],
   );
 
   const handleTogglePointerLock = async () => {
@@ -2247,6 +2254,10 @@ export function StreamViewer({
       setDrawing(!drawing);
       closeOverlay();
     } }] : [],
+    { label: "Type this device’s copied text on the host, where pasting does not work", short: "Type text", icon: <ClipboardPaste size={18} />, run: () => {
+      closeOverlay();
+      void invoke("type_clipboard").catch((error) => onNotice(String(error)));
+    } },
     // The Linux player has no way to turn its picture.
     ...linuxClient && nativeVideo ? [] : [{ label: androidClient ? "Turn the phone" : "Rotate the picture", short: turn ? `Rotated ${turn * 90}°` : "Rotate",
       pressed: androidClient ? upright : turn > 0, disabled: spanning, icon: <RotateCw size={18} />, run: rotate }],
@@ -2940,6 +2951,32 @@ export function StreamViewer({
                   <Crosshair className="h-4 w-4" />
                   <span>{pointerLocked ? "Unlock mouse" : "Lock mouse"}</span>
                 </button>
+
+                {!androidClient && (
+                  <>
+                    <label className="stream-setting">
+                      Locked mouse speed
+                      <select value={mouseSpeed} onChange={(event) => {
+                        localStorage.setItem("vmax.mouse-speed", event.target.value);
+                        setMouseSpeed(Number(event.target.value));
+                      }}>
+                        {MOUSE_SPEEDS.map((speed) => <option key={speed} value={speed}>{speed}%</option>)}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      aria-pressed={reverseScroll}
+                      onClick={() => {
+                        localStorage.setItem("vmax.reverse-scroll", reverseScroll ? "0" : "1");
+                        setReverseScroll(!reverseScroll);
+                      }}
+                      className={touchButton}
+                    >
+                      <ArrowDownUp className="h-4 w-4" />
+                      <span>Reverse scrolling: {reverseScroll ? "on" : "off"}</span>
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MotionSender, RelativeMotion, countsPerUnit, lockPointer } from "../src/lib/rawMouse.ts";
+import { MotionSender, RelativeMotion, countsPerUnit, lockPointer, readMouseSpeed } from "../src/lib/rawMouse.ts";
 
 test("at 150% scaling every speed moves the host the same distance", () => {
   // Windows at 150% reports one count of movement as 0.667 CSS pixels.
@@ -46,6 +46,50 @@ test("raw movement is passed through one count for one count", () => {
   motion.add(3, -7);
   assert.deepEqual(motion.take(), { dx: 3, dy: -7 });
   assert.equal(motion.take(), null);
+});
+
+test("mouse speed changes the distance, also in single counts", () => {
+  const motion = new RelativeMotion();
+  motion.speed = readMouseSpeed("25") / 100;
+  let x = 0;
+  for (let i = 0; i < 400; i++) {
+    motion.add(1, 0);
+    x += motion.take()?.dx ?? 0;
+  }
+  assert.equal(x, 100);
+  assert.equal(readMouseSpeed(null), 100);
+  assert.equal(readMouseSpeed("0"), 100);
+});
+
+test("a click waits for the movement before it, not for what follows", async () => {
+  const releases: (() => void)[] = [];
+  const sent: number[] = [];
+  const sender = new MotionSender<number>((value) => {
+    sent.push(value);
+    return new Promise<void>((resolve) => releases.push(resolve));
+  }, (a, b) => a + b);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  await sender.flush();
+  sender.push(1);
+  sender.push(2);
+  let clicked = false;
+  void sender.flush().then(() => { clicked = true; });
+  releases[0]();
+  await settle();
+  assert.equal(clicked, false);
+  sender.push(3);
+  releases[1]();
+  await settle();
+  // 3 is still on its way, and the click does not wait for it.
+  assert.deepEqual(sent, [1, 2, 3]);
+  assert.equal(clicked, true);
+
+  sender.push(4);
+  const cleared = sender.flush();
+  sender.clear();
+  releases[2]();
+  await cleared;
+  assert.deepEqual(sent, [1, 2, 3]);
 });
 
 test("negative fractions carry without drifting", () => {

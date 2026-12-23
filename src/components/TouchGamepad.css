@@ -282,7 +282,7 @@
 .stream-number { width: 5.5rem; min-height: 30px; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); font-variant-numeric: tabular-nums; }
 .stream-panel .stream-small-button { min-height: 30px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
 /* Quick actions: a picture and its name, big enough for a thumb. */
-.stream-tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.3rem, 1fr)); gap: 6px; }
+.stream-tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr)); gap: 6px; }
 .stream-tile { flex-direction: column; gap: 5px; min-height: 58px; padding: 8px 4px; font-size: 12px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .stream-tile svg { flex: none; }
 .stream-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 10px; background: var(--vmax-card); }

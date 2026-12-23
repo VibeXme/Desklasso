@@ -1933,8 +1933,7 @@ struct SessionCounters {
     input_events_tx: AtomicU64,
     input_events_rx: AtomicU64,
     peer_frames_dropped: AtomicU64,
-    /// Highest relative-motion input seq accepted, +1 (0 = none yet).
-    last_relative_input: AtomicU64,
+    relative_input: std::sync::Mutex<crate::net::hybrid::motion::Received>,
 }
 
 impl Default for SessionCounters {
@@ -1953,7 +1952,7 @@ impl Default for SessionCounters {
             input_events_tx: AtomicU64::new(0),
             input_events_rx: AtomicU64::new(0),
             peer_frames_dropped: AtomicU64::new(0),
-            last_relative_input: AtomicU64::new(0),
+            relative_input: Default::default(),
         }
     }
 }
@@ -2098,16 +2097,11 @@ fn handle_inbound_media_datagram(
             Err(e) => debug!(error = %e, "malformed audio datagram ignored"),
         },
         Ok(ChannelId::Input) => {
-            // Relative motion carries the two previous moves, so one lost datagram loses no motion.
-            let stored = counters.last_relative_input.load(Ordering::Relaxed);
-            let mut last = stored.checked_sub(1);
+            let mut last = counters.relative_input.lock().unwrap_or_else(|error| error.into_inner());
             crate::net::hybrid::motion::receive(dgram, &mut last, |pkt| {
                 counters.input_events_rx.fetch_add(1, Ordering::Relaxed);
                 let _ = event_tx.send(NetworkEvent::InputEventReceived(pkt));
             });
-            if let Some(seq) = last {
-                counters.last_relative_input.store(seq + 1, Ordering::Relaxed);
-            }
         }
         Ok(ChannelId::Feedback) => {
             if let Some(packet) = crate::congestion::FeedbackPacket::decode_datagram(dgram) {

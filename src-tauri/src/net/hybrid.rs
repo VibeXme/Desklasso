@@ -204,7 +204,7 @@ struct Player {
     average_loss: f64,
     min_rtt: Option<Duration>,
     rtt_window: Option<RttWindow>,
-    last_relative_motion: Option<u64>,
+    last_relative_motion: motion::Received,
     display: Option<crate::handshake::ClientDisplay>,
     /// The viewer's computer name, for the host's guest list.
     name: Option<String>,
@@ -253,7 +253,7 @@ impl Player {
             average_loss: 0.0,
             min_rtt: None,
             rtt_window: None,
-            last_relative_motion: None,
+            last_relative_motion: motion::Received::default(),
             display: None,
             name: None,
             display_switch: false,
@@ -1610,7 +1610,7 @@ async fn client_stream<T: StreamTransport>(
     let mut probes = Probes::default();
     let mut relative_motion = motion::History::default();
     let mut motion_replay: Option<(Instant, Bytes)> = None;
-    // The pointer's last position, until a click made sure it arrived.
+    // The mouse's last movement, until a click made sure it arrived.
     let mut pointer: Option<Bytes> = None;
     loop {
         repeated &= waiting;
@@ -1674,13 +1674,13 @@ async fn client_stream<T: StreamTransport>(
             },
             Some(bytes) = social.recv() => link.send(bytes).await?,
             Some(packet) = input.recv() => {
-                // Positions may be lost on the way, clicks are not: a click whose position was
-                // lost landed wherever the pointer was before.
+                // Movement may be lost on the way, clicks are not: a click whose movement was
+                // lost landed, or a shot went, wherever the mouse was before.
                 let click = matches!(packet.event, InputEvent::MouseButton { .. } | InputEvent::MouseWheel { .. });
                 if click && let Some(position) = pointer.take() {
                     link.send_in_order(position).await?;
                 }
-                let moved = matches!(packet.event, InputEvent::MouseMoveAbs { .. });
+                let moved = packet.is_high_frequency_motion();
                 let replay = motion::relative(&packet)
                     || matches!(packet.event, crate::protocol::InputEvent::GamepadState { .. });
                 let bytes = relative_motion.encode(packet);
