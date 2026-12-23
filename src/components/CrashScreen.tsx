@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { CopyReportButton } from "./DiagnosticsButtons";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** Without this, one error while drawing a page leaves an empty window that can't even be closed. */
@@ -18,6 +19,7 @@ export class CrashScreen extends Component<{ children: ReactNode }, { error: unk
         <pre>{String(this.state.error)}</pre>
         <div className="vmax-chip-row">
           <button type="button" className="vmax-primary" onClick={() => window.location.reload()}>Reload</button>
+          <CopyReportButton problem={String(this.state.error)} />
           {!/Android/i.test(navigator.userAgent) && (
             <button type="button" className="vmax-secondary" onClick={() => void getCurrentWindow().close().catch(() => {})}>Close window</button>
           )}

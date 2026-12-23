@@ -56,6 +56,9 @@ mod pw_capture;
 #[cfg(target_os = "linux")]
 mod linux_setup;
 
+#[cfg(target_os = "linux")]
+pub(crate) use host_linux::report_lines as linux_report_lines;
+
 /// `vmax --self-test`: prints what this Linux build can capture, encode and decode; 0 when it works.
 #[cfg(target_os = "linux")]
 pub fn linux_self_test() -> i32 {

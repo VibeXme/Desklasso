@@ -228,6 +228,17 @@ export function buildHostReport(host: HostDiagnostics): string {
   ].join("\n");
 }
 
+/** The report for a problem outside a stream. */
+export function buildAppReport(natType: string | null, problem?: string | null, now = new Date()): string {
+  return [
+    "Desklasso diagnostics",
+    line("time", now.toISOString()),
+    line("nat", text(natType)),
+    ...(problem ? [line("problem", problem)] : []),
+    "",
+  ].join("\n");
+}
+
 /**
  * Copies `report` to the clipboard. Returns false when every path is blocked,
  * so the caller can say so instead of pretending it worked: WebView2 refuses

@@ -136,6 +136,26 @@ pub(super) fn va_driver_help(vendors: &[u32]) -> Option<&'static str> {
     vendors.iter().find_map(|&vendor| missing_va_driver(vendor, va_driver_installed))
 }
 
+/// The desktop's part of the report a user can copy.
+pub(super) fn report_lines(capture: &str) -> Vec<(&'static str, String)> {
+    let wayland = crate::input::type_linux::is_wayland();
+    let capture = match (capture, wayland) {
+        ("", true) => "PipeWire (not hosting now)",
+        ("", false) => "X11 (not hosting now)",
+        (capture, _) => capture,
+    };
+    let mut lines = vec![
+        ("desktop", format!("{} ({})", desktop(), if wayland { "Wayland" } else { "X11" })),
+        ("capture", capture.to_owned()),
+    ];
+    if wayland {
+        lines.push(("portals", installed_screencast_portals().join(", ")));
+        let running = pipewire_running().map_or("unknown", |on| if on { "running" } else { "not running" });
+        lines.push(("pipewire", running.to_owned()));
+    }
+    lines
+}
+
 /// For `vmax --self-test`: the desktop, screen sharing and graphics driver setup.
 pub(super) fn report(vendors: &[u32]) -> String {
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();

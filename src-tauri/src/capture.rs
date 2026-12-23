@@ -1279,6 +1279,7 @@ pub mod win {
             let gdi_name = unsafe { output1.GetDesc() }
                 .map(|desc| desc.DeviceName)
                 .unwrap_or_default();
+            crate::report::set_capture("DXGI");
             let vram_total_gb = (best_vram_bytes.max(adapter_desc.DedicatedVideoMemory) as f64
                 / (1024.0 * 1024.0 * 1024.0)) as f32;
 
@@ -1411,6 +1412,7 @@ pub mod win {
             let native_h = (desktop_bounds.bottom - desktop_bounds.top).max(64) as u32;
             let (encode_w, encode_h) = fit_resolution(native_w, native_h, max_width, max_height);
             let grab = gdi::ScreenGrab::new(desktop_bounds, encode_w, encode_h)?;
+            crate::report::set_capture("GDI (this screen has no DXGI capture)");
             let work_tex = create_bgra_texture(&device, encode_w, encode_h, false)?;
             let name_len = adapter_desc.Description.iter().position(|&c| c == 0).unwrap_or(adapter_desc.Description.len());
             let adapter_name = String::from_utf16_lossy(&adapter_desc.Description[..name_len]);

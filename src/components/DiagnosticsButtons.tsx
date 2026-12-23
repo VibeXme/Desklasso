@@ -1,10 +1,32 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ClipboardCopy, Download } from "lucide-react";
-import { copyDiagnostics } from "../lib/diagnostics";
+import { buildAppReport, copyDiagnostics } from "../lib/diagnostics";
 
-/** Copies a plain-text report about this session, or saves it in Downloads. */
-export function DiagnosticsButtons({ build }: { build: () => Promise<string> }) {
+/** The report about the app itself, ready to paste into a GitHub issue. */
+export async function appReport(problem?: string): Promise<string> {
+  return buildAppReport(await invoke<string>("nat_type").catch(() => null), problem);
+}
+
+/** One button for an error message. */
+export function CopyReportButton({ problem }: { problem: string }) {
+  const [label, setLabel] = useState("Copy diagnostics");
+  return (
+    <button type="button" className="vmax-secondary" disabled={label === "Copying…"} onClick={() => {
+      setLabel("Copying…");
+      void appReport(problem)
+        .then((report) => invoke<string>("finish_report", { report }))
+        .then(copyDiagnostics)
+        .catch(() => false)
+        .then((copied) => setLabel(copied ? "Copied" : "Couldn’t copy"));
+    }}>
+      <ClipboardCopy size={15} /> {label}
+    </button>
+  );
+}
+
+/** Copies a report about this session, or saves it in Downloads. Both leave out addresses, invites and names. */
+export function DiagnosticsButtons({ build }: { build: () => Promise<string> | string }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -12,7 +34,7 @@ export function DiagnosticsButtons({ build }: { build: () => Promise<string> }) 
     setBusy(true);
     setNote("Checking the network…");
     try {
-      setNote(await use(await build()));
+      setNote(await use(await invoke<string>("finish_report", { report: await build() })));
     } catch (error) {
       setNote(String(error));
     } finally {

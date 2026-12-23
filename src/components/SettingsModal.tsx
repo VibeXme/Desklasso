@@ -47,6 +47,7 @@ interface RelaySecretsStatus {
 }
 
 import { AdminPrompts } from "./AdminPrompts";
+import { DiagnosticsButtons, appReport } from "./DiagnosticsButtons";
 import { SoundDevices } from "./SoundDevices";
 
 interface SettingsModalProps {
@@ -1427,6 +1428,14 @@ export function SettingsModal({
                   </>
                 )}
               </>
+            )}
+            {activeTab === "general" && (
+              <SettingGroup title="Troubleshoot">
+                <div className="grid gap-3 px-4 py-3">
+                  <p className="text-xs text-[var(--vmax-muted)]">For a GitHub issue. Addresses, invites and names are left out.</p>
+                  <DiagnosticsButtons build={() => appReport()} />
+                </div>
+              </SettingGroup>
             )}
             {activeTab === "customization" && appearancePanel}
             {activeTab === "account" && accountPanel}

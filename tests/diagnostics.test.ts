@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDiagnosticsReport, buildHostReport, codecFromPipeline } from "../src/lib/diagnostics.ts";
+import { buildAppReport, buildDiagnosticsReport, buildHostReport, codecFromPipeline } from "../src/lib/diagnostics.ts";
 
 test("the codec line follows the host's encoder when the page never sees frames", () => {
   assert.equal(codecFromPipeline("Hardware H.264 1920x1080 4:2:0 Full Range (Opus Audio)"), "H.264");
@@ -20,4 +20,9 @@ test("the report names the network and where frames went, and shows unknown as a
   const host = buildHostReport({ pipeline: "Hardware H.265", encodeMs: 4, fps: 60, targetMbps: 20, path: "Direct", rttMs: null, lossPct: 0, guestsMs: [12.4], events: [] });
   assert.match(host, /guests +12 ms/);
   assert.match(host, /rtt +—/);
+});
+
+test("a report about the app itself names the network and the problem", () => {
+  assert.equal(buildAppReport("cone", "It broke", new Date(0)), "Desklasso diagnostics\n  time       1970-01-01T00:00:00.000Z\n  nat        cone\n  problem    It broke\n");
+  assert.doesNotMatch(buildAppReport(null), /problem/);
 });

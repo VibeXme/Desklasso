@@ -457,6 +457,7 @@ struct Capture {
 
 impl Capture {
     fn start(source: &Source, fps: u16, pointer: bool) -> Result<Self, String> {
+        crate::report::set_capture(if matches!(source, Source::Portal { .. }) { "PipeWire" } else { "X11" });
         let gst = Self::start_gst(source, fps, pointer);
         let Source::Portal { fd, node, .. } = source else { return gst };
         // pipewiresrc can start without complaint and then fail, or never send a picture, so
@@ -1578,6 +1579,29 @@ fn decoded_pictures(codec: VideoCodec, units: &[Vec<u8>]) -> Result<usize, Strin
     }
     let _ = pipeline.set_state(gst::State::Null);
     Ok(pictures)
+}
+
+/// Graphics cards, encoders and the desktop, for the report a user can copy.
+pub(crate) fn report_lines(capture: &str) -> Vec<(&'static str, String)> {
+    let gpus = list_gpus();
+    let encoders = match gst::init() {
+        Ok(()) => {
+            let mut found: Vec<&str> = ENCODERS
+                .iter()
+                .filter(|kind| kind.hardware && gst::ElementFactory::find(kind.element).is_some())
+                .map(|kind| kind.element)
+                .collect();
+            found.dedup();
+            found.join(", ")
+        }
+        Err(error) => format!("GStreamer could not start: {error}"),
+    };
+    let mut lines = vec![
+        ("gpu", gpus.iter().map(|gpu| format!("{} (/dev/dri/{})", gpu.name, gpu.node)).collect::<Vec<_>>().join(", ")),
+        ("encoders", encoders),
+    ];
+    lines.extend(super::linux_setup::report_lines(capture));
+    lines
 }
 
 /// `vmax --self-test`: captures the X11 screen, encodes and decodes it, with no window.

@@ -65,6 +65,7 @@ pub mod protocol;
 pub mod quality;
 pub mod recovery_jitter;
 mod relay_probe;
+mod report;
 mod relay_upgrade;
 mod turn_relay;
 mod updater;
@@ -93,7 +94,7 @@ mod phone;
 use commands::AppState;
 use getrandom;
 use tauri::{Emitter, Manager, WindowEvent};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Opts the process out of Windows' background power throttling.
 ///
@@ -689,6 +690,14 @@ fn load_library(path: &std::path::Path, global: bool) -> bool {
     !unsafe { libc::dlopen(name.as_ptr(), mode) }.is_null()
 }
 
+/// A window program has no console of its own; this writes to the one it was started from.
+#[cfg(target_os = "windows")]
+fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: takes no pointers. It fails when there is no such console, and then nothing is shown.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
@@ -707,6 +716,11 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     if std::env::args_os().any(|arg| arg == nvprefs::HELPER_ARG) {
         std::process::exit(nvprefs::apply_exit_code());
+    }
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().any(|arg| arg == "--self-test") {
+        attach_console();
+        std::process::exit(report::windows_self_test());
     }
     // Not under `tauri dev`, which would lose track of the relaunched process.
     #[cfg(target_os = "windows")]
@@ -736,10 +750,10 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     disable_power_throttling();
 
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+    let _ = tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with(tracing_subscriber::fmt::layer())
+        .with(report::ProblemLog)
         .try_init();
 
     // Keeps NVIDIA clocks up so NVENC holds 60 FPS on a quiet desktop.
@@ -896,6 +910,8 @@ pub fn run() {
             commands::nat_type,
             commands::notify_if_away,
             commands::save_diagnostics,
+            report::finish_report,
+            report::note_page_problem,
             commands::set_viewer_label,
             commands::account_friends,
             commands::answer_join_request,

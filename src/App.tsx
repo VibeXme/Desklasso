@@ -27,6 +27,7 @@ import { AdminPrompts } from "./components/AdminPrompts";
 import { HostingDashboard } from "./components/HostingDashboard";
 import { HostSetup } from "./components/HostSetup";
 import { ConnectionCheck } from "./components/ConnectionCheck";
+import { CopyReportButton } from "./components/DiagnosticsButtons";
 import { AccountPanel } from "./components/AccountPanel";
 import { INSTALL_NOTE, UpdateButton, UpdatePanel, type AppUpdate } from "./components/UpdatePanel";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
@@ -408,6 +409,8 @@ export function App() {
     if (hasTauriRuntime()) void applySoundChoice(loadSoundChoice()).catch(() => {});
   }, []);
   const [uiError, setUiError] = useState<string | null>(null);
+  // Kept for a report made after the message is gone.
+  useEffect(() => { if (uiError) void invoke("note_page_problem", { text: uiError }).catch(() => undefined); }, [uiError]);
   // Before hosting can start by itself.
   useEffect(() => {
     if (canHide && (privacy.hide || privacy.lock)) void changePrivacy(privacy).catch((error) => setUiError(String(error)));
@@ -1334,6 +1337,7 @@ export function App() {
       {uiError && (
         <div role="alert" data-native-video-overlay data-stream-controls className="vmax-toast">
           <span>{uiError}</span>
+          <CopyReportButton key={uiError} problem={uiError} />
           <button type="button" className="vmax-icon-button" aria-label="Dismiss" onClick={() => {
             setUiError(null);
             setTelemetry((now) => now.last_error ? { ...now, last_error: null } : now);
