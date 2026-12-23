@@ -80,6 +80,9 @@ struct Candidates {
     /// Understands evenly sized video repair groups (7.0.9 and later).
     #[serde(default)]
     balanced_groups: bool,
+    /// Takes up to eight repair packets per group (7.14 and later).
+    #[serde(default)]
+    deep_repair: bool,
     /// The public IPv4 address STUN saw (7.2.2 and later).
     #[serde(default)]
     public: Option<SocketAddr>,
@@ -321,6 +324,7 @@ pub(super) async fn negotiate(
         key,
         relay_only: config.relay_only,
         balanced_groups: true,
+        deep_repair: true,
         public: local.public_reflexive.filter(SocketAddr::is_ipv4),
         hard_nat: ports_change,
         birthday: true,
@@ -436,6 +440,7 @@ pub(super) async fn negotiate(
         }
         let mut raw = RawLink::new(socket, peer, media_key(key), media_key(remote.key), host).await.map(|mut raw| {
             raw.balance_groups(remote.balanced_groups);
+            raw.allow_deep_repair(remote.deep_repair);
             raw
         });
         signaling.send(&raw.is_ok()).await?;
@@ -723,7 +728,7 @@ fn probe_packet(
 
 #[cfg(test)]
 fn candidates(direct: Vec<SocketAddr>, key: u8) -> Candidates {
-    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, public: None, hard_nat: false, birthday: true, direct_only: false, guess_rounds: true }
+    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, deep_repair: true, public: None, hard_nat: false, birthday: true, direct_only: false, guess_rounds: true }
 }
 
 #[cfg(test)]

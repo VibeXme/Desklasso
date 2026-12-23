@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, onesh
 
 use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, Limits, MAX_PLAYERS, PlayerPresence};
 use crate::{
-    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, codec_floor},
+    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, FULL_LINK_FOR, codec_floor, steady_loss, without_loss},
     net::regional,
     network::{
         ConnectionPath, ConnectionPhase, NetworkConfig, NetworkError, NetworkEvent,
@@ -108,6 +108,8 @@ trait StreamTransport: Send {
         false
     }
     fn update_remote_loss(&mut self, _loss: f64) {}
+    /// The part of it (in percent) that sending less does not lower.
+    fn update_radio_loss(&mut self, _loss: f64) {}
     fn can_accept_video(&self) -> bool {
         true
     }
@@ -145,6 +147,9 @@ struct HostState {
     codec: AtomicU32,
     /// Video bits handed to all viewers since the last bitrate decision.
     sent_bits: AtomicU64,
+    /// The loss probe found that the loss does not come from the stream's own rate.
+    /// shortcut: one verdict for all viewers, on the worst link; keep one each if mixed rooms suffer.
+    radio_loss: AtomicBool,
     backlog: VideoBacklog,
     /// A viewer that joined with the bare room code waits here for the host's answer.
     pending_join: SyncMutex<Option<oneshot::Sender<bool>>>,
@@ -194,6 +199,9 @@ struct Player {
     limit: Option<u32>,
     codecs: Vec<VideoCodec>,
     remote_loss: f64,
+    /// `remote_loss` averaged over seconds, while it is the radio's and not a full link's; else 0.
+    radio_loss: f64,
+    average_loss: f64,
     min_rtt: Option<Duration>,
     rtt_window: Option<RttWindow>,
     last_relative_motion: Option<u64>,
@@ -241,6 +249,8 @@ impl Player {
             limit: None,
             codecs,
             remote_loss: 0.0,
+            radio_loss: 0.0,
+            average_loss: 0.0,
             min_rtt: None,
             rtt_window: None,
             last_relative_motion: None,
@@ -381,6 +391,7 @@ impl HostControl {
             strict: AtomicBool::new(config.strict_upload_bps.is_some()),
             codec: AtomicU32::new(config.host_codec.unwrap_or(VideoCodec::Hevc) as u32),
             sent_bits: AtomicU64::new(0),
+            radio_loss: AtomicBool::new(false),
             backlog: VideoBacklog::new(),
             pending_join: SyncMutex::default(),
             ask_everyone: AtomicBool::new(false),
@@ -805,6 +816,7 @@ impl Room {
         let mut last_tick = Instant::now();
         // Video held back while seconds of it wait in a router on the way.
         let mut draining = false;
+        let mut last_pause: Option<Instant> = None;
         seed_base_rtt(self.state.0.slots.lock().unwrap()[index].as_mut().unwrap(), link.path().rtt);
         loop {
             tokio::select! {
@@ -879,7 +891,9 @@ impl Room {
                     let packets = link.take_sent_packets();
                     self.state.0.backlog.note_raw_packets(packets);
                     let silent;
-                    let (pause, stamp) = {
+                    let radio = self.state.0.radio_loss.load(Ordering::Relaxed)
+                        && last_pause.is_none_or(|at| now.saturating_duration_since(at) >= FULL_LINK_FOR);
+                    let (pause, stamp, radio_loss) = {
                         let mut slots = self.state.0.slots.lock().unwrap();
                         let player = slots[index].as_mut().unwrap();
                         let mut path = link.path();
@@ -903,10 +917,12 @@ impl Room {
                         // The viewer's report counts video that left a base round trip before
                         // the report arrived.
                         let sent_bps = player.sent.rate(now, elapsed, base + waited);
+                        // A relay path judges its loss itself.
+                        player.radio_loss = if radio && path.estimate.is_none() { player.average_loss } else { 0.0 };
                         let report = LinkReport {
                             rtt: path.rtt,
                             base_rtt: base,
-                            received_bps: player.received_bps,
+                            received_bps: player.received_bps.map(|bps| without_loss(bps, player.radio_loss)),
                             sent_bps: Some(sent_bps),
                         }
                         .without_foreign_delay(player.drain.foreign_delay(now));
@@ -916,11 +932,13 @@ impl Room {
                         player.report = (!path.rtt.is_zero() && !gap).then_some(report);
                         player.queue = queue;
                         player.path = Some(path);
-                        (pause, player.probes.stamp())
+                        (pause, player.probes.stamp(), player.radio_loss)
                     };
+                    link.update_radio_loss(radio_loss);
                     if pause && !draining {
                         tracing::info!(slot = index, "pausing video while the link's queue empties");
                         link.pause_video();
+                        last_pause = Some(now);
                         waiting_for_keyframe = true;
                     }
                     draining = pause;
@@ -1023,6 +1041,7 @@ impl Room {
                     let mut slots = self.state.0.slots.lock().unwrap();
                     let player = slots[slot].as_mut().unwrap();
                     player.remote_loss = loss_pct;
+                    player.average_loss = steady_loss(player.average_loss, loss_pct);
                     // 0 means the viewer does not report it (before 7.0), not that nothing arrived.
                     player.received_bps = (received_bps != 0).then_some(received_bps);
                     let now = Instant::now();
@@ -1297,7 +1316,7 @@ pub(crate) async fn run_host(
                             // swings by 20 to 40 ms on 5G and Wi-Fi with no queue at all, and
                             // reading that as congestion held the rate at a few Mbps. A real
                             // queue shows in `LinkReport::congested` below.
-                            path.loss > REPAIRED_LOSS_PCT
+                            path.loss > REPAIRED_LOSS_PCT && peer.radio_loss == 0.0
                             || path.estimate.is_some_and(|estimate| estimate < previous_rate * 9 / 10)
                         })
                     });
@@ -1322,6 +1341,7 @@ pub(crate) async fn run_host(
                 } else if let Some(cap) = loss_probe.cap(Instant::now(), loss, previous_rate, sent_bits) {
                     ceiling = ceiling.min(cap);
                 }
+                room.state.0.radio_loss.store(loss_probe.radio_loss(Instant::now()), Ordering::Relaxed);
                 let rate = if count == 0 || fixed { ceiling } else {
                     let now = Instant::now();
                     match abr.brake(now, previous_rate, ceiling, link, queue) {

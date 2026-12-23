@@ -1209,10 +1209,31 @@ const HIGH_LOSS_PCT: f64 = 2.0;
 const HIGH_LOSS_FOR: Duration = Duration::from_secs(2);
 const LOSS_TRIAL: Duration = Duration::from_millis(2_500);
 const LOSS_TRIAL_PERCENT: u64 = 80;
+/// No trial goes below this: the picture has little left to give.
+const TRIAL_FLOOR: u32 = 1_500_000;
 const RADIO_LOSS_QUIET: Duration = Duration::from_secs(60);
 const RAISE_EVERY: Duration = Duration::from_secs(10);
 
+/// A pause shows a full link: for this long after one, loss counts as the stream's own again.
+pub const FULL_LINK_FOR: Duration = Duration::from_secs(30);
+
+/// Averages the loss reports, which come every 200 ms, over about four seconds: a single
+/// report only covers a few frames.
+pub fn steady_loss(average: f64, report: f64) -> f64 {
+    average + (report - average) * 0.05
+}
+
+/// What would have arrived without the loss, so it is not read as a link that carries less.
+pub fn without_loss(received_bps: u32, loss_pct: f64) -> u32 {
+    (f64::from(received_bps) / (1.0 - loss_pct.min(50.0) / 100.0)) as u32
+}
+
 impl LossProbe {
+    /// Whether the last trial showed that the loss does not come from the rate.
+    pub fn radio_loss(&self, now: Instant) -> bool {
+        self.quiet_until.is_some_and(|until| now < until)
+    }
+
     /// Called every 200 ms with the worst viewer's loss. Returns the highest rate to use now.
     pub fn cap(&mut self, now: Instant, loss_pct: f64, rate: u32, sent_bits: u64) -> Option<u32> {
         self.loss += (loss_pct - self.loss) * 0.2;
@@ -1230,13 +1251,13 @@ impl LossProbe {
         }
         // On a calm screen the rate is not what fills the link, so a trial would prove nothing.
         let used = self.sent_bps >= f64::from(rate) / 2.0;
-        let quiet = self.quiet_until.is_some_and(|until| now < until);
-        if self.loss < HIGH_LOSS_PCT || !used || quiet || rate <= SOFT_FLOOR {
+        let quiet = self.radio_loss(now);
+        if self.loss < HIGH_LOSS_PCT || !used || quiet || rate <= TRIAL_FLOOR {
             self.high_since = None;
         } else if now.saturating_duration_since(*self.high_since.get_or_insert(now)) >= HIGH_LOSS_FOR {
             self.high_since = None;
             self.trial = Some((now, self.loss));
-            self.cap = Some(((u64::from(rate) * LOSS_TRIAL_PERCENT / 100) as u32).max(SOFT_FLOOR));
+            self.cap = Some(((u64::from(rate) * LOSS_TRIAL_PERCENT / 100) as u32).max(TRIAL_FLOOR));
         } else {
             return self.cap;
         }
@@ -1285,6 +1306,16 @@ mod loss_probe_tests {
         let ticks = run(|_| 5.0, true);
         let lowered = ticks.iter().filter(|(rate, _)| *rate < 20_000_000).count();
         assert!(lowered <= 15, "{lowered} of 300 ticks ran below the rate");
+    }
+
+    #[test]
+    fn a_picture_already_cut_low_still_finds_out_that_the_loss_is_the_radios() {
+        let (start, mut probe) = (Instant::now(), LossProbe::default());
+        for tick in 0..40 {
+            let cap = probe.cap(start + Duration::from_millis(tick * 200), 5.0, 2_000_000, 400_000);
+            assert!(cap.is_none_or(|cap| cap >= TRIAL_FLOOR));
+        }
+        assert!(probe.radio_loss(start + Duration::from_secs(8)));
     }
 
     #[test]
@@ -2268,7 +2299,7 @@ mod moving_screen_tests {
 #[cfg(test)]
 mod slow_wifi_tests {
     use super::*;
-    use crate::presenter::screen_sim::Rng;
+    use crate::{net::hybrid::raw::{DEEP_LOSS_PCT, Repair}, presenter::screen_sim::Rng};
 
     #[derive(Debug, Default)]
     struct Seen {
@@ -2283,11 +2314,12 @@ mod slow_wifi_tests {
 
     /// `speeds` is the range the link's speed moves in, `every` how long each speed lasts.
     fn watch(speeds: (f64, f64), every: f64, buffer_bytes: f64, seed: u64) -> Seen {
-        watch_delayed(speeds, every, buffer_bytes, seed, 0.0)
+        watch_over(speeds, every, buffer_bytes, seed, 0.0, 0.0)
     }
 
-    /// `foreign` seconds of delay by other traffic start after 5 s and never end.
-    fn watch_delayed(speeds: (f64, f64), every: f64, buffer_bytes: f64, seed: u64, foreign: f64) -> Seen {
+    /// `foreign` seconds of delay by other traffic start after 5 s and never end. The radio
+    /// loses `loss` of all packets, three in a row on average.
+    fn watch_over(speeds: (f64, f64), every: f64, buffer_bytes: f64, seed: u64, foreign: f64, loss: f64) -> Seen {
         const SECONDS: f64 = 60.0;
         const PACKET: f64 = 1188.0 * 8.0;
         const BASE: f64 = 0.012;
@@ -2306,7 +2338,9 @@ mod slow_wifi_tests {
         let (mut arrived, mut shown): (Vec<(f64, f64)>, Vec<(Instant, u64)>) = (vec![], vec![]);
         let (mut tick_video, mut lost, mut offered) = (0.0, 0.0f64, 0.0f64);
         let mut left: Vec<f64> = vec![];
-        let mut lossy_until = 0.0f64;
+        let (mut lossy_until, mut average_loss) = (0.0f64, 0.0f64);
+        let (mut bad, mut radio) = (false, false);
+        let mut paused_at = f64::MIN;
         let (mut draining, mut keyframe_from, mut pauses, mut last_whole) = (false, Some(0.0f64), 0u32, 0.0f64);
         let mut probes: Vec<(f64, f64)> = vec![];
         let (mut min_rtt, mut late, mut mean) = (f64::MAX, 0.0, 0.0);
@@ -2326,8 +2360,8 @@ mod slow_wifi_tests {
                 keyframe_from = None;
                 let bits = f64::from(rate) / 60.0 * if keyframe { 2.0 } else { 0.8 + 0.4 * rng.unit() };
                 let data = (bits / (1124.0 * 8.0)).ceil();
-                let lossy = t < lossy_until;
-                let (count, spacing) = crate::net::hybrid::raw::plan(data as usize, lossy, rate, (!keyframe).then_some(60));
+                let repair = if t >= lossy_until { Repair::Light } else if radio && average_loss >= DEEP_LOSS_PCT { Repair::Deep } else { Repair::Lossy };
+                let (count, spacing) = crate::net::hybrid::raw::plan(data as usize, repair, rate, (!keyframe).then_some(60));
                 let (packets, spacing) = (count as f64, spacing.as_secs_f64());
                 let mut missing = 0.0;
                 let mut whole = t;
@@ -2343,8 +2377,14 @@ mod slow_wifi_tests {
                     }
                     let begin = free_at.max(paced_at);
                     free_at = begin + PACKET / speed(begin);
-                    whole = free_at;
+                    bad = if bad { rng.unit() >= 1.0 / 3.0 } else { rng.unit() < loss / (1.0 - loss) / 3.0 };
+                    if bad {
+                        missing += 1.0;
+                        lost += 1.0;
+                        continue;
+                    }
                     arrived.push((free_at + BASE / 2.0, PACKET));
+                    whole = free_at;
                 }
                 tick_video += bits;
                 // Too many gone for the repair packets: they are asked for and sent again.
@@ -2374,11 +2414,12 @@ mod slow_wifi_tests {
             history.push(at(t), tick, (left.iter().filter(|sent| **sent <= t).count() as f64 * PACKET) as u64);
             left.retain(|sent| *sent > t);
             let received: f64 = arrived.iter().filter(|(a, _)| *a > t - 0.2 && *a <= t).map(|(_, bits)| bits).sum();
+            radio = probe_loss.radio_loss(at(t)) && t > paused_at + FULL_LINK_FOR.as_secs_f64();
             arrived.retain(|(a, _)| *a > t - 0.2);
             let report = LinkReport {
                 rtt: Duration::from_secs_f64(rtt),
                 base_rtt: Duration::from_secs_f64(min_rtt),
-                received_bps: Some((received / 0.2) as u32),
+                received_bps: Some((received / 0.2) as u32).map(|bps| if radio { without_loss(bps, average_loss) } else { bps }),
                 sent_bps: Some(history.rate(at(t), tick, Duration::from_secs_f64(min_rtt))),
             }.without_foreign_delay(gate.foreign_delay(at(t)));
             let is_foreign = !gate.foreign_delay(at(t)).is_zero();
@@ -2390,6 +2431,7 @@ mod slow_wifi_tests {
             let pause = gate.update(at(t), queue, back.map(|(left, back)| (Duration::from_secs_f64(back - left - min_rtt), at(left))));
             if pause && !draining {
                 pauses += 1;
+                paused_at = t;
                 paced_at = t;
                 left.clear();
             }
@@ -2398,8 +2440,9 @@ mod slow_wifi_tests {
             }
             draining = pause;
             let loss_pct = 100.0 * lost / offered.max(1.0);
+            average_loss = steady_loss(average_loss, loss_pct);
             let ceiling = probe_loss.cap(at(t), loss_pct, rate, tick_video as u64).map_or(CEILING, |cap| cap.min(CEILING));
-            let congested = loss_pct > 8.0 || report.congested(queue);
+            let congested = loss_pct > 8.0 && !radio || report.congested(queue);
             rate = abr
                 .brake(at(t), rate, ceiling, Some(report), queue)
                 .unwrap_or_else(|| abr.update(at(t), rate, ceiling, tick_video as u64, congested));
@@ -2420,13 +2463,21 @@ mod slow_wifi_tests {
 
     #[test]
     fn a_delay_by_other_traffic_does_not_cost_the_picture() {
-        let seen = watch_delayed((40e6, 40e6), 1.5, 1_000_000.0, 1, 1.1);
+        let seen = watch_over((40e6, 40e6), 1.5, 1_000_000.0, 1, 1.1, 0.0);
         println!("1.1 s of foreign delay: {seen:?}");
         assert!(seen.mean_mbps > 12.0 && seen.pauses_per_min <= 2.0, "{seen:?}");
         // The same delay on a link that is really slow must not overfill it.
-        let slow = watch_delayed((4e6, 4e6), 1.5, 1_000_000.0, 1, 1.1);
+        let slow = watch_over((4e6, 4e6), 1.5, 1_000_000.0, 1, 1.1, 0.0);
         println!("on a 4 Mbps link: {slow:?}");
         assert!(slow.mean_mbps < 5.5 && slow.late_ms < 400.0, "{slow:?}");
+    }
+
+    #[test]
+    fn a_fast_line_keeps_its_picture_when_the_radio_loses_packets() {
+        // The 2026-12-23 report. Reading 12% loss as a slow link gave 5.5 Mbps here.
+        let seen = watch_over((60e6, 100e6), 1.5, 1_000_000.0, 1, 0.0, 0.12);
+        println!("12% radio loss: {seen:?}");
+        assert!(seen.mean_mbps > 12.0 && seen.pauses_per_min == 0.0, "{seen:?}");
     }
 
     /// Run with --nocapture to see the numbers. Before 7.8 the small buffer gave 560 to 850
