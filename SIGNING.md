@@ -56,6 +56,21 @@ The release workflow can also have the files signed by [SignPath](https://about.
 
 The programs are signed before they go into the installer, and the installer after it. A file that comes back without a valid signature stops the release. If the signing policy needs a person's approval, it has to come within ten minutes.
 
+### Azure Artifact Signing
+
+Microsoft's own signing service, called Trusted Signing until 2026. Microsoft keeps the key, so no certificate file exists. It is a monthly subscription, and Microsoft only accepts publishers from some countries: check that before anything else.
+
+The release workflow uses it as soon as these **secrets** exist. Without `AZURE_CLIENT_SECRET` the steps are skipped.
+
+| Secret | Meaning |
+| --- | --- |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | An app registration with the role *Artifact Signing Certificate Profile Signer* |
+| `AZURE_SIGNING_ENDPOINT` | The account's address, such as `https://weu.codesigning.azure.net/` |
+| `AZURE_SIGNING_ACCOUNT` | Name of the signing account |
+| `AZURE_SIGNING_PROFILE` | Name of the certificate profile |
+
+A file without a valid signature afterwards stops the release. Use one of the three ways, not several.
+
 ### Local build
 
 ```powershell

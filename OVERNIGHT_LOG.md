@@ -30,3 +30,8 @@
 - 33 tests for codecs, sound and the benchmark pass. Linux and Android type checks exit 0. Page: 84 tests pass, `tsc` clean. The stats line and the self-test button were looked at in a browser.
 - Benchmark on this PC (RTX 3050, H.265, 1080p60, debug build, nearly still screen): 0 of 600 frames dropped. Total p50 11.8, p95 14.1, p99 18.6 ms, of which encoding is 10.7 ms.
 - **Needs other hardware:** AV1 streaming (RTX 40, RX 7000 or Intel Arc as host; this PC cannot encode AV1), the voice-chat separation on a Linux host with PipeWire, `--benchmark` on Linux.
+
+## Phase 6: packages, signing, security document
+- `tests/packaging.test.ts`: 2 of 2. `winget validate` on the generated files: succeeded. The workflow and the Flatpak file parse as YAML, the metainfo as XML.
+- The packaging and checksum step was run twice on this PC with stand-in files: same bytes both times, `sha256sum -c` passes.
+- **Needs other hardware or accounts:** `flatpak-builder` (Linux), `makepkg` (Arch), a real `winget install --manifest` after the release exists, Azure signing with a paid account, one full run of the release workflow.

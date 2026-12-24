@@ -123,6 +123,7 @@ There's no code and no approval, so use a strong password for your account.
 - **Touchscreen PCs and tablets work too.** On a touchscreen PC a tap lands where your finger is, and the picture can match a tablet's screen shape.
 
 **Sharing**
+- **Guests without the app.** Make a browser link, and a friend joins from Chrome, Edge, Firefox or Safari without installing anything.
 - **Four players, one PC.** Everyone gets a controller slot. The first to join also gets the keyboard and mouse.
 - **One-time links.** Make a link for one person that expires, and choose if they get the controller, keyboard or mouse.
 - **Chat, voice and files.** Talk with push-to-talk or an open microphone, and drop files on the stream to send them.
@@ -164,15 +165,17 @@ The overlay shows how the two devices found each other: **Direct IPv6** or **Dir
 Letting someone control your computer takes trust. Here is what Desklasso does, and what stays up to you.
 
 **What Desklasso does**
-- **Encrypts the session.** The default connection is QUIC over UDP with TLS. The optional Legacy Raw UDP mode isn't encrypted.
-- **Checks who it talks to.** Each device verifies the other's certificate against a SHA-256 fingerprint, so neither trusts an unknown computer.
+- **Encrypts the session.** The default connection is QUIC over UDP with TLS. Direct links use ChaCha20-Poly1305. The optional Legacy Raw UDP mode isn't encrypted.
+- **Checks who it talks to.** The invite link carries the host's public key, and a device with another key can't answer in its place.
 - **Asks you about codes.** Someone who types only the short code waits until you allow them.
 - **Keeps your screen private.** No ads, no analytics, and we don't record or store your screen. See the [Privacy Policy](PRIVACY.md).
 
 **What stays up to you**
 - **Guard the invite link.** Whoever has the full link joins right away while you're hosting.
 - **Use a strong account password.** With **Always available** on, your account opens your PC without a code.
-- **Get Desklasso from here or the website**, since it isn't code-signed.
+- **Get Desklasso from here or the website**, since it isn't code-signed. Each release from version 8 lists its checksums in `SHA256SUMS.txt`.
+
+[Security and protocol](SECURITY_AND_PROTOCOL.md) has the details, with the known limits.
 
 ## Desklasso on Linux
 
@@ -191,7 +194,7 @@ sudo apt install ./Desklasso-Linux-amd64.deb
 sudo dnf install ./Desklasso-Linux-x86_64.rpm
 ```
 
-The self-test checks screen capture, video encoding and decoding on your PC.
+The self-test checks screen capture, video encoding and decoding on your PC. `--benchmark` streams your screen to itself for eleven seconds and prints how long each step takes. Both also work on Windows, from a terminal.
 
 <details>
 <summary><b>When can a Linux PC host?</b></summary>
@@ -220,7 +223,7 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 - Ubuntu or Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
 - Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
 
-**Push-to-talk or the overlay keys do nothing in a game.** On Wayland these keys only work while Desklasso is in front. On X11 they work everywhere.
+**Push-to-talk or the overlay keys do nothing in a game.** On Wayland your desktop asks once whether Desklasso may use these keys, and you can change them in its keyboard settings. F6 to F8 only work while Desklasso is in front there. On X11 they all work everywhere.
 
 **Text typed on a phone comes out wrong.** On Wayland desktops that don't let apps type text, phone typing needs a US keyboard layout on the PC.
 
@@ -425,6 +428,14 @@ relay.example.com {
 }
 ```
 
+The same program can also pass on streams when no direct path opens. It never sees inside them:
+
+```sh
+VMAX_UDP_RELAY_SECRET=$(openssl rand -hex 16) ./desklasso-relay udp --bind 0.0.0.0:3479 --max-mbps 50
+```
+
+`--help` lists the options. [deploy/server](deploy/server/README.md) has a Docker setup and [deploy/udp-relay](deploy/udp-relay/README.md) a systemd service.
+
 Run one instance per region and add the resulting `wss://` URLs in Network
 options or as a comma-separated `VMAX_PUBLIC_RELAY_URLS` value on the
 host. Use a regional DNS name for each instance so both peers reach the same
@@ -441,7 +452,8 @@ and bandwidth depend on your hosting provider.
 | `src/` | React + TypeScript frontend |
 | `src-tauri/` | Rust backend (Tauri v2), capture, encode, transport |
 | `src-tauri/windows/` | NSIS installer script and prerequisites |
-| `relay-server/` | Signaling relay you can host yourself |
+| `relay-server/` | Signaling and stream relay you can host yourself |
+| `packaging/` | WinGet and Flatpak files, and the script that fills them in for a release |
 | `src-tauri/shaders/` | HLSL shaders for NV12/CAS presentation |
 | `docs/screenshots/` | Screenshots used in this README |
 | `gh-pages` branch | Sends the old website address to the new one, and holds the Google sign-in page. The website itself is in [vibexme.github.io](https://github.com/VibeXme/vibexme.github.io) |

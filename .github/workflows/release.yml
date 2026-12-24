@@ -47,6 +47,9 @@ jobs:
     if: contains(fromJSON('["VibeXme/VmaX", "VibeXme/Desklasso"]'), github.repository) && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # Azure signs only once its secrets exist; see SIGNING.md.
+      AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
 
     steps:
       - name: Checkout patched source
@@ -138,6 +141,33 @@ jobs:
           project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
 
+      - name: Sign the programs with Azure
+        if: env.AZURE_SIGNING == 'true'
+        # v2.0.0
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files: |
+            ${{ github.workspace }}\Desklasso.exe
+            ${{ github.workspace }}\src-tauri\windows\nsis\app\VmaXService.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Check the Azure signature of the programs
+        if: env.AZURE_SIGNING == 'true'
+        shell: pwsh
+        run: |
+          foreach ($file in 'Desklasso.exe', 'src-tauri\windows\nsis\app\VmaXService.exe') {
+            $signature = Get-AuthenticodeSignature $file
+            if ($signature.Status -ne 'Valid') { throw "$file is not validly signed: $($signature.StatusMessage)" }
+          }
+
       - name: Build Windows installer
         shell: pwsh
         run: |
@@ -184,6 +214,32 @@ jobs:
           organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+
+      - name: Sign the installer with Azure
+        if: env.AZURE_SIGNING == 'true'
+        # v2.0.0
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files: |
+            ${{ github.workspace }}\Desklasso-Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Check the Azure signature of the installer
+        if: env.AZURE_SIGNING == 'true'
+        shell: pwsh
+        run: |
+          foreach ($file in 'Desklasso-Setup.exe') {
+            $signature = Get-AuthenticodeSignature $file
+            if ($signature.Status -ne 'Valid') { throw "$file is not validly signed: $($signature.StatusMessage)" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -363,6 +419,18 @@ jobs:
           if ((Get-Item Desklasso-Setup.exe).Length -lt 1000000) { throw 'Desklasso-Setup.exe is unexpectedly small.' }
           if ((Get-Item Desklasso-Android-arm64.apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
 
+      - name: Write the package files and the checksums
+        shell: bash
+        run: |
+          # Everything here follows from the commit and the files, so the same input gives the same output.
+          mkdir packages
+          cp Desklasso-Linux-amd64.deb Desklasso-Setup.exe PKGBUILD vmax.install packages/
+          node packaging/generate.mjs packages "$(git log -1 --format=%cd --date=format:%Y-%m-%d)"
+          tar -C packages --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner --mode=a=rX,u+w \
+            -cf - packaging | gzip -n > Desklasso-Packages.tar.gz
+          ls Desklasso* PKGBUILD vmax.install | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Publish the release after all builds succeed
         shell: pwsh
         env:
@@ -380,5 +448,5 @@ jobs:
           if (-not $notes) { throw "release-notes.md has no '## Desklasso $version' section." }
           Set-Content -Path current-notes.md -Value $notes.Trim() -NoNewline
           $downloads = 'Desklasso.exe', 'Desklasso-Android-arm64.apk', 'Desklasso-Chromebook.apk', 'Desklasso-Linux-x86_64.AppImage', 'Desklasso-Linux-amd64.deb', 'Desklasso-Linux-x86_64.rpm', 'Desklasso-Setup.exe', 'Desklasso-Relay-Linux-x86_64.tar.gz'
-          gh release create $tag @downloads PKGBUILD vmax.install --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
+          gh release create $tag @downloads PKGBUILD vmax.install Desklasso-Packages.tar.gz SHA256SUMS.txt --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

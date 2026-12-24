@@ -44,3 +44,14 @@
 - **Voice chat stays out of the shared sound.** Windows already did this for the usual device; it now also does when that device was picked by name. Linux records each program on its own, but only during a voice chat: outside one, the plain recording misses no short sound. Limit: another output picked by hand still carries the voices if voice chat plays there.
 - **One stats line for everything:** codec, path, FPS, encode, RTT, decode, loss, bitrate. A narrow screen keeps FPS, RTT and loss. "Delay" and the resolution moved into the panel under it.
 - **The benchmark uses session code from end to end**, over the encrypted direct link between two local sockets. Its first second (opening the encoder and decoder) is not counted. On Wayland it films a test picture, since the desktop would ask before sharing the screen.
+
+## Phase 6: packages, signing, security document
+- **One small script fills in everything:** `packaging/generate.mjs`, no dependencies. A missing value stops the release instead of shipping a broken manifest.
+- **The WinGet folder is `manifests/v/VibeXme/Desklasso/<version>/` with three files,** which is what WinGet's own repository demands. One single file is only accepted for local tests.
+- **The package files travel in `Desklasso-Packages.tar.gz`,** because GitHub renames files that start with a dot (`.SRCINFO`).
+- **Checksums cover every file on the release page** except the list itself, sorted by name.
+- **Flatpak repackages the released .deb.** Building from source needs the network, which flatpak-builder forbids, or a list of about 900 crates to maintain.
+- **Flatpak permissions stay small.** Guests' controllers, and control of an X11 desktop, need `/dev/uinput`. Flatpak only gives that together with every device, so it is one command for those who want it. The tray icon is left out: it needs five more libraries.
+- **Azure signing runs only when its secret exists,** and a file that is still unsigned afterwards stops the release. The action is pinned to the exact commit of v2.0.0. SignPath and the .pfx way stay as they were.
+- **Nothing is submitted.** AUR, WinGet and Flathub each need the owner's account.
+- **The security document names the weak spots too:** Cloudflare can read a browser guest's handshake, the matching numbers have a known gap, Legacy Raw UDP is not encrypted, updates trust the GitHub account.
