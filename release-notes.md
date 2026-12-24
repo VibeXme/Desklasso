@@ -1,3 +1,14 @@
+## Desklasso 8.1.0
+
+**Steadier sound, and a phone, tablet or laptop as an extra display.** Checked with simulated networks and a real browser on one Windows PC, not yet on real phones, Linux or bad Wi-Fi, and not yet with a second screen over a cable.
+- Sound keeps playing when Wi-Fi loses packets. It is now compressed, and each packet carries a copy of the sound just before it. Update both sides for this.
+- Playback follows the connection: a short wait on a calm network, a longer one on a shaky one. Long stops in the connection can still be heard.
+- Guests in a web browser now hear the PC's sound. Before, they got none.
+- Extra display (Windows host): a viewer's device becomes one more screen of the PC while it watches. Turn it on on the Host page. It replaces "Virtual display", and needs the free Virtual Display Driver and Desklasso running as administrator.
+- Use a cable for it if you like: USB with USB tethering turned on for an Android phone or tablet, or a LAN, USB4 or Thunderbolt cable between two computers. An ordinary USB cable can't join two computers.
+- With both a cable and Wi-Fi between two devices, Desklasso picks the cable.
+- Voice chat recovers better from lost packets.
+
 ## Desklasso 8.0.0
 
 **Friends can join from a web browser, without installing anything.** Checked in automatic tests and on one Windows PC, not yet between two real PCs.
