@@ -125,6 +125,20 @@ fn spray_plan(local: &Candidates, remote: &Candidates) -> Spray {
     }
 }
 
+/// The socket one guest's video goes through.
+pub(super) fn bind_media(config: &NetworkConfig) -> std::io::Result<UdpSocket> {
+    let bound = if config.bind_addr.ip().is_unspecified() {
+        crate::wan_transport::bind_dual_stack(crate::wan_transport::DIRECT_PORT)
+            .or_else(|_| crate::wan_transport::bind_dual_stack(0))
+            .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))?
+    } else {
+        std::net::UdpSocket::bind(config.bind_addr)?
+    };
+    bound.set_nonblocking(true)?;
+    crate::transport::tune_udp_socket(&bound)?;
+    UdpSocket::from_std(bound)
+}
+
 /// IPv4 sockets for `Spray::Open`, as many as the system allows up to `count`.
 fn bind_extras(count: usize) -> Vec<UdpSocket> {
     let mut sockets = Vec::with_capacity(count);
@@ -266,18 +280,7 @@ pub(super) async fn negotiate(
     config: &NetworkConfig,
     host: bool,
 ) -> Result<(Transport, Option<String>)> {
-    let bind = || -> std::io::Result<UdpSocket> {
-        let bound = if config.bind_addr.ip().is_unspecified() {
-            crate::wan_transport::bind_dual_stack(crate::wan_transport::DIRECT_PORT)
-                .or_else(|_| crate::wan_transport::bind_dual_stack(0))
-                .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))?
-        } else {
-            std::net::UdpSocket::bind(config.bind_addr)?
-        };
-        bound.set_nonblocking(true)?;
-        crate::transport::tune_udp_socket(&bound)?;
-        UdpSocket::from_std(bound)
-    };
+    let bind = || bind_media(config);
     let mut socket = bind()?;
     let seen = std::sync::Mutex::new(Seen::default());
     // The regional relay's STUN first, then the public servers: one server that does not

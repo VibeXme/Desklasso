@@ -9,3 +9,10 @@
 - `report.rs` tests: 4 of 4. Page diagnostics tests: 3 of 3. `tsc` clean. Linux type check clean.
 - `vmax.exe --self-test` run on Windows 11: names both graphics cards, NVENC and AMF encoders, exit 0.
 - **Needs Linux:** `--self-test` and "Copy diagnostics" on a real Wayland and X11 desktop.
+
+## Phase 2: browser viewer
+- Rust: 2 tests with a stand-in browser (page, foreign website refused, one-time link, limits, key press, H.264 picture, removal, approval number). 1 opt-in test through a real Cloudflare address: page and handshake work, address closes when hosting ends.
+- Page: 6 tests of the packet format against the app's own key table.
+- Tried in a real Chromium on this PC: 1920x1080, H.264, RTT 2 to 4 ms, buffer 7 to 31 ms, decode 1 to 8 ms. Mouse, keys, wheel, on-screen controller, leaving and joining again work.
+- Full suite: 489 passed, 5 failed while another program used the CPU. The five measure timing; alone they passed 3 times out of 3.
+- **Needs other hardware:** Safari on iPhone and iPad, Firefox, a real controller in the browser, a guest on another network.

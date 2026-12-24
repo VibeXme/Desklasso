@@ -965,6 +965,12 @@ pub struct AppState {
     haptics: Arc<crate::haptics::HapticsConfig>,
     #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     internet: Mutex<Option<crate::internet::InternetTunnel>>,
+    /// The page for browser guests, while one was invited.
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    browser_door: crate::internet::SharedDoor,
+    /// One link is made at a time, so two quick clicks share the door.
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    opening_door: Mutex<()>,
     pub active_tx: Arc<Mutex<Option<SessionTx>>>,
     pub telemetry: Arc<Mutex<Option<Arc<Mutex<NetworkTelemetry>>>>>,
     pub local_relay: Arc<Mutex<Option<LocalSignalingServer>>>,
@@ -1001,6 +1007,10 @@ impl AppState {
         if let Ok(mut tunnel) = self.internet.try_lock() {
             *tunnel = None;
         }
+        #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+        if let Ok(mut door) = self.browser_door.lock() {
+            *door = None;
+        }
     }
 }
 
@@ -1009,6 +1019,10 @@ impl Default for AppState {
         Self {
             #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
             internet: Mutex::new(None),
+            #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+            browser_door: Default::default(),
+            #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+            opening_door: Mutex::new(()),
             haptics: Arc::new(crate::haptics::HapticsConfig::default()),
             active_tx: Arc::new(Mutex::new(None)),
             telemetry: Arc::new(Mutex::new(None)),
@@ -3902,7 +3916,7 @@ async fn start_host_session_internal(
         .await
         .as_ref()
         .filter(|tunnel| normalize_endpoint(&tunnel.url).ok().as_ref() == Some(&profile_endpoint))
-        .map(|tunnel| tunnel.origin_url().to_string());
+        .and_then(|tunnel| tunnel.origin_url().map(str::to_owned));
     #[cfg(not(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64"))))]
     let tunnel_origin: Option<String> = None;
     let managed_tunnel = tunnel_origin.is_some();
@@ -4729,6 +4743,41 @@ pub async fn one_time_invite(
     };
     let key = host.one_time_key(limits, Duration::from_secs(u64::from(minutes.clamp(1, 24 * 60)) * 60));
     crate::net::hybrid::invite_with_key(&invite, &key).ok_or_else(|| "The invite is not ready yet.".into())
+}
+
+/// Makes a one-time link that opens in a web browser, without the app.
+#[tauri::command]
+pub async fn browser_invite(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    minutes: u32,
+    limits: crate::net::host::Limits,
+) -> Result<String, String> {
+    let host = state.active_tx.lock().await.as_ref().and_then(|tx| tx.hybrid.clone());
+    let Some(host) = host else {
+        return Err("Browser links need hosting with the Auto connection.".into());
+    };
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        use crate::internet::BrowserDoor;
+        let _one = state.opening_door.lock().await;
+        let guests = host.browser_door();
+        let address = match BrowserDoor::address(&state.browser_door, &guests) {
+            Some(address) => address,
+            None => {
+                let directory = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("internet");
+                BrowserDoor::open(&state.browser_door, &directory, guests).await?
+            }
+        };
+        let key = host.one_time_key(limits, Duration::from_secs(u64::from(minutes.clamp(1, 24 * 60)) * 60));
+        // After the #, which browsers keep to themselves.
+        Ok(format!("{address}/#{key}"))
+    }
+    #[cfg(not(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64"))))]
+    {
+        let _ = (app, host, minutes, limits);
+        Err("Browser links need Windows or 64-bit Linux on the host.".into())
+    }
 }
 
 /// How this network's router hands out ports, which decides whether two people can connect directly.

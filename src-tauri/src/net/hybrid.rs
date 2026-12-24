@@ -3,6 +3,8 @@ pub(crate) mod motion;
 pub(crate) mod raw;
 mod rtc;
 mod setup;
+mod web;
+use rtc::RtcLink;
 
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
@@ -59,6 +61,8 @@ const UNASKED_KEYFRAME: Duration = Duration::from_millis(500);
 const PLI_INTERVAL: Duration = Duration::from_millis(200);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const BUFFER: usize = 32;
+/// Browser connections at once: seated guests, people waiting and requests for the page.
+const MAX_BROWSER_CONNECTIONS: usize = 24;
 /// Room for two whole file parts and the talk around them.
 const SOCIAL_BUFFER: usize = 128;
 const REMOVED: &str = "The host removed you from the stream.";
@@ -158,6 +162,9 @@ struct HostState {
     /// The host in the people list.
     me: SyncMutex<Person>,
     passes: SyncMutex<Vec<Pass>>,
+    /// Connections from web browsers, and their way to the running host.
+    browsers: mpsc::Sender<tokio::net::TcpStream>,
+    browsers_rx: SyncMutex<Option<mpsc::Receiver<tokio::net::TcpStream>>>,
 }
 
 /// A link made for one person. Whoever uses it first keeps it until hosting ends, so a dropped
@@ -375,6 +382,7 @@ impl Drop for Slot {
 
 impl HostControl {
     pub(crate) fn new(config: &NetworkConfig) -> Self {
+        let (browsers, browsers_rx) = mpsc::channel(8);
         Self(Arc::new(HostState {
             permits: Arc::new(Semaphore::new(MAX_PLAYERS)),
             slots: SyncMutex::default(),
@@ -397,7 +405,20 @@ impl HostControl {
             ask_everyone: AtomicBool::new(false),
             me: SyncMutex::new(Person { id: social::HOST, social: true, ..Person::default() }),
             passes: SyncMutex::default(),
+            browsers,
+            browsers_rx: SyncMutex::new(Some(browsers_rx)),
         }))
+    }
+
+    /// Takes connections to the page for browser guests. Closed once hosting ended.
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    pub(crate) fn browser_door(&self) -> mpsc::Sender<tokio::net::TcpStream> {
+        self.0.browsers.clone()
+    }
+
+    /// Someone was removed, so even the full link needs the owner's yes.
+    fn asks_everyone(&self) -> bool {
+        self.0.ask_everyone.load(Ordering::Acquire)
     }
 
     /// Makes the key of a link that lets one person in, with these limits.
@@ -687,7 +708,57 @@ struct Admission {
     pair: String,
 }
 
+/// A guest's place in the room, and what the host says to them.
+struct Seat {
+    slot: Slot,
+    control: mpsc::Sender<ControlMessage>,
+    control_rx: mpsc::Receiver<ControlMessage>,
+    social_rx: mpsc::Receiver<Bytes>,
+    rumble_rx: watch::Receiver<crate::haptics::Rumble>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum NoSeat {
+    #[error("The host is full")]
+    Full,
+    #[error("{}", crate::network::BANDWIDTH_FULL)]
+    Bandwidth,
+    #[error("Viewer already connected")]
+    Twice,
+}
+
 impl Room {
+    fn seat(&self, id: EndpointId, codecs: Vec<VideoCodec>, limits: Option<Limits>) -> Result<Seat, NoSeat> {
+        let permit = self.state.0.permits.clone().try_acquire_owned().map_err(|_| NoSeat::Full)?;
+        let (control, control_rx) = mpsc::channel(BUFFER);
+        let (social, social_rx) = mpsc::channel(SOCIAL_BUFFER);
+        let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble::default());
+        let mut slots = self.state.0.slots.lock().unwrap();
+        let index = slots.iter().position(Option::is_none).ok_or(NoSeat::Full)?;
+        let hevc = |codecs: &[VideoCodec]| codecs.contains(&VideoCodec::Hevc);
+        let codec = if hevc(&codecs)
+            && self.state.codec() != VideoCodec::H264
+            && slots.iter().flatten().all(|player| hevc(&player.codecs))
+        {
+            VideoCodec::Hevc
+        } else {
+            VideoCodec::H264
+        };
+        if let Some(upload) = self.state.strict_upload()
+            && upload / codec_floor(codec) < slots.iter().flatten().count() as u32 + 1
+        {
+            return Err(NoSeat::Bandwidth);
+        }
+        if slots.iter().flatten().any(|player| player.id == id) {
+            return Err(NoSeat::Twice);
+        }
+        let mut player = Player::new(id, control.clone(), social, rumble, codecs);
+        player.limits = limits;
+        slots[index] = Some(player);
+        let slot = Slot { state: self.state.clone(), index, events: self.events.clone(), _permit: permit };
+        Ok(Seat { slot, control, control_rx, social_rx, rumble_rx })
+    }
+
     async fn accept_peer(&self, connection: &Connection) -> Result<()> {
         let (mut send, mut recv) =
             tokio::time::timeout(Duration::from_secs(5), connection.accept_bi()).await??;
@@ -696,60 +767,23 @@ impl Room {
         // and so does everyone once the host removed someone.
         let limits = self.state.use_pass(&hello.token, &hello.viewer)?;
         let invited = limits.is_some() || hello.token == self.token.as_ref();
-        if !invited || self.state.0.ask_everyone.load(Ordering::Acquire) {
+        if !invited || self.state.asks_everyone() {
             let pin = if hello.viewer.is_empty() { None } else { pairing_pin(connection) };
             self.state.ask_to_join(&self.events, pin, connection.closed()).await?;
         }
         // What the link can carry is known once it stands; the viewer then says its codecs again.
         let codecs = supported_codecs(hello.codecs, false);
-        let Ok(permit) = self.state.0.permits.clone().try_acquire_owned() else {
-            connection.close(HOST_FULL_CODE.into(), HOST_FULL_REASON);
-            return Ok(());
-        };
-        let (control, control_rx) = mpsc::channel(BUFFER);
-        let (social, social_rx) = mpsc::channel(SOCIAL_BUFFER);
-        let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble::default());
-        let index = {
-            let mut slots = self.state.0.slots.lock().unwrap();
-            let Some(index) = slots.iter().position(Option::is_none) else {
+        let Seat { slot, control_rx, social_rx, rumble_rx, .. } = match self.seat(connection.remote_id(), codecs, limits) {
+            Ok(seat) => seat,
+            Err(NoSeat::Full) => {
                 connection.close(HOST_FULL_CODE.into(), HOST_FULL_REASON);
                 return Ok(());
-            };
-            let codec = if codecs.contains(&VideoCodec::Hevc)
-                && self.state.codec() != VideoCodec::H264
-                && slots
-                    .iter()
-                    .flatten()
-                    .all(|player| player.codecs.contains(&VideoCodec::Hevc))
-            {
-                VideoCodec::Hevc
-            } else {
-                VideoCodec::H264
-            };
-            if let Some(upload) = self.state.strict_upload()
-                && upload / codec_floor(codec) < slots.iter().flatten().count() as u32 + 1
-            {
-                connection.close(
-                    BANDWIDTH_CODE.into(),
-                    crate::network::BANDWIDTH_FULL.as_bytes(),
-                );
+            }
+            Err(NoSeat::Bandwidth) => {
+                connection.close(BANDWIDTH_CODE.into(), crate::network::BANDWIDTH_FULL.as_bytes());
                 return Ok(());
             }
-            let id = connection.remote_id();
-            ensure!(
-                !slots.iter().flatten().any(|player| player.id == id),
-                "Viewer already connected"
-            );
-            let mut player = Player::new(id, control, social, rumble, codecs);
-            player.limits = limits;
-            slots[index] = Some(player);
-            index
-        };
-        let slot = Slot {
-            state: self.state.clone(),
-            index,
-            events: self.events.clone(),
-            _permit: permit,
+            Err(error) => return Err(error.into()),
         };
         let region = self.region.as_ref().filter(|_| hello.regional);
         let admission = region.and_then(|room| {
@@ -764,7 +798,7 @@ impl Room {
             })
         });
         let welcome = Welcome {
-            slot: index,
+            slot: slot.index,
             region: admission,
         };
         setup::write(&mut send, &welcome).await?;
@@ -1261,6 +1295,8 @@ pub(crate) async fn run_host(
         region,
     };
     let router = Router::builder(endpoint).accept(ALPN, room.clone()).spawn();
+    let mut browsers = room.state.0.browsers_rx.lock().unwrap().take();
+    let mut browser_guests = tokio::task::JoinSet::new();
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     let mut previous = None;
     let mut previous_rate = room.config.initial_bitrate_bps;
@@ -1277,6 +1313,10 @@ pub(crate) async fn run_host(
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
+            Some(stream) = async { browsers.as_mut()?.recv().await }, if browser_guests.len() < MAX_BROWSER_CONNECTIONS => {
+                browser_guests.spawn(room.clone().browser(stream, shutdown.clone()));
+            }
+            Some(_) = browser_guests.join_next() => {}
             Some(packet) = audio.recv() => { let _ = room.audio.send(packet); }
             Some(message) = controls.recv() => {
                 for player in room.state.0.slots.lock().unwrap().iter().flatten() {
@@ -1404,6 +1444,8 @@ pub(crate) async fn run_host(
             }
         }
     }
+    // Browser guests are told first; whatever still runs after that ends with this function.
+    let _ = tokio::time::timeout(Duration::from_millis(500), async { while browser_guests.join_next().await.is_some() {} }).await;
     let _ = router.shutdown().await;
     set_phase(ConnectionPhase::Disconnected, &telemetry, &events).await;
     Ok(())

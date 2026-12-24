@@ -4,14 +4,18 @@
 mod desktop {
     use crate::signaling::LocalSignalingServer;
     use std::{path::Path, process::Stdio, time::Duration};
+    use std::{net::SocketAddr, sync::{Arc, Mutex}};
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
+        net::{TcpListener, TcpStream},
         process::{Child, Command},
+        sync::mpsc,
     };
 
     pub struct InternetTunnel {
         child: Child,
-        relay: LocalSignalingServer,
+        /// The signalling behind it; none when it leads to the page for browser guests.
+        relay: Option<LocalSignalingServer>,
         reader: tokio::task::JoinHandle<()>,
         pub url: String,
     }
@@ -21,8 +25,8 @@ mod desktop {
             matches!(self.child.try_wait(), Ok(None))
         }
 
-        pub fn origin_url(&self) -> &str {
-            &self.relay.ws_url
+        pub fn origin_url(&self) -> Option<&str> {
+            self.relay.as_ref().map(|relay| relay.ws_url.as_str())
         }
 
         pub async fn reachable(&self) -> bool {
@@ -37,6 +41,11 @@ mod desktop {
         }
 
         pub async fn start(directory: &Path) -> Result<Self, String> {
+            Self::start_to(directory, None).await
+        }
+
+        /// Leads to `page` on this PC, or to signalling of its own.
+        async fn start_to(directory: &Path, page: Option<SocketAddr>) -> Result<Self, String> {
             tokio::fs::create_dir_all(directory)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -62,19 +71,21 @@ mod desktop {
                     .await
                     .map_err(|e| e.to_string())?;
             }
-            match Self::start_attempt(&helper, "auto").await {
+            match Self::start_attempt(&helper, "auto", page).await {
                 Ok(tunnel) => Ok(tunnel),
                 Err(first_error) => {
                     tracing::warn!(%first_error, "Retrying public tunnel over HTTP/2");
-                    Self::start_attempt(&helper, "http2").await
+                    Self::start_attempt(&helper, "http2", page).await
                 }
             }
         }
 
-        async fn start_attempt(helper: &Path, protocol: &str) -> Result<Self, String> {
-            let relay = LocalSignalingServer::start("127.0.0.1:0")
-                .await
-                .map_err(|e| e.to_string())?;
+        async fn start_attempt(helper: &Path, protocol: &str, page: Option<SocketAddr>) -> Result<Self, String> {
+            let relay = match page {
+                Some(_) => None,
+                None => Some(LocalSignalingServer::start("127.0.0.1:0").await.map_err(|e| e.to_string())?),
+            };
+            let target = page.or(relay.as_ref().map(|relay| relay.local_addr)).ok_or("Nothing to lead to")?;
             let mut command = Command::new(helper);
             command
                 .args([
@@ -83,7 +94,7 @@ mod desktop {
                     protocol,
                     "--no-autoupdate",
                     "--url",
-                    &format!("http://{}", relay.local_addr),
+                    &format!("http://{target}"),
                 ])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -140,10 +151,16 @@ mod desktop {
             let mut last_error = String::new();
             tokio::time::timeout(Duration::from_secs(30), async {
                 loop {
-                    match crate::signaling::list_relay_rooms(&tunnel.url).await {
-                        Ok(_) => return,
+                    let answer = if page.is_some() {
+                        let page = format!("{}/", tunnel.url.replacen("wss:", "https:", 1));
+                        reqwest::get(page).await.and_then(reqwest::Response::error_for_status).map(drop).map_err(|e| e.to_string())
+                    } else {
+                        crate::signaling::list_relay_rooms(&tunnel.url).await.map(drop).map_err(|e| e.to_string())
+                    };
+                    match answer {
+                        Ok(()) => return,
                         Err(error) => {
-                            last_error = error.to_string();
+                            last_error = error;
                             tokio::time::sleep(Duration::from_secs(2)).await;
                         }
                     }
@@ -159,10 +176,56 @@ mod desktop {
             self.reader.abort();
         }
     }
+
+    /// The public address of the page for browser guests, open while this session hosts.
+    pub struct BrowserDoor {
+        tunnel: InternetTunnel,
+        guests: mpsc::Sender<TcpStream>,
+    }
+
+    pub type SharedDoor = Arc<Mutex<Option<BrowserDoor>>>;
+
+    impl BrowserDoor {
+        /// The address of the door that `guests` already has, if it still works.
+        pub fn address(shared: &SharedDoor, guests: &mpsc::Sender<TcpStream>) -> Option<String> {
+            let mut shared = shared.lock().ok()?;
+            let door = shared.as_mut().filter(|door| door.guests.same_channel(guests))?;
+            door.tunnel.alive().then(|| door.tunnel.url.replacen("wss:", "https:", 1))
+        }
+
+        /// Opens a new address that leads to `guests`, and closes it when hosting ends.
+        pub async fn open(shared: &SharedDoor, directory: &Path, guests: mpsc::Sender<TcpStream>) -> Result<String, String> {
+            let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+            let local = listener.local_addr().map_err(|e| e.to_string())?;
+            let (to, holder) = (guests.clone(), shared.clone());
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = to.closed() => break,
+                        // More than the room takes at once are turned away.
+                        accepted = listener.accept() => if let Ok((stream, _)) = accepted { let _ = to.try_send(stream); },
+                    }
+                }
+                if let Ok(mut door) = holder.lock()
+                    && door.as_ref().is_some_and(|door| door.guests.same_channel(&to))
+                {
+                    *door = None;
+                }
+            });
+            let tunnel = InternetTunnel::start_to(directory, Some(local)).await?;
+            if guests.is_closed() {
+                return Err("Hosting ended before the link was ready.".into());
+            }
+            let mut slot = shared.lock().map_err(|e| e.to_string())?;
+            *slot = Some(BrowserDoor { tunnel, guests: guests.clone() });
+            drop(slot);
+            Self::address(shared, &guests).ok_or_else(|| "The browser link closed again. Try once more.".into())
+        }
+    }
 }
 
 #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
-pub use desktop::InternetTunnel;
+pub use desktop::{BrowserDoor, InternetTunnel, SharedDoor};
 
 /// The unmodified Cloudflare helper for this system, checked against a pinned SHA-256 at build time.
 #[cfg(target_os = "windows")]

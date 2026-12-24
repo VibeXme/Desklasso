@@ -907,6 +907,7 @@ pub fn run() {
             commands::set_guest_slot_permissions,
             commands::remove_guest,
             commands::one_time_invite,
+            commands::browser_invite,
             commands::nat_type,
             commands::notify_if_away,
             commands::save_diagnostics,

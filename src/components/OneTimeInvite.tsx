@@ -14,10 +14,13 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
   const [minutes, setMinutes] = useState(60);
   const [link, setLink] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [browser, setBrowser] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const shown = link && !browser ? webInvite(link) : link ?? "";
 
   async function copy(value: string) {
     try {
-      await navigator.clipboard.writeText(webInvite(value));
+      await navigator.clipboard.writeText(browser ? value : webInvite(value));
       setNote("Copied. It works for one person.");
     } catch {
       setNote("Select the link and copy it manually.");
@@ -25,12 +28,16 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
   }
 
   async function create() {
+    setBusy(true);
+    setNote(browser ? "Opening a public address. The first one takes up to a minute." : "");
     try {
-      const made = await invoke<string>("one_time_invite", { minutes, limits });
+      const made = await invoke<string>(browser ? "browser_invite" : "one_time_invite", { minutes, limits });
       setLink(made);
       await copy(made);
     } catch (error) {
       setNote(String(error));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -38,6 +45,13 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
     <details className="vmax-disclosure vmax-one-time">
       <summary>One-time link<ChevronDown size={15} /></summary>
       <div className="vmax-form">
+        <div className="vmax-chip-row" role="group" aria-label="Where the link opens">
+          {([[false, "Desklasso app"], [true, "Browser (no install)"]] as const).map(([value, label]) => (
+            <button key={label} type="button" className="vmax-secondary" aria-pressed={browser === value} disabled={busy}
+              onClick={() => { setLink(null); setNote(""); setBrowser(value); }}>{label}</button>
+          ))}
+        </div>
+        {browser && <p className="vmax-status">Works on iPhone, iPad and Mac too. While they watch, everyone gets H.264. Picture and input go directly to them; only the page itself comes through Cloudflare.</p>}
         <div className="vmax-chip-row" role="group" aria-label="What this guest can use">
           {DEVICES.map(([device, label]) => (
             <button key={device} type="button" className="vmax-secondary" aria-pressed={limits[device]}
@@ -53,12 +67,12 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
         </label>
         {link ? <>
           <div className="vmax-qr"><QRCodeSVG value={link} size={124} level="M" /></div>
-          <input aria-label="One-time link" readOnly value={webInvite(link)} onFocus={(event) => event.currentTarget.select()} />
+          <input aria-label="One-time link" readOnly value={shown} onFocus={(event) => event.currentTarget.select()} />
           <div className="vmax-chip-row">
             <button type="button" className="vmax-primary" onClick={() => void copy(link)}><Copy size={16} /> Copy</button>
-            <button type="button" className="vmax-secondary" onClick={() => void create()}><Link2 size={16} /> New link</button>
+            <button type="button" className="vmax-secondary" disabled={busy} onClick={() => void create()}><Link2 size={16} /> New link</button>
           </div>
-        </> : <button type="button" className="vmax-primary" onClick={() => void create()}><Link2 size={16} /> Create link</button>}
+        </> : <button type="button" className="vmax-primary" disabled={busy} onClick={() => void create()}><Link2 size={16} /> {busy ? "Opening…" : "Create link"}</button>}
         {note && <p role="status" className="vmax-status">{note}</p>}
       </div>
     </details>

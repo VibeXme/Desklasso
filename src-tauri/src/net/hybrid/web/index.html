@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<title>Desklasso</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: #000; color: #eee; font: 14px/1.5 system-ui, sans-serif; overscroll-behavior: none; }
+[hidden] { display: none !important; }
+button, input { font: inherit; color: inherit; background: #111; border: 1px solid #555; border-radius: 4px; padding: 8px 14px; }
+button { cursor: pointer; }
+button:hover { background: #222; }
+button[aria-pressed=true] { background: #eee; color: #000; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+#start { height: 100%; display: grid; place-content: center; padding: 24px; }
+#start form { display: grid; gap: 14px; width: min(20rem, 85vw); }
+#start h1 { font-size: 18px; font-weight: 600; }
+#start label { display: grid; gap: 4px; color: #aaa; }
+#start input { color: #fff; width: 100%; font-size: 16px; }
+#start button { background: #eee; color: #000; }
+#start button:disabled { opacity: .5; cursor: default; }
+#note { min-height: 3em; color: #bbb; overflow-wrap: anywhere; }
+#pin { font: 600 28px/1 ui-monospace, Consolas, monospace; letter-spacing: .15em; }
+#stage { position: fixed; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#video { width: 100%; height: 100%; object-fit: contain; cursor: none; display: block; }
+#handle { position: fixed; top: env(safe-area-inset-top); left: 50%; translate: -50% 0; width: 56px; height: 26px; padding: 0; border-top: 0; border-radius: 0 0 6px 6px; background: #111c; opacity: .45; line-height: 1; }
+#hud { position: fixed; top: calc(32px + env(safe-area-inset-top)); left: 50%; translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; width: max-content; max-width: 96vw; padding: 6px; background: #000d; border: 1px solid #444; border-radius: 6px; font-size: 13px; }
+#hud button { padding: 6px 10px; }
+#stats { align-self: center; padding: 0 6px; font: 12px ui-monospace, Consolas, monospace; color: #ccc; text-align: center; }
+#typing { position: fixed; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
+#pad { position: fixed; inset: 0; pointer-events: none; }
+#pad > * { position: absolute; pointer-events: auto; touch-action: none; background: #2226; border-color: #aaa8; opacity: .8; }
+#pad .on { background: #eee; color: #000; }
+#pad button { width: 52px; height: 52px; padding: 0; border-radius: 50%; }
+#pad .wide { width: 64px; height: 38px; border-radius: 6px; }
+#pad .stick { width: 124px; height: 124px; border: 1px solid #aaa8; border-radius: 50%; }
+#pad .stick i { position: absolute; left: 37px; top: 37px; width: 50px; height: 50px; border-radius: 50%; background: #ccc8; }
+/* A phone on its side. */
+@media (max-height: 440px) { #pad { zoom: .84; } }
+</style>
+</head>
+<body>
+<main id="start">
+  <form id="join">
+    <h1>Desklasso</h1>
+    <p>You will see the host's screen. What you click, type and play goes to their computer.</p>
+    <label>Your name<input id="name" maxlength="40" autocomplete="nickname"></label>
+    <button id="go">Join</button>
+    <div role="status"><p id="pin" hidden></p><p id="note"></p></div>
+  </form>
+</main>
+<div id="stage" hidden>
+  <video id="video" playsinline autoplay muted tabindex="0" aria-label="The host's screen"></video>
+  <audio id="audio" autoplay></audio>
+  <div id="pad" hidden></div>
+  <input id="typing" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type on the host" tabindex="-1">
+  <button id="handle" aria-label="Show or hide the controls" aria-expanded="false">&#8943;</button>
+  <div id="hud" hidden>
+    <span id="stats" role="status">-</span>
+    <button id="lock" aria-pressed="false">Lock mouse</button>
+    <button id="touch" aria-pressed="true">Touch mouse</button>
+    <button id="gamepad" aria-pressed="false">Touch gamepad</button>
+    <button id="keys">Keyboard</button>
+    <button id="mute" aria-pressed="false">Mute</button>
+    <button id="full">Fullscreen</button>
+    <button id="leave">Leave</button>
+  </div>
+</div>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

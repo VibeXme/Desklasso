@@ -57,7 +57,8 @@ pub(super) struct RtcLink {
     local: Vec<SocketAddr>,
     turn: Option<TurnRelay>,
     remote_turn: Option<SocketAddr>,
-    carrier: Connection,
+    /// The way through iroh when no direct one works. Browser guests have none.
+    carrier: Option<Connection>,
     virtual_local: SocketAddr,
     virtual_remote: SocketAddr,
     path: Path,
@@ -140,22 +141,101 @@ impl RtcLink {
             },
         );
         let own_turn = turn.as_ref().and_then(TurnRelay::local_addr);
+        let mut link = Self::with_routes(udp, Some(carrier), candidates, turn, config, host, relay_only).await?;
+        if host {
+            let mut change = link.rtc.sdp_api();
+            link.video =
+                Some(change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None));
+            link.audio =
+                Some(change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None));
+            change.add_channel(CONTROL.into());
+            change.add_channel_with_config(ChannelConfig {
+                label: MOTION.into(),
+                ordered: false,
+                reliability: Reliability::MaxRetransmits { retransmits: 0 },
+                ..Default::default()
+            });
+            let (sdp, pending) = change.apply().context("Could not create a WebRTC offer")?;
+            link.drain().await?;
+            signaling
+                .send(&Description {
+                    sdp,
+                    turn: own_turn,
+                })
+                .await?;
+            let answer: Description<SdpAnswer> = signaling.recv().await?;
+            link.remote_turn = answer.turn;
+            link.rtc.sdp_api().accept_answer(pending, answer.sdp)?;
+            link.drain().await?;
+        } else {
+            let offer: Description<SdpOffer> = signaling.recv().await?;
+            link.remote_turn = offer.turn;
+            let sdp = link.rtc.sdp_api().accept_offer(offer.sdp)?;
+            link.drain().await?;
+            signaling
+                .send(&Description {
+                    sdp,
+                    turn: own_turn,
+                })
+                .await?;
+        }
+        signaling.finish().await?;
+        link.opened(CONNECT_TIMEOUT).await?;
+        Ok(link)
+    }
+
+    /// Answers a web browser's offer. It can reach this PC directly or through the host's own TURN relay.
+    pub(super) async fn answer_browser(udp: UdpSocket, config: &NetworkConfig, offer: &str) -> Result<(Self, String)> {
+        let offer = SdpOffer::from_sdp_string(&usable_candidates(offer)).context("The browser's offer is damaged")?;
+        let (candidates, turn) = tokio::join!(
+            crate::wan_transport::gather_candidates_with_upnp(&udp, &config.stun_servers, config.enable_stun && !config.relay_only),
+            TurnRelay::configured(config.custom_turn.clone(), config.relay_plan.clone()),
+        );
+        ensure!(turn.is_some() || !config.relay_only, "The host allows only relayed connections and has no relay of its own for browsers");
+        let mut link = Self::with_routes(udp, None, candidates, turn, config, true, config.relay_only).await?;
+        let answer = link.rtc.sdp_api().accept_offer(offer)?;
+        link.drain().await?;
+        Ok((link, answer.to_sdp_string()))
+    }
+
+    /// Waits until media and both data channels can be used.
+    pub(super) async fn opened(&mut self, limit: Duration) -> Result<()> {
+        tokio::time::timeout(limit, async {
+            while !self.connected || self.control.is_none() || self.motion.is_none() {
+                self.pump().await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .context("WebRTC ICE or DTLS handshake timed out")?
+    }
+
+    async fn with_routes(
+        udp: UdpSocket,
+        carrier: Option<Connection>,
+        candidates: crate::stun::IceCandidates,
+        turn: Option<TurnRelay>,
+        config: &NetworkConfig,
+        host: bool,
+        relay_only: bool,
+    ) -> Result<Self> {
+        let own_turn = turn.as_ref().and_then(TurnRelay::local_addr);
         let virtual_local = virtual_addr(host);
         let virtual_remote = virtual_addr(!host);
         // The virtual ICE pair puts an entire encrypted RTP packet inside an
         // Iroh datagram. Reserve room for SRTP and the custom frame extension.
         let carrier_mtu = carrier
-            .max_datagram_size()
+            .as_ref()
+            .and_then(Connection::max_datagram_size)
             .unwrap_or(str0m::DATAGRAM_MTU_TARGET);
         let target_mtu = carrier_mtu
             .saturating_sub(80)
             .clamp(str0m::DATAGRAM_MTU_TARGET_MIN, 1070);
         // The carrier's round trip from before any video: the base a queue is measured against.
         let setup_rtt = carrier
-            .paths()
-            .iter()
-            .find(|path| path.is_selected())
-            .map_or(Duration::ZERO, |path| path.rtt());
+            .as_ref()
+            .and_then(|carrier| carrier.paths().iter().find(|path| path.is_selected()).map(|path| path.rtt()))
+            .unwrap_or_default();
         let rtc = Rtc::builder()
             .set_mtu(target_mtu..=carrier_mtu.max(target_mtu))
             .clear_codecs()
@@ -239,55 +319,11 @@ impl RtcLink {
         // Keep a relay route available even for installations without TURN
         // credentials. The browser-independent RTC stack still authenticates
         // and encrypts its SRTP and SCTP traffic end to end over this carrier.
-        link.rtc
-            .add_local_candidate(Candidate::relayed(virtual_local, virtual_local, "udp")?);
-        link.drain().await?;
-        if host {
-            let mut change = link.rtc.sdp_api();
-            link.video =
-                Some(change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None));
-            link.audio =
-                Some(change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None));
-            change.add_channel(CONTROL.into());
-            change.add_channel_with_config(ChannelConfig {
-                label: MOTION.into(),
-                ordered: false,
-                reliability: Reliability::MaxRetransmits { retransmits: 0 },
-                ..Default::default()
-            });
-            let (sdp, pending) = change.apply().context("Could not create a WebRTC offer")?;
+        if link.carrier.is_some() {
+            link.rtc
+                .add_local_candidate(Candidate::relayed(virtual_local, virtual_local, "udp")?);
             link.drain().await?;
-            signaling
-                .send(&Description {
-                    sdp,
-                    turn: own_turn,
-                })
-                .await?;
-            let answer: Description<SdpAnswer> = signaling.recv().await?;
-            link.remote_turn = answer.turn;
-            link.rtc.sdp_api().accept_answer(pending, answer.sdp)?;
-            link.drain().await?;
-        } else {
-            let offer: Description<SdpOffer> = signaling.recv().await?;
-            link.remote_turn = offer.turn;
-            let sdp = link.rtc.sdp_api().accept_offer(offer.sdp)?;
-            link.drain().await?;
-            signaling
-                .send(&Description {
-                    sdp,
-                    turn: own_turn,
-                })
-                .await?;
         }
-        signaling.finish().await?;
-        tokio::time::timeout(CONNECT_TIMEOUT, async {
-            while !link.connected || link.control.is_none() || link.motion.is_none() {
-                link.pump().await?;
-            }
-            Ok::<_, anyhow::Error>(())
-        })
-        .await
-        .context("WebRTC ICE or DTLS handshake timed out")??;
         Ok(link)
     }
 
@@ -314,8 +350,10 @@ impl RtcLink {
 
     async fn transmit(&mut self, source: SocketAddr, target: SocketAddr, bytes: &[u8]) -> Result<()> {
         if source == self.virtual_local {
-            if target == self.virtual_remote {
-                let _ = self.carrier.send_datagram(Bytes::copy_from_slice(bytes));
+            if target == self.virtual_remote
+                && let Some(carrier) = &self.carrier
+            {
+                let _ = carrier.send_datagram(Bytes::copy_from_slice(bytes));
             }
         } else if target != self.virtual_remote {
             if let Some(allocation) = self
@@ -362,7 +400,9 @@ impl RtcLink {
         let input = tokio::select! {
             _ = tick => Input::Timeout(Instant::now()),
             _ = tokio::time::sleep_until(copy_due.unwrap_or(deadline).into()), if copy_due.is_some() => return Ok(()),
-            packet = self.carrier.read_datagram() => {
+            packet = async {
+                if let Some(carrier) = &self.carrier { carrier.read_datagram().await } else { std::future::pending().await }
+            } => {
                 let packet = packet?;
                 self.handle_datagram(self.virtual_remote, self.virtual_local, &packet).await?;
                 return Ok(());
@@ -437,12 +477,9 @@ impl RtcLink {
                     let remote = pair.remote.addr;
                     self.path.kind = if local == self.virtual_local || remote == self.virtual_remote
                     {
-                        if self
-                            .carrier
-                            .paths()
-                            .iter()
-                            .any(|path| path.is_selected() && path.is_ip())
-                        {
+                        if self.carrier.as_ref().is_some_and(|carrier| {
+                            carrier.paths().iter().any(|path| path.is_selected() && path.is_ip())
+                        }) {
                             ConnectionPath::DirectInternet
                         } else {
                             ConnectionPath::Relay
@@ -552,9 +589,12 @@ impl RtcLink {
         let Some(writer) = self.rtc.writer(mid) else {
             return Ok(());
         };
+        // The encoders make High profile, so a browser that names it gets it under that number.
+        let browser = self.carrier.is_none();
         let pt = writer
             .payload_params()
-            .find(|params| params.spec().codec == codec)
+            .filter(|params| params.spec().codec == codec && params.spec().format.packetization_mode != Some(0))
+            .min_by_key(|params| browser && params.spec().format.profile_level_id.is_none_or(|id| id >> 16 != 0x64))
             .map(|params| (params.pt(), params.resend()));
         let Some((pt, resend)) = pt else {
             bail!("Codec was not negotiated for WebRTC");
@@ -593,6 +633,11 @@ impl StreamTransport for RtcLink {
         if !frame.is_keyframe && self.video_needs_sync {
             return Ok(false);
         }
+        // A browser that joins an H.265 room gets its first picture once the encoder switched.
+        if !self.rtc.writer(mid).is_some_and(|writer| writer.payload_params().any(|params| params.spec().codec == codec)) {
+            self.video_needs_sync = true;
+            return Ok(false);
+        }
         self.drain().await?;
         let queued = self
             .rtc
@@ -601,7 +646,7 @@ impl StreamTransport for RtcLink {
             .and_then(|stream| stream.queue_info())
             .and_then(|info| info.first_unsent())
             .is_some_and(|first| first.elapsed() > SEND_QUEUE_LIMIT)
-            || carrier_backed_up(self.carrier.datagram_send_buffer_space(), rate);
+            || self.carrier.as_ref().is_some_and(|carrier| carrier_backed_up(carrier.datagram_send_buffer_space(), rate));
         if queued {
             self.video_needs_sync = true;
             if !self
@@ -724,6 +769,16 @@ impl RtcLink {
         }
         Ok(())
     }
+}
+
+/// Drops candidates that are names: browsers hide their local address behind one that only they can
+/// look up. Their own packets then show the real one.
+fn usable_candidates(sdp: &str) -> String {
+    sdp.split_inclusive('\n')
+        .filter(|line| {
+            !line.starts_with("a=candidate:") || line.split(' ').nth(4).is_some_and(|address| address.parse::<std::net::IpAddr>().is_ok())
+        })
+        .collect()
 }
 
 /// Queues a packet, or says there is no room. One that may be dropped leaves room for the rest.
