@@ -69,6 +69,8 @@ The release workflow uses it as soon as these **secrets** exist. Without `AZURE_
 | `AZURE_SIGNING_ACCOUNT` | Name of the signing account |
 | `AZURE_SIGNING_PROFILE` | Name of the certificate profile |
 
+The repository only runs its own and GitHub's actions. Before the first signed release, also allow `Azure/artifact-signing-action@*` under Settings → Actions → General.
+
 A file without a valid signature afterwards stops the release. Use one of the three ways, not several.
 
 ### Local build

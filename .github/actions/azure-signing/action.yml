@@ -1,0 +1,53 @@
+# Loaded only once Azure signing is set up. The repository allows only its own and GitHub's actions,
+# and naming Microsoft's in the workflow itself would stop every release before it starts.
+name: Sign files with Azure Artifact Signing
+description: Signs the files and checks the signatures
+inputs:
+  tenant-id:
+    required: true
+  client-id:
+    required: true
+  client-secret:
+    required: true
+  endpoint:
+    required: true
+  account:
+    required: true
+  profile:
+    required: true
+  files:
+    description: Paths from the repository's root, one per line
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: paths
+      shell: pwsh
+      env:
+        FILES: ${{ inputs.files }}
+      run: |
+        $paths = $env:FILES -split '\r?\n' | Where-Object { $_.Trim() } | ForEach-Object { (Resolve-Path $_.Trim()).Path }
+        "files=$($paths -join ',')" >> $env:GITHUB_OUTPUT
+
+    # v2.0.0
+    - uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+      with:
+        azure-tenant-id: ${{ inputs.tenant-id }}
+        azure-client-id: ${{ inputs.client-id }}
+        azure-client-secret: ${{ inputs.client-secret }}
+        endpoint: ${{ inputs.endpoint }}
+        signing-account-name: ${{ inputs.account }}
+        certificate-profile-name: ${{ inputs.profile }}
+        files: ${{ steps.paths.outputs.files }}
+        file-digest: SHA256
+        timestamp-rfc3161: http://timestamp.acs.microsoft.com
+        timestamp-digest: SHA256
+
+    - shell: pwsh
+      env:
+        FILES: ${{ steps.paths.outputs.files }}
+      run: |
+        foreach ($file in $env:FILES -split ',') {
+          $signature = Get-AuthenticodeSignature $file
+          if ($signature.Status -ne 'Valid') { throw "$file is not validly signed: $($signature.StatusMessage)" }
+        }

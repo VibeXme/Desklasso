@@ -143,30 +143,17 @@ jobs:
 
       - name: Sign the programs with Azure
         if: env.AZURE_SIGNING == 'true'
-        # v2.0.0
-        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+        uses: ./.github/actions/azure-signing
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
           endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          account: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          profile: ${{ secrets.AZURE_SIGNING_PROFILE }}
           files: |
-            ${{ github.workspace }}\Desklasso.exe
-            ${{ github.workspace }}\src-tauri\windows\nsis\app\VmaXService.exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-
-      - name: Check the Azure signature of the programs
-        if: env.AZURE_SIGNING == 'true'
-        shell: pwsh
-        run: |
-          foreach ($file in 'Desklasso.exe', 'src-tauri\windows\nsis\app\VmaXService.exe') {
-            $signature = Get-AuthenticodeSignature $file
-            if ($signature.Status -ne 'Valid') { throw "$file is not validly signed: $($signature.StatusMessage)" }
-          }
+            Desklasso.exe
+            src-tauri\windows\nsis\app\VmaXService.exe
 
       - name: Build Windows installer
         shell: pwsh
@@ -217,29 +204,16 @@ jobs:
 
       - name: Sign the installer with Azure
         if: env.AZURE_SIGNING == 'true'
-        # v2.0.0
-        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+        uses: ./.github/actions/azure-signing
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
           endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          account: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          profile: ${{ secrets.AZURE_SIGNING_PROFILE }}
           files: |
-            ${{ github.workspace }}\Desklasso-Setup.exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-
-      - name: Check the Azure signature of the installer
-        if: env.AZURE_SIGNING == 'true'
-        shell: pwsh
-        run: |
-          foreach ($file in 'Desklasso-Setup.exe') {
-            $signature = Get-AuthenticodeSignature $file
-            if ($signature.Status -ne 'Valid') { throw "$file is not validly signed: $($signature.StatusMessage)" }
-          }
+            Desklasso-Setup.exe
 
       - uses: actions/upload-artifact@v4
         with:
