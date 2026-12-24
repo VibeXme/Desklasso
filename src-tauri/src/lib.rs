@@ -54,7 +54,6 @@ pub mod network;
 pub mod nvenc;
 #[cfg(target_os = "windows")]
 mod nvprefs;
-pub mod opus_audio;
 pub mod pacer;
 pub mod pacing;
 pub(crate) mod presenter;
@@ -949,8 +948,6 @@ pub fn run() {
             #[cfg(any(target_os = "windows", target_os = "android", target_os = "linux"))]
             commands::layout_native_video,
 
-            commands::push_opus_audio_packet,
-            commands::get_opus_plc_stats,
             commands::get_crash_log,
             commands::get_startup_log,
         ])

@@ -235,6 +235,19 @@ mod tests {
         }
     }
 
+    /// 5 ms of a tone nobody notices.
+    fn quiet_tone(n: u32) -> AudioPacket {
+        let payload = (0..240).flat_map(|i| {
+            let sample = (300.0 * (std::f32::consts::TAU * 400.0 * (n % 200 * 240 + i) as f32 / 48_000.0).sin()) as i16;
+            [sample, sample].map(i16::to_le_bytes).concat()
+        }).collect::<Vec<u8>>();
+        let taken = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64;
+        AudioPacket {
+            header: crate::protocol::AudioPacketHeader { codec: crate::protocol::AudioCodec::PcmI16 as u8, flags: 0, channels: 2, seq: n, timestamp_us: taken },
+            payload: payload.into(),
+        }
+    }
+
     async fn answer(socket: &mut tokio_tungstenite::WebSocketStream<TcpStream>) -> serde_json::Value {
         let message = tokio::time::timeout(Duration::from_secs(10), socket.next()).await.unwrap().unwrap().unwrap();
         serde_json::from_str(message.to_text().unwrap()).unwrap()
@@ -296,6 +309,21 @@ mod tests {
                 payload: Bytes::from_static(&[0, 0, 0, 1, 0x67, 0x64, 0, 0x1f, 0xac, 0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0]),
             }));
             pressed && browser.events.iter().any(|event| matches!(event, Event::MediaData(media) if media.data.contains(&0x65)))
+        }).await;
+
+        // Once the page said what it plays, sound goes out on the sound track, and only compressed.
+        let ready = ControlMessage::ClientCapabilities { preferred_codecs: vec![VideoCodec::H264], display: None, display_switch: false, name: None, sound: sound::OPUS };
+        browser.rtc.channel(browser.control).unwrap().write(true, &ready.encode_datagram().unwrap()).unwrap();
+        let mut compressor = sound::Compressor::default();
+        let mut n = 0;
+        browser.until("sound", |browser| {
+            n += 1;
+            let plain = quiet_tone(n);
+            if let Some(small) = compressor.add(&plain, 128) {
+                let _ = room.audio.send(small);
+            }
+            let _ = room.audio.send(plain);
+            browser.events.iter().filter(|event| matches!(event, Event::MediaData(media) if media.params.spec().codec == str0m::format::Codec::Opus)).count() > 5
         }).await;
 
         // The link was for one person.
@@ -386,6 +414,14 @@ mod tests {
                 }
             }
         });
+        let speaker = room.audio.clone();
+        let sounding = tokio::spawn(async move {
+            let (mut compressor, mut tick) = (sound::Compressor::default(), tokio::time::interval(Duration::from_millis(5)));
+            for n in 0.. {
+                tick.tick().await;
+                if let Some(small) = compressor.add(&quiet_tone(n), 128) { let _ = speaker.send(small); }
+            }
+        });
         let mut inputs = 0;
         while let Ok(event) = tokio::time::timeout_at(end.into(), seen.recv()).await {
             match event {
@@ -400,6 +436,7 @@ mod tests {
                 _ => {}
             }
         }
+        sounding.abort();
         encoding.join().unwrap();
     }
 }

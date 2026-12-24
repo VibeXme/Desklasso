@@ -1,9 +1,9 @@
 //! Voice chat: the microphone as Opus, and one player per person who speaks.
-use crate::audio::{AudioCaptureHandle, AudioPlaybackHandle, start_microphone, start_playback, take_levels};
+use crate::audio::{AudioCaptureHandle, AudioPlaybackHandle, start_client_audio_playback, start_microphone, take_levels};
 use crate::protocol::{AudioCodec, AudioPacket, AudioPacketHeader, ChannelId, audio_flags};
 use crate::social;
 use bytes::{BufMut, Bytes, BytesMut};
-use opus1::{Application, Bitrate, Channels, OpusDecoder, OpusEncoder, SampleRate};
+use opus1::{Application, Bitrate, Channels, InbandFec, OpusEncoder, SampleRate};
 use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroU32,
@@ -21,8 +21,6 @@ const BITRATE: u32 = 32_000;
 const QUIET: f32 = 0.003;
 /// Keeps sending this long after the last sound, so word endings are not cut.
 const TAIL: Duration = Duration::from_millis(350);
-/// Voices cross the internet in 20 ms steps, so they wait a little longer than game sound.
-const PREFILL_MS: usize = 40;
 /// How often the page hears that someone is speaking.
 const SPEAKING_EVERY: Duration = Duration::from_millis(200);
 
@@ -215,6 +213,9 @@ fn talk(
     if let Some(rate) = NonZeroU32::new(BITRATE) {
         encoder.set_bitrate(Bitrate::BitsPerSecond(rate));
     }
+    // Each packet carries a rough copy of the one before, for the listeners that lost it.
+    encoder.set_inband_fec(InbandFec::On);
+    let _ = encoder.set_packet_loss_perc(10);
     // Counts 20 ms steps since 1970. Someone who leaves and comes back then always continues
     // above their old numbers; lower ones would be dropped as late.
     let mut seq = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() / 20) as u32;
@@ -264,8 +265,8 @@ fn talk(
     }
 }
 
+#[derive(Default)]
 struct Speaker {
-    decoder: OpusDecoder,
     /// Opened again by the next packet when the output device went away.
     output: Option<AudioPlaybackHandle>,
     retry: Option<Instant>,
@@ -274,32 +275,18 @@ struct Speaker {
 
 fn play(packets: &Receiver<(u8, AudioPacket)>, volumes: &Mutex<HashMap<u8, f32>>, speaking: impl Fn(Option<u8>)) {
     let mut speakers: HashMap<u8, Speaker> = HashMap::new();
-    while let Ok((from, mut packet)) = packets.recv() {
-        let speaker = match speakers.entry(from) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let Ok(decoder) = OpusDecoder::new(SampleRate::Hz48000, Channels::Mono) else { continue };
-                entry.insert(Speaker { decoder, output: None, retry: None, told: None })
-            }
-        };
+    while let Ok((from, packet)) = packets.recv() {
+        let speaker = speakers.entry(from).or_default();
         let now = Instant::now();
         if speaker.output.as_ref().is_some_and(AudioPlaybackHandle::needs_restart) {
             speaker.output = None;
         }
         if speaker.output.is_none() && speaker.retry.is_none_or(|at| now >= at) {
-            speaker.output = start_playback(PREFILL_MS).inspect_err(|error| tracing::warn!(%error, "no sound output for voice")).ok();
+            speaker.output = start_client_audio_playback().inspect_err(|error| tracing::warn!(%error, "no sound output for voice")).ok();
             speaker.retry = Some(now + Duration::from_secs(2));
         }
-        let mut pcm = [0f32; FRAME * 6]; // the longest Opus packet, 120 ms
-        let Ok(len) = speaker.decoder.decode(&packet.payload, FRAME * 6, &mut pcm) else { continue };
-        let mut payload = BytesMut::with_capacity(len * 2);
-        let volume = volumes.lock().ok().and_then(|volumes| volumes.get(&from).copied()).unwrap_or(1.0);
-        for sample in &pcm[..len] {
-            payload.put_i16_le((sample * volume * 32_767.0).clamp(-32_768.0, 32_767.0) as i16);
-        }
-        packet.header.codec = AudioCodec::PcmI16 as u8;
-        packet.payload = payload.freeze();
         if let Some(output) = &speaker.output {
+            output.set_volume(volumes.lock().ok().and_then(|volumes| volumes.get(&from).copied()).unwrap_or(1.0));
             output.push_packet(&packet);
         }
         if speaker.told.is_none_or(|at| now.duration_since(at) >= SPEAKING_EVERY) {
@@ -312,6 +299,7 @@ fn play(packets: &Receiver<(u8, AudioPacket)>, volumes: &Mutex<HashMap<u8, f32>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opus1::OpusDecoder;
 
     #[test]
     fn only_speech_and_its_tail_are_sent() {

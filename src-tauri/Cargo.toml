@@ -153,6 +153,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Sound is decoded on the sound card's thread, which has no time for unoptimized code.
+[profile.dev.package.opus1]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = true

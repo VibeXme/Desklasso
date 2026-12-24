@@ -5,6 +5,7 @@ pub(crate) mod motion;
 pub(crate) mod raw;
 mod rtc;
 mod setup;
+pub(crate) mod sound;
 mod web;
 use rtc::RtcLink;
 
@@ -219,6 +220,8 @@ struct Player {
     name: Option<String>,
     /// The viewer understands the host's screen list (7.1 and later).
     display_switch: bool,
+    /// The best sound this viewer can play, see `sound`.
+    sound: u8,
     /// Round trips measured from the host's own probe stamps.
     probes: Probes,
     /// Video wire bits per second the viewer received (viewers from 7.0 report it).
@@ -266,6 +269,7 @@ impl Player {
             display: None,
             name: None,
             display_switch: false,
+            sound: sound::PLAIN,
             probes: Probes::default(),
             received_bps: None,
             received_at: None,
@@ -829,6 +833,7 @@ impl Room {
         let mut video = self.frames.clone();
         video.borrow_and_update();
         let mut audio = self.audio.subscribe();
+        let mut copies = sound::Copies::default();
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let (removed, limits) = {
@@ -902,7 +907,14 @@ impl Room {
                     }
                 }
                 result = audio.recv() => {
-                    if let Ok(packet) = result { link.send(packet.encode()).await?; }
+                    if let Ok(packet) = result {
+                        let plays = self.state.0.slots.lock().unwrap()[index].as_ref().map_or(sound::PLAIN, |player| player.sound);
+                        // Every packet comes twice, plain and compressed: each guest gets one of them.
+                        if (plays != sound::PLAIN) == (packet.header.codec == crate::protocol::AudioCodec::Opus as u8) {
+                            let packet = if plays >= sound::OPUS_COPIES { copies.pack(packet) } else { packet };
+                            link.send(packet.encode()).await?;
+                        }
+                    }
                 }
                 Some(message) = control.recv() => link.send(message.encode_datagram()?).await?,
                 Some(bytes) = social.recv() => link.send(bytes).await?,
@@ -1037,6 +1049,7 @@ impl Room {
                     mut display,
                     display_switch,
                     name,
+                    sound,
                 } => {
                     let mut renamed = false;
                     let wants_screens = {
@@ -1049,6 +1062,7 @@ impl Room {
                             display.hevc_444 = false;
                         }
                         player.display = display;
+                        player.sound = sound;
                         if let Some(name) = name.as_deref().and_then(crate::protocol::guest_name) {
                             renamed = player.name.as_ref() != Some(&name);
                             player.name = Some(name);
@@ -1298,13 +1312,27 @@ pub(crate) async fn run_host(
         state,
         config,
         frames,
-        audio: broadcast::channel(8).0,
+        audio: broadcast::channel(64).0,
         events: events.clone(),
         region,
     };
     let router = Router::builder(endpoint).accept(ALPN, room.clone()).spawn();
     let mut browsers = room.state.0.browsers_rx.lock().unwrap().take();
     let mut browser_guests = tokio::task::JoinSet::new();
+    let guests = room.audio.clone();
+    // On a thread of its own, which ends with the sound: packing takes more stack than a network
+    // thread has to spare, and never holds the picture up there.
+    std::thread::Builder::new().name("vmax-sound".into()).spawn(move || {
+        crate::transport::raise_thread_priority();
+        let mut compressor = sound::Compressor::default();
+        while let Some(packet) = audio.blocking_recv() {
+            let small = compressor.add(&packet, crate::audio::sound_kbps());
+            let _ = guests.send(packet);
+            if let Some(small) = small {
+                let _ = guests.send(small);
+            }
+        }
+    })?;
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     let mut previous = None;
     let mut previous_rate = room.config.initial_bitrate_bps;
@@ -1325,7 +1353,6 @@ pub(crate) async fn run_host(
                 browser_guests.spawn(room.clone().browser(stream, shutdown.clone()));
             }
             Some(_) = browser_guests.join_next() => {}
-            Some(packet) = audio.recv() => { let _ = room.audio.send(packet); }
             Some(message) = controls.recv() => {
                 for player in room.state.0.slots.lock().unwrap().iter().flatten() {
                     let _ = player.control.try_send(message.clone());
@@ -1425,7 +1452,7 @@ pub(crate) async fn run_host(
                 if count > 0 && (previous_codecs != codecs || previous_display != display) {
                     previous_codecs = codecs.clone();
                     previous_display = display;
-                    let _ = events.send(NetworkEvent::ControlReceived(ControlMessage::ClientCapabilities { preferred_codecs: codecs, display, display_switch: false, name: None }));
+                    let _ = events.send(NetworkEvent::ControlReceived(ControlMessage::ClientCapabilities { preferred_codecs: codecs, display, display_switch: false, name: None, sound: 0 }));
                 } else if count == 0 {
                     previous_codecs.clear();
                     previous_display = None;
@@ -1660,6 +1687,7 @@ async fn client_stream<T: StreamTransport>(
     // The ping shown to the player. The transport's own RTT is smoothed over seconds, so
     // after a hiccup it kept showing seconds of ping long after the stream was fine again.
     let mut probes = Probes::default();
+    let mut unpacker = sound::Unpacker::default();
     let mut relative_motion = motion::History::default();
     let mut motion_replay: Option<(Instant, Bytes)> = None;
     // The mouse's last movement, until a click made sure it arrived.
@@ -1702,7 +1730,9 @@ async fn client_stream<T: StreamTransport>(
                     match bytes.first().and_then(|tag| ChannelId::try_from(*tag).ok()) {
                         Some(ChannelId::Audio) => if let Ok(packet) = AudioPacket::decode(&bytes) {
                             audio += 1;
-                            let _ = events.send(NetworkEvent::AudioPacketReceived(packet));
+                            for packet in unpacker.unpack(packet) {
+                                let _ = events.send(NetworkEvent::AudioPacketReceived(packet));
+                            }
                         },
                         Some(ChannelId::Haptics) => if let Some(rumble) = crate::haptics::Rumble::decode(&bytes) {
                             let _ = events.send(NetworkEvent::RumbleReceived(rumble));
@@ -2220,6 +2250,31 @@ mod tests {
                     }
                 }
             }
+            // Viewers that say so get compressed sound on every kind of link, older ones plain.
+            for index in [0, 3] {
+                viewers[index].tx.control_tx.try_send(ControlMessage::ClientCapabilities {
+                    preferred_codecs: vec![VideoCodec::H264], display: None, display_switch: false, name: None, sound: sound::OPUS_COPIES,
+                }).unwrap();
+            }
+            let microphone = host.tx.audio_tx.clone();
+            let playing = tokio::spawn(async move {
+                for seq in 0.. {
+                    let header = crate::protocol::AudioPacketHeader { codec: crate::protocol::AudioCodec::PcmI16 as u8, flags: 0, channels: 2, seq, timestamp_us: u64::from(seq) * 5_000 };
+                    let _ = microphone.send(AudioPacket { header, payload: Bytes::from(vec![0; 960]) }).await;
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            for (index, codec) in [(0, crate::protocol::AudioCodec::Opus), (1, crate::protocol::AudioCodec::PcmI16), (3, crate::protocol::AudioCodec::Opus)] {
+                let (mut run, mut last) = (0, None);
+                while run < 20 {
+                    if let NetworkEvent::AudioPacketReceived(packet) = viewers[index].event_rx.recv().await.unwrap() {
+                        let follows = last.is_some_and(|last: u32| last + 1 == packet.header.seq);
+                        run = if follows && packet.header.codec == codec as u8 { run + 1 } else { 0 };
+                        last = Some(packet.header.seq);
+                    }
+                }
+            }
+            playing.abort();
             viewers[2]
                 .tx
                 .input_tx

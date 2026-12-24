@@ -5130,6 +5130,7 @@ fn send_viewer_codecs(state: &AppState, tx: &SessionTx) {
         display: state.client_display.lock().ok().and_then(|display| *display),
         display_switch: true,
         name: viewer_name(),
+        sound: crate::net::hybrid::sound::OPUS_COPIES,
     });
 }
 
@@ -5513,28 +5514,6 @@ pub fn layout_native_video(
             }
         });
     }).map_err(|error| error.to_string())
-}
-
-/// Push Opus audio packet to client playback buffer
-#[tauri::command]
-pub async fn push_opus_audio_packet(
-    state: State<'_, AppState>,
-    seq: u32,
-    timestamp_us: u64,
-    flags: u8,
-    payload: Vec<u8>,
-) -> Result<(), String> {
-    let _ = (state, seq, timestamp_us, flags, payload);
-    Ok(())
-}
-
-/// Get Opus PLC statistics
-#[tauri::command]
-pub async fn get_opus_plc_stats(
-    state: State<'_, AppState>,
-) -> Result<u32, String> {
-    let _ = state;
-    Ok(0)
 }
 
 /// Crash log directory: %TEMP%\VmaX

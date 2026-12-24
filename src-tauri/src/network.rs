@@ -1166,7 +1166,7 @@ async fn spawn_session_inner(
     let (video_tx, video_rx) = watch::channel(None);
     // Keep realtime queues shallow. Audio/input producers already use try_send
     // for high-frequency traffic, so large queues only preserve stale data.
-    let (audio_tx, audio_rx) = mpsc::channel::<AudioPacket>(8);
+    let (audio_tx, audio_rx) = mpsc::channel::<AudioPacket>(64);
     let (input_tx, input_rx) = mpsc::channel::<InputPacket>(32);
     let (control_tx, control_rx) = mpsc::channel::<ControlMessage>(64);
     let (haptics_tx, haptics_rx) = watch::channel(crate::haptics::Rumble::default());

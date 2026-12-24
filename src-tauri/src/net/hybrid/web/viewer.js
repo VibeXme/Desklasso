@@ -97,7 +97,7 @@ async function connect() {
     const timer = setTimeout(() => reject(new Error("No direct way to the host from this network. Try another network, or the Desklasso app, which can use a relay.")), 15000);
     ordered.onopen = () => { clearTimeout(timer); resolve(); };
   });
-  press(wire.control({ type: "client_capabilities", preferred_codecs: ["h264"], name: `${$("name").value.trim() || "Guest"} (browser)` }));
+  press(wire.control({ type: "client_capabilities", preferred_codecs: ["h264"], sound: 1, name: `${$("name").value.trim() || "Guest"} (browser)` }));
   heard = performance.now();
   ordered.onclose = () => { if (peer === pc) void lost(); };
 }
