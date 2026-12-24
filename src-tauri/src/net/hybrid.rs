@@ -1805,7 +1805,14 @@ async fn client_stream<T: StreamTransport>(
 }
 
 fn report_path(snapshot: &mut NetworkTelemetry, path: Option<Path>) {
-    snapshot.connection_path = path.map(|path| path.kind);
+    snapshot.connection_path = path.map(|path| match (path.kind, path.address) {
+        (kind @ (ConnectionPath::Relay | ConnectionPath::Turn), _) | (kind, None) => kind,
+        (kind, Some(address)) => match (crate::stun::reach(address.ip()), kind) {
+            (crate::stun::Reach::Mesh, _) => ConnectionPath::DirectMesh,
+            (crate::stun::Reach::Lan, ConnectionPath::DirectInternet) => ConnectionPath::DirectLan,
+            _ => kind,
+        },
+    });
     snapshot.active_peer_addr = path.and_then(|path| path.address);
     snapshot.rtt_ms = path.map_or(0.0, |path| path.rtt.as_secs_f64() * 1000.0);
     snapshot.packet_loss_pct = path.map_or(0.0, |path| path.loss);
@@ -2127,7 +2134,7 @@ mod tests {
             connected(&mut rtc).await;
             assert!(matches!(
                 rtc.telemetry.lock().await.connection_path,
-                Some(ConnectionPath::DirectInternet | ConnectionPath::Relay | ConnectionPath::Turn)
+                Some(ConnectionPath::DirectLan | ConnectionPath::DirectInternet | ConnectionPath::Relay | ConnectionPath::Turn)
             ));
             while host.telemetry.lock().await.active_players != 2 {
                 tokio::time::sleep(Duration::from_millis(20)).await;

@@ -27,3 +27,11 @@
 - **Taking control back is new on Windows and X11 too**, and only ever takes: pressing it twice changes nothing.
 - **Text on Sway and Hyprland uses `wtype` when it is installed.** They lack the keyboard portal. A virtual keyboard protocol of our own would need a Wayland client library for this one case.
 - **The self-test prints commands, it does not run them.**
+
+## Phase 4: connections and relay
+- **The first direct answer wins, wherever it comes from.** All addresses are tried at once: home network, mesh, internet. A mesh is not forced over a public path that answered sooner, because Tailscale may itself be going through one of its relays. A home or mesh answer no longer waits a quarter second for IPv6.
+- **NAT-PMP runs next to UPnP**, not after it. It costs one small packet and helps routers that have only that.
+- **The badge has four words.** IPv4 or IPv6, and why a relay was needed, are in its tooltip and in the copied report.
+- **The relay program is now called `desklasso-relay`.** The settings and environment names did not change, so running servers keep working after the file is replaced.
+- **The relay still needs a secret unless `--open` is given.** An open one only sends to peers that wrote to it first; otherwise anyone could use it to flood a stranger.
+- **Over the limit means dropped packets, not a closed stream.** Desklasso already lowers its bitrate when packets get lost.

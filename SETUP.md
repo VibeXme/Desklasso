@@ -74,7 +74,7 @@ To recreate it in another project: Google Cloud → Google Auth Platform → Cli
 
 ## 4. Self-hosted relay (optional)
 
-Run `vmax-relay udp --secret <TOKEN>` on a free VPS. See `deploy/udp-relay/README.md`. Then in Desklasso, open Settings → Relay → Self-hosted relay, enter `your-server:3479` and the secret, and press Save.
+Run `desklasso-relay udp --secret <TOKEN>` on a free VPS. See `deploy/udp-relay/README.md`. Then in Desklasso, open Settings → Relay → Self-hosted relay, enter `your-server:3479` and the secret, and press Save.
 
 ## 5. Cloudflare TURN (optional, needs a card)
 

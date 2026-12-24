@@ -49,6 +49,7 @@ import {
 } from "../config/scancodes";
 import {
   connectionPathLabel,
+  connectionPathWhy,
   type ConnectionPath,
   type ParsecTelemetryPayload,
   type RemoteInputPayload,
@@ -2345,7 +2346,7 @@ export function StreamViewer({
         presentJitterMs: playback?.jitterMs ?? null,
         supersededFrames: playback?.superseded ?? null,
         transport: pathLabel,
-        relayReason: pathLabel === "Relay" ? relayReason ?? null : null,
+        relayReason: pathLabel === "RELAY" ? relayReason ?? null : null,
         nativePath: nativeVideo,
         nativeProblem,
         sharpness: viewerSharpness,
@@ -2363,7 +2364,8 @@ export function StreamViewer({
 
   const hideCursor = !hardwareCursor || pointerLocked;
   const touchButton = "vmax-secondary inline-flex w-full items-center justify-center gap-2";
-  const pathLabel = connectionPathLabel(connectionPath, relayed, activePeerAddr);
+  const pathLabel = connectionPathLabel(connectionPath, relayed);
+  const pathWhy = connectionPathWhy(connectionPath, relayed, activePeerAddr, relayReason);
   const screensOpen = !!hostScreens && (hostScreens.can_switch || hostScreens.can_ask);
   // Fingers need the controls first, a PC has its own keyboard and mouse.
   const panelTabs = touchFirst ? [...PANEL_TABS].reverse() : PANEL_TABS;
@@ -2404,7 +2406,7 @@ export function StreamViewer({
     pingMs,
     jitterMs,
     encodeMs: displayEncodeMs,
-    relayed: pathLabel === "Relay",
+    relayed: pathLabel === "RELAY",
     webFps: nativeVideo ? null : playback?.fps ?? null,
   });
   const health = measuredHealth ?? CHECKING;
@@ -2689,7 +2691,7 @@ export function StreamViewer({
                 </span>
                 <span className="stream-stat stream-stat-loss"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
                 <span className="stream-stat stream-stat-extra"><b>{displayBitrateMbps.toFixed(1)}</b>Mbps</span>
-                <span className="stream-stat stream-stat-extra">{activeResolution} · {pathLabel}</span>
+                <span className="stream-stat stream-stat-extra" title={pathWhy}>{activeResolution} · {pathLabel}</span>
               </>
             )}
             {(gaming || !showTelemetryPill) && <>
@@ -2748,7 +2750,7 @@ export function StreamViewer({
               )}
               <dl className="stream-details">
                 {row("Picture", parsecFormatString)}
-                {row("Connection", pathLabel)}
+                {row("Connection", pathLabel, pathWhy)}
                 {row("Bitrate", `${displayBitrateMbps.toFixed(1)} Mbps`)}
                 {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}
                 {row("Frame pacing", playback && playback.intervalMs > 0 ? `${playback.intervalMs.toFixed(1)} ± ${playback.jitterMs.toFixed(1)} ms` : "—",
@@ -2756,7 +2758,7 @@ export function StreamViewer({
                 {!touchFirst && row("Game mouse", mouseLockKind === "raw" ? "Raw, no acceleration" : mouseLockKind === "system" ? "System cursor" : "Not locked",
                   "Raw reads the mouse itself, so the pointer speed and acceleration settings on this computer don't change how far the game turns")}
               </dl>
-              {pathLabel === "Relay" && <p className="text-xs text-[var(--vmax-warm)]">
+              {pathLabel === "RELAY" && <p className="text-xs text-[var(--vmax-warm)]">
                 Relayed. For a steadier stream, turn on UPnP on the host’s router.
               </p>}
             </section>

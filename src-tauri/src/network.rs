@@ -151,6 +151,8 @@ fn bind_media_socket(address: SocketAddr, public_signaling: bool) -> io::Result<
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionPath {
     DirectLan,
+    /// Through Tailscale, ZeroTier or WireGuard.
+    DirectMesh,
     LanRawUdp,
     DirectRawUdp,
     DirectInternet,

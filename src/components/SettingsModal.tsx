@@ -1362,7 +1362,7 @@ export function SettingsModal({
                         </button>
                       )}
                     </div>
-                    <p className="mt-2 text-xs text-[var(--vmax-muted)]">Run vmax-relay udp --secret TOKEN on any free VPS. See deploy/udp-relay/README.md.</p>
+                    <p className="mt-2 text-xs text-[var(--vmax-muted)]">Run desklasso-relay udp --secret TOKEN on any free VPS. See deploy/udp-relay/README.md.</p>
                   </section>
 
                   {relayError && <p role="alert" className="vmax-error text-xs">{relayError}</p>}

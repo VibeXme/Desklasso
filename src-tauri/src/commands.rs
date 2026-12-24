@@ -462,7 +462,7 @@ pub struct StartSessionParams {
     /// Never fall back to a relay; a viewer that can't connect directly gets an error.
     #[serde(default)]
     pub direct_only: bool,
-    /// Self-hosted `vmax-relay udp` address (`host:port`); its secret stays in the secret store.
+    /// Self-hosted `desklasso-relay udp` address (`host:port`); its secret stays in the secret store.
     #[serde(default)]
     pub custom_relay_url: String,
     /// Stop using the host's Cloudflare TURN key at 900 GB this month.

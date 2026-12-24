@@ -20,3 +20,8 @@
 ## Phase 3: Linux Wayland
 - Windows: 14 input tests pass, including the new key. Linux: code and tests type-check from Windows; the repair-command test was copied out and passes.
 - **Needs a Linux PC:** the shortcut question on GNOME, KDE and Hyprland; `--self-test` on Wayland; typing é, ñ, ü through `wtype` on Sway or Hyprland. The Linux CI job runs the rest.
+
+## Phase 4: connections and relay
+- App: 78 tests for addresses, port mapping and links pass, including a stand-in NAT-PMP router. Relay: 42 pass, including forwarding both ways on this PC, the speed limit, the limit on guesses and the open mode.
+- The relay's Docker build was broken before v8 (a source file was missing from it). The exact file list it copies now builds here; Docker itself is not on this PC.
+- **Needs other hardware:** a router with NAT-PMP, two PCs in one Tailscale, ZeroTier or WireGuard network, the systemd unit, `docker build`.

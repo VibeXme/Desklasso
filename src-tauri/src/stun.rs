@@ -373,7 +373,7 @@ pub async fn gather_candidates(
         if ipv4 {
             // A VPN or proxy tunnel can own the default route, so the routed address alone
             // may hide the Wi-Fi or Ethernet address a peer on the same network must use.
-            for ip in private_ipv4_addrs().into_iter().chain(discover_primary_lan_ip()) {
+            for ip in reachable_ipv4_addrs().into_iter().chain(discover_primary_lan_ip()) {
                 let addr = SocketAddr::new(ip, port);
                 if !lan_addrs.contains(&addr) {
                     lan_addrs.push(addr);
@@ -407,15 +407,93 @@ pub async fn gather_candidates(
 }
 
 
-/// Private IPv4 addresses (10/8, 172.16/12, 192.168/16) of every interface that is up.
-fn private_ipv4_addrs() -> Vec<IpAddr> {
+/// Private IPv4 addresses (10/8, 172.16/12, 192.168/16) of every interface that is up, and every
+/// address in a mesh network: Tailscale's (100.64/10) are not private ones.
+fn reachable_ipv4_addrs() -> Vec<IpAddr> {
     netdev::get_interfaces()
         .into_iter()
         .filter(|interface| interface.is_up() && !interface.is_loopback())
-        .flat_map(|interface| interface.ipv4.into_iter().map(|net| net.addr()))
-        .filter(|ip| ip.is_private())
+        .flat_map(|interface| {
+            let mesh = is_mesh(&interface);
+            interface.ipv4.into_iter().map(|net| net.addr()).filter(move |ip| ip.is_private() || mesh)
+        })
         .map(IpAddr::V4)
         .collect()
+}
+
+fn is_mesh(interface: &netdev::Interface) -> bool {
+    let labels = [Some(&interface.name), interface.friendly_name.as_ref(), interface.description.as_ref()];
+    names_a_mesh(labels.into_iter().flatten())
+        // A phone calls every VPN tun0; a mobile network's own 100.64/10 address is not on one.
+        || interface.is_tun() && interface.ipv4.iter().any(|net| is_tailscale_cgnat(net.addr().into()))
+}
+
+fn names_a_mesh<'a>(labels: impl Iterator<Item = &'a String>) -> bool {
+    labels.map(|label| label.to_ascii_lowercase()).any(|label| {
+        ["tailscale", "zerotier", "wireguard", "netbird", "nebula"].iter().any(|name| label.contains(name))
+            // Linux: ZeroTier's are "zt" and ten more characters, WireGuard's usually wg0.
+            || label.starts_with("zt") && label.len() >= 10
+            || label.strip_prefix("wg").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+/// How packets get to an address that is not a public one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    Lan,
+    Mesh,
+    Internet,
+}
+
+/// An address inside a home, mesh or mobile network, never one on the internet.
+pub(crate) fn is_nearby(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local() || is_tailscale_cgnat(ip),
+        IpAddr::V6(v6) => v6.is_unique_local() || v6.is_loopback() || v6.is_unicast_link_local(),
+    }
+}
+
+/// Where the direct path to `peer` runs. Asked of the system once for each address.
+pub(crate) fn reach(peer: IpAddr) -> Reach {
+    static KNOWN: std::sync::Mutex<Vec<(IpAddr, Reach)>> = std::sync::Mutex::new(Vec::new());
+    if !is_nearby(peer) {
+        return Reach::Internet;
+    }
+    if peer.is_loopback() {
+        return Reach::Lan;
+    }
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, reach)) = known.iter().find(|(ip, _)| *ip == peer) {
+        return *reach;
+    }
+    let from = discover_routed_ip(&SocketAddr::new(peer, 9).to_string());
+    let mesh = netdev::get_interfaces().iter().any(|interface| {
+        is_mesh(interface)
+            && (interface.ipv4.iter().any(|net| Some(IpAddr::V4(net.addr())) == from)
+                || interface.ipv6.iter().any(|net| Some(IpAddr::V6(net.addr())) == from))
+    });
+    let reach = match mesh {
+        true => Reach::Mesh,
+        // Someone else on the same mobile network, not on this one's Wi-Fi.
+        false if is_tailscale_cgnat(peer) => Reach::Internet,
+        false => Reach::Lan,
+    };
+    if known.len() >= 64 {
+        known.clear();
+    }
+    known.push((peer, reach));
+    reach
+}
+
+/// The router of the network `lan_ip` is in.
+pub(crate) fn gateway_of(lan_ip: Ipv4Addr) -> Option<Ipv4Addr> {
+    netdev::get_interfaces()
+        .into_iter()
+        .find(|interface| interface.ipv4.iter().any(|net| net.addr() == lan_ip))?
+        .gateway?
+        .ipv4
+        .first()
+        .copied()
 }
 
 /// The address another device on the same Wi-Fi or Ethernet should use to reach this PC.
@@ -512,6 +590,19 @@ fn discover_routed_ip(target: &str) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_networks_are_told_from_other_adapters() {
+        let mesh = |name: &str| names_a_mesh([name.to_string()].iter());
+        for name in ["Tailscale", "tailscale0", "ZeroTier One [8056c2e21c]", "ztmjfk3x9q", "WireGuard Tunnel", "wg0", "wg0-home"] {
+            assert!(mesh(name), "{name}");
+        }
+        for name in ["Wi-Fi", "eth0", "vEthernet (WSL)", "zte0", "wgan", "tun0", "Realtek PCIe GbE"] {
+            assert!(!mesh(name), "{name}");
+        }
+        assert_eq!(reach("8.8.8.8".parse().unwrap()), Reach::Internet);
+        assert_eq!(reach("127.0.0.1".parse().unwrap()), Reach::Lan);
+    }
 
     fn lan(ip: &str, physical: bool, has_gateway: bool) -> LanCandidate {
         LanCandidate { ip: ip.parse().unwrap(), physical, has_gateway }

@@ -413,7 +413,7 @@ To run a relay on a machine near your players:
 
 ```sh
 cargo build --manifest-path relay-server/Cargo.toml --release --locked
-VMAX_RELAY_PORT=8787 ./relay-server/target/release/vmax-relay
+VMAX_RELAY_PORT=8787 ./relay-server/target/release/desklasso-relay
 ```
 
 The relay listens on loopback. Put a TLS reverse proxy with WebSocket support

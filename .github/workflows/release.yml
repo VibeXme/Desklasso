@@ -34,7 +34,8 @@ jobs:
       - name: Build Linux x86-64 signaling relay
         run: |
           cargo build --manifest-path relay-server/Cargo.toml --release --locked
-          tar -C relay-server/target/release -czf Desklasso-Relay-Linux-x86_64.tar.gz vmax-relay
+          cp deploy/udp-relay/desklasso-relay.service relay-server/target/release/
+          tar -C relay-server/target/release -czf Desklasso-Relay-Linux-x86_64.tar.gz desklasso-relay desklasso-relay.service
       - uses: actions/upload-artifact@v4
         with:
           name: desklasso-relay-linux

@@ -1,6 +1,6 @@
 //! Host side of the self-hosted Desklasso UDP relay (Tier 3).
 //!
-//! Registers with `vmax-relay udp`, then behaves like a TURN allocation: the
+//! Registers with `desklasso-relay udp`, then behaves like a TURN allocation: the
 //! guest sends QUIC to the relayed port, and this `Conn` delivers it here.
 
 use std::{io, net::SocketAddr, sync::Arc, time::Duration};
@@ -38,7 +38,7 @@ fn register_frame(secret: &[u8], room: &str) -> Vec<u8> {
 }
 
 impl VmaxRelayConn {
-    /// `server` is `host:port` of a `vmax-relay udp` instance.
+    /// `server` is `host:port` of a `desklasso-relay udp` instance.
     pub(crate) async fn allocate(server: &str, secret: &str) -> io::Result<Self> {
         if secret.len() < wire::MIN_SECRET_LEN {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "relay secret is too short"));

@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { QRCodeSVG } from "qrcode.react";
-import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
+import { connectionPathLabel, connectionPathWhy, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
 import { sameGuestName, type Friend } from "../lib/friends";
 import { webInvite } from "../lib/inviteLink";
 import { diagnose } from "../lib/streamHealth";
@@ -132,7 +132,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
       version, natType,
       pipeline: hardware.pipelineLabel, encodeMs: hardware.encodeLatencyMs, fps: hardware.fps,
       targetMbps: telemetry.target_bitrate_bps / 1_000_000,
-      path: connectionPathLabel(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr),
+      path: connectionPathLabel(telemetry.connection_path, telemetry.relayed),
       rttMs: connected ? telemetry.rtt_ms : null,
       lossPct: telemetry.packet_loss_pct,
       guestsMs: (telemetry.guests ?? []).map((guest) => guest.rtt_ms),
@@ -186,7 +186,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
 
         {connected && (
           <dl className="vmax-tiles">
-            <div className="vmax-glass-card"><dt>Path</dt><dd>{connectionPathLabel(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr)}</dd></div>
+            <div className="vmax-glass-card" title={connectionPathWhy(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr)}><dt>Path</dt><dd>{connectionPathLabel(telemetry.connection_path, telemetry.relayed)}</dd></div>
             <div className="vmax-glass-card"><dt>Ping</dt><dd>{telemetry.rtt_ms.toFixed(1)} ms</dd></div>
             <div className="vmax-glass-card"><dt>FPS</dt><dd>{hardware.fps}</dd></div>
             <div className="vmax-glass-card"><dt>Bitrate</dt><dd>{bitrate} Mbps</dd></div>

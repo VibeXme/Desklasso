@@ -599,7 +599,8 @@ async fn probe(
     let mut start = 0;
     let deadline = tokio::time::sleep(sockets.window);
     tokio::pin!(deadline);
-    // Prefer IPv6 when both sides have it: an IPv4 answer waits a moment for one.
+    // The first answer is the shortest way, so a network both are in wins at once. Over the internet
+    // IPv6 is preferred when both sides have it: a public IPv4 answer waits a moment for one.
     let has_ipv6 = |list: &[SocketAddr]| list.iter().any(|addr| is_global(addr.ip()));
     let both_ipv6 = has_ipv6(&local.direct) && has_ipv6(&remote.direct);
     let mut ipv4: Option<(Direct, usize)> = None;
@@ -680,7 +681,7 @@ async fn probe(
                     seen.lock().unwrap().hit(index, Some(observed));
                     if !host { continue; }
                     let found = (Direct { host: observed, client: from }, index);
-                    if from.is_ipv6() || !both_ipv6 {
+                    if from.is_ipv6() || !both_ipv6 || crate::stun::is_nearby(from.ip()) {
                         return Ok(Some(found));
                     }
                     if ipv4.is_none() {

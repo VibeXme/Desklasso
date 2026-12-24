@@ -177,7 +177,7 @@ async function showStats() {
   const pair = report.find((entry) => entry.id === route) ?? report.find((entry) => entry.type === "candidate-pair" && entry.nominated && entry.state === "succeeded");
   if (!now) return;
   const ends = [pair?.localCandidateId, pair?.remoteCandidateId].map((id) => report.find((entry) => entry.id === id)?.candidateType);
-  const path = ends.includes("relay") ? "RELAY" : ends[1] === "host" ? "LAN" : "P2P";
+  const path = ends.includes("relay") ? "RELAY" : ends[1] === "host" ? "DIRECT LAN" : "DIRECT P2P";
   const since = (name) => (now[name] ?? 0) - (previous?.[name] ?? 0);
   const per = (sum, count) => since(count) > 0 ? (1000 * since(sum)) / since(count) : null;
   const ms = (value) => value === null || value === undefined ? "-" : `${value.toFixed(0)} ms`;

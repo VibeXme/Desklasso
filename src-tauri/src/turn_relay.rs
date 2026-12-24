@@ -206,7 +206,7 @@ pub(crate) struct RelayPlan {
     pub turnix: Option<String>,
     /// Metered `(app name, API key)` (free tier, no card).
     pub metered: Option<(String, String)>,
-    /// Self-hosted `vmax-relay udp` as `(host:port, shared secret)`.
+    /// Self-hosted `desklasso-relay udp` as `(host:port, shared secret)`.
     pub custom_relay: Option<(String, String)>,
     /// "Force Custom Relay": try the self-hosted relay before Cloudflare.
     pub prefer_custom: bool,
