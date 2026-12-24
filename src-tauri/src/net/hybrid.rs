@@ -1,4 +1,6 @@
 //! Persistent, authenticated room with separate transport and queues per viewer.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) mod benchmark;
 pub(crate) mod motion;
 pub(crate) mod raw;
 mod rtc;
@@ -1196,14 +1198,20 @@ fn track_min_rtt(min: &mut Option<Duration>, window: &mut Option<RttWindow>, rtt
     }
 }
 
-/// AV1 comes last: only a host that chose it in its settings moves it to the front.
+/// AV1, H.265, H.264, leaving out what the viewer or its link can't take. A viewer whose own
+/// player can't decode AV1 names it last, and it stays there for a host that picked AV1.
 fn supported_codecs(offered: Vec<VideoCodec>, av1: bool) -> Vec<VideoCodec> {
     let mut codecs = Vec::with_capacity(3);
+    let av1 = av1 && offered.contains(&VideoCodec::Av1);
+    let first = offered.first() == Some(&VideoCodec::Av1);
+    if av1 && first {
+        codecs.push(VideoCodec::Av1);
+    }
     if offered.contains(&VideoCodec::Hevc) {
         codecs.push(VideoCodec::Hevc);
     }
     codecs.push(VideoCodec::H264);
-    if av1 && offered.contains(&VideoCodec::Av1) {
+    if av1 && !first {
         codecs.push(VideoCodec::Av1);
     }
     codecs
@@ -1339,8 +1347,10 @@ pub(crate) async fn run_host(
                     let hevc = slots.iter().flatten().filter(|peer| peer.active)
                         .all(|peer| peer.codecs.contains(&VideoCodec::Hevc));
                     let mut codecs = if hevc { vec![VideoCodec::Hevc, VideoCodec::H264] } else { vec![VideoCodec::H264] };
-                    if count > 0 && slots.iter().flatten().filter(|peer| peer.active).all(|peer| peer.codecs.contains(&VideoCodec::Av1)) {
-                        codecs.push(VideoCodec::Av1);
+                    let every = |test: fn(&Player) -> bool| slots.iter().flatten().filter(|peer| peer.active).all(test);
+                    if count > 0 && every(|peer| peer.codecs.contains(&VideoCodec::Av1)) {
+                        let first = every(|peer| peer.codecs.first() == Some(&VideoCodec::Av1));
+                        codecs.insert(if first { 0 } else { codecs.len() }, VideoCodec::Av1);
                     }
                     let mut ceiling = room.ceiling(&slots);
                     // Fixed never lowers the picture for the link: only the pause answers a queue.
@@ -1925,9 +1935,11 @@ mod tests {
     }
 
     #[test]
-    fn av1_is_offered_last_and_only_where_the_link_carries_it() {
+    fn av1_goes_first_unless_the_viewer_or_the_link_says_no() {
         use VideoCodec::{Av1, H264, Hevc};
-        assert_eq!(supported_codecs(vec![Av1, Hevc, H264], true), [Hevc, H264, Av1]);
+        assert_eq!(supported_codecs(vec![Av1, Hevc, H264], true), [Av1, Hevc, H264]);
+        assert_eq!(supported_codecs(vec![Hevc, H264, Av1], true), [Hevc, H264, Av1]);
+        assert_eq!(supported_codecs(vec![Av1, H264], true), [Av1, H264]);
         assert_eq!(supported_codecs(vec![Av1, Hevc, H264], false), [Hevc, H264]);
     }
 

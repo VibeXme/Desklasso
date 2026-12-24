@@ -25,3 +25,8 @@
 - App: 78 tests for addresses, port mapping and links pass, including a stand-in NAT-PMP router. Relay: 42 pass, including forwarding both ways on this PC, the speed limit, the limit on guesses and the open mode.
 - The relay's Docker build was broken before v8 (a source file was missing from it). The exact file list it copies now builds here; Docker itself is not on this PC.
 - **Needs other hardware:** a router with NAT-PMP, two PCs in one Tailscale, ZeroTier or WireGuard network, the systemd unit, `docker build`.
+
+## Phase 5: codecs, sound, statistics, benchmark
+- 33 tests for codecs, sound and the benchmark pass. Linux and Android type checks exit 0. Page: 84 tests pass, `tsc` clean. The stats line and the self-test button were looked at in a browser.
+- Benchmark on this PC (RTX 3050, H.265, 1080p60, debug build, nearly still screen): 0 of 600 frames dropped. Total p50 11.8, p95 14.1, p99 18.6 ms, of which encoding is 10.7 ms.
+- **Needs other hardware:** AV1 streaming (RTX 40, RX 7000 or Intel Arc as host; this PC cannot encode AV1), the voice-chat separation on a Linux host with PipeWire, `--benchmark` on Linux.

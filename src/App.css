@@ -1221,6 +1221,8 @@ html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file):
 .vmax-preview-menu { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: var(--vmax-radius); background: #000c; color: #fff; font-size: 12px; }
 .vmax-preview-menu span { padding: 6px 10px; border-radius: 8px; background: #ffffff12; }
 @media (max-width: 640px) { .vmax-preview-frame[data-device="phone"] { aspect-ratio: 19.5 / 9; border-width: 4px; border-radius: 18px; } }
+.vmax-preview-frame[data-device="phone"] .stream-stat-extra { display: none; }
+.vmax-preview-hud .stream-stats { font-size: 10.5px; }
 .vmax-preview-frame[data-device="phone"] .vmax-preview-tag { left: 50%; transform: translateX(-50%); bottom: 12px; }
 
 /* ---------- Other devices ---------- */

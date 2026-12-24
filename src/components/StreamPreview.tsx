@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, Maximize2, Monitor, Pipette, Smartphone, X } from "lucide-react";
 import type { CustomizationSettings } from "../types";
+import { StatsStrip } from "./StatsStrip";
 import { VmaXLogo } from "./VmaXLogo";
 
 interface StreamPreviewProps {
   customization: CustomizationSettings;
   onUpdate: (patch: Partial<CustomizationSettings>) => void;
-  resolutionLabel: string;
   framerate: number;
   bitrateMbps: number;
   /** Colours from the last stream's picture, or null before any stream. */
@@ -34,14 +34,18 @@ function useSampleStats(framerate: number, bitrateMbps: number, signal: Signal) 
   const scale = signal === "good" ? 1 : signal === "fair" ? 0.9 : 0.6;
   return {
     fps: Math.max(1, Math.round(framerate * scale) + (signal === "good" ? 0 : wobble(1, 3))),
-    ping: (signal === "good" ? 8 : signal === "fair" ? 34 : 92) + Math.abs(wobble(2, signal === "good" ? 2 : 9)),
-    delay: (signal === "good" ? 14 : signal === "fair" ? 41 : 118) + Math.abs(wobble(3, signal === "good" ? 3 : 12)),
+    rttMs: (signal === "good" ? 8 : signal === "fair" ? 34 : 92) + Math.abs(wobble(2, signal === "good" ? 2 : 9)),
+    codec: "H.265",
+    path: "DIRECT P2P",
+    encodeMs: 4.2 + wobble(3, 2) * 0.3,
+    decodeMs: 1.8 + wobble(5, 2) * 0.2,
+    lossPct: signal === "good" ? 0 : signal === "fair" ? 0.6 : 4.1,
     mbps: Math.max(0.5, bitrateMbps * scale + wobble(4, 1) * 0.4),
   };
 }
 
 /** The stream overlay with moving sample numbers, to tune it without connecting. */
-export function StreamPreview({ customization, onUpdate, resolutionLabel, framerate, bitrateMbps, streamPalette, onUseAccent }: StreamPreviewProps) {
+export function StreamPreview({ customization, onUpdate, framerate, bitrateMbps, streamPalette, onUseAccent }: StreamPreviewProps) {
   const [device, setDevice] = useState<Device>(() => (/Android|iPhone|iPad/i.test(navigator.userAgent) ? "phone" : "pc"));
   const [signal, setSignal] = useState<Signal>("good");
   const [open, setOpen] = useState(false);
@@ -66,11 +70,7 @@ export function StreamPreview({ customization, onUpdate, resolutionLabel, framer
               <>
                 <span className="stream-health" data-level={signal} />
                 {cause && <span className="stream-cause" data-level={signal}>{cause}</span>}
-                <span className="stream-stat"><b>{stats.fps}</b>FPS</span>
-                <span className="stream-stat"><b>{stats.ping}</b>ms ping</span>
-                <span className="stream-stat"><b>{stats.delay}</b>ms delay</span>
-                {device === "pc" && <span className="stream-stat stream-stat-extra"><b>{stats.mbps.toFixed(1)}</b>Mbps</span>}
-                {device === "pc" && <span className="stream-stat stream-stat-extra">{resolutionLabel} · Direct</span>}
+                <StatsStrip stats={stats} />
               </>
             ) : <VmaXLogo size={22} className="stream-logo" />}
             <ChevronDown size={20} style={{ transform: open ? "rotate(180deg)" : undefined }} />

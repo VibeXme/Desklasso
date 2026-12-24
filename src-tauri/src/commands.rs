@@ -58,6 +58,8 @@ mod linux_setup;
 
 #[cfg(target_os = "linux")]
 pub(crate) use host_linux::report_lines as linux_report_lines;
+#[cfg(target_os = "linux")]
+pub(crate) use host_linux::{BenchmarkPlayer, benchmark_film};
 
 /// `vmax --self-test`: prints what this Linux build can capture, encode and decode; 0 when it works.
 #[cfg(target_os = "linux")]
@@ -3481,9 +3483,9 @@ fn register_session<'a>(
                                 preferred_codecs.push(VideoCodec::Hevc444);
                             }
                             if display.is_some_and(|display| display.hevc_main10)
-                                && preferred_codecs.contains(&VideoCodec::Hevc)
+                                && let Some(hevc) = preferred_codecs.iter().position(|codec| *codec == VideoCodec::Hevc)
                             {
-                                preferred_codecs.insert(0, VideoCodec::HevcMain10);
+                                preferred_codecs.insert(hevc, VideoCodec::HevcMain10);
                             }
                             if let Ok(mut previous) = host_ctrl.client_display.lock() {
                                 *previous = display;
@@ -5043,6 +5045,16 @@ pub async fn report_client_capabilities(
     if !normalized.contains(&VideoCodec::H264) {
         normalized.push(VideoCodec::H264);
     }
+    // The page can decode AV1 where the faster built-in player can't: then H.265 stays first.
+    // Phones keep H.265 first as well: their AV1 player has never been tried on a real one.
+    if let Some(index) = normalized.iter().position(|codec| *codec == VideoCodec::Av1) {
+        #[cfg(target_os = "windows")]
+        let first = tokio::task::spawn_blocking(native_client::plays_av1).await.unwrap_or(false);
+        #[cfg(not(target_os = "windows"))]
+        let first = false;
+        let av1 = normalized.remove(index);
+        normalized.insert(if first { 0 } else { normalized.len() }, av1);
+    }
     if let Ok(mut guard) = state.client_codecs.lock() {
         *guard = normalized;
     }
@@ -5053,6 +5065,50 @@ pub async fn report_client_capabilities(
         send_viewer_codecs(&state, &tx);
     }
     Ok(())
+}
+
+/// The latency self-test in Settings. A session needs the same encoder, so not beside one.
+#[tauri::command]
+pub async fn run_benchmark(state: State<'_, AppState>) -> Result<String, String> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        static RUNNING: AtomicBool = AtomicBool::new(false);
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                RUNNING.store(false, Ordering::Release);
+            }
+        }
+        if get_network_snapshot(state).await?.role.is_some() {
+            return Err("Stop hosting or leave the stream first.".into());
+        }
+        if RUNNING.swap(true, Ordering::AcqRel) {
+            return Err("The test is already running.".into());
+        }
+        let _done = Done;
+        crate::net::hybrid::benchmark::run().await
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = state;
+        Err("The test needs a computer that can host.".into())
+    }
+}
+
+/// `--benchmark`: the same test in a terminal.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn print_benchmark() -> i32 {
+    println!("Filming this screen for 11 seconds…");
+    match tauri::async_runtime::block_on(crate::net::hybrid::benchmark::run()) {
+        Ok(text) => {
+            println!("{text}");
+            0
+        }
+        Err(error) => {
+            println!("{error}");
+            1
+        }
+    }
 }
 
 /// What this viewer can decode now, best first.

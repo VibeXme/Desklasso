@@ -189,16 +189,26 @@ pub(super) fn capture(
 ) -> Result<(), String> {
     gst::init().map_err(|e| e.to_string())?;
     let own_pid = std::process::id();
+    // An output's monitor holds Desklasso's voice chat too, which guests must not hear back. During
+    // a call each program is recorded on its own; outside one the monitor misses no short sound.
+    // shortcut: an output picked by hand keeps its monitor, since streams don't say where they play.
+    let separate = gst::ElementFactory::find("pipewiresrc").is_some() && dump().is_ok();
+    let but_us = Choice::AllBut { apps: vec![], discord: false };
+    let effective = || match choice {
+        Choice::Output(None) if separate && crate::voice::in_call() => &but_us,
+        _ => choice,
+    };
     let current = || -> Result<Vec<(u64, u64)>, String> {
-        match choice {
+        match effective() {
             Choice::Output(_) => Ok(Vec::new()),
-            _ => Ok(chosen(&streams_in(&dump()?), choice, own_pid, parent)),
+            choice => Ok(chosen(&streams_in(&dump()?), choice, own_pid, parent)),
         }
     };
-    let mut serials = current()?;
     let mut processor = HostAudioProcessor::new(RNNOISE_SAMPLE_RATE, 2, channels, true);
     let mut announced = false;
     loop {
+        let choice = effective();
+        let serials = current()?;
         let pipeline = gst::parse_launch(&description(choice, &serials))
             .map_err(|e| format!("{e}. Install the GStreamer \"good\" plugins and gstreamer1.0-pipewire."))?
             .downcast::<gst::Pipeline>()
@@ -247,7 +257,7 @@ pub(super) fn capture(
                 }
                 if Instant::now() >= next_check {
                     next_check = Instant::now() + Duration::from_secs(1);
-                    if current().is_ok_and(|now| now != serials) {
+                    if effective() != choice || current().is_ok_and(|now| now != serials) {
                         return Ok(true);
                     }
                 }
@@ -256,7 +266,7 @@ pub(super) fn capture(
         })();
         let _ = pipeline.set_state(gst::State::Null);
         match result {
-            Ok(true) => serials = current()?,
+            Ok(true) => {}
             Ok(false) => return Ok(()),
             Err(error) => return Err(error),
         }

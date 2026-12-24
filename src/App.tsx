@@ -1733,7 +1733,6 @@ export function App() {
                 <StreamPreview
                   customization={config.customization}
                   onUpdate={updateCustomization}
-                  resolutionLabel={config.video.resolution === "native" ? "Native" : config.video.resolution}
                   framerate={config.video.framerate}
                   bitrateMbps={config.video.bitrateMbps}
                   streamPalette={streamPalette}

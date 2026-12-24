@@ -59,6 +59,7 @@ import { FramePresenter } from "../lib/framePresenter";
 import { DecoderHealth } from "../lib/decodeHealth";
 import { buildDiagnosticsReport, codecFromPipeline } from "../lib/diagnostics";
 import { DiagnosticsButtons } from "./DiagnosticsButtons";
+import { StatsStrip } from "./StatsStrip";
 import type { StreamHealth } from "../lib/streamHealth";
 import { useStreamHealth } from "../lib/useStreamHealth";
 import { sessionReport } from "../lib/streamHealth";
@@ -2397,7 +2398,6 @@ export function StreamViewer({
     parsecTelemetry?.pipelineLabel ||
     `${shownCodecLabel} ${displayWidth}x${displayHeight}`;
 
-  const activeResolution = displayHeight > 0 ? `${displayWidth}×${displayHeight}` : "—";
   const { fps: averageFps, health: measuredHealth, events: problems, session } = useStreamHealth(connected && hasFirstFrame && !inputBlocked, {
     captureFps,
     framesReceived: videoFramesReceived,
@@ -2684,14 +2684,10 @@ export function StreamViewer({
               <>
                 <span className="stream-health" data-level={health.level} role="img" aria-label={`Stream: ${health.label}`} title={health.text} />
                 {health.level !== "good" && <span className="stream-cause" data-level={health.level}>{health.label}</span>}
-                <span className="stream-stat"><b>{displayFps ?? "—"}</b>FPS</span>
-                <span className="stream-stat"><b>{pingMs > 0 ? Math.round(pingMs) : "—"}</b>ms ping</span>
-                <span className="stream-stat" title="Encode + one-way network + decode">
-                  <b>{displayPipelineMs !== null ? Math.round(displayPipelineMs) : "—"}</b>ms delay
-                </span>
-                <span className="stream-stat stream-stat-loss"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
-                <span className="stream-stat stream-stat-extra"><b>{displayBitrateMbps.toFixed(1)}</b>Mbps</span>
-                <span className="stream-stat stream-stat-extra" title={pathWhy}>{activeResolution} · {pathLabel}</span>
+                <StatsStrip stats={{
+                  codec: shownCodecLabel, path: pathLabel, pathWhy, fps: displayFps ?? null, encodeMs: displayEncodeMs,
+                  rttMs: pingMs > 0 ? pingMs : null, decodeMs: displayDecodeMs, lossPct: packetLossPct ?? null, mbps: displayBitrateMbps,
+                }} />
               </>
             )}
             {(gaming || !showTelemetryPill) && <>
@@ -2739,7 +2735,7 @@ export function StreamViewer({
                   )}
                 </div>
               </div>
-              {/* The bar above already shows these four unless it is hidden or compact. */}
+              {/* The bar above already shows most of these unless it is hidden or compact. */}
               {(gaming || !showTelemetryPill) && (
                 <dl className="stream-tiles">
                   {row("FPS", displayFps ?? "—", "Frames drawn per second")}
@@ -2750,6 +2746,7 @@ export function StreamViewer({
               )}
               <dl className="stream-details">
                 {row("Picture", parsecFormatString)}
+                {!gaming && showTelemetryPill && row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
                 {row("Connection", pathLabel, pathWhy)}
                 {row("Bitrate", `${displayBitrateMbps.toFixed(1)} Mbps`)}
                 {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}

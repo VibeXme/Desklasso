@@ -232,6 +232,19 @@ struct Pending {
 }
 
 impl RawLink {
+    /// A host's and a viewer's end inside this computer, for the benchmark and the tests.
+    #[cfg(any(test, target_os = "windows", target_os = "linux"))]
+    pub(super) async fn local_pair() -> Result<(Self, Self)> {
+        let sender = UdpSocket::bind("127.0.0.1:0").await?;
+        let receiver = UdpSocket::bind("127.0.0.1:0").await?;
+        let sender_addr = sender.local_addr()?;
+        let receiver_addr = receiver.local_addr()?;
+        tokio::try_join!(
+            Self::new(sender, receiver_addr, [1; 32], [2; 32], true),
+            Self::new(receiver, sender_addr, [2; 32], [1; 32], false),
+        )
+    }
+
     pub(super) async fn new(
         socket: UdpSocket,
         peer_addr: SocketAddr,
@@ -1271,14 +1284,7 @@ mod tests {
     use crate::protocol::VideoCodec;
 
     async fn loopback_pair() -> Result<(RawLink, RawLink)> {
-        let sender = UdpSocket::bind("127.0.0.1:0").await?;
-        let receiver = UdpSocket::bind("127.0.0.1:0").await?;
-        let sender_addr = sender.local_addr()?;
-        let receiver_addr = receiver.local_addr()?;
-        tokio::try_join!(
-            RawLink::new(sender, receiver_addr, [1; 32], [2; 32], true),
-            RawLink::new(receiver, sender_addr, [2; 32], [1; 32], false),
-        )
+        RawLink::local_pair().await
     }
 
     /// The viewer's address changes, as when a phone moves from Wi-Fi to 5G: the host follows

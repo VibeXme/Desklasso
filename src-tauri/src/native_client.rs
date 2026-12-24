@@ -14,7 +14,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{
-        CloseHandle, DXGI_STATUS_OCCLUDED, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT,
+        CloseHandle, DXGI_STATUS_OCCLUDED, E_POINTER, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT,
         WAIT_OBJECT_0, WPARAM,
     },
     Graphics::{
@@ -327,9 +327,9 @@ fn create_child(parent: HWND) -> windows_core::Result<HWND> {
     }
 }
 
-struct MediaFoundation;
+pub(crate) struct MediaFoundation;
 impl MediaFoundation {
-    fn start() -> windows_core::Result<Self> {
+    pub(crate) fn start() -> windows_core::Result<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
@@ -798,6 +798,74 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
     }
 }
 
+/// Whether this PC's graphics card decodes AV1 for the built-in player. Windows gets its AV1
+/// decoder from the Store, so a card that can may still have none.
+pub fn plays_av1() -> bool {
+    static PLAYS: OnceLock<bool> = OnceLock::new();
+    *PLAYS.get_or_init(|| {
+        let format = Format { codec: VideoCodec::Av1, width: 1920, height: 1080, full_range: true };
+        let tried = MediaFoundation::start().and_then(|_mf| {
+            let (device, _) = video_device()?;
+            Decoder::new(&device, format).map(drop)
+        });
+        tracing::info!(problem = tried.as_ref().err().map(tracing::field::display), "AV1 in the built-in player");
+        tried.is_ok()
+    })
+}
+
+/// The graphics card's device, able to decode video.
+fn video_device() -> windows_core::Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let (mut device, mut context) = (None, None);
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            Default::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+    }
+    match (device, context) {
+        (Some(device), Some(context)) => {
+            unsafe {
+                let _ = context.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+            }
+            Ok((device, context))
+        }
+        _ => Err(windows_core::Error::from_hresult(E_POINTER)),
+    }
+}
+
+/// The player's decoder without a window, for the benchmark.
+pub(crate) struct BenchmarkPlayer {
+    decoder: Decoder,
+    _device: ID3D11Device,
+    // Last, so Media Foundation is still there while the others close.
+    _media: MediaFoundation,
+}
+
+impl BenchmarkPlayer {
+    pub(crate) fn new(codec: VideoCodec, (width, height): (u32, u32)) -> Result<Self, String> {
+        let open = || {
+            let media = MediaFoundation::start()?;
+            let (device, _) = video_device()?;
+            let decoder = Decoder::new(&device, Format { codec, width, height, full_range: true })?;
+            Ok(Self { decoder, _device: device, _media: media })
+        };
+        open().map_err(|error: windows_core::Error| error.to_string())
+    }
+
+    /// The pictures that came out, by number: this one, or none yet.
+    pub(crate) fn decode(&mut self, frame: &ReassembledFrame) -> Result<Vec<u32>, String> {
+        let picture = self.decoder.decode(frame).map_err(|error| error.to_string())?;
+        Ok(picture.map(|_| frame.frame_id).into_iter().collect())
+    }
+}
+
 struct Decoder {
     transform: IMFTransform,
     _manager: IMFDXGIDeviceManager,
@@ -993,24 +1061,7 @@ struct Renderer {
 impl Renderer {
     fn new(hwnd: HWND) -> windows_core::Result<Self> {
         unsafe {
-            let mut device = None;
-            let mut context = None;
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                Default::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let device = device.unwrap();
-            let context = context.unwrap();
-            let _ = context
-                .cast::<ID3D11Multithread>()?
-                .SetMultithreadProtected(true);
+            let (device, context) = video_device()?;
             let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
             let factory: IDXGIFactory2 = adapter.GetParent()?;
             let mut allow_tearing = windows_core::BOOL(0);

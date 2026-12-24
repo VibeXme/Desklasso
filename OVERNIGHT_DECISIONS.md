@@ -35,3 +35,12 @@
 - **The relay program is now called `desklasso-relay`.** The settings and environment names did not change, so running servers keep working after the file is replaced.
 - **The relay still needs a secret unless `--open` is given.** An open one only sends to peers that wrote to it first; otherwise anyone could use it to flood a stranger.
 - **Over the limit means dropped packets, not a closed stream.** Desklasso already lowers its bitrate when packets get lost.
+
+## Phase 5: codecs, sound, statistics, benchmark
+- **AV1 goes first only where the fast path can play it.** The order is AV1, H.265, H.264. A Windows viewer puts AV1 first after its built-in player really opened an AV1 decoder; otherwise it names AV1 last. Without that check, a PC missing Microsoft's AV1 decoder would fall back to the slower page player. Phones and Linux keep H.265 or H.264 first, because AV1 was never tried there.
+- **The host only encodes AV1 in hardware.** No such encoder means H.265, then H.264. Browser guests and several guests at once still get what all of them can play.
+- **10-bit H.265 now sits beside H.265 in the order**, not ahead of AV1.
+- **HDR needed nothing new.** The host already turns an HDR screen into a normal picture and says so.
+- **Voice chat stays out of the shared sound.** Windows already did this for the usual device; it now also does when that device was picked by name. Linux records each program on its own, but only during a voice chat: outside one, the plain recording misses no short sound. Limit: another output picked by hand still carries the voices if voice chat plays there.
+- **One stats line for everything:** codec, path, FPS, encode, RTT, decode, loss, bitrate. A narrow screen keeps FPS, RTT and loss. "Delay" and the resolution moved into the panel under it.
+- **The benchmark uses session code from end to end**, over the encrypted direct link between two local sockets. Its first second (opening the encoder and decoder) is not counted. On Wayland it films a test picture, since the desktop would ask before sharing the screen.

@@ -712,6 +712,9 @@ pub fn run() {
         if std::env::args_os().any(|arg| arg == "--self-test") {
             std::process::exit(commands::linux_self_test());
         }
+        if std::env::args_os().any(|arg| arg == "--benchmark") {
+            std::process::exit(commands::print_benchmark());
+        }
     }
     #[cfg(target_os = "windows")]
     if std::env::args_os().any(|arg| arg == nvprefs::HELPER_ARG) {
@@ -721,6 +724,11 @@ pub fn run() {
     if std::env::args_os().any(|arg| arg == "--self-test") {
         attach_console();
         std::process::exit(report::windows_self_test());
+    }
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().any(|arg| arg == "--benchmark") {
+        attach_console();
+        std::process::exit(commands::print_benchmark());
     }
     // Not under `tauri dev`, which would lose track of the relaunched process.
     #[cfg(target_os = "windows")]
@@ -913,6 +921,7 @@ pub fn run() {
             commands::notify_if_away,
             commands::save_diagnostics,
             report::finish_report,
+            commands::run_benchmark,
             report::note_page_problem,
             commands::set_viewer_label,
             commands::account_friends,

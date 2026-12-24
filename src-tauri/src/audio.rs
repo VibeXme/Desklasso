@@ -562,6 +562,13 @@ pub fn start_host_audio_capture(
         .spawn(move || {
             // Viewers drop packets whose number goes back, so it has to survive a restart.
             let sequence = Arc::new(AtomicU32::new(1));
+            // Windows records one whole device or everything but one program. The usual device is what
+            // that second way hears, so picking it by name must not add Desklasso's voice chat.
+            // shortcut: another device picked by hand still carries it, if voice chat plays there.
+            #[cfg(target_os = "windows")]
+            let output_id = output_id.filter(|id| {
+                cpal::default_host().default_output_device().and_then(|device| device.id().ok()).is_none_or(|usual| usual.to_string() != *id)
+            });
             #[cfg(target_os = "windows")]
             if exclude_discord || !exclude_apps.is_empty() || process_id.is_some() || output_id.is_none() {
                 keep_capturing(&stop_worker, &init_tx, || {

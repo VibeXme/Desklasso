@@ -240,9 +240,11 @@
 .stream-problems li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
 .stream-problems time { color: var(--vmax-muted); font-variant-numeric: tabular-nums; }
 .stream-problems small { display: block; color: var(--vmax-muted); }
-.stream-stat { display: inline-flex; align-items: baseline; gap: 4px; color: #aeb7bc; font-weight: 500; }
+.stream-stats { display: flex; align-items: baseline; font: 500 12px ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.stream-stat { display: inline-flex; align-items: baseline; gap: 4px; padding: 0 7px; border-left: 1px solid #ffffff2e; color: #a8a8a8; }
+.stream-stat:first-child { border-left: 0; }
 /* A fixed number width keeps the bar from resizing: on Windows each resize repaints the video under it. */
-.stream-stat b { min-width: 3ch; color: #f5f6f8; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.stream-stat b { min-width: 4ch; color: #f5f5f5; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
 .stream-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .stream-tiles > div { padding: 5px 7px; border-radius: var(--vmax-radius); background: var(--vmax-card); }
 .stream-tiles dt, .stream-details dt { color: var(--vmax-muted); font-size: 11px; }
@@ -310,8 +312,9 @@
   .stream-problems { max-height: 5.5rem; }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .stream-stat-extra { display: none; }
+  .stream-stat { padding: 0 6px; }
 }
 /* The health dot and its label still flag a lossy connection. */
 @media (max-width: 430px) {

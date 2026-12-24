@@ -9,7 +9,7 @@ use std::{
     num::NonZeroU32,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -69,6 +69,20 @@ pub async fn set_app_keys(app: tauri::AppHandle, talk: Option<u32>, overlay: boo
 /// How loud each person is here, 1 being as sent. Missing means 1.
 type Volumes = Arc<Mutex<HashMap<u8, f32>>>;
 
+/// Voice chats open on this device now, whose sound a host must not send back to its guests.
+static CALLS: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(target_os = "linux")]
+pub(crate) fn in_call() -> bool {
+    CALLS.load(Ordering::Relaxed) > 0
+}
+
+impl Drop for Voice {
+    fn drop(&mut self) {
+        CALLS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub struct Voice {
     incoming: SyncSender<(u8, AudioPacket)>,
     muted: Arc<AtomicBool>,
@@ -100,6 +114,7 @@ impl Voice {
             }
             Err(error) => (None, Some(error)),
         };
+        CALLS.fetch_add(1, Ordering::Relaxed);
         (Self { incoming, muted, deafened, volumes, _microphone: microphone }, problem)
     }
 
