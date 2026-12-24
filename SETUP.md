@@ -86,7 +86,7 @@ Free up to 1,000 GB a month, but Cloudflare asks for a payment card before turni
 
 1. Both PCs run the same Desklasso version.
 2. The host presses **Host** and sends the invite. The friend pastes it and presses **Join Stream**.
-3. Open the overlay. **Direct IPv6** or **Direct IPv4** is best. **Relay** means the backup is working.
+3. Open the overlay. **Direct LAN**, **Direct P2P** or **Direct Mesh** is best. **Relay** means the backup is working.
 4. If the host is on 2.4 GHz Wi-Fi: use Ethernet or 5 GHz. A relay can't fix bad Wi-Fi.
 
 ## Admin Console

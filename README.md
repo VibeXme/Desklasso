@@ -158,7 +158,7 @@ Desklasso is built for Wi-Fi that isn't perfect, and for playing over the intern
 - **Bitrate that backs off.** When the link fills up, Desklasso lowers the bitrate to keep your ping down, down to 1 Mbps on a very slow link, then climbs back.
 - **Steadier far away with a free relay.** Guests never set anything up. On the host, a free relay account takes about three minutes. The [away from home guide](https://vibexme.github.io/Desklasso/away.html) shows how, and the [setup guide](SETUP.md) covers every optional step, including a self-hosted relay.
 
-The overlay shows how the two devices found each other: **Direct IPv6** or **Direct IPv4** is the best case, and **Relay** means the backup is carrying the stream.
+The overlay shows how the two devices found each other: **Direct LAN**, **Direct P2P** (over the internet) or **Direct Mesh** (Tailscale, ZeroTier or WireGuard) is the best case, and **Relay** means the backup is carrying the stream.
 
 ## Security and privacy
 
