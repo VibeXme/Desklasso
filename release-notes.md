@@ -1,3 +1,19 @@
+## Desklasso 8.0.0
+
+**Friends can join from a web browser, without installing anything.** Checked in automatic tests and on one Windows PC, not yet between two real PCs.
+- Browser guests: on the Host page open "One-time link", choose "Browser (no install)" and send the link. Made for Chrome, Edge, Firefox and Safari, also on iPhone, iPad and Mac. So far only tried in Chrome's engine. Your permissions, your approval and the link's end time work as they do for the app.
+- Picture and input go directly to the browser guest. The page itself comes through Cloudflare, so use the app on both sides for anything sensitive.
+- Ctrl+Shift+Backspace takes control back from every guest at once, on Windows and Linux.
+- Linux on Wayland: push-to-talk and the overlay key can work while a game is in front. Your desktop asks once. Accented letters can be typed on Sway and Hyprland when `wtype` is installed. Not tried on real desktops yet.
+- Connections: home, Tailscale, ZeroTier, WireGuard and internet addresses are tried at the same time, and more routers can open a port by themselves. One badge says which path is used.
+- AV1 video is used first when both PCs handle it in hardware (Windows). Without it, nothing changes.
+- Your friends' voices no longer come back to them through the shared computer sound when that output was picked by name, and on Linux with PipeWire.
+- New speed test under Settings, General, Troubleshoot: streams your screen to itself and shows how long each step takes. In a terminal: `--benchmark`. `--self-test` now works on Windows too.
+- "Copy diagnostics" gives one report with addresses, names, codes and folders removed.
+- Your own relay is now called `desklasso-relay` and can have a speed limit. Your old settings keep working.
+- This page now has `SHA256SUMS.txt`, and the files for WinGet, Arch and Flatpak in `Desklasso-Packages.tar.gz`.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
 ## Desklasso 7.17.0
 
 **Invite links you can tap in any chat, and a round of fixes for buttons and pop-ups.** Checked on test pages and in automatic tests, not yet between two real PCs.
