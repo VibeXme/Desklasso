@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import "./App.css";
 import { AdminPrompts } from "./components/AdminPrompts";
+import { ExtraDisplay, type DisplayDriver } from "./components/ExtraDisplay";
 import { HostingDashboard } from "./components/HostingDashboard";
 import { HostSetup } from "./components/HostSetup";
 import { ConnectionCheck } from "./components/ConnectionCheck";
@@ -336,7 +337,7 @@ export function App() {
   }, [captureDisplay, matchViewerDisplay]);
   /** Saved, because a PC without a monitor hosts again by itself after a restart. */
   const [virtualDisplay, setVirtualDisplay] = useState(() => localStorage.getItem("vmax.virtualDisplay") === "1");
-  const [virtualDriver, setVirtualDriver] = useState(false);
+  const [virtualDriver, setVirtualDriver] = useState<DisplayDriver>("missing");
   const [hostOnlyInput, setHostOnlyInput] = useState(() => storedFlag("vmax.hostOnlyInput"));
   const [guestControllerOnly, setGuestControllerOnly] = useState(() => storedFlag("vmax.guestControllerOnly"));
   // One person at a time on the keyboard and mouse, the host first.
@@ -374,7 +375,7 @@ export function App() {
   const [displayError, setDisplayError] = useState("");
 
   const findVirtualDriver = useCallback(async () => {
-    setVirtualDriver(await invoke<string>("virtual_display").catch(() => "missing") !== "missing");
+    setVirtualDriver(await invoke<DisplayDriver>("virtual_display").catch(() => "missing" as const));
   }, []);
   // At once, because hosting can start by itself before anyone opens the Host page.
   useEffect(() => { if (hasTauriRuntime()) void findVirtualDriver(); }, [findVirtualDriver]);
@@ -757,7 +758,7 @@ export function App() {
       audio_output_id: config.audio.outputDeviceId || null,
       capture_display: captureDisplay || null,
       match_viewer_display: !!captureDisplay && matchViewerDisplay,
-      virtual_display: virtualDriver && virtualDisplay,
+      virtual_display: (virtualDriver === "on" || virtualDriver === "off") && virtualDisplay,
       host_only_input: hostOnlyInput,
       exclusive_input: exclusiveInput,
       direct_only: directOnly,
@@ -1639,18 +1640,10 @@ export function App() {
                       <input type="checkbox" checked={matchViewerDisplay} disabled={!captureDisplay || busy || isSessionActive}
                         onChange={(event) => setMatchViewerDisplay(event.target.checked)} />
                     </label>
-                    {/Windows/i.test(navigator.userAgent) && (virtualDriver ? (
-                      <label className="vmax-row">
-                        <span><strong>Virtual display</strong><small>A screen in the viewer’s size, only while they watch</small></span>
-                        <input type="checkbox" checked={virtualDisplay} disabled={busy || isSessionActive}
-                          onChange={(event) => { setVirtualDisplay(event.target.checked); localStorage.setItem("vmax.virtualDisplay", event.target.checked ? "1" : "0"); }} />
-                      </label>
-                    ) : (
-                      <div className="vmax-row">
-                        <span><strong>Virtual display</strong><small>Needs the free Virtual Display Driver. Refresh monitors after installing.</small></span>
-                        <button type="button" className="vmax-secondary" onClick={() => void openUrl("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest").catch((error) => setUiError(String(error)))}>Get driver</button>
-                      </div>
-                    ))}
+                    {/Windows/i.test(navigator.userAgent) && (
+                      <ExtraDisplay driver={virtualDriver} on={virtualDisplay} disabled={busy || isSessionActive} openUrl={openUrl} onError={setUiError}
+                        onChange={(on) => { setVirtualDisplay(on); localStorage.setItem("vmax.virtualDisplay", on ? "1" : "0"); }} />
+                    )}
                     <label className="vmax-row">
                       <span><strong>Host-only input</strong><small>Guests only watch</small></span>
                       <input type="checkbox" checked={hostOnlyInput} disabled={busy || isSessionActive}

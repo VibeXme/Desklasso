@@ -908,7 +908,7 @@ impl Room {
                 }
                 result = audio.recv() => {
                     if let Ok(packet) = result {
-                        let plays = self.state.0.slots.lock().unwrap()[index].as_ref().map_or(sound::PLAIN, |player| player.sound);
+                        let plays = self.state.0.slots.lock().ok().and_then(|slots| Some(slots[index].as_ref()?.sound)).unwrap_or(sound::PLAIN);
                         // Every packet comes twice, plain and compressed: each guest gets one of them.
                         if (plays != sound::PLAIN) == (packet.header.codec == crate::protocol::AudioCodec::Opus as u8) {
                             let packet = if plays >= sound::OPUS_COPIES { copies.pack(packet) } else { packet };

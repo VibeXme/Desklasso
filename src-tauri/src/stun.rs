@@ -408,17 +408,36 @@ pub async fn gather_candidates(
 
 
 /// Private IPv4 addresses (10/8, 172.16/12, 192.168/16) of every interface that is up, and every
-/// address in a mesh network: Tailscale's (100.64/10) are not private ones.
+/// address in a mesh network: Tailscale's (100.64/10) are not private ones. A cable straight to
+/// another computer has no router to give out addresses, so there both pick a 169.254 one.
 fn reachable_ipv4_addrs() -> Vec<IpAddr> {
     netdev::get_interfaces()
         .into_iter()
         .filter(|interface| interface.is_up() && !interface.is_loopback())
         .flat_map(|interface| {
             let mesh = is_mesh(&interface);
-            interface.ipv4.into_iter().map(|net| net.addr()).filter(move |ip| ip.is_private() || mesh)
+            let cable = is_cable(&interface);
+            interface.ipv4.into_iter().map(|net| net.addr()).filter(move |ip| ip.is_private() || mesh || cable && ip.is_link_local())
         })
         .map(IpAddr::V4)
         .collect()
+}
+
+/// A LAN port, or a USB cable: a phone sharing its connection over USB shows up as one as well.
+fn is_cable(interface: &netdev::Interface) -> bool {
+    use netdev::interface::types::InterfaceType::{Wireless80211, Wwanpp, Wwanpp2};
+    // Linux and Android call Wi-Fi adapters wlan0 or wlp3s0 when they don't give the type.
+    looks_physical(interface) && !matches!(interface.if_type, Wireless80211 | Wwanpp | Wwanpp2) && !interface.name.starts_with("wl")
+}
+
+/// Those of `peers` in a network one of this device's cables leads to.
+pub(crate) fn by_cable(peers: impl Iterator<Item = IpAddr>) -> Vec<IpAddr> {
+    let cables: Vec<_> = netdev::get_interfaces()
+        .into_iter()
+        .filter(|interface| interface.is_up() && is_cable(interface))
+        .flat_map(|interface| interface.ipv4)
+        .collect();
+    peers.filter(|peer| matches!(peer, IpAddr::V4(ip) if cables.iter().any(|net| net.contains(ip)))).collect()
 }
 
 fn is_mesh(interface: &netdev::Interface) -> bool {

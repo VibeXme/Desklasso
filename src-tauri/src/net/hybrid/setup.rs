@@ -604,6 +604,8 @@ async fn probe(
     let has_ipv6 = |list: &[SocketAddr]| list.iter().any(|addr| is_global(addr.ip()));
     let both_ipv6 = has_ipv6(&local.direct) && has_ipv6(&remote.direct);
     let mut ipv4: Option<(Direct, usize)> = None;
+    // With both a cable and Wi-Fi between them, Wi-Fi can answer first and still stutters more.
+    let cables = if host { crate::stun::by_cable(remote.direct.iter().map(|addr| canonical_addr(*addr).ip())) } else { Vec::new() };
     let mut nonce = [0; 8];
     getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     // Host only: client addresses seen on authenticated probes but not advertised (peer-reflexive),
@@ -681,10 +683,14 @@ async fn probe(
                     seen.lock().unwrap().hit(index, Some(observed));
                     if !host { continue; }
                     let found = (Direct { host: observed, client: from }, index);
-                    if from.is_ipv6() || !both_ipv6 || crate::stun::is_nearby(from.ip()) {
+                    if settles(from.ip(), &cables, both_ipv6) {
                         return Ok(Some(found));
                     }
-                    if ipv4.is_none() {
+                    // Two homes often use the same addresses, so the cable may not lead there at all.
+                    let held = ipv4.as_ref().map(|(held, _)| held.client.ip());
+                    if held.is_some_and(|held| !settles(held, &[], both_ipv6) && settles(from.ip(), &[], both_ipv6)) {
+                        ipv4 = Some(found);
+                    } else if held.is_none() {
                         ipv4 = Some(found);
                         let grace = tokio::time::Instant::now() + IPV6_GRACE;
                         if grace < deadline.deadline() {
@@ -694,6 +700,15 @@ async fn probe(
                 }
             }
         }
+    }
+}
+
+/// Whether this answer is taken at once instead of waiting a moment for a better way.
+fn settles(from: IpAddr, cables: &[IpAddr], both_ipv6: bool) -> bool {
+    if cables.is_empty() {
+        from.is_ipv6() || !both_ipv6 || crate::stun::is_nearby(from)
+    } else {
+        cables.contains(&from)
     }
 }
 
@@ -936,6 +951,15 @@ mod nat_prediction_tests {
 #[cfg(test)]
 mod peer_reflexive_tests {
     use super::*;
+
+    #[test]
+    fn a_cable_is_waited_for_when_wifi_answers_first() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let (usb, wifi, internet) = (ip("192.168.42.129"), ip("192.168.1.20"), ip("203.0.113.9"));
+        assert!(settles(usb, &[usb], false) && !settles(wifi, &[usb], false) && !settles(internet, &[usb], false));
+        assert!(settles(wifi, &[], true) && settles(internet, &[], false) && !settles(internet, &[], true));
+        assert!(crate::stun::by_cable([ip("203.0.113.9"), ip("2001:db8::1")].into_iter()).is_empty());
+    }
 
     #[tokio::test]
     async fn host_selects_a_client_address_it_only_saw_on_probes() {

@@ -108,7 +108,7 @@ There's no code and no approval, so use a strong password for your account.
 - **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, Desklasso uses the processor. Pick one in **Encode with** in host settings.
 - **HDR and 10-bit Windows desktops look right.** The host converts them to normal colour before encoding.
 - **The PC's sound comes with the picture.** Leave chosen apps out of it if you like.
-- **A screen that fits the viewer.** On Windows, a virtual screen in the viewer's size can exist just while they watch. It needs the free [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest).
+- **A phone, tablet or laptop as an extra display.** On Windows, a viewer's device can become one more screen in its own size while it watches, over USB, a LAN cable or Wi-Fi. It needs the free [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest) and Desklasso running as administrator. On Android, turn on USB tethering to use the cable.
 - **Watch any of the host's screens.** Switch while you stream with Ctrl+Shift+M, or Ctrl+Shift+D for the next one.
 
 **Control**
