@@ -35,3 +35,9 @@
 - `tests/packaging.test.ts`: 2 of 2. `winget validate` on the generated files: succeeded. The workflow and the Flatpak file parse as YAML, the metainfo as XML.
 - The packaging and checksum step was run twice on this PC with stand-in files: same bytes both times, `sha256sum -c` passes.
 - **Needs other hardware or accounts:** `flatpak-builder` (Linux), `makepkg` (Arch), a real `winget install --manifest` after the release exists, Azure signing with a paid account, one full run of the release workflow.
+
+## Final checks
+- Full Rust suite: 497 passed, 1 failed, 24 ignored. The one that failed (`concurrent_direct_and_relay_streams_survive_repeated_frame_gaps`) measures timing; alone, it and the other timing tests passed 3 times out of 3.
+- Relay 42 of 42. Page 86 of 86, `tsc` clean, page build done. Linux and Android type checks exit 0.
+- `vmax.exe --self-test`: exit 0. `vmax.exe --benchmark` **crashed** the first time (the main thread's stack was too small; its test ran on a bigger one). It now runs on a worker thread: 0 of 600 frames dropped, exit 0.
+- `cargo clippy --lib`: fails with 93 errors for `unwrap` and `expect`, 2 of them on lines from v8 that follow the style of their file. It failed before v8 as well.

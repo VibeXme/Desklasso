@@ -275,7 +275,7 @@ fn scrub_token(token: &str, before: &str) -> String {
         return format!("<email>{tail}");
     }
     // A browser writes its version like an address: Chrome/131.0.0.0.
-    let version = bare.ends_with(".0.0.0") && before.ends_with(|c: char| c == '/');
+    let version = bare.ends_with(".0.0.0") && before.ends_with('/');
     if !version && is_address(bare) {
         return format!("<ip>{tail}");
     }

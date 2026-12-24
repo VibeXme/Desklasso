@@ -5099,7 +5099,9 @@ pub async fn run_benchmark(state: State<'_, AppState>) -> Result<String, String>
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn print_benchmark() -> i32 {
     println!("Filming this screen for 11 seconds…");
-    match tauri::async_runtime::block_on(crate::net::hybrid::benchmark::run()) {
+    // On a worker, like a real session: the main thread's stack on Windows is too small for a stream.
+    let result = tauri::async_runtime::block_on(tauri::async_runtime::spawn(crate::net::hybrid::benchmark::run()));
+    match result.unwrap_or_else(|error| Err(error.to_string())) {
         Ok(text) => {
             println!("{text}");
             0

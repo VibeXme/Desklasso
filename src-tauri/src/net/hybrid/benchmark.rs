@@ -200,7 +200,7 @@ fn summary(film: &Film, shown: &HashMap<u32, (Instant, Instant)>, from: Instant,
     let counted: Vec<&Shot> = film.shots.iter().filter(|shot| shot.start >= from).collect();
     let whole: Vec<_> = counted.iter().filter_map(|shot| Some((*shot, shot.encoded?, shown.get(&shot.id)?))).collect();
     let filmed = film.shots.last().zip(film.shots.first()).map_or(0.0, |(last, first)| (last.start - first.start).as_secs_f64()).max(0.001);
-    let row = |name: &str, time: &dyn Fn(&Shot, Instant, &(Instant, Instant)) -> Duration| {
+    let row = |name: &str, time: fn(&Shot, Instant, &(Instant, Instant)) -> Duration| {
         let [p50, p95, p99] = percentiles(whole.iter().map(|(shot, encoded, seen)| time(shot, *encoded, seen)).collect());
         format!("{name:<10}{p50:>8.2}{p95:>8.2}{p99:>8.2}\n")
     };
@@ -215,11 +215,11 @@ fn summary(film: &Film, shown: &HashMap<u32, (Instant, Instant)>, from: Instant,
         counted.len(),
         "", "p50", "p95", "p99",
     );
-    text += &row("capture", &|shot, _, _| shot.captured - shot.start);
-    text += &row("encode", &|shot, encoded, _| encoded - shot.captured);
-    text += &row("transport", &|_, encoded, seen| seen.0.saturating_duration_since(encoded));
-    text += &row("decode", &|_, _, seen| seen.1 - seen.0);
-    text += &row("total", &|shot, _, seen| seen.1 - shot.start);
+    text += &row("capture", |shot, _, _| shot.captured - shot.start);
+    text += &row("encode", |shot, encoded, _| encoded - shot.captured);
+    text += &row("transport", |_, encoded, seen| seen.0.saturating_duration_since(encoded));
+    text += &row("decode", |_, _, seen| seen.1 - seen.0);
+    text += &row("total", |shot, _, seen| seen.1 - shot.start);
     text + "\nBoth ends ran on this computer: a real session adds half the ping, and the wait for each screen's refresh."
 }
 
