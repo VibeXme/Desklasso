@@ -50,7 +50,7 @@ export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: 
     let everywhere = false;
     void invoke<boolean>("set_app_keys", { talk: talking ? keyboardCodeToAtScancode(talkKey) : null, overlay: true })
       .then((heard) => { everywhere = heard; }).catch(() => {});
-    // shortcut: on Wayland the keys only work while Desklasso is in front; it keeps the others from apps.
+    // On Wayland the desktop may hear three of them too. It keeps those keys, so none counts twice.
     const talk = (down: boolean) => void invoke("push_to_talk_down", { down }).catch(() => {});
     const key = (event: KeyboardEvent) => {
       const plain = !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
@@ -66,6 +66,7 @@ export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: 
         event.stopImmediatePropagation();
         if (!event.repeat) overlay.current("open");
       }
+      if (down && event.ctrlKey && event.shiftKey && !event.altKey && event.code === "Backspace" && !event.repeat) void invoke("take_input_back").catch(() => {});
     };
     const away = () => { if (!everywhere) talk(false); };
     window.addEventListener("keydown", key, true);

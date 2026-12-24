@@ -356,6 +356,11 @@ export function App() {
     storeFlag("vmax.guestControllerOnly", guestControllerOnly);
     storeFlag("vmax.everyoneControls", !exclusiveInput);
   }, [hostOnlyInput, guestControllerOnly, exclusiveInput]);
+  useEffect(() => {
+    if (!hasTauriRuntime()) return;
+    const taken = listen("vmax://input-taken-back", () => setHostOnlyInput(true));
+    return () => void taken.then((stop) => stop());
+  }, []);
   const [viewerRequest, setViewerRequest] = useState<{ pin: string | null } | null>(null);
   const [pairingPin, setPairingPin] = useState<string | null>(null);
   /** Guests waiting for a yes to change the shown screen, and guests that have it. */

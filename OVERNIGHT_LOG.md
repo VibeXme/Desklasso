@@ -16,3 +16,7 @@
 - Tried in a real Chromium on this PC: 1920x1080, H.264, RTT 2 to 4 ms, buffer 7 to 31 ms, decode 1 to 8 ms. Mouse, keys, wheel, on-screen controller, leaving and joining again work.
 - Full suite: 489 passed, 5 failed while another program used the CPU. The five measure timing; alone they passed 3 times out of 3.
 - **Needs other hardware:** Safari on iPhone and iPad, Firefox, a real controller in the browser, a guest on another network.
+
+## Phase 3: Linux Wayland
+- Windows: 14 input tests pass, including the new key. Linux: code and tests type-check from Windows; the repair-command test was copied out and passes.
+- **Needs a Linux PC:** the shortcut question on GNOME, KDE and Hyprland; `--self-test` on Wayland; typing é, ñ, ü through `wtype` on Sway or Hyprland. The Linux CI job runs the rest.

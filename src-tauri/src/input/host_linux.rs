@@ -85,6 +85,17 @@ pub fn prepare() -> Result<(), String> {
     with_devices(|_| Ok(())).map_err(|error| format!("{PERMISSION_HELP} ({error})"))
 }
 
+static GUEST_KEY: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Called before a key goes down for a guest.
+pub(super) fn typing_for_a_guest() {
+    *GUEST_KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+}
+
+pub(super) fn typed_for_a_guest_within(time: std::time::Duration) -> bool {
+    GUEST_KEY.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < time)
+}
+
 fn with_devices(f: impl FnOnce(&mut Devices) -> std::io::Result<()>) -> std::io::Result<()> {
     let mut slot = DEVICES.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
@@ -270,7 +281,12 @@ pub(super) fn inject(event: &InputEvent, area: Option<DesktopArea>) -> bool {
             devices.mouse.emit(&events)
         }
         InputEvent::Key { scan_code, pressed, .. } => match key_code(scan_code) {
-            Some(code) => devices.keyboard.emit(&[key(code, pressed)]),
+            Some(code) => {
+                if pressed {
+                    typing_for_a_guest();
+                }
+                devices.keyboard.emit(&[key(code, pressed)])
+            }
             None => Ok(()),
         },
         InputEvent::Unicode { codepoint } => {

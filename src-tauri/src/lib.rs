@@ -871,6 +871,7 @@ pub fn run() {
             commands::type_clipboard,
             commands::set_stream_input_paused,
             commands::set_host_only_input,
+            commands::take_input_back,
             commands::is_chromebook,
             commands::set_exclusive_input,
             file_picker::pick_files,

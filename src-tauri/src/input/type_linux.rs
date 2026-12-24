@@ -4,7 +4,8 @@
 //! used, in this order:
 //! 1. Wayland with the desktop's remote control portal: the desktop types the character itself.
 //! 2. X11: the character's key in the current layout, or a spare key lent to it for a moment.
-//! 3. Otherwise the virtual keyboard, which assumes a US layout.
+//! 3. Wayland without that portal (Sway, Hyprland): the `wtype` program, where it is installed.
+//! 4. Otherwise the virtual keyboard, which assumes a US layout.
 //!
 //! Characters are typed one at a time, in order, on their own thread, so a slow desktop never
 //! holds up mouse or controller input.
@@ -53,10 +54,15 @@ fn typist(characters: mpsc::Receiver<char>) {
             Err(RecvTimeoutError::Disconnected) => return,
         };
         let keysym = keysym(character);
+        super::host_linux::typing_for_a_guest();
         if through_portal(keysym) {
             continue;
         }
-        if !is_wayland() {
+        if is_wayland() {
+            if !character.is_control() && with_wtype(character) {
+                continue;
+            }
+        } else {
             if !x11_tried {
                 x11_tried = true;
                 x11 = X11Keys::connect()
@@ -103,6 +109,21 @@ fn through_portal(keysym: u32) -> bool {
     })
     .inspect_err(|error| tracing::warn!(%error, "portal typing failed"))
     .is_ok()
+}
+
+/// `wtype` brings its own keyboard layout, so any character works.
+fn with_wtype(character: char) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let typed = || -> std::io::Result<bool> {
+        let mut child = Command::new("wtype").arg("-").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        // Dropping its input ends the text.
+        if let Some(mut input) = child.stdin.take() {
+            input.write_all(character.encode_utf8(&mut [0; 4]).as_bytes())?;
+        }
+        Ok(child.wait()?.success())
+    };
+    typed().unwrap_or(false)
 }
 
 /// The X11 key symbol for a character.

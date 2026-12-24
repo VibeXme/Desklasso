@@ -1,15 +1,19 @@
-//! Desklasso's own keys while a game is in front, on X11: push-to-talk, and the overlay's.
+//! Desklasso's own keys while a game is in front: push-to-talk, the overlay's, and taking control back.
 //!
 //! X11 tells which keyboard a key came from, so one typed for a guest never counts: a guest must
 //! never open the host's microphone. Nothing is swallowed and no other key is remembered.
-//! shortcut: Wayland keeps keys from apps in the background, so there they need Desklasso in front
-//! until the desktops' global shortcuts portal is used.
+//!
+//! Wayland keeps keys from apps in the background. There the desktop's global shortcuts portal listens
+//! for three of them, asks the user once, and lets them choose other keys in the desktop's settings.
+//! F6 to F8 are left out: the desktop would keep them from every game and from a host being played on.
+use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+use futures_util::StreamExt;
 use super::{host_linux, type_linux};
 use std::{
     os::fd::AsRawFd,
-    sync::{Mutex, atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering}},
+    sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering}},
 };
-use tauri::Emitter;
+use tokio::sync::watch;
 use x11rb::{
     connection::Connection,
     protocol::{Event, xinput::{self, ConnectionExt, XIEventMask}},
@@ -27,6 +31,8 @@ static OVERLAY: AtomicBool = AtomicBool::new(false);
 /// hear them.
 pub fn set(app: &tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<bool, String> {
     if type_linux::is_wayland() {
+        ask_desktop(app, talk.is_some() || overlay);
+        // The page listens too: the desktop keeps a key it took to itself, so none counts twice.
         return Ok(false);
     }
     let _change = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
@@ -39,13 +45,97 @@ pub fn set(app: &tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<b
     let (wanted, listening) = (overlay || talk != 0, turn % 2 == 1);
     if wanted && !listening {
         let app = app.clone();
-        listen(turn + 1, move |key| {
-            let _ = app.emit("vmax://overlay-key", key);
-        })?;
+        listen(turn + 1, move |key| super::app_key(&app, key))?;
     } else if !wanted && listening {
         TURN.store(turn + 1, Ordering::Release);
     }
     Ok(true)
+}
+
+const TALK_ID: &str = "push-to-talk";
+/// Name, what the desktop's settings call it, the key it starts with, and what `app_key` does for it.
+const SHORTCUTS: [(&str, &str, &str, &str); 3] = [
+    (TALK_ID, "Push to talk", "CTRL+ALT+v", ""),
+    ("overlay", "Show or hide the overlay", "CTRL+SHIFT+o", "open"),
+    ("take-back", "Take control back from guests", "CTRL+SHIFT+BackSpace", super::TAKE_BACK),
+];
+/// A key press this soon after one typed for a guest may be the guest's.
+const GUEST_ECHO: std::time::Duration = std::time::Duration::from_millis(250);
+
+static PORTAL: Mutex<Option<String>> = Mutex::new(None);
+
+/// How the desktop's global shortcuts went, for reports.
+pub fn portal_state() -> String {
+    PORTAL.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| "not used yet".into())
+}
+
+fn note_portal(state: String) {
+    *PORTAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
+}
+
+fn ask_desktop(app: &tauri::AppHandle, wanted: bool) {
+    static WANTED: OnceLock<watch::Sender<bool>> = OnceLock::new();
+    let sender = WANTED.get_or_init(|| {
+        let (sender, mut receiver) = watch::channel(false);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while receiver.wait_for(|wanted| *wanted).await.is_ok() {
+                if let Err(error) = portal_keys(&app, &mut receiver).await {
+                    // Someone who said no is not asked again until Desklasso starts again.
+                    tracing::info!(%error, "no global shortcuts, keys need Desklasso in front");
+                    note_portal(format!("unavailable: {error}"));
+                    return;
+                }
+            }
+        });
+        sender
+    });
+    sender.send_replace(wanted);
+}
+
+async fn portal_keys(app: &tauri::AppHandle, wanted: &mut watch::Receiver<bool>) -> ashpd::Result<()> {
+    let portal = GlobalShortcuts::new().await?;
+    let session = portal.create_session(Default::default()).await?;
+    let ended = async {
+        let mut pressed = std::pin::pin!(portal.receive_activated().await?);
+        let mut released = std::pin::pin!(portal.receive_deactivated().await?);
+        let keys = SHORTCUTS.map(|(id, name, key, _)| NewShortcut::new(id, name).preferred_trigger(key));
+        let bound = portal.bind_shortcuts(&session, &keys, None, Default::default()).await?.response()?;
+        note_portal(format!("on, {} of {} keys", bound.shortcuts().len(), SHORTCUTS.len()));
+        loop {
+            tokio::select! {
+                key = pressed.next() => {
+                    let Some(key) = key else { return Err(ashpd::Error::NoResponse) };
+                    // The desktop does not say whose key it was, and a guest must not open the microphone.
+                    if host_linux::typed_for_a_guest_within(GUEST_ECHO) {
+                        continue;
+                    }
+                    if key.shortcut_id() == TALK_ID {
+                        crate::voice::talk_key(true);
+                    } else if let Some((.., asks)) = SHORTCUTS.iter().find(|(id, ..)| *id == key.shortcut_id()) {
+                        super::app_key(app, asks);
+                    }
+                }
+                key = released.next() => {
+                    let Some(key) = key else { return Err(ashpd::Error::NoResponse) };
+                    if key.shortcut_id() == TALK_ID {
+                        crate::voice::talk_key(false);
+                    }
+                }
+                changed = wanted.changed() => {
+                    // Joining voice lets go of the keys for a moment; that is no reason to close.
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    if changed.is_err() || !*wanted.borrow_and_update() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    .await;
+    crate::voice::talk_key(false);
+    let _ = session.close().await;
+    ended
 }
 
 fn listen(turn: u32, overlay: impl Fn(&'static str) + Send + 'static) -> Result<(), String> {
@@ -104,7 +194,7 @@ fn run(conn: &RustConnection, turn: u32, overlay: &dyn Fn(&'static str)) -> Resu
             100 => 0xe038,
             code => code,
         };
-        if !(for_talk || matches!(scan, 0x1d | 0xe01d | 0x2a | 0x36 | 0x38 | 0xe038 | 0x18 | 0x40..=0x42)) || from_a_guest(conn, key.sourceid) {
+        if !(for_talk || matches!(scan, 0x1d | 0xe01d | 0x2a | 0x36 | 0x38 | 0xe038 | 0x18 | 0x0e | 0x40..=0x42)) || from_a_guest(conn, key.sourceid) {
             continue;
         }
         if for_talk {

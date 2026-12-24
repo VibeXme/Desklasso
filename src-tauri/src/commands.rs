@@ -4898,6 +4898,15 @@ pub fn set_host_only_input(state: State<'_, AppState>, enabled: bool) -> Result<
     Ok(())
 }
 
+/// The host's own key for "Only I control this PC". It never gives control away, so pressing it twice
+/// is harmless.
+#[tauri::command]
+pub fn take_input_back(app: AppHandle) {
+    if set_host_only_input(app.state(), true).is_ok() {
+        let _ = app.emit("vmax://input-taken-back", ());
+    }
+}
+
 #[tauri::command]
 pub fn set_exclusive_input(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     let pipeline = state

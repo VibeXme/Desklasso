@@ -1628,6 +1628,10 @@ pub(crate) fn self_test() -> Result<String, String> {
     report += &super::linux_setup::report(&vendors);
     report.push('\n');
     let source = Source::X11 { x: 0, y: 0, width: 640, height: 480 };
+    if crate::input::type_linux::is_wayland() {
+        report += "The screen was not captured: this desktop asks you first. Start hosting once to try it.";
+        return Ok(report);
+    }
     let capture = Capture::start(&source, 30, true).map_err(|e| format!("{report}{e}"))?;
     let mut picture = || {
         capture

@@ -85,7 +85,7 @@ gstreamer-video = "0.21"
 # The native viewer puts its picture under the WebView; both are already in Tauri's tree.
 gtk = "0.18"
 webkit2gtk = "2.0"
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop", "global_shortcuts"] }
 evdev = "0.13"
 # Typing phone text on X11 in any keyboard layout, seeing when a game hides the pointer, and
 # hearing Desklasso's own keys while a game is in front.

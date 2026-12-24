@@ -212,7 +212,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                   }}>
                   One at a time
                 </button>
-                <button type="button" className="vmax-secondary" aria-pressed={hostOnlyInput}
+                <button type="button" className="vmax-secondary" aria-pressed={hostOnlyInput} title="Guests can only watch. Ctrl+Shift+Backspace turns this on, also while you play."
                   onClick={() => {
                     setInputError("");
                     void onToggleHostOnly().catch((err) => setInputError(String(err)));
