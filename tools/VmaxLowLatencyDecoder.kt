@@ -264,7 +264,7 @@ object VmaxLowLatencyDecoder {
                         registered = true
                     } catch (error: LinkageError) {
                         surface = null
-                        android.util.Log.w("VmaX", "Native video callbacks unavailable", error)
+                        android.util.Log.w("Desklasso", "Native video callbacks unavailable", error)
                     }
                 }
             }
@@ -328,10 +328,10 @@ object VmaxLowLatencyDecoder {
             } else {
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
             }
-            wifi.createWifiLock(mode, "VmaX:stream").apply { setReferenceCounted(false) }
+            wifi.createWifiLock(mode, "Desklasso:stream").apply { setReferenceCounted(false) }
         }.getOrNull()?.also { wifiLock = it } ?: return
         runCatching { if (!lock.isHeld) lock.acquire() }
-            .onFailure { android.util.Log.w("VmaX", "Wi-Fi low-latency lock unavailable", it) }
+            .onFailure { android.util.Log.w("Desklasso", "Wi-Fi low-latency lock unavailable", it) }
     }
 
     private fun preferFastestMode(activity: Activity, streaming: Boolean) {
@@ -354,7 +354,7 @@ object VmaxLowLatencyDecoder {
                 try {
                     attach(activity, web)
                 } catch (error: RuntimeException) {
-                    android.util.Log.w("VmaX", "Could not attach the native video surface", error)
+                    android.util.Log.w("Desklasso", "Could not attach the native video surface", error)
                 }
             }
             val target = view ?: return@post
@@ -636,7 +636,7 @@ object VmaxLowLatencyDecoder {
     }
 
     private fun recover(error: RuntimeException) {
-        android.util.Log.w("VmaX", "MediaCodec stream failed", error)
+        android.util.Log.w("Desklasso", "MediaCodec stream failed", error)
         failures++
         release()
         nativeNotifyDecoderReset()
@@ -662,7 +662,7 @@ object VmaxLowLatencyDecoder {
         try {
             active?.release()
         } catch (error: IllegalStateException) {
-            android.util.Log.w("VmaX", "MediaCodec release failed", error)
+            android.util.Log.w("Desklasso", "MediaCodec release failed", error)
         }
     }
 }

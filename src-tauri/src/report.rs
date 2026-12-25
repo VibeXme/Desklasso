@@ -246,7 +246,7 @@ fn scrub_line(line: &str) -> String {
 
 fn link_label(text: &str) -> Option<&'static str> {
     let starts = |prefix: &str| text.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix));
-    if starts("vmax://") || starts("https://vibexme.github.io/Desklasso/join") {
+    if starts("vmax://") || starts("desklasso://") || starts("https://vibexme.github.io/Desklasso/join") {
         return Some("<invite>");
     }
     ["ws://", "wss://", "http://", "https://", "turn:", "turns:", "stun:"].into_iter().any(starts).then_some("<address>")
@@ -332,6 +332,7 @@ mod tests {
             ("via [fe80::1c2d:3e4f]:80 now", "via [<ip>]:80 now"),
             ("2001:db8::7, 10.0.0.4.", "<ip>, <ip>."),
             ("open vmax://join/auto?ticket=abc&key=def now", "open <invite> now"),
+            ("open desklasso://join/auto?ticket=abc&key=def now", "open <invite> now"),
             ("(https://vibexme.github.io/Desklasso/join.html#auto?key=x)", "(<invite>)"),
             ("relay wss://my.relay.example/path failed", "relay <address> failed"),
             ("C:\\Users\\Anna\\Downloads\\a.txt", "~\\Downloads\\a.txt"),

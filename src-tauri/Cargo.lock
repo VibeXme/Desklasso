@@ -7946,6 +7946,7 @@ dependencies = [
  "anyhow",
  "ashpd",
  "async-trait",
+ "auto-launch",
  "base64 0.22.1",
  "bytemuck",
  "bytes",

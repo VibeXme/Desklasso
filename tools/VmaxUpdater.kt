@@ -62,7 +62,7 @@ object VmaxUpdater {
             }
             session = installer.createSession(params)
             installer.openSession(session).use { open ->
-                open.openWrite("VmaX", 0, file.length()).use { out ->
+                open.openWrite("Desklasso", 0, file.length()).use { out ->
                     file.inputStream().use { it.copyTo(out) }
                     open.fsync(out)
                 }

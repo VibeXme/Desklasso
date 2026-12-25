@@ -12,7 +12,7 @@ export function webInvite(invite: string): string {
 
 /** The invite inside whatever was pasted: a web link, an app link, or a message around one. */
 export function readInvite(text: string): string {
-  const link = /(?:vmax:\/\/join\/|https:\/\/vibexme\.github\.io\/Desklasso\/join(?:\.html)?#)([^\s<>"]+)/i.exec(text);
+  const link = /(?:(?:vmax|desklasso):\/\/join\/|https:\/\/vibexme\.github\.io\/Desklasso\/join(?:\.html)?#)([^\s<>"]+)/i.exec(text);
   // A link at the end of a sentence brings its full stop along.
   return link ? APP + link[1].replace(/[.,;:!?)]+$/, "") : text.trim();
 }

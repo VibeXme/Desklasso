@@ -1,4 +1,4 @@
-//! Client for the optional `VmaXService` Windows background service that captures
+//! Client for the optional `DesklassoService` Windows background service that captures
 //! and injects input on the Windows secure desktop (`WinSta0\Winlogon`, UAC
 //! prompts and the lock screen).
 
@@ -44,7 +44,7 @@ mod win {
     use super::UacServiceStatus;
     use crate::protocol::{InputEvent, TouchAction};
     use crate::service_proto::{
-        PIPE_NAME, PipeRequest, PipeResponse, SERVICE_NAME, WireInputEvent, read_packet,
+        OLD_SERVICE_NAME, PIPE_NAME, PipeRequest, PipeResponse, SERVICE_FILES, SERVICE_NAME, WireInputEvent, read_packet,
         write_packet,
     };
     use std::io::{self, Read, Write};
@@ -155,17 +155,13 @@ mod win {
     fn installed_service_exe() -> Option<PathBuf> {
         let base = std::env::var_os("ProgramW6432")
             .or_else(|| std::env::var_os("ProgramFiles"))?;
-        let candidate = PathBuf::from(base).join("VmaX").join("VmaXService.exe");
-        candidate.is_file().then_some(candidate)
+        SERVICE_FILES.iter().map(|(folder, file)| PathBuf::from(&base).join(folder).join(file)).find(|file| file.is_file())
     }
 
     fn bundled_service_exe() -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
-        let next = exe.parent()?.join("VmaXService.exe");
-        if next.is_file() {
-            return Some(next);
-        }
-        installed_service_exe()
+        SERVICE_FILES.iter().map(|(_, file)| exe.with_file_name(file)).find(|file| file.is_file())
+            .or_else(installed_service_exe)
     }
 
     fn query_scm() -> (bool, bool) {
@@ -173,7 +169,8 @@ mod win {
             let Ok(scm) = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) else {
                 return (false, false);
             };
-            let service = OpenServiceW(scm, &HSTRING::from(SERVICE_NAME), SERVICE_QUERY_STATUS);
+            let service = OpenServiceW(scm, &HSTRING::from(SERVICE_NAME), SERVICE_QUERY_STATUS)
+                .or_else(|_| OpenServiceW(scm, &HSTRING::from(OLD_SERVICE_NAME), SERVICE_QUERY_STATUS));
             let result = match service {
                 Ok(svc) => {
                     let mut status = SERVICE_STATUS_PROCESS::default();
@@ -376,11 +373,11 @@ mod win {
         };
         let exe = match action {
             "install" => bundled_service_exe().ok_or(
-                "VmaXService.exe was not found next to VmaX.exe. Run Desklasso-Setup.exe to install the optional UAC service.",
+                "The service's file is missing next to Desklasso. Run Desklasso-Setup.exe to install it.",
             )?,
             _ => installed_service_exe()
                 .or_else(bundled_service_exe)
-                .ok_or("VmaXService.exe is not installed.")?,
+                .ok_or("The Desklasso service is not installed.")?,
         };
         // Clear any cached pipe handle before changing service state.
         if let Ok(mut guard) = CLIENT.lock() {

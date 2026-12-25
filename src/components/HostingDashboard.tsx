@@ -163,8 +163,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
 
         {invite && (
           <section className="vmax-glass-card vmax-invite">
-            {/* shortcut: the QR code keeps the vmax:// link, which scanners in versions before 7.17 need; switch it to the web link once those are gone. */}
-            <div className="vmax-qr"><QRCodeSVG value={invite} size={124} level="M" /></div>
+            <div className="vmax-qr"><QRCodeSVG value={webInvite(invite)} size={124} level="M" /></div>
             <div className="vmax-form">
               <p className="vmax-section-label">{internet ? <Globe size={14} /> : <Wifi size={14} />} {internet ? "Invite" : "Invite · this network only"}</p>
               {auto && <p className="vmax-status">The link joins at once. The code asks you first.</p>}

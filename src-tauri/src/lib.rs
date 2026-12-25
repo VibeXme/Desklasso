@@ -211,9 +211,9 @@ fn install_crash_handler() {
 
     static INIT: Once = Once::new();
 
-    // Crash log directory: %TEMP%\VmaX (always writable)
+    // Crash log directory: %TEMP%\Desklasso (always writable)
     fn crash_log_dir() -> PathBuf {
-        std::env::temp_dir().join("VmaX")
+        std::env::temp_dir().join("Desklasso")
     }
 
     fn crash_log_path() -> PathBuf {
@@ -323,7 +323,7 @@ fn android_startup_error(message: &str) {
 
     if let Ok(text) = CString::new(message) {
         // Android's logger copies the tag and text before this call returns.
-        unsafe { __android_log_write(6, c"VmaX".as_ptr(), text.as_ptr()) };
+        unsafe { __android_log_write(6, c"Desklasso".as_ptr(), text.as_ptr()) };
     }
 }
 
@@ -468,6 +468,27 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     }
 }
 
+/// Up to 8.1 the entry that starts Desklasso with the system was called VmaX.
+#[cfg(desktop)]
+fn rename_autostart(app: &tauri::AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+    let old = std::env::current_exe().ok()
+        .and_then(|exe| auto_launch::AutoLaunchBuilder::new().set_app_name("VmaX").set_app_path(exe.to_str()?).build().ok());
+    let Some(old) = old else { return };
+    if old.is_enabled().unwrap_or(false) && let Err(error) = app.autolaunch().enable() {
+        tracing::warn!(%error, "could not rename the autostart entry");
+        return;
+    }
+    let _ = old.disable();
+}
+
+/// Links may start with the app's name. The rest of Desklasso knows them as `vmax://`, which
+/// versions up to 8.1 need.
+/// shortcut: Desklasso still writes vmax:// links; switch once those versions are gone.
+fn known_link(url: &str) -> String {
+    url.replacen("desklasso://", "vmax://", 1)
+}
+
 #[tauri::command]
 fn run_as_admin_enabled() -> bool {
     #[cfg(target_os = "windows")]
@@ -535,19 +556,26 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let links = handle.clone();
     app.deep_link().on_open_url(move |event| {
         for url in event.urls() {
-            if !cloud_sync::take_auth_link(url.as_str()) {
-                presence::queue_link(&links, url.as_str());
+            let url = known_link(url.as_str());
+            if !cloud_sync::take_auth_link(&url) {
+                presence::queue_link(&links, &url);
             }
         }
     });
     if let Ok(Some(urls)) = app.deep_link().get_current() {
         for url in urls {
-            if !cloud_sync::take_auth_link(url.as_str()) {
-                presence::queue_link(&handle, url.as_str());
+            let url = known_link(url.as_str());
+            if !cloud_sync::take_auth_link(&url) {
+                presence::queue_link(&handle, &url);
             }
         }
     }
     presence::start(handle);
+    // Not under `tauri dev`, which would start the development copy with the system.
+    #[cfg(desktop)]
+    if !cfg!(debug_assertions) {
+        rename_autostart(app.handle());
+    }
     #[cfg(desktop)]
     {
         fn show(app: &tauri::AppHandle) {
@@ -731,7 +759,7 @@ pub fn run() {
     }
     // Not under `tauri dev`, which would lose track of the relaunched process.
     #[cfg(target_os = "windows")]
-    if !cfg!(debug_assertions) && admin::take_over_startup() {
+    if !cfg!(debug_assertions) && (admin::continue_as_desklasso() || admin::take_over_startup()) {
         return;
     }
 
@@ -781,8 +809,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .args(["--minimized"])
-                // The old name, or copies that already start with the system would start twice.
-                .app_name("VmaX")
+                .app_name("Desklasso")
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())

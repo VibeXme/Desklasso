@@ -1,6 +1,6 @@
 # Signing Windows builds
 
-Windows shows **"Unknown publisher"** when `VmaX.exe` or `VmaX-Setup.exe` is not signed with a code-signing certificate that the PC trusts. That warning cannot be removed with code: it needs a real certificate from a publicly trusted certificate authority (CA), and every release must be signed with it.
+Windows shows **"Unknown publisher"** when `Desklasso.exe` or `Desklasso-Setup.exe` is not signed with a code-signing certificate that the PC trusts. That warning cannot be removed with code: it needs a real certificate from a publicly trusted certificate authority (CA), and every release must be signed with it.
 
 A self-signed certificate only helps on PCs where you manually install your certificate as trusted. It does **not** remove "Unknown publisher" for the people who download Desklasso.
 
@@ -20,8 +20,8 @@ Signing fixes **"Unknown publisher"**. SmartScreen's separate "Windows protected
 
 `tools/sign-windows.ps1` signs any file with `signtool.exe` and then verifies the signature. It is called automatically by:
 
-- `build_vmax_release.ps1` for `VmaX.exe` and `VmaX-Setup.exe`
-- `.github/workflows/release.yml` for `VmaX.exe` and `VmaX-Setup.exe`
+- `build_vmax_release.ps1` for `Desklasso.exe` and `Desklasso-Setup.exe`
+- `.github/workflows/release.yml` for `Desklasso.exe` and `Desklasso-Setup.exe`
 
 It reads one of these configurations from the environment:
 
@@ -51,7 +51,7 @@ Never commit a certificate, password or exported `.pfx` to the repository.
 The release workflow can also have the files signed by [SignPath](https://about.signpath.io), which keeps the private key in its own hardware, so no `.pfx` has to exist. The steps run only once `SIGNPATH_ORGANIZATION_ID` is set. Use SignPath or a certificate, not both.
 
 1. In SignPath, create a project for `VibeXme/Desklasso` with GitHub as a trusted build system, and a signing policy for releases.
-2. Add two artifact configurations, named exactly `programs` (a zip with `VmaX.exe` and `VmaXService.exe`) and `installer` (a zip with `VmaX-Setup.exe`). Each signs its files with Authenticode.
+2. Add two artifact configurations, named exactly `programs` (a zip with `Desklasso.exe` and `DesklassoService.exe`) and `installer` (a zip with `Desklasso-Setup.exe`). Each signs its files with Authenticode.
 3. In GitHub, under **Settings -> Secrets and variables -> Actions**, add the secret `SIGNPATH_API_TOKEN` and the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG`.
 
 The programs are signed before they go into the installer, and the installer after it. A file that comes back without a valid signature stops the release. If the signing policy needs a person's approval, it has to come within ten minutes.
@@ -84,8 +84,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_vmax_release.ps1
 ## Verify
 
 ```powershell
-Get-AuthenticodeSignature .\VmaX.exe | Format-List Status, StatusMessage, SignerCertificate
-Get-AuthenticodeSignature .\VmaX-Setup.exe | Format-List Status, StatusMessage, SignerCertificate
+Get-AuthenticodeSignature .\Desklasso.exe | Format-List Status, StatusMessage, SignerCertificate
+Get-AuthenticodeSignature .\Desklasso-Setup.exe | Format-List Status, StatusMessage, SignerCertificate
 ```
 
 Both should report `Status: Valid`, and the signer subject should be your organization. On a PC that has never seen the certificate, the UAC prompt and Explorer's file properties should now show your publisher name instead of "Unknown publisher".

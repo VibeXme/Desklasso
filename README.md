@@ -11,7 +11,6 @@
 
 <p align="center"><b>Free remote desktop and PC game streaming for Windows, Linux and Android.</b><br>Desklasso streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller. Free, no ads, no account needed.</p>
 
-<p align="center"><b>Desklasso was called VmaX until December 2026.</b> It is the same app, and installed copies get updates as before.</p>
 
 <p align="center">
   <a href="https://vibexme.github.io/Desklasso/"><b>Website and demo</b></a> ·
@@ -146,7 +145,7 @@ There's no code and no approval, so use a strong password for your account.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
 - **Stays up to date** by itself.
 
-By default, Windows' own Yes/No administrator prompts (UAC) and the lock screen are protected from ordinary apps. You can opt in to installing the `VmaXService` background service during `Desklasso-Setup.exe` or in **Settings → General** (note: anyone you allow to control your PC — including friends with Skip approval — can answer administrator prompts while it is enabled).
+By default, Windows' own Yes/No administrator prompts (UAC) and the lock screen are protected from ordinary apps. You can opt in to installing the `DesklassoService` background service during `Desklasso-Setup.exe` or in **Settings → General** (note: anyone you allow to control your PC — including friends with Skip approval — can answer administrator prompts while it is enabled).
 
 ## How it connects
 
@@ -347,8 +346,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_vmax_release.ps1
 
 Outputs at the repository root:
 
-- `VmaX.exe` — portable executable
-- `VmaX-Setup.exe` — NSIS installer (per-user, no UAC; installs WebView2 if missing)
+- `Desklasso.exe` — portable executable
+- `Desklasso-Setup.exe` — NSIS installer (per-user, no UAC; installs WebView2 if missing)
 
 To remove Windows' "Unknown publisher" warning, configure a code-signing certificate as described in [SIGNING.md](SIGNING.md). Without one, both files are left unsigned with a warning.
 
@@ -365,7 +364,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup_android_env.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_vmax_release.ps1 -SkipWindows -SkipInstaller
 ```
 
-Output: `VmaX-Android-arm64.apk`
+Output: `Desklasso-Android-arm64.apk`
 
 > On Windows without Developer Mode, Tauri cannot create the jniLibs symlink, so
 > the build script copies the compiled `libvmax_lib.so` into the Gradle project
@@ -387,7 +386,7 @@ network path or capture-to-display latency.
 
 ### Optional TURN over UDP
 
-With a VmaX 5.3.4 or later viewer and signaling server, a compatible Windows
+With a version 5.3.4 or later viewer and signaling server, a compatible Windows
 host can use an authenticated IPv4 TURN allocation. To configure automatic
 credentials on a host with Cloudflare Realtime TURN support, create a TURN key
 in the Cloudflare dashboard and set

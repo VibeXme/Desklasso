@@ -113,7 +113,7 @@ jobs:
           Copy-Item -LiteralPath $exe -Destination 'Desklasso.exe' -Force
           $staging = 'src-tauri\windows\nsis\app'
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -LiteralPath $serviceExe -Destination (Join-Path $staging 'VmaXService.exe') -Force
+          Copy-Item -LiteralPath $serviceExe -Destination (Join-Path $staging 'DesklassoService.exe') -Force
 
       - name: Sign Windows executables before packaging installer
         shell: pwsh
@@ -125,7 +125,7 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'Desklasso.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'src-tauri\windows\nsis\app\VmaXService.exe'
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'src-tauri\windows\nsis\app\DesklassoService.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Sign the programs with SignPath
@@ -135,7 +135,7 @@ jobs:
           name: programs
           files: |
             Desklasso.exe
-            src-tauri\windows\nsis\app\VmaXService.exe
+            src-tauri\windows\nsis\app\DesklassoService.exe
           token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
@@ -153,7 +153,7 @@ jobs:
           profile: ${{ secrets.AZURE_SIGNING_PROFILE }}
           files: |
             Desklasso.exe
-            src-tauri\windows\nsis\app\VmaXService.exe
+            src-tauri\windows\nsis\app\DesklassoService.exe
 
       - name: Build Windows installer
         shell: pwsh
@@ -173,11 +173,11 @@ jobs:
           }
           $staging = Join-Path $nsisDir 'app'
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -LiteralPath 'Desklasso.exe' -Destination (Join-Path $staging 'VmaX.exe') -Force
+          Copy-Item -LiteralPath 'Desklasso.exe' -Destination (Join-Path $staging 'Desklasso.exe') -Force
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           & $makensis "/DPRODUCT_VERSION=$version" (Join-Path $nsisDir 'vmax.nsi')
           if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
-          Copy-Item -LiteralPath (Join-Path $nsisDir 'VmaX-Setup.exe') -Destination 'Desklasso-Setup.exe' -Force
+          Copy-Item -LiteralPath (Join-Path $nsisDir 'Desklasso-Setup.exe') -Destination 'Desklasso-Setup.exe' -Force
 
       - name: Sign Windows installer
         shell: pwsh
@@ -361,7 +361,21 @@ jobs:
           version=$(node -p "require('./package.json').version")
           sum=$(sha256sum Desklasso-Linux-amd64.deb | cut -d' ' -f1)
           sed -e "s/^pkgver=.*/pkgver=$version/" -e "s/^sha256sums=.*/sha256sums=('$sum')/" src-tauri/linux/PKGBUILD > PKGBUILD
-          cp src-tauri/linux/vmax.install vmax.install
+          cp src-tauri/linux/desklasso.install desklasso.install
+      - name: Update an installed older version with the new packages
+        run: |
+          # Up to 8.1 the package was called vma-x. The app's own update runs the same apt command.
+          curl -fsSLo /tmp/old.deb https://github.com/VibeXme/Desklasso/releases/download/v8.1.0/Desklasso-Linux-amd64.deb
+          sudo apt-get install -y /tmp/old.deb
+          dpkg -s vma-x | grep '^Status: install ok installed'
+          sudo apt-get install -y ./Desklasso-Linux-amd64.deb
+          dpkg -s desklasso | grep '^Status: install ok installed'
+          if dpkg -s vma-x 2>/dev/null | grep '^Status: install ok installed'; then exit 1; fi
+          test -x /usr/bin/vmax && test -x /usr/bin/desklasso
+          ls /usr/share/applications | grep -i desklasso
+          if ls /usr/share/applications | grep -i vmax; then exit 1; fi
+          rpm -qp --obsoletes Desklasso-Linux-x86_64.rpm | grep vma-x
+          rpm -qlvp Desklasso-Linux-x86_64.rpm | grep '^-rwxr-xr-x.*/usr/bin/desklasso$'
       - uses: actions/upload-artifact@v4
         with:
           name: desklasso-linux
@@ -370,7 +384,7 @@ jobs:
             Desklasso-Linux-amd64.deb
             Desklasso-Linux-x86_64.rpm
             PKGBUILD
-            vmax.install
+            desklasso.install
           if-no-files-found: error
 
   publish-release:
@@ -398,11 +412,11 @@ jobs:
         run: |
           # Everything here follows from the commit and the files, so the same input gives the same output.
           mkdir packages
-          cp Desklasso-Linux-amd64.deb Desklasso-Setup.exe PKGBUILD vmax.install packages/
+          cp Desklasso-Linux-amd64.deb Desklasso-Setup.exe PKGBUILD desklasso.install packages/
           node packaging/generate.mjs packages "$(git log -1 --format=%cd --date=format:%Y-%m-%d)"
           tar -C packages --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner --mode=a=rX,u+w \
             -cf - packaging | gzip -n > Desklasso-Packages.tar.gz
-          ls Desklasso* PKGBUILD vmax.install | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
+          ls Desklasso* PKGBUILD desklasso.install | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish the release after all builds succeed
@@ -422,5 +436,5 @@ jobs:
           if (-not $notes) { throw "release-notes.md has no '## Desklasso $version' section." }
           Set-Content -Path current-notes.md -Value $notes.Trim() -NoNewline
           $downloads = 'Desklasso.exe', 'Desklasso-Android-arm64.apk', 'Desklasso-Chromebook.apk', 'Desklasso-Linux-x86_64.AppImage', 'Desklasso-Linux-amd64.deb', 'Desklasso-Linux-x86_64.rpm', 'Desklasso-Setup.exe', 'Desklasso-Relay-Linux-x86_64.tar.gz'
-          gh release create $tag @downloads PKGBUILD vmax.install Desklasso-Packages.tar.gz SHA256SUMS.txt --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
+          gh release create $tag @downloads PKGBUILD desklasso.install Desklasso-Packages.tar.gz SHA256SUMS.txt --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -26,7 +26,7 @@ export function srcinfo(pkgbuild) {
   }
   const line = (name) => (values[name] ?? []).map((value) => `\t${name} = ${value}\n`).join("");
   const fields = ["pkgdesc", "pkgver", "pkgrel", "url", "install", "arch", "license", "makedepends", "depends",
-    "optdepends", "provides", "conflicts", "options", "source", "sha256sums"];
+    "optdepends", "provides", "conflicts", "replaces", "options", "source", "sha256sums"];
   return `pkgbase = ${values.pkgname[0]}\n${fields.map(line).join("")}\npkgname = ${values.pkgname[0]}\n`;
 }
 
@@ -44,7 +44,7 @@ function main(folder, date = new Date().toISOString().slice(0, 10)) {
   if (!pkgbuild.includes(`pkgver=${version}\n`) || !pkgbuild.includes(values.deb_sha256)) throw new Error("PKGBUILD is for another version");
   writeFileSync(out("aur", "PKGBUILD"), pkgbuild);
   writeFileSync(out("aur", ".SRCINFO"), srcinfo(pkgbuild));
-  cpSync(join(folder, "vmax.install"), out("aur", "vmax.install"));
+  cpSync(join(folder, "desklasso.install"), out("aur", "desklasso.install"));
 
   const winget = join(here, "winget/manifests");
   for (const name of readdirSync(winget)) {

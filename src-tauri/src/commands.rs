@@ -5516,9 +5516,9 @@ pub fn layout_native_video(
     }).map_err(|error| error.to_string())
 }
 
-/// Crash log directory: %TEMP%\VmaX
+/// Crash log directory: %TEMP%\Desklasso
 fn crash_log_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("VmaX")
+    std::env::temp_dir().join("Desklasso")
 }
 
 fn crash_log_path() -> std::path::PathBuf {

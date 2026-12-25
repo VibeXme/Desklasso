@@ -155,6 +155,48 @@ pub fn accept_forwarded_links() {
     }
 }
 
+/// Windows names a program without a signature by its file in the administrator and firewall
+/// prompts, so a copy that is still called VmaX.exe goes on as Desklasso.exe next to it. The old
+/// file stays: shortcuts and pinned icons lead to it. True when this one must exit.
+pub fn continue_as_desklasso() -> bool {
+    std::env::current_exe().ok().and_then(|exe| under_new_name(&exe))
+        .is_some_and(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn().is_ok())
+}
+
+fn under_new_name(exe: &std::path::Path) -> Option<PathBuf> {
+    if !exe.file_name()?.eq_ignore_ascii_case("VmaX.exe") {
+        return None;
+    }
+    let new = exe.with_file_name("Desklasso.exe");
+    let written = |file: &std::path::Path| std::fs::metadata(file).and_then(|data| data.modified()).ok();
+    // Desklasso.exe updates itself from here on, so it is usually the newer one.
+    if written(&new) < written(exe) {
+        let _ = std::fs::remove_file(&new);
+        std::fs::hard_link(exe, &new).or_else(|_| std::fs::copy(exe, &new).map(|_| ())).ok()?;
+    }
+    Some(new)
+}
+
+#[cfg(test)]
+#[test]
+fn a_copy_with_the_old_name_goes_on_under_the_new_one() {
+    let dir = std::env::temp_dir().join(format!("desklasso-name-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (old, new) = (dir.join("vmax.exe"), dir.join("Desklasso.exe"));
+    std::fs::write(&old, "8.2").unwrap();
+    assert_eq!(under_new_name(&old), Some(new.clone()));
+    assert_eq!(std::fs::read(&new).unwrap(), b"8.2");
+    // An update replaces only the new file, and the old one must not bring the old version back.
+    std::fs::remove_file(&new).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(&new, "8.3").unwrap();
+    assert_eq!(under_new_name(&old), Some(new.clone()));
+    assert_eq!(std::fs::read(&new).unwrap(), b"8.3");
+    assert_eq!(under_new_name(&new), None);
+    assert_eq!(under_new_name(&dir.join("game.exe")), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[cfg(test)]
 #[test]
 fn links_cannot_add_arguments_to_the_elevated_copy() {

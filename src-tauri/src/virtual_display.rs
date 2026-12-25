@@ -142,7 +142,7 @@ mod win {
 
     /// What this run of Desklasso changed about the screens, for the next one if this one crashes.
     fn note() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("ProgramData")?).join("VmaX").join("screens-changed.txt"))
+        Some(PathBuf::from(std::env::var_os("ProgramData")?).join("Desklasso").join("screens-changed.txt"))
     }
 
     fn remember(line: &str, on: bool) {

@@ -49,7 +49,7 @@ jobs:
           GST_DEBUG=2 xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked native_client -- --ignored --nocapture --test-threads=1 2>&1 | tee viewer.log || { grep -A3 panicked viewer.log | sed 's/^/::error::/'; exit 1; }
       - name: Virtual keyboard, mouse, controller, rumble, typing, text fields, shortcut capture and computer sound
         run: |
-          # The accessibility bus tells VmaX when a tap lands in a text field.
+          # The accessibility bus tells Desklasso when a tap lands in a text field.
           sudo apt-get install -y at-spi2-core dbus-x11
           sudo modprobe uinput || sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe uinput
           sudo chmod 666 /dev/uinput
@@ -94,7 +94,7 @@ jobs:
           export GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/appimage/plugins"
           npm run tauri -- build --ci --config "$RUNNER_TEMP/appimage/tauri.conf.json" --bundles appimage,deb,rpm -- --locked
           cd src-tauri/target/release/bundle
-          cp appimage/*.AppImage "$GITHUB_WORKSPACE/VmaX-Linux-x86_64.AppImage"
+          cp appimage/*.AppImage "$GITHUB_WORKSPACE/Desklasso-Linux-x86_64.AppImage"
           # The AppImage carries its GStreamer plugins, and takes libva and PipeWire from the system.
           (cd "$(mktemp -d)" && "$OLDPWD"/appimage/*.AppImage --appimage-extract >/dev/null \
             && test -f squashfs-root/usr/lib/gstreamer-1.0/libgstx264.so \
@@ -107,7 +107,9 @@ jobs:
           (cd "$(mktemp -d)" && "$OLDPWD"/appimage/*.AppImage --appimage-extract >/dev/null && grep -aq __TAURI_BUNDLE_TYPE_VAR_APP squashfs-root/usr/bin/vmax)
           dpkg-deb -I deb/*.deb | grep -i recommends
           dpkg-deb -c deb/*.deb | grep 60-vmax-uinput.rules
+          dpkg-deb -c deb/*.deb | grep '^-rwxr-xr-x.*usr/bin/desklasso'
           rpm -qlp rpm/*.rpm | grep 60-vmax-uinput.rules
+          rpm -qlp rpm/*.rpm | grep -x /usr/bin/desklasso
           dpkg-deb --fsys-tarfile deb/*.deb | tar -xO --wildcards '*/applications/*.desktop' | grep -x 'Name=Desklasso' || { echo '::error::The deb menu entry is not called Desklasso'; exit 1; }
           (cd "$(mktemp -d)" && "$OLDPWD"/appimage/*.AppImage --appimage-extract 'usr/share/applications/*' >/dev/null && grep -x 'Name=Desklasso' squashfs-root/usr/share/applications/*.desktop) || { echo '::error::The AppImage menu entry is not called Desklasso'; exit 1; }
           sudo apt-get install -y ./deb/*.deb
@@ -116,7 +118,7 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         with:
           name: vmax-appimage
-          path: VmaX-Linux-x86_64.AppImage
+          path: Desklasso-Linux-x86_64.AppImage
           if-no-files-found: error
 
   appimage:
@@ -147,11 +149,11 @@ jobs:
           name: vmax-appimage
       - name: Host self-test from the AppImage
         run: |
-          chmod +x VmaX-Linux-x86_64.AppImage
-          HOME="$RUNNER_TEMP" xvfb-run -a -s '-screen 0 1280x720x24' ./VmaX-Linux-x86_64.AppImage --appimage-extract-and-run --self-test
+          chmod +x Desklasso-Linux-x86_64.AppImage
+          HOME="$RUNNER_TEMP" xvfb-run -a -s '-screen 0 1280x720x24' ./Desklasso-Linux-x86_64.AppImage --appimage-extract-and-run --self-test
 
   arch:
-    # Arch ships the newest GStreamer, and its users install VmaX from the release's PKGBUILD.
+    # Arch ships the newest GStreamer, and its users install Desklasso from the release's PKGBUILD.
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 60
@@ -193,7 +195,7 @@ jobs:
           test -n "$version"
           useradd -m builder
           mkdir /tmp/pkg
-          cp src-tauri/linux/PKGBUILD src-tauri/linux/vmax.install /tmp/pkg/
+          cp src-tauri/linux/PKGBUILD src-tauri/linux/desklasso.install /tmp/pkg/
           sed -i "s/^pkgver=.*/pkgver=$version/" /tmp/pkg/PKGBUILD
           chown -R builder /tmp/pkg
           su builder -c 'cd /tmp/pkg && makepkg --noconfirm'

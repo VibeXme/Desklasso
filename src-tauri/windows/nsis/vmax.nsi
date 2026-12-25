@@ -1,18 +1,19 @@
 ; Desklasso NSIS Installer
-; Builds a single VmaX-Setup.exe: a per-user install (no UAC) that installs the
+; Builds a single Desklasso-Setup.exe: a per-user install (no UAC) that installs the
 ; WebView2 Runtime only if it is missing, then unpacks the app.
 ; Run from build_vmax_release.ps1, or pass /DPRODUCT_VERSION=x.y.z.
 !ifndef PRODUCT_VERSION
   !define PRODUCT_VERSION "0.0.0"
 !endif
 
-; The name people see. INSTALL_NAME is the old name: the folder, registry keys and files keep it,
-; so this installer upgrades what older versions installed.
+; The name people see. INSTALL_NAME is the old name: the registry keys keep it, so this installer
+; finds and upgrades what older versions installed, in the folder they are in.
 !define PRODUCT_NAME "Desklasso"
 !define PRODUCT_PUBLISHER "Desklasso"
 !define INSTALL_NAME "VmaX"
 !define PRODUCT_WEB_SITE "https://vibexme.github.io/Desklasso/"
-!define APP_EXE "VmaX.exe"
+!define APP_EXE "Desklasso.exe"
+!define OLD_EXE "VmaX.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${INSTALL_NAME}"
 
 !include "MUI2.nsh"
@@ -21,8 +22,8 @@
 
 Unicode true
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
-OutFile "VmaX-Setup.exe"
-InstallDir "$LOCALAPPDATA\${INSTALL_NAME}"
+OutFile "Desklasso-Setup.exe"
+InstallDir "$LOCALAPPDATA\${PRODUCT_NAME}"
 InstallDirRegKey HKCU "Software\${INSTALL_NAME}" "InstallDir"
 RequestExecutionLevel user
 ShowInstDetails show
@@ -72,11 +73,17 @@ Section "Desklasso" SEC_MAIN
 
     ; --- 2. Close a running Desklasso so its files can be replaced ---
     nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "${APP_EXE}" /F /T'
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "${OLD_EXE}" /F /T'
     Sleep 800
 
     ; --- 3. Copy application files ---
     SetOutPath "$INSTDIR"
     File /r "app\*"
+    Delete "$INSTDIR\VmaXService.exe"
+    ; Pinned icons still lead to the old file, which only opens the new one.
+    ${If} ${FileExists} "$INSTDIR\${OLD_EXE}"
+        CopyFiles /SILENT "$INSTDIR\${APP_EXE}" "$INSTDIR\${OLD_EXE}"
+    ${EndIf}
 
     ; --- 4. Create uninstaller ---
     WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -116,11 +123,14 @@ SectionEnd
 
 Section /o "UAC & lock-screen control (service)" SEC_UAC_SERVICE
     DetailPrint "Installing Desklasso Secure Desktop Service (administrator approval required)..."
-    ExecShellWait "runas" "$INSTDIR\VmaXService.exe" "--install" SW_HIDE
+    ExecShellWait "runas" "$INSTDIR\DesklassoService.exe" "--install" SW_HIDE
 SectionEnd
 
 Function .onInit
-    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VmaXService" "ImagePath"
+    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\DesklassoService" "ImagePath"
+    ${If} $0 == ""
+        ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VmaXService" "ImagePath"
+    ${EndIf}
     ${If} $0 != ""
         SectionGetFlags ${SEC_UAC_SERVICE} $1
         IntOp $1 $1 | ${SF_SELECTED}
@@ -129,7 +139,7 @@ Function .onInit
 FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Desklasso itself (plus VmaXService helper) and Microsoft Edge WebView2 Runtime if missing."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Desklasso itself (plus its service helper) and Microsoft Edge WebView2 Runtime if missing."
     !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Put a Desklasso shortcut on your desktop."
     !insertmacro MUI_DESCRIPTION_TEXT ${SEC_UAC_SERVICE} "Opt-in Windows service (needs Admin UAC) so Desklasso can see and click UAC prompts and the lock screen. Warning: anyone you let control your PC, including a friend with Skip approval, can click Yes on admin prompts."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
@@ -137,14 +147,14 @@ FunctionEnd
 Section "Uninstall"
     SetShellVarContext current
     nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "${APP_EXE}" /F /T'
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "${OLD_EXE}" /F /T'
     Sleep 500
-    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VmaXService" "ImagePath"
+    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\DesklassoService" "ImagePath"
+    ${If} $0 == ""
+        ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VmaXService" "ImagePath"
+    ${EndIf}
     ${If} $0 != ""
-        ${If} ${FileExists} "$INSTDIR\VmaXService.exe"
-            ExecShellWait "runas" "$INSTDIR\VmaXService.exe" "--uninstall" SW_HIDE
-        ${ElseIf} ${FileExists} "$PROGRAMFILES64\VmaX\VmaXService.exe"
-            ExecShellWait "runas" "$PROGRAMFILES64\VmaX\VmaXService.exe" "--uninstall" SW_HIDE
-        ${EndIf}
+        ExecShellWait "runas" "$INSTDIR\DesklassoService.exe" "--uninstall" SW_HIDE
     ${EndIf}
     RMDir /r "$SMPROGRAMS\${PRODUCT_NAME}"
     Delete "$DESKTOP\${PRODUCT_NAME}.lnk"

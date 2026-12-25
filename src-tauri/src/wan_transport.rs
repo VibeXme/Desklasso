@@ -550,7 +550,7 @@ impl UpnpMapper {
 <NewInternalPort>{internal}</NewInternalPort>
 <NewInternalClient>{ip}</NewInternalClient>
 <NewEnabled>1</NewEnabled>
-<NewPortMappingDescription>VmaX</NewPortMappingDescription>
+<NewPortMappingDescription>Desklasso</NewPortMappingDescription>
 <NewLeaseDuration>{lease}</NewLeaseDuration>
 </u:AddPortMapping></s:Body></s:Envelope>"#,
             service = self.service_type,

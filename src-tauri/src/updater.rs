@@ -100,7 +100,7 @@ fn verify(asset: &Asset, bytes: &[u8]) -> Result<(), String> {
 
 /// Windows lets a running program be renamed but not overwritten, so the old one steps aside.
 fn swap_in(program: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let (new, old) = (program.with_extension("vmax-new"), program.with_extension("vmax-old"));
+    let (new, old) = (program.with_extension("desklasso-new"), program.with_extension("desklasso-old"));
     std::fs::write(&new, bytes)?;
     // Keeps an AppImage executable.
     #[cfg(unix)]
@@ -365,7 +365,7 @@ struct Clients {
 
 fn builder() -> reqwest::ClientBuilder {
     crate::turn_relay::https()
-        .user_agent("VmaX")
+        .user_agent("Desklasso")
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
@@ -470,7 +470,10 @@ pub async fn check_for_update(app: AppHandle, state: State<'_, AppState>) -> Res
     }
     let package = package(&app);
     if let Some((_, Some(program))) = &package {
-        let _ = std::fs::remove_file(program.with_extension("vmax-old"));
+        // The last two were left by versions up to 8.1.
+        for old in [program.with_extension("desklasso-old"), program.with_extension("vmax-old"), program.with_file_name("VmaX.vmax-old")] {
+            let _ = std::fs::remove_file(old);
+        }
     }
     let clients = clients()?;
     let release = latest(&clients).await?;

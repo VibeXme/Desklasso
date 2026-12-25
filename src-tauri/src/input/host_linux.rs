@@ -31,13 +31,13 @@ fn open() -> std::io::Result<Devices> {
     let axis = |code| UinputAbsSetup::new(code, AbsInfo::new(0, 0, ABS_MAX, 0, 0, 0));
     Ok(Devices {
         keyboard: VirtualDevice::builder()?
-            .name("VmaX keyboard")
+            .name("Desklasso keyboard")
             .input_id(id(1))
             // Every ordinary key; buttons start at 0x100.
             .with_keys(&(1..=248).map(KeyCode).collect::<AttributeSet<KeyCode>>())?
             .build()?,
         mouse: VirtualDevice::builder()?
-            .name("VmaX mouse")
+            .name("Desklasso mouse")
             .input_id(id(2))
             .with_keys(&buttons)?
             .with_relative_axes(
@@ -54,7 +54,7 @@ fn open() -> std::io::Result<Devices> {
             )?
             .build()?,
         pointer: VirtualDevice::builder()?
-            .name("VmaX pointer")
+            .name("Desklasso pointer")
             .input_id(id(3))
             .with_keys(&buttons)?
             .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_X))?
@@ -69,7 +69,7 @@ fn open_tablet() -> std::io::Result<VirtualDevice> {
     let axis = |code, from, to, per_mm| UinputAbsSetup::new(code, AbsInfo::new(0, from, to, 0, 0, per_mm));
     let tools = [KeyCode::BTN_TOOL_PEN, KeyCode::BTN_TOOL_RUBBER, KeyCode::BTN_TOUCH, KeyCode::BTN_STYLUS];
     VirtualDevice::builder()?
-        .name("VmaX pen")
+        .name("Desklasso pen")
         .input_id(InputId::new(BusType::BUS_VIRTUAL, 0x1209, 4, 1))
         .with_keys(&tools.into_iter().collect::<AttributeSet<KeyCode>>())?
         .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_X, 0, ABS_MAX, 100))?

@@ -23,6 +23,7 @@ test("the tray menu copies the same kind of link", () => {
 test("an invite is found inside a message, and codes stay as they are", () => {
   assert.equal(readInvite(`join me: ${webInvite(auto)} ok?`), auto);
   assert.equal(readInvite(`  ${lan}\n`), lan);
+  assert.equal(readInvite(auto.replace("vmax", "desklasso")), auto);
   assert.equal(readInvite(`Use ${webInvite(auto)}.`), auto);
   assert.equal(readInvite(" AB12-CD34 "), "AB12-CD34");
   assert.equal(readInvite("https://example.com/join.html#auto?ticket=x"), "https://example.com/join.html#auto?ticket=x");

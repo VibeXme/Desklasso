@@ -18,7 +18,7 @@ $errors = [System.Collections.Generic.List[string]]::new()
 $script:WindowsBuildSucceeded = $false
 
 # Prerequisite download URLs (version-pinned for reproducibility)
-# VmaX.exe links the C runtime statically, so the installer only needs WebView2.
+# Desklasso.exe links the C runtime statically, so the installer only needs WebView2.
 $WEBVIEW2_BOOTSTRAPPER_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 # NSIS is installed via winget (NSIS.NSIS) - no download needed
 # cloudflared is embedded by src-tauri/src/internet.rs; the build fails without it. Pinned by hash.
@@ -31,14 +31,14 @@ function Invoke-Tauri([string[]]$Arguments) {
 }
 
 function Stop-RunningVmax {
-    $processes = Get-Process -Name 'VmaX' -ErrorAction SilentlyContinue
+    $processes = Get-Process -Name 'Desklasso' -ErrorAction SilentlyContinue
     if ($processes) {
-        Write-Host 'Stopping running VmaX.exe instances to release file locks...'
+        Write-Host 'Stopping running Desklasso.exe instances to release file locks...'
         $processes | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
         $processes | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
-        $still = Get-Process -Name 'VmaX' -ErrorAction SilentlyContinue
-        if ($still) { throw 'Could not stop running VmaX.exe instances; close them manually and retry.' }
+        $still = Get-Process -Name 'Desklasso' -ErrorAction SilentlyContinue
+        if ($still) { throw 'Could not stop running Desklasso.exe instances; close them manually and retry.' }
     }
 }
 
@@ -163,12 +163,12 @@ function Build-Windows {
     if ($svcImports -match '^\s*(WebView2Loader|VCRUNTIME\w*|MSVCP\w*)\.dll\s*$') {
         throw 'The Windows service executable still requires a companion loader or Visual C++ runtime DLL.'
     }
-    $destination = Join-Path $PSScriptRoot 'VmaX.exe'
+    $destination = Join-Path $PSScriptRoot 'Desklasso.exe'
     try {
         Copy-Item -LiteralPath $exe -Destination $destination -Force
     } catch [System.IO.IOException] {
         # A running Windows image can be renamed even when its bytes are locked.
-        $previous = Join-Path (Get-CargoTargetDirectory) ('VmaX-previous-' + [guid]::NewGuid().ToString('N') + '.exe')
+        $previous = Join-Path (Get-CargoTargetDirectory) ('Desklasso-previous-' + [guid]::NewGuid().ToString('N') + '.exe')
         Move-Item -LiteralPath $destination -Destination $previous
         try {
             Copy-Item -LiteralPath $exe -Destination $destination
@@ -177,7 +177,7 @@ function Build-Windows {
             throw
         }
     }
-    Write-Host "Windows executable at $PSScriptRoot\VmaX.exe"
+    Write-Host "Windows executable at $PSScriptRoot\Desklasso.exe"
     & (Join-Path $PSScriptRoot 'tools\sign-windows.ps1') -Path $destination
     $script:WindowsBuildSucceeded = $true
 }
@@ -188,7 +188,7 @@ function Build-WindowsInstaller {
     # Stage app files for NSIS
     $target = 'x86_64-pc-windows-msvc'
     $targetDir = Get-CargoTargetDirectory
-    $exe = Join-Path $PSScriptRoot 'VmaX.exe'
+    $exe = Join-Path $PSScriptRoot 'Desklasso.exe'
     if (-not (Test-Path $exe)) {
         $exe = Join-Path $targetDir "$target\release\vmax.exe"
     }
@@ -200,8 +200,8 @@ function Build-WindowsInstaller {
     Remove-LockedDirectory $stagingDir
     New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
 
-    $stagedExe = Join-Path $stagingDir 'VmaX.exe'
-    $stagedService = Join-Path $stagingDir 'VmaXService.exe'
+    $stagedExe = Join-Path $stagingDir 'Desklasso.exe'
+    $stagedService = Join-Path $stagingDir 'DesklassoService.exe'
     Copy-Item -LiteralPath $exe -Destination $stagedExe -Force
     Copy-Item -LiteralPath $serviceExe -Destination $stagedService -Force
     & (Join-Path $PSScriptRoot 'tools\sign-windows.ps1') -Path @($stagedService)
@@ -220,9 +220,9 @@ function Build-WindowsInstaller {
     if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
 
     # Move installer to repo root
-    $installer = Join-Path $PSScriptRoot 'src-tauri\windows\nsis\VmaX-Setup.exe'
+    $installer = Join-Path $PSScriptRoot 'src-tauri\windows\nsis\Desklasso-Setup.exe'
     if (-not (Test-Path $installer)) { throw "NSIS installer not produced at $installer." }
-    $destination = Join-Path $PSScriptRoot 'VmaX-Setup.exe'
+    $destination = Join-Path $PSScriptRoot 'Desklasso-Setup.exe'
     Copy-Item -LiteralPath $installer -Destination $destination -Force
     & (Join-Path $PSScriptRoot 'tools\sign-windows.ps1') -Path $destination
     Write-Host "Windows installer at $destination"
@@ -332,8 +332,8 @@ function Build-Android {
     $dexdump = Join-Path $buildTools.FullName 'dexdump.exe'
     & node (Join-Path $PSScriptRoot 'tools\verify-android-decoder.mjs') $signed $dexdump
     if ($LASTEXITCODE) { throw 'Android APK decoder JNI verification failed.' }
-    Copy-Item -LiteralPath $signed -Destination (Join-Path $PSScriptRoot 'VmaX-Android-arm64.apk') -Force
-    Write-Host "Android APK at $PSScriptRoot\VmaX-Android-arm64.apk"
+    Copy-Item -LiteralPath $signed -Destination (Join-Path $PSScriptRoot 'Desklasso-Android-arm64.apk') -Force
+    Write-Host "Android APK at $PSScriptRoot\Desklasso-Android-arm64.apk"
 }
 
 Push-Location $PSScriptRoot

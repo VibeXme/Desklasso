@@ -12,6 +12,7 @@ InstallModes:
 UpgradeBehavior: install
 Protocols:
   - vmax
+  - desklasso
 ReleaseDate: "{{date}}"
 AppsAndFeaturesEntries:
   - DisplayName: Desklasso

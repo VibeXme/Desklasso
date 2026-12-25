@@ -1,14 +1,16 @@
-# Arch Linux package for Desklasso (formerly VmaX), built from the release's .deb.
+# Arch Linux package for Desklasso, built from the release's .deb.
 # Install: makepkg -si   (the release attaches this file with the right version and checksum)
-pkgname=vmax-bin
+pkgname=desklasso-bin
 pkgver=0.0.0
 pkgrel=1
 pkgdesc='Desklasso: free remote desktop and game streaming: host or view a PC from Linux, Windows or Android'
 arch=('x86_64')
 url='https://vibexme.github.io/Desklasso/'
-license=('LicenseRef-VmaX')
-provides=('vmax')
-conflicts=('vmax')
+license=('LicenseRef-Desklasso')
+# Its names up to 8.1.
+provides=('desklasso' 'vmax')
+conflicts=('desklasso' 'vmax' 'vmax-bin')
+replaces=('vmax-bin')
 depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'dbus' 'openssl' 'systemd-libs' 'xdotool'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly' 'gst-libav'
          'gst-plugin-va' 'gst-plugin-gtk' 'gst-plugin-pipewire' 'xdg-desktop-portal')
@@ -18,7 +20,7 @@ optdepends=('intel-media-driver: hardware video on Intel graphics (Broadwell and
             'rtkit: Windows-level priority for streaming threads'
             'libayatana-appindicator: tray icon')
 options=('!strip' '!debug')
-install=vmax.install
+install=desklasso.install
 source=("Desklasso-$pkgver.deb::https://github.com/VibeXme/Desklasso/releases/download/v$pkgver/Desklasso-Linux-amd64.deb")
 sha256sums=('SKIP')
 

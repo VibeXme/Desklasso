@@ -97,6 +97,8 @@ wl-clipboard-rs = "0.9"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-autostart = "2"
+# The version that plugin uses, to take away the entry with the old name.
+auto-launch = "0.6"
 tauri-plugin-notification = "2"
 tauri-plugin-clipboard-manager = "2"
 png = "0.18"

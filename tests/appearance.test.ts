@@ -41,6 +41,7 @@ test("a shared look arrives whole, without CSS, and a bad code is refused", () =
   const code = lookCode(mine);
   const theirs = lookFromCode(` ${code}\n`, { ...DEFAULT_APPEARANCE, customCss: "b{}" });
   assert.deepEqual([theirs?.base, theirs?.scale, theirs?.font, theirs?.backdrop, theirs?.customCss], ["plum", 115, "mono", "aurora", "b{}"]);
+  assert.equal(lookFromCode(code.replace("DESKLASSO-", "VMAX-"), DEFAULT_APPEARANCE)?.base, "plum");
   for (const bad of ["", "hello", "VMAX-%%%", "VMAX-MQ==", code.slice(5)]) assert.equal(lookFromCode(bad, DEFAULT_APPEARANCE), null);
 });
 
