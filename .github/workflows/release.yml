@@ -215,6 +215,28 @@ jobs:
           files: |
             Desklasso-Setup.exe
 
+      - name: Update an installed older version with the new setup
+        shell: pwsh
+        run: |
+          # Up to 8.1 the setup used the folder and registry name VmaX.
+          Invoke-WebRequest -Uri 'https://github.com/VibeXme/Desklasso/releases/download/v8.1.0/Desklasso-Setup.exe' -OutFile "$env:RUNNER_TEMP\old-setup.exe"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $old = "$env:LOCALAPPDATA\VmaX"
+          $new = "$env:LOCALAPPDATA\Desklasso"
+          Start-Process "$env:RUNNER_TEMP\old-setup.exe" -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$old\VmaX.exe")) { throw 'The old version was not installed.' }
+          Set-ItemProperty $run -Name VmaX -Value "`"$old\VmaX.exe`" --minimized"
+          Start-Process '.\Desklasso-Setup.exe' -ArgumentList '/S' -Wait
+          foreach ($file in 'Desklasso.exe', 'DesklassoService.exe', 'Uninstall.exe') {
+            if (-not (Test-Path "$new\$file")) { throw "$file is missing in the new folder." }
+          }
+          if (Test-Path $old) { throw "The old folder is still there: $(Get-ChildItem $old -Name)" }
+          if (Test-Path 'HKCU:\Software\VmaX') { throw 'The old registry key is still there.' }
+          $start = (Get-ItemProperty $run).VmaX
+          if ($start -ne "`"$new\Desklasso.exe`" --minimized") { throw "Starts with Windows as: $start" }
+          Start-Process "$new\Uninstall.exe" -ArgumentList '/S', "_?=$new" -Wait
+          if (Test-Path "$new\Desklasso.exe") { throw 'The uninstaller left the program behind.' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: desklasso-windows

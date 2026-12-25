@@ -1,3 +1,17 @@
+## Desklasso 8.2.0
+
+**A smoother and sharper picture, many new looks, and the old name VmaX is gone.** Checked in automatic tests, on simulated networks and on one Windows PC, not yet on real phones or real weak connections.
+- New "Smoothness" choice in Settings: "Smoothest picture" hides most stutters on weak Wi-Fi and mobile data, but controls react a little later. On a simulated 5G link, stutters fell from 20-26 to 2-4 a minute. "Fast controls" stays the default.
+- Sharper picture for less data when the host has an NVIDIA card: 22 to 35% less data in our measurements.
+- 8 new themes, 11 ready-made looks, 6 backdrops, 2 fonts and a "Surprise me" button, with Undo for looks, pictures and CSS.
+- The stream preview now shows the same bar, menu layout and touch controls you get in a stream, and fits on phones.
+- Android: the picture can wait up to 100 ms for late frames instead of 50, which hides more stutters.
+- Accent colours stay readable on light themes, and the accent you picked no longer changes when you open Appearance again.
+- Windows: the program, its service and its start entry are now called Desklasso. The new setup also moves an installed copy out of the old VmaX folder. If you pinned the old icon to the taskbar, pin it again after that.
+- Linux: the package is now called `desklasso` and replaces `vma-x`. The command is `desklasso`; `vmax` still works. On Arch, download the new PKGBUILD and `desklasso.install` together.
+- Old invite links and look codes keep working.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
 ## Desklasso 8.1.0
 
 **Steadier sound, and a phone, tablet or laptop as an extra display.** Checked with simulated networks and a real browser on one Windows PC, not yet on real phones, Linux or bad Wi-Fi, and not yet with a second screen over a cable.

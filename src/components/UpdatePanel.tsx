@@ -4,7 +4,8 @@ export const RELEASES_URL = "https://github.com/VibeXme/Desklasso/releases/lates
 
 /**
  * A newer release. `ready`: already in place, it starts after a restart.
- * `installable`: Desklasso can install it, but the system asks first (Android, .deb, .rpm).
+ * `installable`: Desklasso can install it, but the system asks first (Android, .deb, .rpm),
+ * or a Windows setup does (a copy still in the old VmaX folder).
  */
 export interface AppUpdate { version: string; ready: boolean; installable: boolean }
 
@@ -28,7 +29,9 @@ const isWindows = /Windows/i.test(navigator.userAgent);
 /** What happens after "Update now", for copies that need the system's approval. */
 export const INSTALL_NOTE = isAndroid
   ? "Android may ask you to allow it. Desklasso closes when the update is installed, then open it again."
-  : "Your system asks for your password to install it.";
+  // Only a copy installed in the old VmaX folder gets here: the setup moves it and opens it again.
+  : isWindows ? "Desklasso closes for a moment, moves to its new folder and opens again."
+    : "Your system asks for your password to install it.";
 
 /** The one button that gets this update running. */
 export function UpdateButton({ update, installing, sessionActive, onInstall, onRestart }:

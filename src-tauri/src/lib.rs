@@ -482,13 +482,6 @@ fn rename_autostart(app: &tauri::AppHandle) {
     let _ = old.disable();
 }
 
-/// Links may start with the app's name. The rest of Desklasso knows them as `vmax://`, which
-/// versions up to 8.1 need.
-/// shortcut: Desklasso still writes vmax:// links; switch once those versions are gone.
-fn known_link(url: &str) -> String {
-    url.replacen("desklasso://", "vmax://", 1)
-}
-
 #[tauri::command]
 fn run_as_admin_enabled() -> bool {
     #[cfg(target_os = "windows")]
@@ -533,6 +526,16 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+/// Links may start with the app's name. The rest of Desklasso knows them as `vmax://`, which
+/// versions up to 8.1 need.
+/// shortcut: Desklasso still writes vmax:// links; switch once those versions are gone.
+fn open_link(app: &tauri::AppHandle, url: &str) {
+    let url = url.strip_prefix("desklasso://").map_or_else(|| url.to_owned(), |rest| format!("vmax://{rest}"));
+    if !cloud_sync::take_auth_link(&url) {
+        presence::queue_link(app, &url);
+    }
+}
+
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri_plugin_deep_link::DeepLinkExt;
     #[cfg(target_os = "windows")]
@@ -556,18 +559,12 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let links = handle.clone();
     app.deep_link().on_open_url(move |event| {
         for url in event.urls() {
-            let url = known_link(url.as_str());
-            if !cloud_sync::take_auth_link(&url) {
-                presence::queue_link(&links, &url);
-            }
+            open_link(&links, url.as_str());
         }
     });
     if let Ok(Some(urls)) = app.deep_link().get_current() {
         for url in urls {
-            let url = known_link(url.as_str());
-            if !cloud_sync::take_auth_link(&url) {
-                presence::queue_link(&handle, &url);
-            }
+            open_link(&handle, url.as_str());
         }
     }
     presence::start(handle);

@@ -40,7 +40,9 @@ jobs:
       - name: Fetch and verify the Linux internet helper
         run: src-tauri/linux/fetch-cloudflared.sh
       - name: Unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+        shell: bash
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked 2>&1 | tee unit.log || { grep -A3 "panicked\|FAILED\|^error" unit.log | head -40 | sed 's/^/::error::/'; exit 1; }
       - name: Capture a virtual screen and encode it
         run: xvfb-run -s '-screen 0 1280x720x24' cargo test --manifest-path src-tauri/Cargo.toml --lib --locked commands::host_linux -- --ignored --nocapture --test-threads=1
       - name: Decode and draw a stream in the native viewer
