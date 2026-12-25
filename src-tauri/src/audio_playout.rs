@@ -490,8 +490,10 @@ mod tests {
         }
         let out = &out[96_000..];
         let clicks = out.windows(2).filter(|pair: &&[f32]| (pair[1] - pair[0]).abs() > 0.25).count();
-        let quiet = out.chunks_exact(480).filter(|block| (block.iter().map(|s| s * s).sum::<f32>() / 480.0).sqrt() < 0.06).count();
-        assert!(clicks == 0 && quiet == 0, "{clicks} clicks, {quiet} quiet blocks of {}", out.len() / 480);
+        // Usually 0.13, and at least 0.066 on Windows. Linux works the codec's numbers out slightly
+        // differently. Without the backup copies the quietest blocks are at 0.001.
+        let quietest = out.chunks_exact(480).map(|block| (block.iter().map(|s| s * s).sum::<f32>() / 480.0).sqrt()).fold(f32::MAX, f32::min);
+        assert!(clicks == 0 && quietest > 0.04, "{clicks} clicks, quietest block {quietest}");
     }
 
     /// Far too quiet to hear, through this PC's own output (`--ignored`).
