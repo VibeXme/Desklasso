@@ -248,7 +248,10 @@ export function App() {
     applyPreset(recommended.id);
   }, [firstLaunch, recommended, applyPreset]);
 
-  const { hapticsEnabled, hapticsIntensity } = config.customization;
+  const { hapticsEnabled, hapticsIntensity, smoothest } = config.customization;
+  useEffect(() => {
+    if (hasTauriRuntime()) void invoke("set_smoothest", { enabled: smoothest }).catch(console.error);
+  }, [smoothest]);
   useEffect(() => {
     if (hasTauriRuntime()) {
       void invoke("set_haptics_enabled", { enabled: hapticsEnabled, intensity: hapticsIntensity }).catch(console.error);

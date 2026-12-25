@@ -252,6 +252,8 @@ export interface CustomizationSettings {
   controllerSize: number;
   hapticsEnabled: boolean;
   hapticsIntensity: number;
+  /** Longer playout buffer on this device: fewer stutters, more delay. */
+  smoothest: boolean;
 }
 
 /**

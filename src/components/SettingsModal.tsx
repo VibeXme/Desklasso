@@ -912,6 +912,17 @@ export function SettingsModal({
                       <span className="text-sm text-[var(--vmax-text)]">{graphicsCaps?.effective ?? "—"}</span>
                     </SettingRow>
                   )}
+                  <SettingRow title="Smoothness" hint="Smoothest hides most stutters on weak Wi-Fi and mobile data, but controls react later.">
+                    <SelectControl
+                      id="vmax-smoothness"
+                      ariaLabel="Smoothness"
+                      value={config.customization.smoothest ? "smoothest" : "fastest"}
+                      options={[
+                        { value: "fastest", label: "Fast controls" },
+                        { value: "smoothest", label: "Smoothest picture" },
+                      ]}
+                      onChangeValue={(value) => onUpdateCustomization({ smoothest: value === "smoothest" })} />
+                  </SettingRow>
                   <SettingRow title="Viewer sharpening" hint="Sharpens the picture on this device. 0% turns it off.">
                     <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
                       <input type="range" aria-label="Viewer sharpening" min={0} max={100} step={5}

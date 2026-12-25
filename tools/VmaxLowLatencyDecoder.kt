@@ -36,7 +36,7 @@ object VmaxLowLatencyDecoder {
     private var format: Format? = null
     private var waitingForKeyframe = true
     private var failures = 0
-    private data class AccessUnit(val bytes: ByteArray, val pts: Long, val format: Format, val keyframe: Boolean)
+    private data class AccessUnit(val bytes: ByteArray, val pts: Long, val format: Format, val keyframe: Boolean, val arrived: Long)
     // `at`: the System.nanoTime it should reach the screen; 0 for as soon as possible.
     private data class Output(val index: Int, val pts: Long, val at: Long)
 
@@ -76,6 +76,8 @@ object VmaxLowLatencyDecoder {
         }
     }
     private val submitted = LinkedHashMap<Long, Long>()
+    // How long each frame in the decoder was kept back on purpose before it.
+    private val heldBack = LinkedHashMap<Long, Long>()
     private val released = LinkedHashMap<Long, Long>()
     // Render times (System.nanoTime) of frames handed to SurfaceFlinger ahead of time.
     private val scheduled = ArrayDeque<Long>()
@@ -94,9 +96,11 @@ object VmaxLowLatencyDecoder {
      * Adaptive playout, the same rule as the Windows viewer (`Playout` in native_client.rs):
      * show each frame at host time + fastest transit seen + the 95th-percentile lateness,
      * or enough to cover visible stalls seen in two of the last ~8 seconds.
-     * A clean link adds nothing. Wi-Fi that bunches frames up gets up to 50 ms, so a late
+     * A clean link adds nothing. Wi-Fi that bunches frames up gets up to 100 ms, so a late
      * frame and the one after it are not shown back to back (a stutter), or dropped.
      * Lateness is measured after decode, so decoder hiccups are smoothed as well.
+     * SurfaceFlinger takes three frames ahead; a longer delay waits before the decoder ([earlyNs]).
+     * "Smoothest" covers the worst stall of the last 30 seconds, up to 250 ms.
      */
     private object Playout {
         private const val CLEAN_NS = 2_000_000L
@@ -105,13 +109,18 @@ object VmaxLowLatencyDecoder {
         /** A stream's first frames take every stall seriously and build the buffer quickly. */
         private const val START = 120
         private const val SECONDS = 8
+        private const val LONG_SECONDS = 30
+        /** A frame goes to the decoder this long before it is shown, or three frames. */
+        private const val DECODE_NS = 25_000_000L
         private const val MOVED = 64
         private const val MOVED_NS = 4_000_000L
-        const val MAX_DELAY_NS = 50_000_000L
+        private const val MAX_DELAY_NS = 100_000_000L
+        const val SMOOTHEST_NS = 250_000_000L
+        private var smoothest = false
         private var baseNs: Long? = null
         // Worst lateness in each of the last seconds of host time, and which second it is.
-        private val peaks = LongArray(SECONDS)
-        private val peakSecond = LongArray(SECONDS) { -1L }
+        private val peaks = LongArray(LONG_SECONDS)
+        private val peakSecond = LongArray(LONG_SECONDS) { -1L }
         private var appliedNs = 0L
         private var starting = START
         private var lastPtsUs = 0L
@@ -134,6 +143,7 @@ object VmaxLowLatencyDecoder {
         }
 
         fun observe(nowNs: Long, ptsUs: Long) {
+            smoothest = nativeSmoothest()
             val offset = nowNs - ptsUs * 1_000L
             val current = baseNs
             // A new stream or a clock jump of over a second starts over; otherwise creep
@@ -149,7 +159,7 @@ object VmaxLowLatencyDecoder {
             next = (next + 1) % lateness.size
             filled = minOf(filled + 1, lateness.size)
             val second = ptsUs / 1_000_000L
-            val slot = (second % SECONDS).toInt()
+            val slot = (second % LONG_SECONDS).toInt()
             if (peakSecond[slot] != second) {
                 peakSecond[slot] = second
                 peaks[slot] = 0
@@ -174,24 +184,50 @@ object VmaxLowLatencyDecoder {
                 intervalNs = if (intervalNs == 0L) gap else minOf(gap, intervalNs + intervalNs / 64)
             }
             // Approach the target a little per frame: a jump would itself hold or skip a picture.
-            val target = minOf(delayNs(), MAX_SCHEDULED * intervalNs)
-            val step = if (starting > 0) 4_000_000L else 1_000_000L
+            val target = delayNs()
+            val step = if (starting > 0 || smoothest) 4_000_000L else 1_000_000L
             appliedNs = if (target > appliedNs) minOf(appliedNs + step, target)
             else maxOf(appliedNs - 50_000L, target)
             if (starting > 0) starting--
         }
 
         fun delayNs(): Long {
+            if (smoothest) {
+                val worst = worstTwo(LONG_SECONDS).first
+                return if (worst > VISIBLE_NS) minOf(worst + MARGIN_NS, SMOOTHEST_NS) else 0
+            }
             val recent = lateness.copyOf(filled)
             recent.sort()
             if (starting > 0 && filled >= 4 && recent.last() > VISIBLE_NS) return minOf(recent.last(), MAX_DELAY_NS)
             if (filled < 16) return 0
             val p95 = recent[(filled * 95 + 99) / 100 - 1]
-            val worst = peaks.copyOf()
-            worst.sort()
-            val recurring = worst[worst.size - 2]
+            val recurring = worstTwo(SECONDS).second
             if (recurring > VISIBLE_NS) return minOf(recurring + MARGIN_NS, MAX_DELAY_NS)
             return if (p95 <= CLEAN_NS) 0 else minOf(p95, MAX_DELAY_NS)
+        }
+
+        /** The two worst peaks of the last `seconds` seconds, worst first. */
+        private fun worstTwo(seconds: Int): Pair<Long, Long> {
+            val newest = peakSecond.max()
+            var first = 0L
+            var next = 0L
+            for (i in peaks.indices) {
+                if (peakSecond[i] < 0 || peakSecond[i] + seconds <= newest) continue
+                if (peaks[i] > first) {
+                    next = first
+                    first = peaks[i]
+                } else {
+                    next = maxOf(next, peaks[i])
+                }
+            }
+            return first to next
+        }
+
+        /** How long a frame can still wait before it has to go to the decoder; 0 for not at all. */
+        fun earlyNs(ptsUs: Long, nowNs: Long): Long {
+            val early = (dueNs(ptsUs) ?: return 0) - maxOf(MAX_SCHEDULED * intervalNs(), DECODE_NS) - nowNs
+            // Further ahead than any delay is a clock jump or a new stream.
+            return if (early in 1..SMOOTHEST_NS) early else 0
         }
 
         fun dueNs(ptsUs: Long): Long? = baseNs?.let { ptsUs * 1_000L + it + appliedNs }
@@ -236,6 +272,7 @@ object VmaxLowLatencyDecoder {
     @JvmStatic private external fun nativeSetDecoderCapabilities(codecs: Int)
     @JvmStatic private external fun nativeNotifyDecoderReset()
     @JvmStatic private external fun nativeReportVideoSize(width: Int, height: Int)
+    @JvmStatic private external fun nativeSmoothest(): Boolean
     @JvmStatic private external fun nativeReportDecoded(decodeUs: Int)
     @JvmStatic private external fun nativeNotifyFrameRendered(renderUs: Int)
 
@@ -405,8 +442,9 @@ object VmaxLowLatencyDecoder {
             else -> return
         }
         if (keyframe) {
-            // An IDR needs nothing older: drop the backlog for latency.
-            queued.clear()
+            // An IDR needs nothing older: drop the backlog for latency, unless it only waits its turn.
+            val last = queued.lastOrNull()
+            if (last == null || Playout.earlyNs(last.pts, System.nanoTime()) == 0L) queued.clear()
             waitingForKeyframe = false
         } else {
             if (waitingForKeyframe || stream != (queued.lastOrNull()?.format ?: format)) return
@@ -422,7 +460,7 @@ object VmaxLowLatencyDecoder {
         }
         // The codec had nothing to take during a network stall: start the wedge clock now.
         if (queued.isEmpty()) lastInputNs = System.nanoTime()
-        queued.addLast(AccessUnit(bytes, timestampUs, stream, keyframe))
+        queued.addLast(AccessUnit(bytes, timestampUs, stream, keyframe, System.nanoTime()))
         if (!inputPosted) inputPosted = outputHandler.post(submitPending)
     }
 
@@ -442,9 +480,22 @@ object VmaxLowLatencyDecoder {
                 start(frame.format, target)
             }
             val active = decoder ?: return
+            val now = System.nanoTime()
+            val early = Playout.earlyNs(frame.pts, now)
+            if (early > 1_000_000L) {
+                // The decoder isn't stuck, it is not asked yet.
+                lastInputNs = now
+                outputHandler.removeCallbacks(submitPending)
+                inputPosted = false
+                outputHandler.postDelayed(submitPending, early / 1_000_000L)
+                return
+            }
             val index = inputs.removeFirstOrNull() ?: return
             queued.removeFirst()
-            lastInputNs = System.nanoTime()
+            lastInputNs = now
+            // Only up to when it was wanted: a wait for the decoder after that is real lateness.
+            if (heldBack.size >= 32) heldBack.remove(heldBack.keys.first())
+            heldBack[frame.pts] = Playout.earlyNs(frame.pts, frame.arrived).coerceAtMost(now - frame.arrived)
             val input = checkNotNull(active.getInputBuffer(index))
             input.clear()
             input.put(frame.bytes)
@@ -495,7 +546,7 @@ object VmaxLowLatencyDecoder {
                             val pts = info.presentationTimeUs
                             val now = System.nanoTime()
                             nativeReportDecoded(elapsedUs(submitted.remove(pts), now))
-                            Playout.observe(now, pts)
+                            Playout.observe(now - (heldBack.remove(pts) ?: 0L), pts)
                             present(source, index, pts, now)
                         } catch (error: RuntimeException) {
                             recover(error)
@@ -551,7 +602,7 @@ object VmaxLowLatencyDecoder {
         }
         val refresh = refresh(now)
         // A clock jump or a new stream: show it now rather than hold a picture for long.
-        val due = Playout.dueNs(pts)?.takeIf { it - now <= Playout.MAX_DELAY_NS + SCHEDULE_MIN_NS } ?: now
+        val due = Playout.dueNs(pts)?.takeIf { it - now <= Playout.SMOOTHEST_NS + SCHEDULE_MIN_NS } ?: now
         var at = maxOf(due, now)
         // A stream faster than the screen has to lose frames; SurfaceFlinger picks the newest.
         val next = if (Playout.intervalNs() * 10 < refresh * 9) 0L else lastAt + refresh
@@ -654,6 +705,7 @@ object VmaxLowLatencyDecoder {
         outputHandler.removeCallbacks(submitPending)
         outputHandler.removeCallbacks(renderPending)
         submitted.clear()
+        heldBack.clear()
         released.clear()
         scheduled.clear()
         lastAt = 0L

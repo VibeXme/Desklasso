@@ -21,6 +21,7 @@ use tokio::{
 use super::{INPUT_COPIES, Incoming, Path, StreamTransport};
 use crate::{
     network::{ConnectionPath, OutboundVideoFrame},
+    presenter::SMOOTHEST,
     protocol::{ChannelId, ControlMessage, InputPacket, MAX_NACK_CHUNKS, ReassembledFrame, VideoNack},
     stun::socket_target,
     telemetry::{FrameTelemetry, TELEMETRY_LEN},
@@ -86,6 +87,9 @@ const MAX_RESEND_RTT: Duration = Duration::from_millis(250);
 const MAX_HOLD: Duration = Duration::from_millis(300);
 /// More whole frames than this cost more to resend than the keyframe that replaces them.
 const MAX_LOST_FRAMES: u32 = 3;
+/// The same two limits for a viewer that chose [`SMOOTHEST`]: its playout buffer hides the wait.
+const SMOOTHEST_HOLD: Duration = Duration::from_millis(200);
+const SMOOTHEST_LOST_FRAMES: u32 = 8;
 const MAX_HELD_FRAMES: usize = 40; // the viewer's decoder queue
 /// Packets kept for resending: 3 s at 12 Mbps, 0.7 s at 50 Mbps.
 const RESEND_HISTORY: usize = 4096;
@@ -625,7 +629,8 @@ impl RawLink {
         let now = Instant::now();
         let rtt = self.rtt();
         // Time for two attempts, or one when the round trip is long.
-        let hold = (rtt * 5 / 2 + Duration::from_millis(40)).clamp(DELTA_AGE, MAX_HOLD);
+        let least = if SMOOTHEST.load(Ordering::Relaxed) { SMOOTHEST_HOLD } else { DELTA_AGE };
+        let hold = (rtt * 5 / 2 + Duration::from_millis(40)).clamp(least, MAX_HOLD);
         let retry = rtt * 5 / 4 + Duration::from_millis(10);
         if self.last_video.elapsed() >= SILENCE
             && let Some((frame, block)) = self.front
@@ -801,7 +806,8 @@ impl RawLink {
         }
         // Frame numbers only skip ahead at a keyframe, so a gap before a delta is loss.
         if ahead > 1 && !keyframe {
-            if ahead as u32 - 1 > MAX_LOST_FRAMES {
+            let most = if SMOOTHEST.load(Ordering::Relaxed) { SMOOTHEST_LOST_FRAMES } else { MAX_LOST_FRAMES };
+            if ahead as u32 - 1 > most {
                 self.give_up(frame);
                 return;
             }
@@ -2071,6 +2077,8 @@ mod tests {
     async fn freezes_on_wifi() -> Result<()> {
         #[cfg(target_os = "windows")]
         let _timer = crate::capture::WindowsTimerPeriod::new();
+        // SMOOTHEST=1 measures that choice.
+        SMOOTHEST.store(std::env::var("SMOOTHEST").is_ok(), Ordering::Relaxed);
         let mbps = std::env::var("MBPS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
         // The 2026-12-22 report: gaps of one to three seconds, then everything at once.
         let gaps = Link {

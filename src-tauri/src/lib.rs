@@ -965,6 +965,7 @@ pub fn run() {
             commands::update_runtime_audio_denoise,
             commands::update_settings,
             commands::graphics_backends,
+            commands::set_smoothest,
             commands::set_haptics_enabled,
             commands::get_haptics_settings,
 

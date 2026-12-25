@@ -37,7 +37,7 @@ use windows_core::{Interface, w};
 mod cas;
 
 use crate::native_d3d11::{Piece, SurfaceLayout};
-use crate::presenter::{Cadence, Playout, frame_interval};
+use crate::presenter::{Cadence, Playout, SMOOTHEST, frame_interval};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playback {
@@ -532,6 +532,69 @@ mod decoder_tests {
         }
     }
 
+    /// Picture error of NVENC's settings on a moving, detailed picture. Prints a report.
+    #[test]
+    #[ignore]
+    fn picture_quality_of_nvenc_settings() {
+        use crate::{encoder::win::NvencD3d11Encoder, nvenc::NvencSettings};
+        let _mf = MediaFoundation::start().unwrap();
+        let mut capturer = crate::capture::win::DxgiCapturer::new(1920, 1080, None).unwrap();
+        let (w, h) = (capturer.encode_width as usize, capturer.encode_height as usize);
+        // Smooth shapes with fine grain and hard edges, larger than the screen so it can pan.
+        let (tw, th) = (w + 1024, h + 256);
+        let mut seed = 7u32;
+        let texture: Vec<u8> = (0..tw * th).flat_map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let (x, y) = ((i % tw) as f32, (i / tw) as f32);
+            let shape = (x / 47.0).sin() * 45.0 + (y / 31.0).cos() * 35.0 + ((x + y) / 9.0).sin() * 14.0;
+            let edge = if (x as usize / 90 + y as usize / 70) % 5 == 0 { 55.0 } else { 0.0 };
+            let tone = 105.0 + shape + edge + (seed >> 27) as f32 * 1.6;
+            [(tone * 0.8) as u8, tone as u8, (tone * 1.05).min(255.0) as u8, 255]
+        }).collect();
+        let base = NvencSettings::default();
+        let settings = [
+            ("as now", base),
+            ("P5", NvencSettings { preset: 5, ..base }),
+            ("buffer 2 frames", NvencSettings { vbv_frames: 2, ..base }),
+            ("refresh every 6 s", NvencSettings { refresh_period: 360, ..base }),
+            ("refresh every 10 s", NvencSettings { refresh_period: 600, ..base }),
+        ];
+        for mbps in [10, 25] {
+            for (name, settings) in settings {
+                let mut encoder = NvencD3d11Encoder::new(&capturer, VideoCodec::Hevc, 60, mbps * 1_000_000,
+                    if settings.preset == 5 { mini_nvcodec::guids::NV_ENC_PRESET_P5_GUID } else { crate::encoder::win::preset_p4_guid() }, settings).unwrap();
+                let decoder = Decoder::new(&capturer.device, Format { codec: VideoCodec::Hevc, width: w as u32, height: h as u32, full_range: true }).unwrap();
+                let (mut error, mut compared, mut bytes, mut largest, mut time) = (0.0, 0, 0, 0, Duration::ZERO);
+                for n in 0..240u32 {
+                    let at = (n as usize * 4) + (n as usize) * tw;
+                    unsafe { capturer.context.UpdateSubresource(capturer.texture(), 0, None, texture[at * 4..].as_ptr().cast(), (tw * 4) as u32, 0) };
+                    let started = Instant::now();
+                    let unit = encoder.encode(&mut capturer, 0).unwrap().unwrap();
+                    time += started.elapsed();
+                    if n >= 60 {
+                        bytes += unit.payload.len();
+                        largest = largest.max(unit.payload.len());
+                    }
+                    let sample = decoder.decode(&ReassembledFrame {
+                        frame_id: n, codec: VideoCodec::Hevc as u8, timestamp_us: u64::from(n) * 16_667, is_keyframe: unit.is_keyframe,
+                        fec_recovered_shards: 0, payload: unit.payload.into(), meta: Default::default(),
+                    }).unwrap().unwrap();
+                    if n >= 60 && n % 15 == 7 {
+                        let picture: Vec<u8> = (0..h).flat_map(|y| &texture[(at + y * tw) * 4..][..w * 4]).copied().collect();
+                        let mut expected = Vec::new();
+                        crate::encoder::bgra_to_nv12(&picture, w, h, &mut expected);
+                        let seen = read_nv12(&capturer.device, &sample, w, h);
+                        error += (0..w * h).map(|i| f64::from(seen[i].abs_diff(expected[i])).powi(2)).sum::<f64>() / (w * h) as f64;
+                        compared += 1;
+                    }
+                }
+                eprintln!("{mbps:>2} Mbps {name:<18} {:.2} dB, {:.1} Mbps, largest frame {:.1}x, {:.1} ms each",
+                    10.0 * (255.0f64.powi(2) / (error / f64::from(compared))).log10(),
+                    bytes as f64 * 8.0 * 60.0 / 180.0 / 1e6, largest as f64 * 180.0 / bytes as f64, time.as_secs_f64() * 1000.0 / 240.0);
+            }
+        }
+    }
+
     fn check_every_gpu(capturer: &mut crate::capture::win::DxgiCapturer) {
         let format = |codec| Format {
             codec,
@@ -672,6 +735,7 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
             }
             // Show each frame at the host's rhythm plus a buffer sized to this link's
             // jitter, so a late frame and the one after it are not shown back to back.
+            playout.smoothest = SMOOTHEST.load(std::sync::atomic::Ordering::Relaxed);
             let delay = playout.next_delay();
             if let Some(wait) = guard.frames.front().and_then(|(f, _)| playout.wait(f.timestamp_us, delay)) {
                 guard = input

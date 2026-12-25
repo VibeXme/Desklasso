@@ -35,6 +35,7 @@ for (const [name, descriptor] of [
   ["resetSession", "()V"],
   ["maxRefreshHz", "(Landroid/app/Activity;)I"],
   ["nativeReportDecoded", "(I)V"],
+  ["nativeSmoothest", "()Z"],
   ["nativeNotifyFrameRendered", "(I)V"],
   ["setStreaming", "(Landroid/app/Activity;Landroid/webkit/WebView;Z)V"],
   ["setKeyboard", "(Landroid/app/Activity;Landroid/webkit/WebView;Z)V"],

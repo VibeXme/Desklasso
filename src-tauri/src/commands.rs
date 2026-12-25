@@ -5221,6 +5221,12 @@ pub async fn update_runtime_audio_denoise(
     Ok(())
 }
 
+/// Smoothest playback on this device: a longer buffer, for more delay.
+#[tauri::command]
+pub fn set_smoothest(enabled: bool) {
+    crate::presenter::SMOOTHEST.store(enabled, Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub async fn set_haptics_enabled(
     state: State<'_, AppState>,
