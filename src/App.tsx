@@ -1732,7 +1732,9 @@ export function App() {
                   framerate={config.video.framerate}
                   bitrateMbps={config.video.bitrateMbps}
                   streamPalette={streamPalette}
-                  onUseAccent={(color) => setAppearance({ ...appearance, accentMode: "custom", accent: color })}
+                  onUseAccent={(color) => setAppearance({ ...appearance, accentMode: "custom", accent: color, preset: null })}
+                  overlaySide={appearance.overlaySide}
+                  onOverlaySide={(overlaySide) => setAppearance({ ...appearance, overlaySide })}
                 />
               )}
               {page === "appearance" && (

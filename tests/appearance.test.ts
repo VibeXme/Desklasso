@@ -15,6 +15,7 @@ import {
   parseAppearance,
   readableAccent,
   safeCustomCss,
+  surpriseLook,
   withMyLook,
 } from "../src/lib/appearance.ts";
 
@@ -84,6 +85,19 @@ test("every base theme and look preset meets readable contrast", () => {
     // Drawn pages are part of the app; nothing may be fetched.
     assert.doesNotMatch(backdropStyle(id, "#15120d").image, /url\((?!"data:image\/svg)|undefined|NaN|INK/);
   }
+});
+
+test("a surprise is always a whole, readable look and keeps your own settings", () => {
+  for (let i = 0; i < 200; i++) {
+    let n = i;
+    const look = surpriseLook({ ...DEFAULT_APPEARANCE, scale: 115, customCss: "a{}" }, () => Math.abs(Math.sin(++n * 78.233) * 43758.5453) % 1);
+    assert.deepEqual(parseAppearance(look), look);
+    assert.notEqual(look.base, DEFAULT_APPEARANCE.base);
+    assert.deepEqual([look.scale, look.customCss], [115, "a{}"]);
+    const theme = BASE_THEMES.find((item) => item.id === look.base);
+    assert.ok(theme && contrastRatio(look.accent, theme.colors.base) >= 4.5, `${look.base} with ${look.accent}`);
+  }
+  assert.ok(surpriseLook(DEFAULT_APPEARANCE, () => 1).base);
 });
 
 test("a saved Manga Ink gets the new page, one with another backdrop keeps it", () => {

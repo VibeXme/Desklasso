@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Check, ClipboardCopy, ImagePlus, Pipette, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Check, ClipboardCopy, ImagePlus, Pipette, RotateCcw, Shuffle, Trash2, Undo2, Upload, X } from "lucide-react";
 import { copyDiagnostics } from "../lib/diagnostics";
 import {
   ACCENT_SWATCHES,
@@ -21,6 +21,7 @@ import {
   prefersReducedEffects,
   readableAccent,
   samplePixels,
+  surpriseLook,
   saveMyLooks,
   textOn,
   withMyLook,
@@ -38,6 +39,9 @@ interface AppearanceStudioProps {
   /** Colours grabbed from the last stream's picture, if any. */
   streamPalette: string[] | null;
 }
+
+/** A message in the studio, with a way back when a click replaced something. */
+interface Note { text: string; bad?: boolean; undo?: () => void }
 
 type Customize = "colour" | "backdrop" | "glass" | "layout" | "css";
 const CUSTOMIZE: { id: Customize; label: string }[] = [
@@ -66,13 +70,15 @@ function LookThumbnail({ base, accent, backdrop, radius }: { base: BaseTheme; ac
   );
 }
 
-/** Every ready-made look, dark ones first. Used here and in Settings. */
+/** Every ready-made look, dark or light ones. Used here and in Settings. */
 export function LookPicker({ appearance, onChange }: Pick<AppearanceStudioProps, "appearance" | "onChange">) {
+  const [light, setLight] = useState(themeOf(appearance.base).light);
   return (
-    <>
-      {[false, true].map((light) => (
-        <section key={String(light)} className="vmax-look-group" aria-label={light ? "Light looks" : "Dark looks"}>
-          <h2 className="vmax-section-title">{light ? "Light" : "Dark"}</h2>
+        <section className="vmax-look-group" aria-label={light ? "Light looks" : "Dark looks"}>
+          <div className="vmax-switch" role="group" aria-label="Looks to show">
+            <button type="button" aria-pressed={!light} onClick={() => setLight(false)}>Dark</button>
+            <button type="button" aria-pressed={light} onClick={() => setLight(true)}>Light</button>
+          </div>
           <div className="vmax-looks">
             {PRESETS.filter((preset) => themeOf(preset.values.base).light === light).map((preset) => {
               const look = { ...DEFAULT_APPEARANCE, ...preset.values };
@@ -87,13 +93,11 @@ export function LookPicker({ appearance, onChange }: Pick<AppearanceStudioProps,
             })}
           </div>
         </section>
-      ))}
-    </>
   );
 }
 
 /** Looks the user saved, and looks sent as text. */
-function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "appearance" | "onChange"> & { onNote: (note: string | null) => void }) {
+function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "appearance" | "onChange"> & { onNote: (note: Note | null) => void }) {
   const [looks, setLooks] = useState(loadMyLooks);
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -104,7 +108,7 @@ function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "
       <div className="vmax-row-tight">
         <h2 className="vmax-section-label">My looks</h2>
         <button type="button" className="vmax-secondary" onClick={() => {
-          void copyDiagnostics(lookCode(appearance)).then((ok) => onNote(ok ? "Code copied. Send it to a friend." : "Couldn't copy the code."));
+          void copyDiagnostics(lookCode(appearance)).then((ok) => onNote(ok ? { text: "Code copied. Send it to a friend." } : { text: "Couldn't copy the code.", bad: true }));
         }}><ClipboardCopy size={15} /> Copy look code</button>
       </div>
       {looks.length > 0 && (
@@ -115,7 +119,10 @@ function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "
                 <LookThumbnail base={item.look.base} accent={item.look.accent} backdrop={item.look.backdrop} radius={item.look.radius} />
                 <strong>{item.name}</strong>
               </button>
-              <button type="button" className="vmax-icon-button" aria-label={`Delete ${item.name}`} title="Delete" onClick={() => keep(looks.filter((look) => look !== item))}><Trash2 size={14} /></button>
+              <button type="button" className="vmax-icon-button" aria-label={`Delete ${item.name}`} title="Delete" onClick={() => {
+                keep(looks.filter((look) => look !== item));
+                onNote({ text: `${item.name} deleted.`, undo: () => keep(looks) });
+              }}><Trash2 size={14} /></button>
             </div>
           ))}
         </div>
@@ -131,8 +138,7 @@ function MyLooks({ appearance, onChange, onNote }: Pick<AppearanceStudioProps, "
       <form className="vmax-field-row" onSubmit={(event) => {
         event.preventDefault();
         const look = lookFromCode(code, appearance);
-        onNote(look ? null : "That isn't a Desklasso look code.");
-        if (!look) return;
+        if (!look) return onNote({ text: "That isn't a Desklasso look code.", bad: true });
         onChange(look);
         setCode("");
       }}>
@@ -181,7 +187,9 @@ async function wallpaperPalette(dataUrl: string, base: string): Promise<string[]
 
 export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper, streamPalette }: AppearanceStudioProps) {
   const [grabbed, setGrabbed] = useState<string[]>([]);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<Note | null>(null);
+  /** The look being tried, and yours from before you started trying. */
+  const trying = useRef<{ look: Appearance; before: Appearance } | null>(null);
   const [copied, setCopied] = useState(false);
   const [customize, setCustomize] = useState<Customize>("colour");
   const cssRef = useRef<HTMLTextAreaElement>(null);
@@ -195,26 +203,46 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
   latest.current = appearance;
   const set = (patch: Partial<Appearance>, keepPreset = false) => onChange({ ...latest.current, ...patch, preset: keepPreset ? latest.current.preset : null });
 
+  /** Puts on another whole look. Undo goes back past every look tried in a row. */
+  function tryLook(next: Appearance) {
+    const now = latest.current;
+    // Anything changed since the last try makes the look yours again.
+    const back = trying.current?.look === now ? trying.current.before : now;
+    trying.current = { look: next, before: back };
+    onChange(next);
+    setGrabbed([]);
+    setNote({ text: "Look changed.", undo: () => { trying.current = null; onChange(back); } });
+  }
+
+  function replaceCss(customCss: string, customCssOn: boolean) {
+    const { customCss: css, customCssOn: on } = latest.current;
+    set({ customCss, customCssOn }, true);
+    setNote(css ? { text: "Your CSS was replaced.", undo: () => set({ customCss: css, customCssOn: on }, true) } : null);
+  }
+
   async function regrab(from = appearance.sampleFrom) {
     setNote(null);
     let palette: string[] = [];
     if (from === "stream") {
       palette = streamPalette ?? [];
-      if (!palette.length) setNote("No stream picture yet. Colours are taken when a stream ends.");
+      if (!palette.length) setNote({ text: "No stream picture yet. Colours are taken when a stream ends." });
     } else if (appearance.backdrop === "wallpaper" && wallpaper) {
       palette = await wallpaperPalette(wallpaper, base.colors.base).catch(() => []);
     } else {
       palette = (BACKDROPS.find((item) => item.id === appearance.backdrop)?.colors ?? [])
         .map((color) => readableAccent(color, base.colors.base));
     }
-    if (!palette.length && from === "backdrop") setNote("The backdrop has no strong colours. Pick a swatch instead.");
+    if (!palette.length && from === "backdrop") setNote({ text: "The backdrop has no strong colours. Pick a swatch instead." });
     setGrabbed(palette);
-    if (palette[0]) onChange({ ...latest.current, accentMode: "auto", sampleFrom: from, accent: palette[0], preset: null });
+    if (!palette[0]) return;
+    // Keeps the colour picked from this palette before, instead of going back to its first one.
+    const accent = palette.includes(latest.current.accent) ? latest.current.accent : palette[0];
+    onChange({ ...latest.current, accentMode: "auto", sampleFrom: from, accent, preset: null });
   }
 
   // Auto-Grab follows the backdrop as it changes.
   useEffect(() => {
-    if (appearance.accentMode === "auto") void regrab();
+    if (appearance.accentMode === "auto" && (appearance.sampleFrom === "backdrop" || streamPalette?.length)) void regrab();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appearance.backdrop, appearance.base, wallpaper]);
 
@@ -224,12 +252,12 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
     try {
       const dataUrl = await downscale(file);
       if (!onWallpaper(dataUrl)) {
-        setNote("That picture is too large to keep. Try a smaller one.");
+        setNote({ text: "That picture is too large to keep. Try a smaller one.", bad: true });
         return;
       }
       set({ backdrop: "wallpaper" });
     } catch {
-      setNote("That file isn't a picture Desklasso can open.");
+      setNote({ text: "That file isn't a picture Desklasso can open.", bad: true });
     }
   }
 
@@ -265,16 +293,17 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
         <div>
           <h1>Appearance</h1>
         </div>
+        <div className="vmax-chip-row">
+        <button type="button" className="vmax-secondary" onClick={() => tryLook(surpriseLook(latest.current))}><Shuffle size={15} /> Surprise me</button>
         <button type="button" className="vmax-secondary"
-          onClick={() => { onChange({ ...DEFAULT_APPEARANCE, customCss: appearance.customCss }); setGrabbed([]); }}>
+          onClick={() => tryLook({ ...DEFAULT_APPEARANCE, customCss: appearance.customCss })}>
           <RotateCcw size={15} /> Default look
         </button>
+        </div>
       </header>
 
-      {note && <p className="vmax-error" role="status">{note}</p>}
-
-      <LookPicker appearance={appearance} onChange={onChange} />
-      <MyLooks appearance={appearance} onChange={onChange} onNote={setNote} />
+      <LookPicker appearance={appearance} onChange={tryLook} />
+      <MyLooks appearance={appearance} onChange={tryLook} onNote={setNote} />
 
       <div className="vmax-studio-customize">
         <h2 className="vmax-section-title">Customize{appearance.preset ? "" : " (your own look)"}</h2>
@@ -290,7 +319,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
         <h3 className="vmax-section-label">Theme</h3>
         <div className="vmax-themes">
           {BASE_THEMES.map((theme) => (
-            <button key={theme.id} type="button" className="vmax-theme" aria-pressed={appearance.base === theme.id} onClick={() => set({ base: theme.id })}>
+            <button key={theme.id} type="button" className="vmax-theme" aria-pressed={appearance.base === theme.id} onClick={() => set({ base: theme.id, accent: readableAccent(appearance.accent, theme.colors.base) })}>
               <span aria-hidden="true" style={{ borderColor: theme.colors.line }}>
                 {[theme.colors.base, theme.colors.surface, theme.colors.card, theme.colors.text].map((color, index) => <i key={index} style={{ background: color }} />)}
               </span>
@@ -300,7 +329,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
         </div>
         <h3 className="vmax-section-label">Accent</h3>
         <div className="vmax-chip-row" role="group" aria-label="Accent">
-          {(appearance.accentMode === "auto" && grabbed.length ? grabbed : ACCENT_SWATCHES).map((color) => (
+          {(appearance.accentMode === "auto" && grabbed.length ? grabbed : ACCENT_SWATCHES.map((color) => readableAccent(color, base.colors.base))).map((color) => (
             <button key={color} type="button" className="vmax-swatch" style={{ background: color }} aria-label={`Use ${color}`} aria-pressed={appearance.accent === color}
               onClick={() => set({ accent: color, accentMode: appearance.accentMode === "auto" ? "auto" : "swatch" })} />
           ))}
@@ -363,7 +392,11 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
               <span>Softness<b>{appearance.effects === "reduced" ? `0 of ${appearance.wallpaperBlur}` : appearance.wallpaperBlur}px</b></span>
               <input type="range" min={0} max={24} value={appearance.wallpaperBlur} onChange={(event) => set({ wallpaperBlur: Number(event.target.value) }, true)} />
             </label>
-            <button type="button" className="vmax-text-button" onClick={() => { onWallpaper(null); set({ backdrop: "aurora" }); }}>
+            <button type="button" className="vmax-text-button" onClick={() => {
+              onWallpaper(null);
+              set({ backdrop: "aurora" });
+              setNote({ text: "Picture removed.", undo: () => { if (onWallpaper(wallpaper)) set({ backdrop: "wallpaper" }); } });
+            }}>
               <Trash2 size={14} /> Remove picture
             </button>
           </div>
@@ -405,7 +438,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
         </label>
         <div className="vmax-row-tight">
           <span><strong>Font</strong></span>
-          <div className="vmax-switch vmax-switch-small" role="group" aria-label="Font">
+          <div className="vmax-switch vmax-switch-small vmax-fonts" role="group" aria-label="Font">
             {FONTS.map((font) => (
               <button key={font.id} type="button" style={{ fontFamily: font.stack || undefined }} aria-pressed={appearance.font === font.id} onClick={() => set({ font: font.id }, true)}>{font.name}</button>
             ))}
@@ -446,7 +479,7 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
         </label>
         <div className="vmax-chip-row" aria-label="CSS presets">
           {CSS_PRESETS.map((preset) => (
-            <button key={preset.id} type="button" className="vmax-secondary" onClick={() => set({ customCss: preset.css, customCssOn: true }, true)}>{preset.name}</button>
+            <button key={preset.id} type="button" className="vmax-secondary" onClick={() => replaceCss(preset.css, true)}>{preset.name}</button>
           ))}
         </div>
         <textarea ref={cssRef} className="vmax-code" spellCheck={false} aria-label="Custom CSS" rows={10}
@@ -460,15 +493,25 @@ export function AppearanceStudio({ appearance, onChange, wallpaper, onWallpaper,
           <input ref={importRef} type="file" accept=".css,text/css,text/plain" hidden onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
-            if (file) void file.text().then((css) => set({ customCss: css.slice(0, 20_000), customCssOn: true }, true));
+            if (file) void file.text().then((css) => replaceCss(css.slice(0, 20_000), true));
           }} />
           <button type="button" className="vmax-secondary" disabled={!appearance.customCss} onClick={() => {
             void copyDiagnostics(appearance.customCss).then((ok) => { if (ok) { setCopied(true); window.setTimeout(() => setCopied(false), 1500); } });
           }}><ClipboardCopy size={15} /> {copied ? "Copied" : "Copy"}</button>
-          <button type="button" className="vmax-icon-button" aria-label="Clear custom CSS" title="Clear" disabled={!appearance.customCss} onClick={() => set({ customCss: "", customCssOn: false }, true)}><Trash2 size={15} /></button>
+          <button type="button" className="vmax-icon-button" aria-label="Clear custom CSS" title="Clear" disabled={!appearance.customCss} onClick={() => replaceCss("", false)}><Trash2 size={15} /></button>
         </div>
       </section>
       )}
+
+      <div className="vmax-studio-note" role="status">
+        {note && (
+          <div data-bad={note.bad}>
+            <span>{note.text}</span>
+            {note.undo && <button type="button" className="vmax-secondary" onClick={() => { note.undo?.(); setNote(null); }}><Undo2 size={15} /> Undo</button>}
+            <button type="button" className="vmax-icon-button" aria-label="Close message" title="Close" onClick={() => setNote(null)}><X size={15} /></button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

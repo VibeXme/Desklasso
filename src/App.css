@@ -748,6 +748,14 @@ label.vmax-row-tight { cursor: pointer; }
 
 .vmax-studio, .vmax-preview-page { display: grid; gap: 16px; min-width: 0; }
 .vmax-studio > *, .vmax-preview-page > *, .vmax-panel > * { min-width: 0; }
+/* Stays in view however far the page is scrolled. */
+.vmax-studio-note { position: sticky; bottom: 12px; z-index: 5; display: grid; justify-items: center; pointer-events: none; }
+.vmax-studio-note > div {
+  display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 6px 8px 6px 14px; pointer-events: auto;
+  border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius-lg); background: var(--vmax-card);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 35%); color: var(--vmax-text); font-size: 13px;
+}
+.vmax-studio-note > div[data-bad="true"] { border-color: var(--vmax-danger); }
 .vmax-studio-customize { display: grid; gap: 10px; margin-top: 8px; }
 .vmax-studio-controls { display: grid; gap: 12px; padding-top: 4px; }
 .vmax-look-group { display: grid; gap: 10px; min-width: 0; }
@@ -833,13 +841,14 @@ label.vmax-row-tight { cursor: pointer; }
   content: ""; position: absolute; inset: auto 0 0 0; height: 38%;
   background: linear-gradient(180deg, transparent, #000a), repeating-linear-gradient(90deg, #ffffff08 0 2px, transparent 2px 40px);
 }
-.vmax-preview-hud { position: absolute; inset: 10px 10px auto 10px; display: flex; justify-content: center; }
+.vmax-preview-hud { position: absolute; z-index: 40; inset: 10px; display: grid; gap: 6px; align-content: start; justify-items: start; pointer-events: none; }
+.vmax-preview-hud > * { pointer-events: auto; }
+html[data-overlay-side="right"] .vmax-preview-hud { justify-items: end; }
+/* The frame is the screen here, so the menu and the touch controls measure it, not the window. */
+.vmax-preview-screen { position: absolute; top: 0; left: 0; container-type: size; isolation: isolate; transform-origin: 0 0; }
+.vmax-preview-hud .stream-panel { width: min(21rem, 100%); max-height: calc(100cqh - 68px); }
+.vmax-preview-frame .touch-gamepad { --pad-base: min(5.7cqw, 12cqh); }
 .vmax-preview-hud .stream-handle { position: static; transform: none; }
-.vmax-preview-window { position: absolute; right: 0; top: 0; display: flex; gap: 8px; padding: 6px 8px; border-radius: var(--vmax-radius); background: #000a; color: #fff; }
-.vmax-preview-pad { position: absolute; left: 6%; right: 6%; bottom: 8%; display: flex; justify-content: space-between; align-items: flex-end; transform-origin: bottom center; pointer-events: none; }
-.vmax-preview-stick { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #ffffff66; background: radial-gradient(circle, #ffffff44 0 28%, #ffffff14 30%); }
-.vmax-preview-buttons { display: grid; grid-template-columns: repeat(2, 30px); gap: 8px; }
-.vmax-preview-buttons i { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #ffffff66; background: #ffffff18; }
 .vmax-preview-tag { position: absolute; left: 10px; bottom: 10px; padding: 2px 8px; border-radius: 9999px; background: #000a; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 
 /* ---------- Friends ---------- */
@@ -1073,6 +1082,36 @@ html:not(.vmax-streaming)[data-base="paper"] :is(.vmax-glass-card, .vmax-group, 
 }
 html:not(.vmax-streaming)[data-base="paper"] .vmax-glass-card { background-image: linear-gradient(90deg, transparent 7px, rgb(196 68 54 / 38%) 7px 8px, transparent 8px); }
 
+html:not(.vmax-streaming)[data-base="abyss"] .vmax-glass-card { /* Light that reaches down through water. */
+  background-image: radial-gradient(70% 90px at 50% 0, color-mix(in srgb, var(--vmax-accent) 20%, transparent), transparent);
+  border-top-color: color-mix(in srgb, var(--vmax-accent), transparent 45%);
+}
+html:not(.vmax-streaming)[data-base="cinder"] .vmax-glass-card { /* A coal that still glows underneath. */
+  background-image: linear-gradient(0deg, color-mix(in srgb, var(--vmax-accent) 16%, transparent), transparent 72px);
+  border-bottom: 2px solid color-mix(in srgb, var(--vmax-accent), transparent 25%);
+}
+html:not(.vmax-streaming)[data-base="rose"] :is(.vmax-primary, .vmax-secondary, .vmax-icon-button) { border-radius: 9999px; } /* Soap and petals. */
+html:not(.vmax-streaming)[data-base="rose"] .vmax-glass-card { box-shadow: 0 10px 28px rgb(168 40 95 / 10%), inset 0 1px 0 #fff; }
+html:not(.vmax-streaming)[data-base="mint"] .vmax-glass-card { /* A dashed trail along the top edge. */
+  background-image: repeating-linear-gradient(90deg, var(--vmax-accent) 0 12px, transparent 12px 20px);
+  background-size: 100% 3px;
+  background-repeat: no-repeat;
+}
+
+/* Lines that cost nothing, so these stay during a stream. */
+html[data-base="black"] :is(.vmax-glass-card, .vmax-group, .vmax-list) { box-shadow: none; }
+html[data-base="stone"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-settings-panel) { /* A strip of brass set into the stone. */
+  box-shadow: inset 0 0 0 4px var(--vmax-card), inset 0 0 0 5px #b08a3e;
+}
+html[data-base="phosphor"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-settings-panel) { border-color: color-mix(in srgb, var(--vmax-accent), transparent 55%); }
+html[data-base="phosphor"] :is(h1, h2, h3, .vmax-section-title, .vmax-nav button, .vmax-primary, .vmax-secondary) { font-family: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; }
+html[data-base="phosphor"] h1 { text-shadow: 0 0 12px color-mix(in srgb, var(--vmax-accent), transparent 40%); }
+html[data-base="chalk"] :is(.vmax-glass-card, .vmax-group, .vmax-look, .vmax-secondary, .vmax-theme) { /* Edges drawn by hand. */
+  border: 2px solid color-mix(in srgb, var(--vmax-text), transparent 48%);
+  border-radius: 255px 12px 225px 12px / 12px 225px 12px 255px;
+}
+html[data-base="chalk"] :is(.vmax-look, .vmax-theme)[aria-pressed="true"] { border-color: var(--vmax-accent); }
+
 /* Blueprint: drawn, not filled. */
 html[data-base="blueprint"] :is(.vmax-glass-card, .vmax-group, .vmax-list, .vmax-settings-panel) {
   border-color: color-mix(in srgb, var(--vmax-text), transparent 30%);
@@ -1183,12 +1222,9 @@ html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file):
   .vmax-guest-list > li { grid-template-columns: auto minmax(0, 1fr); }
   .vmax-guest-perms { grid-column: 1 / -1; justify-content: flex-start; }
   .vmax-looks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vmax-switch.vmax-fonts { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .vmax-glass-card { padding: 14px; }
   .vmax-preview-frame { aspect-ratio: 4 / 3; }
-  .vmax-preview-window { display: none; }
-  .vmax-preview-stick { width: 56px; height: 56px; }
-  .vmax-preview-buttons { grid-template-columns: repeat(2, 24px); gap: 6px; }
-  .vmax-preview-buttons i { width: 24px; height: 24px; }
 }
 
 /* Small switches and dots keep their looks and get room for a thumb. */
@@ -1220,13 +1256,11 @@ html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file):
 .vmax-seg button { min-width: 34px; padding: 5px 12px; border: 0; border-radius: 9999px; background: transparent; color: var(--vmax-muted); font-size: 13px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .vmax-seg button[aria-pressed="true"] { background: var(--vmax-accent); color: var(--vmax-accent-text, #000); }
 .vmax-preview-frame[data-device="phone"] { aspect-ratio: 19.5 / 9; max-width: 720px; margin-inline: auto; border-radius: 28px; border-width: 6px; border-color: #1b1f27; }
-.vmax-preview-hud button.stream-handle { cursor: pointer; font: inherit; color: inherit; }
-.vmax-preview-menu { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: var(--vmax-radius); background: #000c; color: #fff; font-size: 12px; }
-.vmax-preview-menu span { padding: 6px 10px; border-radius: 8px; background: #ffffff12; }
+.vmax-preview-hud button.stream-handle { cursor: pointer; }
 @media (max-width: 640px) { .vmax-preview-frame[data-device="phone"] { aspect-ratio: 19.5 / 9; border-width: 4px; border-radius: 18px; } }
 .vmax-preview-frame[data-device="phone"] .stream-stat-extra { display: none; }
 .vmax-preview-hud .stream-stats { font-size: 10.5px; }
-.vmax-preview-frame[data-device="phone"] .vmax-preview-tag { left: 50%; transform: translateX(-50%); bottom: 12px; }
+.vmax-preview-frame[data-device="phone"] .vmax-preview-tag { inset: 50% auto auto 50%; translate: -50% -50%; }
 
 /* ---------- Other devices ---------- */
 

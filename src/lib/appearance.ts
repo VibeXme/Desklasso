@@ -4,7 +4,8 @@
  * blur and backdrop off (see App.css), so the look never costs a frame.
  */
 
-export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost" | "paper" | "retro" | "ink" | "evergreen" | "plum" | "umber" | "blueprint" | "pocket";
+export type BaseTheme = "obsidian" | "midnight" | "graphite" | "frost" | "paper" | "retro" | "ink" | "evergreen" | "plum" | "umber" | "blueprint" | "pocket"
+  | "black" | "abyss" | "cinder" | "phosphor" | "chalk" | "stone" | "rose" | "mint";
 export type AccentMode = "auto" | "swatch" | "custom";
 export type BackdropKind =
   | "aurora"
@@ -26,11 +27,17 @@ export type BackdropKind =
   | "carbon"
   | "horizon"
   | "prism"
+  | "scanlines"
+  | "chalk"
+  | "rain"
+  | "waves"
+  | "contours"
+  | "terrazzo"
   | "plain"
   | "wallpaper";
 export type EffectsLevel = "auto" | "full" | "reduced";
 export type WallpaperFit = "cover" | "contain";
-export type FontChoice = "default" | "rounded" | "serif" | "mono";
+export type FontChoice = "default" | "rounded" | "serif" | "mono" | "condensed" | "handwritten";
 
 export interface Appearance {
   preset: string | null;
@@ -82,13 +89,21 @@ export const BASE_THEMES: { id: BaseTheme; name: string; light: boolean; colors:
   { id: "plum", name: "Plum", light: false, colors: { base: "#140c17", surface: "#1d1323", card: "#2c1d34", line: "#4a3155", text: "#f9eef6", muted: "#cfb9d5", soft: "#dbc8e0", softer: "#e7d8eb" } },
   { id: "retro", name: "Violet Night", light: false, colors: { base: "#110a2a", surface: "#1a113e", card: "#281b58", line: "#463486", text: "#f7efff", muted: "#cbbeea", soft: "#d8ccf2", softer: "#e4daf9" } },
   { id: "blueprint", name: "Blueprint", light: false, colors: { base: "#0d2c5c", surface: "#113567", card: "#17407a", line: "#5f8bc9", text: "#f2f7ff", muted: "#c6d8f3", soft: "#d3e1f6", softer: "#e0eafa" } },
+  { id: "black", name: "True Black", light: false, colors: { base: "#000000", surface: "#070708", card: "#111113", line: "#2c2c31", text: "#f4f4f6", muted: "#b4b4bc", soft: "#c4c4ca", softer: "#d4d4d9" } },
+  { id: "abyss", name: "Abyss", light: false, colors: { base: "#04141c", surface: "#08202b", card: "#0f303d", line: "#22505f", text: "#e6f7fa", muted: "#a5c9d2", soft: "#b7d6dd", softer: "#c9e2e8" } },
+  { id: "cinder", name: "Cinder", light: false, colors: { base: "#150a08", surface: "#200f0c", card: "#301814", line: "#553028", text: "#fbece7", muted: "#d6b7ae", soft: "#e0c7bf", softer: "#ead6d0" } },
+  { id: "phosphor", name: "Phosphor", light: false, colors: { base: "#030b06", surface: "#06140b", card: "#0b2113", line: "#1f5232", text: "#d6ffe3", muted: "#8fcfa5", soft: "#a4dab6", softer: "#b9e5c7" } },
+  { id: "chalk", name: "Chalkboard", light: false, colors: { base: "#1d2f2a", surface: "#233832", card: "#2b443c", line: "#5d7a70", text: "#f6f5ea", muted: "#c9d5cc", soft: "#d5ded6", softer: "#e1e7e0" } },
   { id: "frost", name: "Frost", light: true, colors: { base: "#e8eef3", surface: "#f5f8fa", card: "#ffffff", line: "#cdd8e0", text: "#12181c", muted: "#3d4951", soft: "#364248", softer: "#293238" } },
   { id: "paper", name: "Paper", light: true, colors: { base: "#efe6d4", surface: "#f8f1e4", card: "#fffaf0", line: "#d5c6ab", text: "#2a2116", muted: "#594c3a", soft: "#4a3e2f", softer: "#3b3124" } },
   { id: "ink", name: "Ink", light: true, colors: { base: "#e9dfc8", surface: "#f6efdd", card: "#fdf8ea", line: "#8d8470", text: "#15120d", muted: "#453e32", soft: "#383227", softer: "#28231b" } },
   { id: "pocket", name: "Pocket", light: true, colors: { base: "#a9b673", surface: "#c0cb90", card: "#ced8a5", line: "#66763f", text: "#13200c", muted: "#2d401d", soft: "#263718", softer: "#1c2b12" } },
+  { id: "stone", name: "Stone", light: true, colors: { base: "#e6e3dd", surface: "#f1efea", card: "#fbfaf7", line: "#c9c3b8", text: "#1d1b18", muted: "#4b4740", soft: "#403c36", softer: "#33302b" } },
+  { id: "rose", name: "Rosewater", light: true, colors: { base: "#f7e4e8", surface: "#fdf1f3", card: "#fffafb", line: "#e3c1ca", text: "#2b1219", muted: "#623d48", soft: "#53323c", softer: "#432730" } },
+  { id: "mint", name: "Meadow", light: true, colors: { base: "#dfe9d8", surface: "#edf4e8", card: "#fafdf7", line: "#b7c9ab", text: "#14200f", muted: "#3f5236", soft: "#35462d", softer: "#293822" } },
 ];
 
-export const ACCENT_SWATCHES = ["#2ad3e0", "#4c8dff", "#8b7bff", "#ff6fae", "#f2a541", "#5fd38d", "#e6e7ea"];
+export const ACCENT_SWATCHES = ["#2ad3e0", "#4c8dff", "#8b7bff", "#ff6fae", "#f2a541", "#5fd38d", "#ff6b5e", "#c79bff", "#c6e04a", "#e6e7ea"];
 
 export const DEFAULT_APPEARANCE: Appearance = {
   preset: "frosted-obsidian",
@@ -134,6 +149,17 @@ export const PRESETS: { id: string; name: string; note: string; values: Partial<
   { id: "first-light", name: "First Light", note: "Calm dawn over blue hills", values: { base: "midnight", accentMode: "swatch", accent: "#ffb08a", blur: 20, opacity: 74, saturation: 135, radius: 14, backdrop: "horizon" } },
   { id: "prism-day", name: "Prism", note: "Light, with a touch of colour", values: { base: "frost", accentMode: "swatch", accent: "#6a3fd0", blur: 22, opacity: 74, saturation: 140, radius: 16, backdrop: "prism" } },
   { id: "cyber-noir", name: "Cyber Noir", note: "Clean gridlines, electric cyan", values: { base: "midnight", accentMode: "swatch", accent: "#35d0ff", blur: 16, opacity: 78, saturation: 155, radius: 8, backdrop: "cyber" } },
+  { id: "true-black", name: "True Black", note: "Pure black, easy on OLED screens", values: { base: "black", accentMode: "swatch", accent: "#8ab4ff", blur: 0, opacity: 100, saturation: 100, radius: 12, backdrop: "plain" } },
+  { id: "deep-sea", name: "Deep Sea", note: "Far down, with light from above", values: { base: "abyss", accentMode: "swatch", accent: "#3ee0c8", blur: 20, opacity: 74, saturation: 140, radius: 18, backdrop: "ocean" } },
+  { id: "hot-coals", name: "Hot Coals", note: "Glowing embers in the dark", values: { base: "cinder", accentMode: "swatch", accent: "#ff8a4c", blur: 14, opacity: 78, saturation: 140, radius: 8, backdrop: "ember" } },
+  { id: "terminal", name: "Terminal", note: "Green phosphor and scanlines", values: { base: "phosphor", accentMode: "swatch", accent: "#5dff9b", blur: 0, opacity: 94, saturation: 100, radius: 4, backdrop: "scanlines" } },
+  { id: "chalkboard", name: "Chalkboard", note: "Drawn by hand, yellow chalk", values: { base: "chalk", accentMode: "swatch", accent: "#ffe08a", blur: 0, opacity: 90, saturation: 100, radius: 10, backdrop: "chalk" } },
+  { id: "deep-space", name: "Deep Space", note: "Stars and violet clouds", values: { base: "black", accentMode: "swatch", accent: "#c79bff", blur: 22, opacity: 66, saturation: 160, radius: 16, backdrop: "nebula" } },
+  { id: "rainy-night", name: "Rainy Night", note: "Rain on a dark window", values: { base: "graphite", accentMode: "swatch", accent: "#8fd0ff", blur: 16, opacity: 74, saturation: 130, radius: 12, backdrop: "rain" } },
+  { id: "indigo-waves", name: "Indigo Waves", note: "Woodblock waves, vermilion seal", values: { base: "midnight", accentMode: "swatch", accent: "#ff7a66", blur: 0, opacity: 92, saturation: 100, radius: 6, backdrop: "waves" } },
+  { id: "terrazzo", name: "Terrazzo", note: "Polished stone with brass", values: { base: "stone", accentMode: "swatch", accent: "#9c3f22", blur: 0, opacity: 96, saturation: 100, radius: 10, backdrop: "terrazzo" } },
+  { id: "rosewater", name: "Rosewater", note: "Soft pink, berry buttons", values: { base: "rose", accentMode: "swatch", accent: "#a8285f", blur: 18, opacity: 78, saturation: 130, radius: 20, backdrop: "sakura" } },
+  { id: "trail-map", name: "Trail Map", note: "Contour lines and forest green", values: { base: "mint", accentMode: "swatch", accent: "#1d6b45", blur: 0, opacity: 94, saturation: 100, radius: 8, backdrop: "contours" } },
 ];
 
 /** Fonts that come with the system, so nothing is downloaded. */
@@ -142,6 +168,8 @@ export const FONTS: { id: FontChoice; name: string; stack: string }[] = [
   { id: "rounded", name: "Rounded", stack: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Nunito", "Trebuchet MS", system-ui, sans-serif' },
   { id: "serif", name: "Serif", stack: 'ui-serif, Georgia, Cambria, "Noto Serif", serif' },
   { id: "mono", name: "Mono", stack: 'ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace' },
+  { id: "condensed", name: "Narrow", stack: '"Bahnschrift Condensed", "Arial Narrow", sans-serif-condensed, "Roboto Condensed", "Liberation Sans Narrow", "DejaVu Sans Condensed", sans-serif' },
+  { id: "handwritten", name: "Handwritten", stack: '"Segoe Print", "Ink Free", casual, "Comic Neue", "Comic Sans MS", cursive' },
 ];
 
 const STORAGE_KEY = "vmax.appearance";
@@ -381,7 +409,6 @@ const line = (direction: string, color: string, strength: number) =>
  * they rise from the bottom. Drawn in INK, which becomes the theme's text colour.
  */
 function mangaPage(): string {
-  const random = (seed: number) => Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1;
   const at = (angle: number, radius: number) => `${Math.round(1180 + Math.cos(angle) * radius)} ${Math.round(230 + Math.sin(angle) * radius)}`;
   let rays = "";
   for (let i = 0; i < 110; i++) {
@@ -396,6 +423,75 @@ function mangaPage(): string {
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMaxYMax slice"><path d="${rays}" fill="INK" opacity=".5"/><g stroke="INK" stroke-linecap="round" stroke-dasharray="0 16" opacity=".55">${tone}</g></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+const random = (seed: number) => Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1;
+/** A drawing as a background layer. INK in it becomes the theme's text colour. */
+const drawing = (box: string, body: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" preserveAspectRatio="xMidYMid slice">${body}</svg>`)}")`;
+
+/** Overlapping fans, as on Japanese prints. One 80 x 40 tile; each fan stops where the next row covers it. */
+function waveTile(): string {
+  let path = "";
+  for (let row = -1; row < 4; row++) {
+    for (let column = -1; column < 3; column++) {
+      const [cx, cy] = [column * 80 + (row % 2 ? 40 : 0), 40 + row * 20];
+      const covered = [[cx - 40, cy + 20], [cx + 40, cy + 20], [cx, cy + 40]];
+      for (const radius of [38, 28, 18, 8]) {
+        let drawing = false;
+        for (let angle = 180; angle <= 360; angle += 5) {
+          const [x, y] = [cx + Math.cos(angle * Math.PI / 180) * radius, cy + Math.sin(angle * Math.PI / 180) * radius];
+          const seen = covered.every(([a, b]) => Math.hypot(x - a, y - b) > 38);
+          if (seen) path += `${drawing ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+          drawing = seen;
+        }
+      }
+    }
+  }
+  return drawing("0 0 80 40", `<path d="${path}" fill="none" stroke="INK" stroke-width="1.2" opacity=".2"/>`);
+}
+
+/** Height lines around a few hilltops. */
+function contourMap(): string {
+  let path = "";
+  for (const [index, [cx, cy, size]] of [[330, 330, 11], [1130, 560, 13], [1210, 90, 5], [420, 850, 5], [780, 60, 4]].entries()) {
+    for (let ring = 1; ring <= size; ring++) {
+      for (let step = 0; step < 72; step++) {
+        const angle = step * Math.PI / 36;
+        const radius = ring * 30 * (1 + 0.13 * Math.sin(angle * 2 + index) + 0.07 * Math.sin(angle * 3 + index * 2 + ring * 0.12));
+        path += `${step ? "L" : "M"}${Math.round(cx + Math.cos(angle) * radius * 1.12)} ${Math.round(cy + Math.sin(angle) * radius * 0.86)}`;
+      }
+      path += "Z";
+    }
+  }
+  return drawing("0 0 1600 900", `<path d="${path}" fill="none" stroke="INK" stroke-width="1.5" vector-effect="non-scaling-stroke" opacity=".2"/>`);
+}
+
+/** Chips of stone in a tile that repeats without a seam, since no chip crosses its edge. */
+function stoneChips(): string {
+  const colors = ["#b5563a", "#3f6f73", "#c9973f", "#6d6a63", "#8d9f86"];
+  let chips = "";
+  for (let i = 0; i < 49; i++) {
+    const size = 4 + random(i + 120) ** 2 * 15;
+    // Anywhere in its own square, so small chips wander and none overlap.
+    const place = (square: number, seed: number) => square * 50 + size + random(seed) * (50 - 2 * size);
+    const [cx, cy] = [place(i % 7, i + 300), place(Math.floor(i / 7), i + 600)];
+    const points = Array.from({ length: 6 }, (_, k) => {
+      const [angle, radius] = [(k + random(i * 7 + k) * 0.7) * Math.PI / 3, size * (0.65 + random(i * 11 + k) * 0.35)];
+      return `${(cx + Math.cos(angle) * radius).toFixed(1)},${(cy + Math.sin(angle) * radius).toFixed(1)}`;
+    });
+    chips += `<polygon points="${points.join(" ")}" fill="${colors[i * 3 % colors.length]}"/>`;
+  }
+  return drawing("0 0 350 350", `<g opacity=".24">${chips}</g>`);
+}
+
+function rainfall(): string {
+  let path = "";
+  for (let i = 0; i < 46; i++) {
+    const [x, y, length] = [20 + random(i) * 270, random(i + 90) * 230, 14 + random(i + 180) * 46];
+    path += `M${x.toFixed(1)} ${y.toFixed(1)}l${(-length * 0.2).toFixed(1)} ${length.toFixed(1)}`;
+  }
+  return drawing("0 0 300 300", `<path d="${path}" stroke="INK" stroke-width="1" stroke-linecap="round" opacity=".15"/>`);
 }
 
 export interface Backdrop {
@@ -481,6 +577,24 @@ export const BACKDROPS: Backdrop[] = [
     "linear-gradient(118deg, color-mix(in srgb, #ff7ab8 20%, transparent), transparent 34%, color-mix(in srgb, #ffd166 16%, transparent) 50%, transparent 66%, color-mix(in srgb, #2fb9d6 22%, transparent))",
     glow(88, 4, 60, 70, "#6a3fd0", 22), glow(4, 100, 60, 60, "#2fb9d6", 20),
   ] },
+  { id: "scanlines", name: "Scanlines", colors: ["#5dff9b"], sizes: ["100% 4px"], layers: [
+    "linear-gradient(to bottom, color-mix(in srgb, var(--vmax-text) 9%, transparent) 2px, transparent 2px)", glow(50, 40, 90, 90, "#5dff9b", 15),
+  ] },
+  { id: "chalk", name: "Chalk dust", colors: ["#ffe08a", "#f4a9b8", "#9fd3e8"], sizes: ["90px 110px", "130px 70px"], layers: [
+    dots("var(--vmax-text)", 16, 0.7), dots("var(--vmax-text)", 12, 0.5),
+    "linear-gradient(97deg, transparent 12%, color-mix(in srgb, var(--vmax-text) 6%, transparent) 20%, transparent 31%, transparent 48%, color-mix(in srgb, var(--vmax-text) 7%, transparent) 60%, transparent 74%)",
+    glow(80, 20, 60, 40, "var(--vmax-text)", 13), glow(20, 82, 70, 40, "var(--vmax-text)", 11),
+  ] },
+  { id: "rain", name: "Rain", colors: ["#8fd0ff", "#7f8dff", "#ffc46b"], sizes: ["300px 300px"], layers: [
+    rainfall(), glow(84, 78, 22, 34, "#ffc46b", 26), glow(50, 104, 100, 60, "#5f8fd0", 24), glow(12, 0, 60, 60, "#7f8dff", 14),
+  ] },
+  { id: "waves", name: "Waves", colors: ["#ff7a66", "#3f7bff"], sizes: ["80px 40px"], layers: [
+    waveTile(), glow(84, 8, 45, 50, "#ff7a66", 22), glow(20, 100, 90, 60, "#3f7bff", 24),
+  ] },
+  { id: "contours", name: "Contours", colors: ["#2f7d52", "#b5733a"], layers: [
+    contourMap(), glow(20, 36, 45, 55, "#4f9f6a", 18), glow(72, 62, 50, 60, "#b98a4a", 16),
+  ] },
+  { id: "terrazzo", name: "Terrazzo", colors: ["#b5563a", "#3f6f73", "#c9973f"], sizes: ["270px 270px"], layers: [stoneChips()] },
   { id: "plain", name: "Plain", colors: [], layers: [] },
 ];
 
@@ -492,6 +606,15 @@ export function backdropStyle(id: BackdropKind, ink: string): { image: string; s
     image: backdrop.layers.join(", ").replace(/INK/g, encodeURIComponent(ink)),
     size: backdrop.layers.map((_, index) => backdrop.sizes?.[index] ?? "100% 100%").join(", "),
   };
+}
+
+/** A theme, backdrop and accent picked by chance. The accent comes from the backdrop and is always readable. */
+export function surpriseLook(current: Appearance, chance: () => number = Math.random): Appearance {
+  const pick = <T>(items: readonly T[]) => items[Math.min(items.length - 1, Math.floor(chance() * items.length))];
+  const theme = pick(BASE_THEMES.filter((item) => item.id !== current.base));
+  const backdrop = pick(BACKDROPS.filter((item) => item.layers.length > 0));
+  const accent = readableAccent(pick(backdrop.colors.length ? backdrop.colors : ACCENT_SWATCHES), theme.colors.base);
+  return { ...current, preset: null, base: theme.id, backdrop: backdrop.id, accent, accentMode: "swatch", radius: 4 + 2 * Math.floor(chance() * 9) };
 }
 
 // ------------------------------------------------------------------ effects ---

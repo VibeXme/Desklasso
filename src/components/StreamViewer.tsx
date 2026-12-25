@@ -59,7 +59,7 @@ import { FramePresenter } from "../lib/framePresenter";
 import { DecoderHealth } from "../lib/decodeHealth";
 import { buildDiagnosticsReport, codecFromPipeline } from "../lib/diagnostics";
 import { DiagnosticsButtons } from "./DiagnosticsButtons";
-import { StatsStrip } from "./StatsStrip";
+import { PANEL_TABS, StatsStrip, type PanelTab } from "./StatsStrip";
 import type { StreamHealth } from "../lib/streamHealth";
 import { useStreamHealth } from "../lib/useStreamHealth";
 import { sessionReport } from "../lib/streamHealth";
@@ -387,12 +387,6 @@ function mapCanvasPointerNormalized(
 /** A quick action in the stream panel. */
 interface Action { label: string; short: string; icon: ReactNode; pressed?: boolean; disabled?: boolean; run: () => void }
 
-type PanelTab = "performance" | "stream" | "controls";
-const PANEL_TABS: { id: PanelTab; label: string }[] = [
-  { id: "performance", label: "Performance" },
-  { id: "stream", label: "Stream" },
-  { id: "controls", label: "Controls" },
-];
 
 const NO_MONITORS: readonly Edges[] = [];
 

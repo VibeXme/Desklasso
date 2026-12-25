@@ -1,3 +1,11 @@
+export type PanelTab = "performance" | "stream" | "controls";
+/** The stream menu's tabs, shared by the stream and its preview. */
+export const PANEL_TABS: { id: PanelTab; label: string }[] = [
+  { id: "performance", label: "Performance" },
+  { id: "stream", label: "Stream" },
+  { id: "controls", label: "Controls" },
+];
+
 /** One line of live numbers. `null` means not measured yet. */
 export interface StreamStats {
   codec: string;
