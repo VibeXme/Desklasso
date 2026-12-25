@@ -215,7 +215,7 @@ fn from_a_guest(conn: &RustConnection, device: u16) -> bool {
         .and_then(|reply| reply.reply().ok())
         .and_then(|reply| Some(String::from_utf8_lossy(&reply.infos.first()?.name).into_owned()));
     // A keyboard that cannot be told apart does not count either.
-    name.is_none_or(|name| name.starts_with("VmaX") || name.contains("XTEST"))
+    name.is_none_or(|name| name.starts_with("Desklasso") || name.contains("XTEST"))
 }
 
 /// Needs an X server (`xvfb-run ... --ignored`). Its own keyboard is the XTEST one, which must

@@ -321,7 +321,9 @@ fn random_token(bytes: usize) -> Result<String, String> {
 /// Google sign-in in the browser with Firebase's web client (implicit ID token):
 /// Google -> GOOGLE_RETURN_PAGE -> `vmax://auth?state&id_token`.
 async fn google_id_token_web(client_id: &str, open: impl FnOnce(&str) -> Result<(), String>) -> Result<String, String> {
-    let state = random_token(16)?;
+    // The return page opens `desklasso://auth` for a state with this mark, and `vmax://auth`
+    // for versions before 8.2, whose states never hold a dot.
+    let state = format!("dl.{}", random_token(16)?);
     let (reply, link) = tokio::sync::oneshot::channel();
     *AUTH_LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some((state.clone(), reply));
     let mut auth = url::Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("static URL");

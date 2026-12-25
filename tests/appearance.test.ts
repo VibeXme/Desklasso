@@ -41,7 +41,9 @@ test("a shared look arrives whole, without CSS, and a bad code is refused", () =
   const code = lookCode(mine);
   const theirs = lookFromCode(` ${code}\n`, { ...DEFAULT_APPEARANCE, customCss: "b{}" });
   assert.deepEqual([theirs?.base, theirs?.scale, theirs?.font, theirs?.backdrop, theirs?.customCss], ["plum", 115, "mono", "aurora", "b{}"]);
-  for (const bad of ["", "hello", "VMAX-%%%", "VMAX-MQ==", code.slice(5)]) assert.equal(lookFromCode(bad, DEFAULT_APPEARANCE), null);
+  assert.ok(code.startsWith("DESKLASSO-"));
+  assert.equal(lookFromCode(code.replace("DESKLASSO-", "VMAX-"), DEFAULT_APPEARANCE)?.base, "plum", "codes from before 8.2 still open");
+  for (const bad of ["", "hello", "VMAX-%%%", "VMAX-MQ==", "DESKLASSO-MQ==", code.slice(10)]) assert.equal(lookFromCode(bad, DEFAULT_APPEARANCE), null);
 });
 
 test("saving a look under the same name replaces it", () => {
