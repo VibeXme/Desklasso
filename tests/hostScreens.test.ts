@@ -25,6 +25,6 @@ test("a host message with a missing or unknown screen falls back safely", () => 
   assert.equal(parseHostScreens(null), null);
   assert.equal(parseHostScreens({ displays: "x" }), null);
   const parsed = parseHostScreens({ displays: [two[0], { id: 3 }], current: "gone", can_switch: true });
-  assert.deepEqual(parsed, { displays: [two[0]], current: null, can_switch: false, can_ask: false });
+  assert.deepEqual(parsed, { displays: [two[0]], current: null, can_switch: false, can_ask: false, can_combine: false });
   assert.equal(parseHostScreens({ displays: two, can_ask: true })?.can_ask, true);
 });

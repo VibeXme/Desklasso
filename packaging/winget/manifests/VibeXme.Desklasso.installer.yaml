@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+PackageIdentifier: VibeXme.Desklasso
+PackageVersion: "{{version}}"
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.17763.0
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+UpgradeBehavior: install
+Protocols:
+  - vmax
+  - desklasso
+ReleaseDate: "{{date}}"
+AppsAndFeaturesEntries:
+  - DisplayName: Desklasso
+    Publisher: Desklasso
+    # The uninstall entry keeps the app's old name, so updates find it.
+    ProductCode: VmaX
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/VibeXme/Desklasso/releases/download/v{{version}}/Desklasso-Setup.exe
+    InstallerSha256: "{{setup_sha256}}"
+ManifestType: installer
+ManifestVersion: 1.12.0

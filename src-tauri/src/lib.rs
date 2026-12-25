@@ -25,6 +25,8 @@ mod drawing;
 mod game_overlay;
 mod matroska;
 #[cfg(target_os = "windows")]
+mod monitor_span;
+#[cfg(target_os = "windows")]
 mod privacy;
 pub mod recording;
 mod virtual_display;
@@ -52,7 +54,6 @@ pub mod network;
 pub mod nvenc;
 #[cfg(target_os = "windows")]
 mod nvprefs;
-pub mod opus_audio;
 pub mod pacer;
 pub mod pacing;
 pub(crate) mod presenter;
@@ -63,6 +64,7 @@ pub mod protocol;
 pub mod quality;
 pub mod recovery_jitter;
 mod relay_probe;
+mod report;
 mod relay_upgrade;
 mod turn_relay;
 mod updater;
@@ -91,7 +93,7 @@ mod phone;
 use commands::AppState;
 use getrandom;
 use tauri::{Emitter, Manager, WindowEvent};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Opts the process out of Windows' background power throttling.
 ///
@@ -209,9 +211,9 @@ fn install_crash_handler() {
 
     static INIT: Once = Once::new();
 
-    // Crash log directory: %TEMP%\VmaX (always writable)
+    // Crash log directory: %TEMP%\Desklasso (always writable)
     fn crash_log_dir() -> PathBuf {
-        std::env::temp_dir().join("VmaX")
+        std::env::temp_dir().join("Desklasso")
     }
 
     fn crash_log_path() -> PathBuf {
@@ -321,7 +323,7 @@ fn android_startup_error(message: &str) {
 
     if let Ok(text) = CString::new(message) {
         // Android's logger copies the tag and text before this call returns.
-        unsafe { __android_log_write(6, c"VmaX".as_ptr(), text.as_ptr()) };
+        unsafe { __android_log_write(6, c"Desklasso".as_ptr(), text.as_ptr()) };
     }
 }
 
@@ -404,6 +406,12 @@ async fn set_stream_immersive(window: tauri::WebviewWindow, active: bool) -> Res
     call_android_screen(&window, "setStreaming", active)
 }
 
+/// Turns an Android viewer upright while a stream plays, or back on its side.
+#[tauri::command]
+async fn set_stream_upright(window: tauri::WebviewWindow, active: bool) -> Result<(), String> {
+    call_android_screen(&window, "setUpright", active)
+}
+
 /// Goes on showing the stream in a small window over other Android apps.
 #[tauri::command]
 async fn enter_small_window(window: tauri::WebviewWindow) -> Result<(), String> {
@@ -460,6 +468,20 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     }
 }
 
+/// Up to 8.1 the entry that starts Desklasso with the system was called VmaX.
+#[cfg(desktop)]
+fn rename_autostart(app: &tauri::AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+    let old = std::env::current_exe().ok()
+        .and_then(|exe| auto_launch::AutoLaunchBuilder::new().set_app_name("VmaX").set_app_path(exe.to_str()?).build().ok());
+    let Some(old) = old else { return };
+    if old.is_enabled().unwrap_or(false) && let Err(error) = app.autolaunch().enable() {
+        tracing::warn!(%error, "could not rename the autostart entry");
+        return;
+    }
+    let _ = old.disable();
+}
+
 #[tauri::command]
 fn run_as_admin_enabled() -> bool {
     #[cfg(target_os = "windows")]
@@ -504,6 +526,16 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+/// Links may start with the app's name. The rest of Desklasso knows them as `vmax://`, which
+/// versions up to 8.1 need.
+/// shortcut: Desklasso still writes vmax:// links; switch once those versions are gone.
+fn open_link(app: &tauri::AppHandle, url: &str) {
+    let url = url.strip_prefix("desklasso://").map_or_else(|| url.to_owned(), |rest| format!("vmax://{rest}"));
+    if !cloud_sync::take_auth_link(&url) {
+        presence::queue_link(app, &url);
+    }
+}
+
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri_plugin_deep_link::DeepLinkExt;
     #[cfg(target_os = "windows")]
@@ -527,19 +559,20 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let links = handle.clone();
     app.deep_link().on_open_url(move |event| {
         for url in event.urls() {
-            if !cloud_sync::take_auth_link(url.as_str()) {
-                presence::queue_link(&links, url.as_str());
-            }
+            open_link(&links, url.as_str());
         }
     });
     if let Ok(Some(urls)) = app.deep_link().get_current() {
         for url in urls {
-            if !cloud_sync::take_auth_link(url.as_str()) {
-                presence::queue_link(&handle, url.as_str());
-            }
+            open_link(&handle, url.as_str());
         }
     }
     presence::start(handle);
+    // Not under `tauri dev`, which would start the development copy with the system.
+    #[cfg(desktop)]
+    if !cfg!(debug_assertions) {
+        rename_autostart(app.handle());
+    }
     #[cfg(desktop)]
     {
         fn show(app: &tauri::AppHandle) {
@@ -585,6 +618,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             presence::create_invite_token(app.clone())
                                 .await
                                 .and_then(|link| {
+                                    // The same web form as webInvite in src/lib/inviteLink.ts.
+                                    let link = link.replacen("vmax://join/", "https://vibexme.github.io/Desklasso/join.html#", 1);
                                     app.clipboard().write_text(link).map_err(|e| e.to_string())
                                 });
                         if let Err(error) = result {
@@ -679,6 +714,14 @@ fn load_library(path: &std::path::Path, global: bool) -> bool {
     !unsafe { libc::dlopen(name.as_ptr(), mode) }.is_null()
 }
 
+/// A window program has no console of its own; this writes to the one it was started from.
+#[cfg(target_os = "windows")]
+fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: takes no pointers. It fails when there is no such console, and then nothing is shown.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
@@ -693,14 +736,27 @@ pub fn run() {
         if std::env::args_os().any(|arg| arg == "--self-test") {
             std::process::exit(commands::linux_self_test());
         }
+        if std::env::args_os().any(|arg| arg == "--benchmark") {
+            std::process::exit(commands::print_benchmark());
+        }
     }
     #[cfg(target_os = "windows")]
     if std::env::args_os().any(|arg| arg == nvprefs::HELPER_ARG) {
         std::process::exit(nvprefs::apply_exit_code());
     }
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().any(|arg| arg == "--self-test") {
+        attach_console();
+        std::process::exit(report::windows_self_test());
+    }
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().any(|arg| arg == "--benchmark") {
+        attach_console();
+        std::process::exit(commands::print_benchmark());
+    }
     // Not under `tauri dev`, which would lose track of the relaunched process.
     #[cfg(target_os = "windows")]
-    if !cfg!(debug_assertions) && admin::take_over_startup() {
+    if !cfg!(debug_assertions) && (admin::continue_as_desklasso() || admin::take_over_startup()) {
         return;
     }
 
@@ -726,10 +782,10 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     disable_power_throttling();
 
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+    let _ = tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with(tracing_subscriber::fmt::layer())
+        .with(report::ProblemLog)
         .try_init();
 
     // Keeps NVIDIA clocks up so NVENC holds 60 FPS on a quiet desktop.
@@ -750,6 +806,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .args(["--minimized"])
+                .app_name("Desklasso")
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
@@ -811,6 +868,9 @@ pub fn run() {
             set_stream_immersive,
             set_mouse_capture,
             enter_small_window,
+            set_stream_upright,
+            #[cfg(target_os = "windows")]
+            monitor_span::span_monitors,
             commands::start_host_session,
             commands::list_host_displays,
             commands::list_encoder_gpus,
@@ -839,8 +899,10 @@ pub fn run() {
             commands::send_input_event,
             commands::set_fullscreen_keyboard_capture,
             commands::send_remote_text,
+            commands::type_clipboard,
             commands::set_stream_input_paused,
             commands::set_host_only_input,
+            commands::take_input_back,
             commands::is_chromebook,
             commands::set_exclusive_input,
             file_picker::pick_files,
@@ -877,8 +939,13 @@ pub fn run() {
             commands::set_guest_slot_permissions,
             commands::remove_guest,
             commands::one_time_invite,
+            commands::browser_invite,
             commands::nat_type,
+            commands::notify_if_away,
             commands::save_diagnostics,
+            report::finish_report,
+            commands::run_benchmark,
+            report::note_page_problem,
             commands::set_viewer_label,
             commands::account_friends,
             commands::answer_join_request,
@@ -895,16 +962,17 @@ pub fn run() {
             commands::update_runtime_audio_denoise,
             commands::update_settings,
             commands::graphics_backends,
+            commands::set_smoothest,
             commands::set_haptics_enabled,
             commands::get_haptics_settings,
 
             #[cfg(target_os = "windows")]
             commands::native_d3d11_backend_state,
+            #[cfg(target_os = "windows")]
+            commands::native_video_problem,
             #[cfg(any(target_os = "windows", target_os = "android", target_os = "linux"))]
             commands::layout_native_video,
 
-            commands::push_opus_audio_packet,
-            commands::get_opus_plc_stats,
             commands::get_crash_log,
             commands::get_startup_log,
         ])

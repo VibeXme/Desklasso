@@ -34,11 +34,12 @@ jobs:
       - name: Build Linux x86-64 signaling relay
         run: |
           cargo build --manifest-path relay-server/Cargo.toml --release --locked
-          tar -C relay-server/target/release -czf VmaX-Relay-Linux-x86_64.tar.gz vmax-relay
+          cp deploy/udp-relay/desklasso-relay.service relay-server/target/release/
+          tar -C relay-server/target/release -czf Desklasso-Relay-Linux-x86_64.tar.gz desklasso-relay desklasso-relay.service
       - uses: actions/upload-artifact@v4
         with:
-          name: vmax-relay-linux
-          path: VmaX-Relay-Linux-x86_64.tar.gz
+          name: desklasso-relay-linux
+          path: Desklasso-Relay-Linux-x86_64.tar.gz
           if-no-files-found: error
 
   rebuild-release-binaries:
@@ -46,6 +47,9 @@ jobs:
     if: contains(fromJSON('["VibeXme/VmaX", "VibeXme/Desklasso"]'), github.repository) && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # Azure signs only once its secrets exist; see SIGNING.md.
+      AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
 
     steps:
       - name: Checkout patched source
@@ -106,10 +110,10 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Windows executable was not produced at $exe" }
           $serviceExe = Join-Path $meta.target_directory 'x86_64-pc-windows-msvc\release\vmax-service.exe'
           if (-not (Test-Path $serviceExe)) { throw "Windows service executable was not produced at $serviceExe" }
-          Copy-Item -LiteralPath $exe -Destination 'VmaX.exe' -Force
+          Copy-Item -LiteralPath $exe -Destination 'Desklasso.exe' -Force
           $staging = 'src-tauri\windows\nsis\app'
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -LiteralPath $serviceExe -Destination (Join-Path $staging 'VmaXService.exe') -Force
+          Copy-Item -LiteralPath $serviceExe -Destination (Join-Path $staging 'DesklassoService.exe') -Force
 
       - name: Sign Windows executables before packaging installer
         shell: pwsh
@@ -119,9 +123,9 @@ jobs:
           VMAX_SIGN_CERT_THUMBPRINT: ${{ secrets.VMAX_SIGN_CERT_THUMBPRINT }}
           VMAX_SIGN_TIMESTAMP_URL: ${{ secrets.VMAX_SIGN_TIMESTAMP_URL }}
         run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX.exe'
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'Desklasso.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'src-tauri\windows\nsis\app\VmaXService.exe'
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'src-tauri\windows\nsis\app\DesklassoService.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Sign the programs with SignPath
@@ -130,12 +134,26 @@ jobs:
         with:
           name: programs
           files: |
-            VmaX.exe
-            src-tauri\windows\nsis\app\VmaXService.exe
+            Desklasso.exe
+            src-tauri\windows\nsis\app\DesklassoService.exe
           token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+
+      - name: Sign the programs with Azure
+        if: env.AZURE_SIGNING == 'true'
+        uses: ./.github/actions/azure-signing
+        with:
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          account: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          profile: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files: |
+            Desklasso.exe
+            src-tauri\windows\nsis\app\DesklassoService.exe
 
       - name: Build Windows installer
         shell: pwsh
@@ -155,11 +173,11 @@ jobs:
           }
           $staging = Join-Path $nsisDir 'app'
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -LiteralPath 'VmaX.exe' -Destination (Join-Path $staging 'VmaX.exe') -Force
+          Copy-Item -LiteralPath 'Desklasso.exe' -Destination (Join-Path $staging 'Desklasso.exe') -Force
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           & $makensis "/DPRODUCT_VERSION=$version" (Join-Path $nsisDir 'vmax.nsi')
           if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
-          Copy-Item -LiteralPath (Join-Path $nsisDir 'VmaX-Setup.exe') -Destination 'VmaX-Setup.exe' -Force
+          Copy-Item -LiteralPath (Join-Path $nsisDir 'Desklasso-Setup.exe') -Destination 'Desklasso-Setup.exe' -Force
 
       - name: Sign Windows installer
         shell: pwsh
@@ -169,7 +187,7 @@ jobs:
           VMAX_SIGN_CERT_THUMBPRINT: ${{ secrets.VMAX_SIGN_CERT_THUMBPRINT }}
           VMAX_SIGN_TIMESTAMP_URL: ${{ secrets.VMAX_SIGN_TIMESTAMP_URL }}
         run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'VmaX-Setup.exe'
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/sign-windows.ps1 -Path 'Desklasso-Setup.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Sign the installer with SignPath
@@ -178,18 +196,53 @@ jobs:
         with:
           name: installer
           files: |
-            VmaX-Setup.exe
+            Desklasso-Setup.exe
           token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
 
+      - name: Sign the installer with Azure
+        if: env.AZURE_SIGNING == 'true'
+        uses: ./.github/actions/azure-signing
+        with:
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          account: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          profile: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files: |
+            Desklasso-Setup.exe
+
+      - name: Update an installed older version with the new setup
+        shell: pwsh
+        run: |
+          # Up to 8.1 the setup used the folder and registry name VmaX.
+          Invoke-WebRequest -Uri 'https://github.com/VibeXme/Desklasso/releases/download/v8.1.0/Desklasso-Setup.exe' -OutFile "$env:RUNNER_TEMP\old-setup.exe"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $old = "$env:LOCALAPPDATA\VmaX"
+          $new = "$env:LOCALAPPDATA\Desklasso"
+          Start-Process "$env:RUNNER_TEMP\old-setup.exe" -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$old\VmaX.exe")) { throw 'The old version was not installed.' }
+          Set-ItemProperty $run -Name VmaX -Value "`"$old\VmaX.exe`" --minimized"
+          Start-Process '.\Desklasso-Setup.exe' -ArgumentList '/S' -Wait
+          foreach ($file in 'Desklasso.exe', 'DesklassoService.exe', 'Uninstall.exe') {
+            if (-not (Test-Path "$new\$file")) { throw "$file is missing in the new folder." }
+          }
+          if (Test-Path $old) { throw "The old folder is still there: $(Get-ChildItem $old -Name)" }
+          if (Test-Path 'HKCU:\Software\VmaX') { throw 'The old registry key is still there.' }
+          $start = (Get-ItemProperty $run).VmaX
+          if ($start -ne "`"$new\Desklasso.exe`" --minimized") { throw "Starts with Windows as: $start" }
+          Start-Process "$new\Uninstall.exe" -ArgumentList '/S', "_?=$new" -Wait
+          if (Test-Path "$new\Desklasso.exe") { throw 'The uninstaller left the program behind.' }
+
       - uses: actions/upload-artifact@v4
         with:
-          name: vmax-windows
+          name: desklasso-windows
           path: |
-            VmaX.exe
-            VmaX-Setup.exe
+            Desklasso.exe
+            Desklasso-Setup.exe
           if-no-files-found: error
 
   android-apk:
@@ -277,14 +330,14 @@ jobs:
             grep -F android.permission.CAMERA apk-permissions.txt
             node tools/verify-android-decoder.mjs "$2" "$tools/dexdump"
           }
-          sign phone-unsigned.apk VmaX-Android-arm64.apk
-          sign chromebook-unsigned.apk VmaX-Chromebook.apk
+          sign phone-unsigned.apk Desklasso-Android-arm64.apk
+          sign chromebook-unsigned.apk Desklasso-Chromebook.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: vmax-android
+          name: desklasso-android
           path: |
-            VmaX-Android-arm64.apk
-            VmaX-Chromebook.apk
+            Desklasso-Android-arm64.apk
+            Desklasso-Chromebook.apk
           if-no-files-found: error
 
   linux-app:
@@ -322,24 +375,38 @@ jobs:
           export GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/appimage/plugins"
           npm run tauri -- build --ci --config "$RUNNER_TEMP/appimage/tauri.conf.json" --bundles appimage,deb,rpm -- --locked
           b=src-tauri/target/release/bundle
-          cp $b/appimage/*.AppImage VmaX-Linux-x86_64.AppImage
-          cp $b/deb/*.deb VmaX-Linux-amd64.deb
-          cp $b/rpm/*.rpm VmaX-Linux-x86_64.rpm
-          chmod +x VmaX-Linux-x86_64.AppImage
+          cp $b/appimage/*.AppImage Desklasso-Linux-x86_64.AppImage
+          cp $b/deb/*.deb Desklasso-Linux-amd64.deb
+          cp $b/rpm/*.rpm Desklasso-Linux-x86_64.rpm
+          chmod +x Desklasso-Linux-x86_64.AppImage
           # Arch Linux: makepkg -si with these two files repackages the .deb.
           version=$(node -p "require('./package.json').version")
-          sum=$(sha256sum VmaX-Linux-amd64.deb | cut -d' ' -f1)
+          sum=$(sha256sum Desklasso-Linux-amd64.deb | cut -d' ' -f1)
           sed -e "s/^pkgver=.*/pkgver=$version/" -e "s/^sha256sums=.*/sha256sums=('$sum')/" src-tauri/linux/PKGBUILD > PKGBUILD
-          cp src-tauri/linux/vmax.install vmax.install
+          cp src-tauri/linux/desklasso.install desklasso.install
+      - name: Update an installed older version with the new packages
+        run: |
+          # Up to 8.1 the package was called vma-x. The app's own update runs the same apt command.
+          curl -fsSLo /tmp/old.deb https://github.com/VibeXme/Desklasso/releases/download/v8.1.0/Desklasso-Linux-amd64.deb
+          sudo apt-get install -y /tmp/old.deb
+          dpkg -s vma-x | grep '^Status: install ok installed'
+          sudo apt-get install -y ./Desklasso-Linux-amd64.deb
+          dpkg -s desklasso | grep '^Status: install ok installed'
+          if dpkg -s vma-x 2>/dev/null | grep '^Status: install ok installed'; then exit 1; fi
+          test -x /usr/bin/vmax && test -x /usr/bin/desklasso
+          ls /usr/share/applications | grep -i desklasso
+          if ls /usr/share/applications | grep -i vmax; then exit 1; fi
+          rpm -qp --obsoletes Desklasso-Linux-x86_64.rpm | grep vma-x
+          rpm -qlvp Desklasso-Linux-x86_64.rpm | grep '^-rwxr-xr-x.*/usr/bin/desklasso$'
       - uses: actions/upload-artifact@v4
         with:
-          name: vmax-linux
+          name: desklasso-linux
           path: |
-            VmaX-Linux-x86_64.AppImage
-            VmaX-Linux-amd64.deb
-            VmaX-Linux-x86_64.rpm
+            Desklasso-Linux-x86_64.AppImage
+            Desklasso-Linux-amd64.deb
+            Desklasso-Linux-x86_64.rpm
             PKGBUILD
-            vmax.install
+            desklasso.install
           if-no-files-found: error
 
   publish-release:
@@ -351,16 +418,28 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           # Leaves out the unsigned files that were handed to SignPath.
-          pattern: vmax-*
+          pattern: desklasso-*
           merge-multiple: true
 
       - name: Verify release files
         shell: pwsh
         run: |
-          Get-Item VmaX.exe, VmaX-Setup.exe, VmaX-Android-arm64.apk, VmaX-Chromebook.apk, VmaX-Relay-Linux-x86_64.tar.gz, VmaX-Linux-x86_64.AppImage, VmaX-Linux-amd64.deb, VmaX-Linux-x86_64.rpm | Format-Table Name,Length,LastWriteTime
-          if ((Get-Item VmaX.exe).Length -lt 1000000) { throw 'VmaX.exe is unexpectedly small.' }
-          if ((Get-Item VmaX-Setup.exe).Length -lt 1000000) { throw 'VmaX-Setup.exe is unexpectedly small.' }
-          if ((Get-Item VmaX-Android-arm64.apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
+          Get-Item Desklasso.exe, Desklasso-Setup.exe, Desklasso-Android-arm64.apk, Desklasso-Chromebook.apk, Desklasso-Relay-Linux-x86_64.tar.gz, Desklasso-Linux-x86_64.AppImage, Desklasso-Linux-amd64.deb, Desklasso-Linux-x86_64.rpm | Format-Table Name,Length,LastWriteTime
+          if ((Get-Item Desklasso.exe).Length -lt 1000000) { throw 'Desklasso.exe is unexpectedly small.' }
+          if ((Get-Item Desklasso-Setup.exe).Length -lt 1000000) { throw 'Desklasso-Setup.exe is unexpectedly small.' }
+          if ((Get-Item Desklasso-Android-arm64.apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
+
+      - name: Write the package files and the checksums
+        shell: bash
+        run: |
+          # Everything here follows from the commit and the files, so the same input gives the same output.
+          mkdir packages
+          cp Desklasso-Linux-amd64.deb Desklasso-Setup.exe PKGBUILD desklasso.install packages/
+          node packaging/generate.mjs packages "$(git log -1 --format=%cd --date=format:%Y-%m-%d)"
+          tar -C packages --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner --mode=a=rX,u+w \
+            -cf - packaging | gzip -n > Desklasso-Packages.tar.gz
+          ls Desklasso* PKGBUILD desklasso.install | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Publish the release after all builds succeed
         shell: pwsh
@@ -378,12 +457,6 @@ jobs:
           $notes = (Get-Content release-notes.md -Raw) -split '(?m)^(?=## )' | Where-Object { $_ -match "^## Desklasso $([regex]::Escape($version))\s" } | Select-Object -First 1
           if (-not $notes) { throw "release-notes.md has no '## Desklasso $version' section." }
           Set-Content -Path current-notes.md -Value $notes.Trim() -NoNewline
-          # shortcut: apps up to 7.13.0 update only from these VmaX names, drop $old once they have moved to 7.13.1.
-          $old = 'VmaX.exe', 'VmaX-Android-arm64.apk', 'VmaX-Chromebook.apk', 'VmaX-Linux-x86_64.AppImage', 'VmaX-Linux-amd64.deb', 'VmaX-Linux-x86_64.rpm'
-          $downloads = $old + 'VmaX-Setup.exe' + 'VmaX-Relay-Linux-x86_64.tar.gz' | ForEach-Object {
-            $new = $_ -replace '^VmaX', 'Desklasso'
-            Copy-Item -LiteralPath $_ -Destination $new -Force
-            $new
-          }
-          gh release create $tag @downloads @old PKGBUILD vmax.install --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
+          $downloads = 'Desklasso.exe', 'Desklasso-Android-arm64.apk', 'Desklasso-Chromebook.apk', 'Desklasso-Linux-x86_64.AppImage', 'Desklasso-Linux-amd64.deb', 'Desklasso-Linux-x86_64.rpm', 'Desklasso-Setup.exe', 'Desklasso-Relay-Linux-x86_64.tar.gz'
+          gh release create $tag @downloads PKGBUILD desklasso.install Desklasso-Packages.tar.gz SHA256SUMS.txt --target $env:GITHUB_SHA --title "Desklasso $version" --notes-file current-notes.md --latest --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -7941,11 +7941,12 @@ dependencies = [
 
 [[package]]
 name = "vmax"
-version = "7.13.1"
+version = "8.2.0"
 dependencies = [
  "anyhow",
  "ashpd",
  "async-trait",
+ "auto-launch",
  "base64 0.22.1",
  "bytemuck",
  "bytes",

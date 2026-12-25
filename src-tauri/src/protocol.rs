@@ -176,6 +176,8 @@ pub enum AudioCodec {
     Opus = 1,
     PcmF32 = 2,
     PcmI16 = 3,
+    /// Opus with the frames before it, see `net::hybrid::sound`.
+    OpusCopies = 4,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +260,7 @@ pub struct AudioPacketHeader {
     pub timestamp_us: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioPacket {
     pub header: AudioPacketHeader,
     pub payload: Bytes,
@@ -618,6 +620,11 @@ pub struct HostDisplay {
     /// The screen Automatic shows.
     #[serde(default)]
     pub main: bool,
+    /// Its place on the host's desktop. Both 0 from hosts before 7.15.
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
 }
 
 /// A viewer's computer name made safe to show: one line, no control characters, 40 at most.
@@ -696,6 +703,9 @@ pub enum ControlMessage {
         /// This viewer's computer name, shown to the host in its guest list.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// The best sound this viewer can play, see `net::hybrid::sound`. 0 before 8.1.
+        #[serde(default)]
+        sound: u8,
     },
     /// The host's screens, and which one the stream shows. `current` is `None` on Automatic
     /// (the main screen). Sent only to viewers that set `display_switch`.
@@ -707,6 +717,9 @@ pub enum ControlMessage {
         /// This viewer may ask for another screen; the host's owner then says yes or no.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         can_ask: bool,
+        /// The host can show all of its screens in one picture: `SwitchDisplay` with "*all*".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_combine: bool,
     },
     /// Show another of the host's screens. `None` goes back to Automatic.
     SwitchDisplay {
@@ -1869,6 +1882,7 @@ mod display_switch_tests {
             display: None,
             display_switch: false,
             name: None,
+            sound: 0,
         };
         let json = String::from_utf8(serde_json::to_vec(&quiet).unwrap()).unwrap();
         assert!(!json.contains("display_switch") && !json.contains("name"), "{json}");
@@ -1877,8 +1891,9 @@ mod display_switch_tests {
             display: None,
             display_switch: true,
             name: Some("Living room PC".into()),
+            sound: 2,
         };
-        let ControlMessage::ClientCapabilities { display_switch, name, .. } = round_trip(&opted) else {
+        let ControlMessage::ClientCapabilities { display_switch, name, sound: 2, .. } = round_trip(&opted) else {
             panic!("wrong message");
         };
         assert!(display_switch);
@@ -1889,12 +1904,13 @@ mod display_switch_tests {
     fn display_list_and_switch_round_trip() {
         let list = ControlMessage::HostDisplays {
             displays: vec![
-                HostDisplay { id: r"\\.\DISPLAY1".into(), width: 2560, height: 1440, main: true },
-                HostDisplay { id: r"\\.\DISPLAY2".into(), width: 1920, height: 1080, main: false },
+                HostDisplay { id: r"\\.\DISPLAY1".into(), width: 2560, height: 1440, main: true, x: 0, y: 0 },
+                HostDisplay { id: r"\\.\DISPLAY2".into(), width: 1920, height: 1080, main: false, x: 2560, y: 0 },
             ],
             current: Some(r"\\.\DISPLAY2".into()),
             can_switch: true,
             can_ask: false,
+            can_combine: true,
         };
         let ControlMessage::HostDisplays { displays, current, can_switch, .. } = round_trip(&list) else {
             panic!("wrong message");

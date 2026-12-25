@@ -48,7 +48,9 @@ impl Default for NvencSettings {
             // each frame carries a thin intra band of 1/60 of the picture. A short
             // wave (1 frame, or the old 5) is a near-keyframe every period: a bit
             // burst or a visible blur pulse that a one-frame VBV cannot absorb.
-            refresh_period: 120,
+            // Losses are repaired on request, so the waves only guard against the unnoticed: every
+            // 2 s they cost 1 dB and 29% more bits (`picture_quality_of_nvenc_settings`).
+            refresh_period: 360,
             refresh_frames: 60,
         }
     }
@@ -320,12 +322,12 @@ mod tests {
     #[test]
     fn refresh_waves_come_as_often_at_144_fps_as_at_60() {
         let settings = NvencSettings::default();
-        assert_eq!(settings.refresh_period_at(60), 120);
-        assert_eq!(settings.refresh_period_at(144), 288);
-        assert_eq!(settings.refresh_period_at(120), 240);
+        assert_eq!(settings.refresh_period_at(60), 360);
+        assert_eq!(settings.refresh_period_at(144), 864);
+        assert_eq!(settings.refresh_period_at(120), 720);
         // Below 60 FPS waves are already rarer; they are not made more frequent.
-        assert_eq!(settings.refresh_period_at(30), 120);
-        assert_eq!(settings.refresh_period_at(0), 120);
+        assert_eq!(settings.refresh_period_at(30), 360);
+        assert_eq!(settings.refresh_period_at(0), 360);
         let long = NvencSettings { refresh_period: 600, ..settings };
         assert_eq!(long.refresh_period_at(144), 1440);
         let short = NvencSettings { refresh_period: 1, ..settings };

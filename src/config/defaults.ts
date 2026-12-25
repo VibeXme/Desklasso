@@ -40,7 +40,7 @@ const DEFAULT_NVENC: NvencSettings = {
   minQp: 17,
   quarterPass: true,
   intraRefresh: true,
-  refreshPeriod: 120,
+  refreshPeriod: 360,
   refreshFrames: 60,
 };
 
@@ -96,6 +96,7 @@ export const DEFAULT_VMAX_CONFIG: VmaXConfig = {
     controllerSize: 100,
     hapticsEnabled: true,
     hapticsIntensity: 100,
+    smoothest: false,
   },
 };
 
@@ -163,7 +164,8 @@ function migrateViewerSharpness(value: unknown): number {
  */
 function migrateRefreshPeriod(value: unknown): number {
   const period = Math.round(asClampedNumber(value, 2, 600, DEFAULT_NVENC.refreshPeriod));
-  return period === 60 ? DEFAULT_NVENC.refreshPeriod : period;
+  // 120 was the default up to 8.1: the same picture cost up to a third more data.
+  return period === 60 || period === 120 ? DEFAULT_NVENC.refreshPeriod : period;
 }
 
 function migrateRefreshFrames(period: unknown, frames: unknown): number {
@@ -419,6 +421,7 @@ export function parseConfig(raw: string | null): VmaXConfig {
         controllerSize: asClampedNumber(c.controllerSize, 75, 115, 100),
         hapticsEnabled: asBoolean(c.hapticsEnabled, true),
         hapticsIntensity: Math.round(asClampedNumber(c.hapticsIntensity, 0, 100, 100)),
+        smoothest: asBoolean(c.smoothest, false),
       },
     };
     return v.hostUploadMbps === undefined ? migrateToNativeBaseline(config) : config;

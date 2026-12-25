@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, Copy, Download, Gamepad2, Globe, Keyboard, MonitorCog, MousePointer2, Square, UserX, Wifi } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, Gamepad2, Globe, Keyboard, MonitorCog, MousePointer2, Square, UserX, Wifi } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { QRCodeSVG } from "qrcode.react";
-import { connectionPathLabel, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
+import { connectionPathLabel, connectionPathWhy, type ConnectionPhase, type HardwareTelemetry, type NetworkTelemetry, type PacketLogEntry, type VmaXConfig } from "../types";
 import { sameGuestName, type Friend } from "../lib/friends";
+import { webInvite } from "../lib/inviteLink";
 import { diagnose } from "../lib/streamHealth";
 import { buildHostReport } from "../lib/diagnostics";
 import type { Social } from "../lib/useSocial";
@@ -86,6 +87,11 @@ const INPUTS = [
 
 export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
+  useEffect(() => {
+    if (copyState === null || copyState === "failed") return;
+    const timer = window.setTimeout(() => setCopyState(null), 2_000);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
   const connected = telemetry.phase === "connected";
   const [inputError, setInputError] = useState("");
   /** Whose turn it is on the keyboard and mouse; null is the host or nobody. */
@@ -126,7 +132,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
       version, natType,
       pipeline: hardware.pipelineLabel, encodeMs: hardware.encodeLatencyMs, fps: hardware.fps,
       targetMbps: telemetry.target_bitrate_bps / 1_000_000,
-      path: connectionPathLabel(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr),
+      path: connectionPathLabel(telemetry.connection_path, telemetry.relayed),
       rttMs: connected ? telemetry.rtt_ms : null,
       lossPct: telemetry.packet_loss_pct,
       guestsMs: (telemetry.guests ?? []).map((guest) => guest.rtt_ms),
@@ -157,13 +163,13 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
 
         {invite && (
           <section className="vmax-glass-card vmax-invite">
-            <div className="vmax-qr"><QRCodeSVG value={invite} size={124} level="M" /></div>
+            <div className="vmax-qr"><QRCodeSVG value={webInvite(invite)} size={124} level="M" /></div>
             <div className="vmax-form">
               <p className="vmax-section-label">{internet ? <Globe size={14} /> : <Wifi size={14} />} {internet ? "Invite" : "Invite · this network only"}</p>
               {auto && <p className="vmax-status">The link joins at once. The code asks you first.</p>}
-              <input id="vmax-share-link" aria-label="Invite link" readOnly value={invite} onFocus={(event) => event.currentTarget.select()} />
+              <input id="vmax-share-link" aria-label="Invite link" readOnly value={webInvite(invite)} onFocus={(event) => event.currentTarget.select()} />
               <div className="vmax-chip-row">
-                <button type="button" className="vmax-primary" aria-label="Copy full invite link" onClick={() => void copy(invite, "link")}>
+                <button type="button" className="vmax-primary" aria-label="Copy full invite link" onClick={() => void copy(webInvite(invite), "link")}>
                   {copyState === "link" ? <Check size={16} /> : <Copy size={16} />}
                   {copyState === "link" ? "Copied" : "Copy invite link"}
                 </button>
@@ -179,7 +185,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
 
         {connected && (
           <dl className="vmax-tiles">
-            <div className="vmax-glass-card"><dt>Path</dt><dd>{connectionPathLabel(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr)}</dd></div>
+            <div className="vmax-glass-card" title={connectionPathWhy(telemetry.connection_path, telemetry.relayed, telemetry.active_peer_addr)}><dt>Path</dt><dd>{connectionPathLabel(telemetry.connection_path, telemetry.relayed)}</dd></div>
             <div className="vmax-glass-card"><dt>Ping</dt><dd>{telemetry.rtt_ms.toFixed(1)} ms</dd></div>
             <div className="vmax-glass-card"><dt>FPS</dt><dd>{hardware.fps}</dd></div>
             <div className="vmax-glass-card"><dt>Bitrate</dt><dd>{bitrate} Mbps</dd></div>
@@ -205,7 +211,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                   }}>
                   One at a time
                 </button>
-                <button type="button" className="vmax-secondary" aria-pressed={hostOnlyInput}
+                <button type="button" className="vmax-secondary" aria-pressed={hostOnlyInput} title="Guests can only watch. Ctrl+Shift+Backspace turns this on, also while you play."
                   onClick={() => {
                     setInputError("");
                     void onToggleHostOnly().catch((err) => setInputError(String(err)));
@@ -283,7 +289,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
           </div>
         )}
         <details className="vmax-disclosure">
-          <summary>Stream details</summary>
+          <summary>Stream details<ChevronDown size={15} /></summary>
           <div className="vmax-form">
             <dl className="vmax-metrics">
               <div><dt>Packet loss</dt><dd>{telemetry.packet_loss_pct.toFixed(1)}%</dd></div>

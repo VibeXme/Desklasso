@@ -80,6 +80,9 @@ struct Candidates {
     /// Understands evenly sized video repair groups (7.0.9 and later).
     #[serde(default)]
     balanced_groups: bool,
+    /// Takes up to eight repair packets per group (7.14 and later).
+    #[serde(default)]
+    deep_repair: bool,
     /// The public IPv4 address STUN saw (7.2.2 and later).
     #[serde(default)]
     public: Option<SocketAddr>,
@@ -120,6 +123,20 @@ fn spray_plan(local: &Candidates, remote: &Candidates) -> Spray {
         (false, true, Some(_), Some(peer)) => Spray::Guess(peer),
         _ => Spray::None,
     }
+}
+
+/// The socket one guest's video goes through.
+pub(super) fn bind_media(config: &NetworkConfig) -> std::io::Result<UdpSocket> {
+    let bound = if config.bind_addr.ip().is_unspecified() {
+        crate::wan_transport::bind_dual_stack(crate::wan_transport::DIRECT_PORT)
+            .or_else(|_| crate::wan_transport::bind_dual_stack(0))
+            .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))?
+    } else {
+        std::net::UdpSocket::bind(config.bind_addr)?
+    };
+    bound.set_nonblocking(true)?;
+    crate::transport::tune_udp_socket(&bound)?;
+    UdpSocket::from_std(bound)
 }
 
 /// IPv4 sockets for `Spray::Open`, as many as the system allows up to `count`.
@@ -263,18 +280,7 @@ pub(super) async fn negotiate(
     config: &NetworkConfig,
     host: bool,
 ) -> Result<(Transport, Option<String>)> {
-    let bind = || -> std::io::Result<UdpSocket> {
-        let bound = if config.bind_addr.ip().is_unspecified() {
-            crate::wan_transport::bind_dual_stack(crate::wan_transport::DIRECT_PORT)
-                .or_else(|_| crate::wan_transport::bind_dual_stack(0))
-                .or_else(|_| std::net::UdpSocket::bind("0.0.0.0:0"))?
-        } else {
-            std::net::UdpSocket::bind(config.bind_addr)?
-        };
-        bound.set_nonblocking(true)?;
-        crate::transport::tune_udp_socket(&bound)?;
-        UdpSocket::from_std(bound)
-    };
+    let bind = || bind_media(config);
     let mut socket = bind()?;
     let seen = std::sync::Mutex::new(Seen::default());
     // The regional relay's STUN first, then the public servers: one server that does not
@@ -321,6 +327,7 @@ pub(super) async fn negotiate(
         key,
         relay_only: config.relay_only,
         balanced_groups: true,
+        deep_repair: true,
         public: local.public_reflexive.filter(SocketAddr::is_ipv4),
         hard_nat: ports_change,
         birthday: true,
@@ -436,6 +443,7 @@ pub(super) async fn negotiate(
         }
         let mut raw = RawLink::new(socket, peer, media_key(key), media_key(remote.key), host).await.map(|mut raw| {
             raw.balance_groups(remote.balanced_groups);
+            raw.allow_deep_repair(remote.deep_repair);
             raw
         });
         signaling.send(&raw.is_ok()).await?;
@@ -591,10 +599,13 @@ async fn probe(
     let mut start = 0;
     let deadline = tokio::time::sleep(sockets.window);
     tokio::pin!(deadline);
-    // Prefer IPv6 when both sides have it: an IPv4 answer waits a moment for one.
+    // The first answer is the shortest way, so a network both are in wins at once. Over the internet
+    // IPv6 is preferred when both sides have it: a public IPv4 answer waits a moment for one.
     let has_ipv6 = |list: &[SocketAddr]| list.iter().any(|addr| is_global(addr.ip()));
     let both_ipv6 = has_ipv6(&local.direct) && has_ipv6(&remote.direct);
     let mut ipv4: Option<(Direct, usize)> = None;
+    // With both a cable and Wi-Fi between them, Wi-Fi can answer first and still stutters more.
+    let cables = if host { crate::stun::by_cable(remote.direct.iter().map(|addr| canonical_addr(*addr).ip())) } else { Vec::new() };
     let mut nonce = [0; 8];
     getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!(e.to_string()))?;
     // Host only: client addresses seen on authenticated probes but not advertised (peer-reflexive),
@@ -672,10 +683,14 @@ async fn probe(
                     seen.lock().unwrap().hit(index, Some(observed));
                     if !host { continue; }
                     let found = (Direct { host: observed, client: from }, index);
-                    if from.is_ipv6() || !both_ipv6 {
+                    if settles(from.ip(), &cables, both_ipv6) {
                         return Ok(Some(found));
                     }
-                    if ipv4.is_none() {
+                    // Two homes often use the same addresses, so the cable may not lead there at all.
+                    let held = ipv4.as_ref().map(|(held, _)| held.client.ip());
+                    if held.is_some_and(|held| !settles(held, &[], both_ipv6) && settles(from.ip(), &[], both_ipv6)) {
+                        ipv4 = Some(found);
+                    } else if held.is_none() {
                         ipv4 = Some(found);
                         let grace = tokio::time::Instant::now() + IPV6_GRACE;
                         if grace < deadline.deadline() {
@@ -685,6 +700,15 @@ async fn probe(
                 }
             }
         }
+    }
+}
+
+/// Whether this answer is taken at once instead of waiting a moment for a better way.
+fn settles(from: IpAddr, cables: &[IpAddr], both_ipv6: bool) -> bool {
+    if cables.is_empty() {
+        from.is_ipv6() || !both_ipv6 || crate::stun::is_nearby(from)
+    } else {
+        cables.contains(&from)
     }
 }
 
@@ -723,7 +747,7 @@ fn probe_packet(
 
 #[cfg(test)]
 fn candidates(direct: Vec<SocketAddr>, key: u8) -> Candidates {
-    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, public: None, hard_nat: false, birthday: true, direct_only: false, guess_rounds: true }
+    Candidates { direct, key: [key; 32], relay_only: false, balanced_groups: true, deep_repair: true, public: None, hard_nat: false, birthday: true, direct_only: false, guess_rounds: true }
 }
 
 #[cfg(test)]
@@ -927,6 +951,15 @@ mod nat_prediction_tests {
 #[cfg(test)]
 mod peer_reflexive_tests {
     use super::*;
+
+    #[test]
+    fn a_cable_is_waited_for_when_wifi_answers_first() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let (usb, wifi, internet) = (ip("192.168.42.129"), ip("192.168.1.20"), ip("203.0.113.9"));
+        assert!(settles(usb, &[usb], false) && !settles(wifi, &[usb], false) && !settles(internet, &[usb], false));
+        assert!(settles(wifi, &[], true) && settles(internet, &[], false) && !settles(internet, &[], true));
+        assert!(crate::stun::by_cable([ip("203.0.113.9"), ip("2001:db8::1")].into_iter()).is_empty());
+    }
 
     #[tokio::test]
     async fn host_selects_a_client_address_it_only_saw_on_probes() {

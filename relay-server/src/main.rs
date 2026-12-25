@@ -18,23 +18,44 @@ mod regional_wire;
 #[path = "../../src-tauri/src/relay_probe.rs"]
 mod relay_probe;
 
+const USAGE: &str = "\
+desklasso-relay udp --secret <TOKEN> [--bind 0.0.0.0:3479] [--max-mbps <N>]
+    Passes on encrypted Desklasso streams for hosts that know the secret (16 characters or more).
+    --max-mbps   most one host may use, both ways together (no limit without it)
+    --open       lets any host in, without a secret
+    Also read from VMAX_UDP_RELAY_SECRET, VMAX_UDP_RELAY_BIND and VMAX_UDP_RELAY_MAX_MBPS,
+    which keep the secret out of the process list.
+desklasso-relay
+    Signaling only, on 127.0.0.1:8787 (VMAX_RELAY_PORT). VMAX_REGIONAL_BIND starts the regional server.";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    // `vmax-relay udp --secret <TOKEN> [--bind 0.0.0.0:3479]`; env VMAX_UDP_RELAY_SECRET keeps
-    // the secret out of the process list.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("udp") {
         let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
         let secret = flag("--secret")
             .or_else(|| std::env::var("VMAX_UDP_RELAY_SECRET").ok())
-            .ok_or("usage: vmax-relay udp --secret <TOKEN> [--bind 0.0.0.0:3479]")?;
+            .unwrap_or_default();
+        let open = args.iter().any(|arg| arg == "--open");
+        if secret.is_empty() && !open {
+            eprintln!("A relay needs a secret.\n\n{USAGE}");
+            std::process::exit(2);
+        }
         let bind = flag("--bind")
             .or_else(|| std::env::var("VMAX_UDP_RELAY_BIND").ok())
             .unwrap_or_else(|| "0.0.0.0:3479".into());
-        return udp_relay::run(&bind, secret).await;
+        let max_mbps = match flag("--max-mbps").or_else(|| std::env::var("VMAX_UDP_RELAY_MAX_MBPS").ok()) {
+            Some(value) => value.parse().map_err(|_| format!("--max-mbps needs a whole number, not {value}"))?,
+            None => 0,
+        };
+        return udp_relay::run(&bind, secret, udp_relay::Limits { max_mbps, open }).await;
     }
     if let Ok(bind) = std::env::var("VMAX_REGIONAL_BIND") {
         return regional::run(&bind).await;

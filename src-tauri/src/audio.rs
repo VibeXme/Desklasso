@@ -5,9 +5,9 @@ use cpal::{SampleFormat, Stream, StreamConfig};
 use nnnoiseless::DenoiseState;
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tracing::debug;
 #[cfg(not(target_os = "linux"))]
@@ -19,14 +19,20 @@ mod linux;
 #[cfg(target_os = "windows")]
 #[path = "audio_mix.rs"]
 mod mix;
+#[path = "audio_playout.rs"]
+mod playout;
 
 const RNNOISE_SAMPLE_RATE: u32 = 48_000;
 const RNNOISE_FRAME_LEN: usize = DenoiseState::FRAME_SIZE; // 480 samples (10 ms @ 48 kHz)
 /// 16-bit PCM halves wire bandwidth vs f32 (zero C deps) while staying under 1200B MTU
 const PACKET_FRAME_COUNT_MONO: usize = 480; // 10 ms mono i16 = 960 B + 16B hdr = 976 B
 const PACKET_FRAME_COUNT_STEREO: usize = 240; // 5 ms stereo i16 = 960 B + 16B hdr = 976 B
-const PLAYBACK_PREFILL_MS: usize = 20;
-const PLAYBACK_MAX_BUFFER_MS: usize = 95;
+/// What the computer's sound is compressed to for guests, as chosen in Settings.
+static SOUND_KBPS: AtomicU16 = AtomicU16::new(128);
+
+pub(crate) fn sound_kbps() -> u16 {
+    SOUND_KBPS.load(Ordering::Relaxed)
+}
 
 /// The loudest this device played and its microphone heard (RMS, as `f32` bits) since last
 /// asked, so voice chat can tell a person from the speaker's own sound.
@@ -42,209 +48,6 @@ fn note_level(level: &AtomicU32, power: f32, samples: usize) {
 pub fn take_levels() -> (f32, f32) {
     let take = |level: &AtomicU32| f32::from_bits(level.swap(0, Ordering::Relaxed));
     (take(&PLAYED), take(&HEARD))
-}
-
-struct PlaybackBuffer {
-    samples: VecDeque<f32>,
-    last_seq: Option<u32>,
-    channels: usize,
-    pending: Vec<(u32, Vec<f32>)>,
-    max_samples: usize,
-    callback_len: usize,
-    playing: bool,
-    phase: f64,
-    rate: f64,
-    last_frame: [f32; 8],
-    /// Extra samples to keep queued after a dropout.
-    cushion: f32,
-}
-
-impl PlaybackBuffer {
-    fn new() -> Self {
-        Self {
-            samples: VecDeque::with_capacity(16_384),
-            last_seq: None,
-            channels: 2,
-            pending: Vec::with_capacity(16),
-            max_samples: 0,
-            callback_len: 0,
-            playing: false,
-            phase: 0.0,
-            rate: 1.0,
-            last_frame: [0.0; 8],
-            cushion: 0.0,
-        }
-    }
-
-    fn push(&mut self, seq: u32, samples: Vec<f32>, max_samples: usize) {
-        if samples.is_empty() {
-            return;
-        }
-        self.max_samples = max_samples;
-        if let Some(previous) = self.last_seq {
-            let distance = seq.wrapping_sub(previous);
-            if distance == 0 || distance >= 1 << 31 {
-                return;
-            }
-            // Only reset on a major stall (> ~90ms at 5ms/pkt), not brief Wi-Fi jitter bursts.
-            if distance > 18 {
-                self.samples.clear();
-                self.pending.clear();
-                self.playing = false;
-                self.phase = 0.0;
-                self.rate = 1.0;
-            } else if distance > 1 {
-                if !self.pending.iter().any(|(id, _)| *id == seq) {
-                    self.pending.push((seq, samples));
-                }
-                return;
-            }
-        }
-        self.append(seq, samples);
-        self.drain_pending(0);
-    }
-
-    fn append(&mut self, seq: u32, samples: Vec<f32>) {
-        self.last_seq = Some(seq);
-        let limit = self
-            .max_samples
-            .max(self.callback_len.saturating_add(self.max_samples / 2));
-        self.samples.extend(samples);
-        let excess = self.samples.len().saturating_sub(limit);
-        if excess > 0 {
-            self.samples.drain(..excess);
-            self.phase = 0.0;
-        }
-    }
-
-    fn drain_pending(&mut self, needed: usize) {
-        while let Some(previous) = self.last_seq {
-            let Some((index, distance)) = self
-                .pending
-                .iter()
-                .enumerate()
-                .map(|(index, (seq, _))| (index, seq.wrapping_sub(previous)))
-                .min_by_key(|(_, distance)| *distance)
-            else {
-                break;
-            };
-            if distance > 1 && self.samples.len() >= needed {
-                break;
-            }
-            let (seq, samples) = self.pending.swap_remove(index);
-            if distance > 1 {
-                debug!(
-                    missing = distance - 1,
-                    previous, seq, "audio packets missed playout deadline"
-                );
-                self.conceal_gap((distance as usize - 1).min(4), &samples);
-            }
-            self.append(seq, samples);
-        }
-    }
-
-    /// Bridge a short loss from the last emitted sample into the next packet.
-    /// This removes the hard zero-fill edge that causes audible clipping.
-    fn conceal_gap(&mut self, missing_packets: usize, next_packet: &[f32]) {
-        let channels = self.channels.max(1);
-        let frame_count = next_packet.len() / channels;
-        if frame_count == 0 {
-            return;
-        }
-        for packet_index in 0..missing_packets {
-            let blend = (packet_index + 1) as f32 / (missing_packets + 1) as f32;
-            for frame in 0..frame_count {
-                let frame_blend = blend * (frame + 1) as f32 / frame_count as f32;
-                for channel in 0..channels {
-                    let from = self.last_frame.get(channel).copied().unwrap_or(0.0);
-                    let to = next_packet[frame * channels + channel];
-                    self.samples.push_back(from + (to - from) * frame_blend);
-                }
-            }
-        }
-    }
-
-    fn render<T: cpal::Sample + cpal::FromSample<f32>>(
-        &mut self,
-        out: &mut [T],
-        prefill: usize,
-        channels: usize,
-    ) {
-        self.callback_len = out.len();
-        let needed = if self.playing {
-            out.len()
-        } else {
-            out.len().saturating_add(prefill)
-        };
-        self.drain_pending(needed);
-        if !self.playing {
-            self.playing = self.samples.len() >= out.len().saturating_add(prefill);
-        }
-        if !self.playing {
-            // Smoothly fade held samples to silence instead of hard-cutting to zero
-            for frame in out.chunks_exact_mut(channels) {
-                for (ch, slot) in frame.iter_mut().enumerate() {
-                    let held = if ch < self.last_frame.len() {
-                        self.last_frame[ch] *= 0.96;
-                        self.last_frame[ch]
-                    } else {
-                        0.0
-                    };
-                    *slot = T::from_sample(held);
-                }
-            }
-            self.phase = 0.0;
-            self.rate = 1.0;
-            return;
-        }
-
-        // Decays over about 20 s of 10 ms callbacks.
-        self.cushion *= 0.9995;
-        let target = out.len() + prefill + self.cushion as usize;
-        let error = (self.samples.len() as f64 - target as f64) / target.max(1) as f64;
-        let desired_rate = 1.0 + (error * 0.008).clamp(-0.005, 0.005);
-        self.rate += (desired_rate - self.rate) * 0.02;
-
-        let mut power = 0.0;
-        for frame in out.chunks_exact_mut(channels) {
-            if self.samples.len() < channels {
-                // Buffer briefly ran dry mid-callback: decay smoothly without resetting `playing`
-                for (ch, slot) in frame.iter_mut().enumerate() {
-                    let held = if ch < self.last_frame.len() {
-                        self.last_frame[ch] *= 0.92;
-                        self.last_frame[ch]
-                    } else {
-                        0.0
-                    };
-                    *slot = T::from_sample(held);
-                }
-                continue;
-            }
-
-            for (channel, slot) in frame.iter_mut().enumerate() {
-                let a = self.samples.get(channel).copied().unwrap_or(0.0);
-                let b = self.samples.get(channels + channel).copied().unwrap_or(a);
-                let sample = a + (b - a) * self.phase as f32;
-                if channel < self.last_frame.len() {
-                    self.last_frame[channel] = sample;
-                }
-                power += sample * sample;
-                *slot = T::from_sample(sample);
-            }
-            self.phase += self.rate;
-            let consumed = self.phase as usize;
-            self.phase -= consumed as f64;
-            let drain_count = (consumed * channels).min(self.samples.len());
-            self.samples.drain(..drain_count);
-        }
-        note_level(&PLAYED, power, out.len());
-
-        if self.samples.is_empty() {
-            self.playing = false;
-            // Ran dry: keep more audio queued for a while, or every Wi-Fi stall is a dropout.
-            self.cushion = (self.cushion + prefill as f32).min(prefill as f32 * 2.0);
-        }
-    }
 }
 
 pub struct AudioCaptureHandle {
@@ -279,12 +82,12 @@ pub struct AudioPlaybackHandle {
     stop_flag: Arc<AtomicBool>,
     /// The output device went away (headphones plugged in, Bluetooth switched).
     failed: Arc<AtomicBool>,
-    ring: Arc<Mutex<PlaybackBuffer>>,
+    /// Packets and when they arrived. The sound card's thread takes them, so nothing it waits for
+    /// is ever held by a thread the game can starve.
+    packets: std::sync::mpsc::SyncSender<(AudioPacket, Instant)>,
+    /// As `f32` bits, 1 being as sent.
+    volume: Arc<AtomicU32>,
     thread: Option<std::thread::JoinHandle<()>>,
-    target_rate: u32,
-    target_channels: u16,
-    /// Resampler state and the seq it last consumed.
-    resampler: Mutex<(CubicResampler, Option<u32>)>,
 }
 
 impl AudioPlaybackHandle {
@@ -298,44 +101,11 @@ impl AudioPlaybackHandle {
     }
 
     pub fn push_packet(&self, pkt: &AudioPacket) {
-        let samples = if pkt.header.codec == AudioCodec::PcmI16 as u8 {
-            bytes_i16_to_f32_vec(&pkt.payload)
-        } else if pkt.header.codec == AudioCodec::PcmF32 as u8 {
-            bytes_to_f32_vec(&pkt.payload)
-        } else {
-            return;
-        };
+        let _ = self.packets.try_send((pkt.clone(), Instant::now()));
+    }
 
-        if samples.is_empty() {
-            return;
-        }
-
-        let channels = (pkt.header.channels as usize).max(1);
-        let target_ch = self.target_channels.max(1) as usize;
-        if !matches!(channels, 1 | 2) || samples.len() % channels != 0 {
-            return;
-        }
-        let remixed = remix_channels(&samples, channels, target_ch);
-        let resampled = {
-            let Ok(mut state) = self.resampler.lock() else {
-                return;
-            };
-            let (resampler, last_seq) = &mut *state;
-            // Only stitch consecutive packets; a gap or reordering restarts the phase.
-            if last_seq.is_none_or(|seq| seq.wrapping_add(1) != pkt.header.seq) {
-                *resampler = CubicResampler::default();
-            }
-            *last_seq = Some(pkt.header.seq);
-            resampler.process(&remixed, RNNOISE_SAMPLE_RATE, self.target_rate, target_ch)
-        };
-
-        let Ok(mut guard) = self.ring.lock() else {
-            return;
-        };
-        guard.channels = target_ch;
-        let configured =
-            (self.target_rate as usize * PLAYBACK_MAX_BUFFER_MS / 1_000).max(1) * target_ch;
-        guard.push(pkt.header.seq, resampled, configured);
+    pub fn set_volume(&self, volume: f32) {
+        self.volume.store(volume.to_bits(), Ordering::Relaxed);
     }
 
     pub fn stop(mut self) {
@@ -550,6 +320,7 @@ pub fn start_host_audio_capture(
     exclude_discord: bool,
     exclude_apps: Vec<String>,
 ) -> Result<AudioCaptureHandle, String> {
+    SOUND_KBPS.store(audio_bitrate_kbps, Ordering::Relaxed);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let rnnoise_flag = Arc::new(AtomicBool::new(rnnoise_enabled));
     let stop_worker = Arc::clone(&stop_flag);
@@ -560,8 +331,16 @@ pub fn start_host_audio_capture(
     let thread = std::thread::Builder::new()
         .name("vmax-audio-capture".to_string())
         .spawn(move || {
+            crate::transport::raise_thread_priority();
             // Viewers drop packets whose number goes back, so it has to survive a restart.
             let sequence = Arc::new(AtomicU32::new(1));
+            // Windows records one whole device or everything but one program. The usual device is what
+            // that second way hears, so picking it by name must not add Desklasso's voice chat.
+            // shortcut: another device picked by hand still carries it, if voice chat plays there.
+            #[cfg(target_os = "windows")]
+            let output_id = output_id.filter(|id| {
+                cpal::default_host().default_output_device().and_then(|device| device.id().ok()).is_none_or(|usual| usual.to_string() != *id)
+            });
             #[cfg(target_os = "windows")]
             if exclude_discord || !exclude_apps.is_empty() || process_id.is_some() || output_id.is_none() {
                 keep_capturing(&stop_worker, &init_tx, || {
@@ -876,6 +655,7 @@ pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCapt
     let thread = std::thread::Builder::new()
         .name("vmax-microphone".to_string())
         .spawn(move || {
+            crate::transport::raise_thread_priority();
             let sequence = Arc::new(AtomicU32::new(1));
             #[cfg(target_os = "android")]
             keep_capturing(&stop_worker, &init_tx, || {
@@ -955,18 +735,15 @@ pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCapt
 }
 
 pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
-    start_playback(PLAYBACK_PREFILL_MS)
-}
-
-pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let ring = Arc::new(Mutex::new(PlaybackBuffer::new()));
+    let (packets, arrived) = std::sync::mpsc::sync_channel::<(AudioPacket, Instant)>(256);
+    let volume = Arc::new(AtomicU32::new(1f32.to_bits()));
     let stop_worker = Arc::clone(&stop_flag);
-    let ring_worker = Arc::clone(&ring);
+    let volume_worker = Arc::clone(&volume);
     let failed = Arc::new(AtomicBool::new(false));
     let failed_worker = Arc::clone(&failed);
 
-    let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(u32, u16), String>>();
+    let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
     let thread = std::thread::Builder::new()
         .name("vmax-audio-playback".to_string())
@@ -984,12 +761,9 @@ pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> 
                 }
             };
 
-            let target_rate = cfg.sample_rate();
-            let target_channels = cfg.channels();
+            let mut playout = playout::Playout::new(cfg.sample_rate(), cfg.channels());
             let sample_format = cfg.sample_format();
             let stream_cfg: StreamConfig = cfg.into();
-            let prefill =
-                (target_rate as usize * prefill_ms / 1_000) * usize::from(target_channels);
 
             let moved = Arc::clone(&failed_worker);
             let err_cb = move |err: cpal::Error| {
@@ -1005,11 +779,10 @@ pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> 
                         .build_output_stream(
                             stream_cfg,
                             move |out: &mut [$sample], _| {
-                                if let Ok(mut guard) = ring_worker.lock() {
-                                    guard.render(out, prefill, usize::from(target_channels));
-                                } else {
-                                    out.fill(<$sample as cpal::Sample>::EQUILIBRIUM);
+                                while let Ok((packet, at)) = arrived.try_recv() {
+                                    playout.push(packet, at);
                                 }
+                                playout.render(out, f32::from_bits(volume_worker.load(Ordering::Relaxed)));
                             },
                             err_cb,
                             None,
@@ -1038,7 +811,7 @@ pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> 
                 return;
             }
 
-            let _ = init_tx.send(Ok((target_rate, target_channels)));
+            let _ = init_tx.send(Ok(()));
 
             while !stop_worker.load(Ordering::Relaxed) {
                 if CHOSEN_VERSION.load(Ordering::Relaxed) != version {
@@ -1051,14 +824,12 @@ pub fn start_playback(prefill_ms: usize) -> Result<AudioPlaybackHandle, String> 
         .map_err(|e| format!("failed to spawn audio playback thread: {e}"))?;
 
     match init_rx.recv() {
-        Ok(Ok((target_rate, target_channels))) => Ok(AudioPlaybackHandle {
+        Ok(Ok(())) => Ok(AudioPlaybackHandle {
             stop_flag,
             failed,
-            ring,
+            packets,
+            volume,
             thread: Some(thread),
-            target_rate,
-            target_channels,
-            resampler: Mutex::new((CubicResampler::default(), None)),
         }),
         Ok(Err(e)) => {
             stop_flag.store(true, Ordering::Relaxed);
@@ -1212,62 +983,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn playback_primes_and_recovers_after_a_gap() {
-        let mut buffer = PlaybackBuffer::new();
-        let mut out = [0.0f32; 4]; // 2 frames * 2 channels
-        buffer.push(u32::MAX, vec![0.5; 4], 24);
-        buffer.render(&mut out, 4, 2);
-        assert_eq!(out, [0.0; 4]);
-        buffer.push(0, vec![0.5; 4], 24);
-        buffer.render(&mut out, 4, 2);
-        assert_eq!(out, [0.5; 4]);
-        buffer.push(u32::MAX, vec![-0.5; 4], 24);
-        buffer.push(2, vec![0.25; 4], 24);
-        buffer.render(&mut out, 4, 2);
-        assert!(out.iter().all(|sample| (sample - 0.5).abs() < 0.001));
-        buffer.render(&mut out, 4, 2);
-        // After gap concealment, output blends toward next packet (0.25)
-        assert!(out.iter().all(|sample| sample.abs() < 0.6));
-        // Drain remaining and fade to silence
-        for _ in 0..200 {
-            buffer.render(&mut out, 4, 2);
-        }
-        assert!(out.iter().all(|sample| sample.abs() < 0.001));
-        buffer.push(30, vec![1.0; 4], 24);
-        buffer.render(&mut out, 4, 2);
-        assert!(out.iter().all(|s| s.abs() < 0.001));
-        buffer.push(31, vec![1.0; 4], 24);
-        buffer.render(&mut out, 4, 2);
-        assert_eq!(out, [1.0; 4]);
-    }
-
-    #[test]
-    fn a_dropout_leaves_more_audio_queued_for_the_next_stall() {
-        // Mono, 10 ms callbacks at 1 kHz, 20 ms prefill.
-        let mut buffer = PlaybackBuffer::new();
-        buffer.channels = 1;
-        let mut out = [0.0f32; 10];
-        let mut queued = |stall: bool| {
-            let mut buffer_seq = 0;
-            for tick in 0..1_000u32 {
-                // A 60 ms stall delivers its packets together at the end.
-                if !stall || !(100..106).contains(&tick) {
-                    let due = tick + 1;
-                    while buffer_seq < due {
-                        buffer.push(buffer.last_seq.map_or(0, |seq| seq + 1), vec![0.1; 10], 95);
-                        buffer_seq += 1;
-                    }
-                }
-                buffer.render(&mut out, 20, 1);
-            }
-            buffer.samples.len()
-        };
-        let calm = queued(false);
-        let after_stall = queued(true);
-        assert!(after_stall >= calm + 10, "{after_stall} queued after a stall, {calm} without");
-    }
-
-    #[test]
     fn packetwise_resampling_is_continuous_and_rate_exact() {
         let mut resampler = CubicResampler::default();
         let tone = |n: f64| (2.0 * std::f64::consts::PI * 1_000.0 * n / 48_000.0).sin() as f32;
@@ -1288,21 +1003,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reordered_audio_is_played_in_sequence_without_inserting_silence() {
-        let mut buffer = PlaybackBuffer::new();
-        buffer.push(100, vec![1.0; 4], 24);
-        buffer.push(102, vec![3.0; 4], 24);
-        buffer.push(101, vec![2.0; 4], 24);
-        assert_eq!(
-            buffer.samples.into_iter().collect::<Vec<_>>(),
-            [1.0; 4]
-                .into_iter()
-                .chain([2.0; 4])
-                .chain([3.0; 4])
-                .collect::<Vec<_>>()
-        );
-    }
 }
 
 /// Needs PulseAudio or PipeWire with a tone playing (`--ignored`).

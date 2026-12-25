@@ -1,17 +1,24 @@
 export type SessionRole = "host" | "client";
-export type ConnectionPath = "direct_lan" | "lan_raw_udp" | "direct_raw_udp" | "direct_internet" | "turn" | "relay";
+export type ConnectionPath = "direct_lan" | "direct_mesh" | "lan_raw_udp" | "direct_raw_udp" | "direct_internet" | "turn" | "relay";
 
-export function connectionPathLabel(path: ConnectionPath | null | undefined, relayed: boolean, peerAddr?: string | null) {
-  if (path === "turn") return "UDP Relay";
-  if (relayed || path === "relay") return "Relay";
-  if (path === "direct_lan") return "Direct LAN";
-  if (path === "lan_raw_udp") return "LAN Raw UDP";
-  if (path === "direct_raw_udp" || path === "direct_internet") {
-    if (!peerAddr) return "Direct P2P";
-    // "[v6]:port" or a bare IPv6 host has more than one ':'; "v4:port" has exactly one.
-    return peerAddr.startsWith("[") || peerAddr.split(":").length > 2 ? "Direct IPv6" : "Direct IPv4";
+export function connectionPathLabel(path: ConnectionPath | null | undefined, relayed: boolean) {
+  if (relayed || path === "turn" || path === "relay") return "RELAY";
+  if (path === "direct_lan" || path === "lan_raw_udp") return "DIRECT LAN";
+  return path === "direct_mesh" ? "DIRECT MESH" : "DIRECT P2P";
+}
+
+/** Why the stream takes this way, for the label's tooltip. */
+export function connectionPathWhy(path: ConnectionPath | null | undefined, relayed: boolean, peerAddr?: string | null, relayReason?: string | null) {
+  switch (connectionPathLabel(path, relayed)) {
+    case "RELAY": return `A relay passes the encrypted stream on. ${relayReason ?? "No direct way was found"}.`;
+    case "DIRECT LAN": return "Both are on the same network, so nothing goes over the internet.";
+    case "DIRECT MESH": return "Your private network (Tailscale, ZeroTier or WireGuard) answered first.";
+    default: {
+      // "[v6]:port" or a bare IPv6 host has more than one ':'; "v4:port" has exactly one.
+      const ipv6 = !!peerAddr && (peerAddr.startsWith("[") || peerAddr.split(":").length > 2);
+      return `Straight over the internet${peerAddr ? ipv6 ? " by IPv6" : " by IPv4" : ""}, with no server in between.`;
+    }
   }
-  return "Direct";
 }
 
 export type ConnectionPhase =
@@ -232,7 +239,7 @@ export interface NetworkSettings {
   turnServer?: string;
   turnUsername?: string;
   turnPassword?: string;
-  /** Self-hosted UDP relay host:port (vmax-relay). Empty = unused. */
+  /** Self-hosted UDP relay host:port (desklasso-relay). Empty = unused. */
   customRelayUrl: string;
   /** Stop using the Cloudflare TURN relay once this month's usage nears the free cap. */
   pauseCloudflareAtLimit: boolean;
@@ -245,6 +252,8 @@ export interface CustomizationSettings {
   controllerSize: number;
   hapticsEnabled: boolean;
   hapticsIntensity: number;
+  /** Longer playout buffer on this device: fewer stutters, more delay. */
+  smoothest: boolean;
 }
 
 /**

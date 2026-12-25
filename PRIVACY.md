@@ -1,6 +1,6 @@
 # Desklasso Privacy Policy
 
-Last updated: 22 December 2026
+Last updated: 24 December 2026
 
 Desklasso is provided by VibeXme ("we", "us"). This policy explains what information Desklasso and its website handle. Questions or requests: vibework12@gmail.com.
 
@@ -59,7 +59,7 @@ These services receive your IP address and the technical data needed to do their
 | Google Firebase and Google sign-in | When you use an account |
 | Iroh relay and address lookup services (n0) | To connect devices, and to relay encrypted traffic when needed |
 | Google, Cloudflare and Twilio STUN servers | To help devices find a direct path |
-| Cloudflare Tunnel | In some Legacy connection setups |
+| Cloudflare Tunnel | When you make a browser link for a guest without the app, and in some Legacy connection setups. Cloudflare carries the page and the first handshake; picture, sound and input go directly between the devices |
 | Relay services you add, such as ExpressTURN, Turnix, Metered or Cloudflare | When you set them up |
 | GitHub | When Desklasso checks for or downloads updates, when you download Desklasso or the controller driver, or when you visit our website |
 | Google Fonts | When you visit our website |

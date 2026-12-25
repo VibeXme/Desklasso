@@ -19,7 +19,7 @@ fn main() {
 #[cfg(target_os = "windows")]
 mod win {
     use crate::service_proto::{
-        PIPE_NAME, PROTO_VERSION, PipeRequest, PipeResponse, SERVICE_NAME, WireInputEvent,
+        OLD_SERVICE_NAME, PIPE_NAME, PROTO_VERSION, PipeRequest, PipeResponse, SERVICE_FILES, SERVICE_NAME, WireInputEvent,
         read_packet, write_packet,
     };
     use core::ffi::c_void;
@@ -134,7 +134,7 @@ mod win {
     }
 
     fn installed_exe_path() -> Result<PathBuf, String> {
-        Ok(program_files_dir()?.join("VmaX").join("VmaXService.exe"))
+        Ok(program_files_dir()?.join(SERVICE_FILES[0].0).join(SERVICE_FILES[0].1))
     }
 
     fn wide_nul(s: &str) -> Vec<u16> {
@@ -165,16 +165,13 @@ mod win {
         unsafe {
             let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
                 .map_err(|e| e.to_string())?;
-            let svc = OpenServiceW(
-                scm,
-                &HSTRING::from(SERVICE_NAME),
-                SERVICE_STOP | SERVICE_QUERY_STATUS,
-            );
-            if let Ok(svc) = svc {
-                let mut status = SERVICE_STATUS::default();
-                let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
-                wait_stopped(svc);
-                let _ = CloseServiceHandle(svc);
+            for name in [SERVICE_NAME, OLD_SERVICE_NAME] {
+                if let Ok(svc) = OpenServiceW(scm, &HSTRING::from(name), SERVICE_STOP | SERVICE_QUERY_STATUS) {
+                    let mut status = SERVICE_STATUS::default();
+                    let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
+                    wait_stopped(svc);
+                    let _ = CloseServiceHandle(svc);
+                }
             }
             let _ = CloseServiceHandle(scm);
             Ok(())
@@ -208,6 +205,8 @@ mod win {
         if current != target {
             std::fs::copy(&current, &target).map_err(|e| e.to_string())?;
         }
+        // Up to 8.1 the service had the app's old name.
+        remove(OLD_SERVICE_NAME, SERVICE_FILES[1])?;
         let bin_path = format!("\"{}\" --service", target.display());
         unsafe {
             let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
@@ -272,18 +271,23 @@ mod win {
 
     fn uninstall_service() -> Result<(), String> {
         let _ = stop_service();
+        remove(SERVICE_NAME, SERVICE_FILES[0])?;
+        remove(OLD_SERVICE_NAME, SERVICE_FILES[1])
+    }
+
+    /// Deletes a stopped service and its file.
+    fn remove(name: &str, (folder, file): (&str, &str)) -> Result<(), String> {
         unsafe {
             let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
                 .map_err(|e| e.to_string())?;
-            if let Ok(svc) = OpenServiceW(scm, &HSTRING::from(SERVICE_NAME), SERVICE_ALL_ACCESS) {
+            if let Ok(svc) = OpenServiceW(scm, &HSTRING::from(name), SERVICE_ALL_ACCESS) {
                 let _ = DeleteService(svc);
                 let _ = CloseServiceHandle(svc);
             }
             let _ = CloseServiceHandle(scm);
         }
-        if let Ok(target) = installed_exe_path()
-            && target.exists()
-        {
+        let target = program_files_dir()?.join(folder).join(file);
+        if target.exists() {
             if std::fs::remove_file(&target).is_err() {
                 unsafe {
                     let _ = MoveFileExW(

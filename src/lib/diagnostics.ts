@@ -54,6 +54,8 @@ export interface StreamDiagnostics {
   relayReason?: string | null;
   /** True when the Android MediaCodec surface feeds the screen instead of WebCodecs. */
   nativePath?: boolean;
+  /** Why the Windows viewer plays through WebCodecs instead. */
+  nativeProblem?: string | null;
   sharpness?: number | null;
   /** True when the client is decoding on the GPU rather than in software. */
   hardwareDecode?: boolean | null;
@@ -171,6 +173,7 @@ export function buildDiagnosticsReport(
     "",
     "[client]",
     line("decoder", decoder),
+    snapshot.nativeProblem ? line("why", snapshot.nativeProblem) : null,
     line("decode", ms(snapshot.decodeMs)),
     line("encode", ms(snapshot.encodeMs)),
     line("present", `${present}${superseded}`),
@@ -221,6 +224,17 @@ export function buildHostReport(host: HostDiagnostics): string {
     "",
     "[events]",
     ...(host.events.length ? host.events.map((event) => `  ${event}`) : ["  none"]),
+    "",
+  ].join("\n");
+}
+
+/** The report for a problem outside a stream. */
+export function buildAppReport(natType: string | null, problem?: string | null, now = new Date()): string {
+  return [
+    "Desklasso diagnostics",
+    line("time", now.toISOString()),
+    line("nat", text(natType)),
+    ...(problem ? [line("problem", problem)] : []),
     "",
   ].join("\n");
 }

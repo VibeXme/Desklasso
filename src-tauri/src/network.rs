@@ -151,6 +151,8 @@ fn bind_media_socket(address: SocketAddr, public_signaling: bool) -> io::Result<
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionPath {
     DirectLan,
+    /// Through Tailscale, ZeroTier or WireGuard.
+    DirectMesh,
     LanRawUdp,
     DirectRawUdp,
     DirectInternet,
@@ -1164,7 +1166,7 @@ async fn spawn_session_inner(
     let (video_tx, video_rx) = watch::channel(None);
     // Keep realtime queues shallow. Audio/input producers already use try_send
     // for high-frequency traffic, so large queues only preserve stale data.
-    let (audio_tx, audio_rx) = mpsc::channel::<AudioPacket>(8);
+    let (audio_tx, audio_rx) = mpsc::channel::<AudioPacket>(64);
     let (input_tx, input_rx) = mpsc::channel::<InputPacket>(32);
     let (control_tx, control_rx) = mpsc::channel::<ControlMessage>(64);
     let (haptics_tx, haptics_rx) = watch::channel(crate::haptics::Rumble::default());
@@ -1933,8 +1935,7 @@ struct SessionCounters {
     input_events_tx: AtomicU64,
     input_events_rx: AtomicU64,
     peer_frames_dropped: AtomicU64,
-    /// Highest relative-motion input seq accepted, +1 (0 = none yet).
-    last_relative_input: AtomicU64,
+    relative_input: std::sync::Mutex<crate::net::hybrid::motion::Received>,
 }
 
 impl Default for SessionCounters {
@@ -1953,7 +1954,7 @@ impl Default for SessionCounters {
             input_events_tx: AtomicU64::new(0),
             input_events_rx: AtomicU64::new(0),
             peer_frames_dropped: AtomicU64::new(0),
-            last_relative_input: AtomicU64::new(0),
+            relative_input: Default::default(),
         }
     }
 }
@@ -2098,16 +2099,11 @@ fn handle_inbound_media_datagram(
             Err(e) => debug!(error = %e, "malformed audio datagram ignored"),
         },
         Ok(ChannelId::Input) => {
-            // Relative motion carries the two previous moves, so one lost datagram loses no motion.
-            let stored = counters.last_relative_input.load(Ordering::Relaxed);
-            let mut last = stored.checked_sub(1);
+            let mut last = counters.relative_input.lock().unwrap_or_else(|error| error.into_inner());
             crate::net::hybrid::motion::receive(dgram, &mut last, |pkt| {
                 counters.input_events_rx.fetch_add(1, Ordering::Relaxed);
                 let _ = event_tx.send(NetworkEvent::InputEventReceived(pkt));
             });
-            if let Some(seq) = last {
-                counters.last_relative_input.store(seq + 1, Ordering::Relaxed);
-            }
         }
         Ok(ChannelId::Feedback) => {
             if let Some(packet) = crate::congestion::FeedbackPacket::decode_datagram(dgram) {

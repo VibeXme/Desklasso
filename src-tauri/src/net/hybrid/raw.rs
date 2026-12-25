@@ -21,6 +21,7 @@ use tokio::{
 use super::{INPUT_COPIES, Incoming, Path, StreamTransport};
 use crate::{
     network::{ConnectionPath, OutboundVideoFrame},
+    presenter::SMOOTHEST,
     protocol::{ChannelId, ControlMessage, InputPacket, MAX_NACK_CHUNKS, ReassembledFrame, VideoNack},
     stun::socket_target,
     telemetry::{FrameTelemetry, TELEMETRY_LEN},
@@ -31,14 +32,20 @@ const HEADER: usize = 12;
 const BODY: usize = 1160 - HEADER - 24; // ciphertext and sequence number fit in one datagram
 const FRAME_INFO: usize = 1 + 8 + 4 + TELEMETRY_LEN;
 const GROUP: usize = 16;
-/// Most repair packets per group; viewers before 6.3.4 ignore those beyond `parity`.
-const MAX_PARITY: usize = 4;
+/// Most repair packets per group. Viewers before 7.14 ignore those beyond `COMMON_PARITY`.
+const MAX_PARITY: usize = 8;
+/// Most repair packets per group for any viewer since 6.3.4.
+const COMMON_PARITY: usize = 4;
+/// Set in a packet's frame size when its groups have the repair of [`Repair::Deep`].
+const DEEP: u16 = 0x8000;
 /// Groups whose packets are mixed on the wire, so a burst of loss is shared between them.
 const INTERLEAVE: usize = 4;
-/// How long a link that needed a resend keeps getting `MAX_PARITY`.
+/// How long a link that needed a resend keeps getting `COMMON_PARITY`.
 const LOSSY_FOR: Duration = Duration::from_secs(10);
-/// Loss the viewer reports (in percent) that gives every group `MAX_PARITY` at once.
+/// Loss the viewer reports (in percent) that gives every group `COMMON_PARITY` at once.
 const REPORTED_LOSS_PCT: f64 = 0.5;
+/// Steady radio loss (in percent) from which `COMMON_PARITY` is too little.
+pub(crate) const DEEP_LOSS_PCT: f64 = 1.0;
 const MAX_SHARDS: usize = 4096;
 /// ENet repeats a lost greeting after 0.5, 1.5 and 3.5 s.
 const START_LIMIT: Duration = Duration::from_secs(5);
@@ -80,6 +87,9 @@ const MAX_RESEND_RTT: Duration = Duration::from_millis(250);
 const MAX_HOLD: Duration = Duration::from_millis(300);
 /// More whole frames than this cost more to resend than the keyframe that replaces them.
 const MAX_LOST_FRAMES: u32 = 3;
+/// The same two limits for a viewer that chose [`SMOOTHEST`]: its playout buffer hides the wait.
+const SMOOTHEST_HOLD: Duration = Duration::from_millis(200);
+const SMOOTHEST_LOST_FRAMES: u32 = 8;
 const MAX_HELD_FRAMES: usize = 40; // the viewer's decoder queue
 /// Packets kept for resending: 3 s at 12 Mbps, 0.7 s at 50 Mbps.
 const RESEND_HISTORY: usize = 4096;
@@ -192,6 +202,8 @@ pub(super) struct RawLink {
     last_completed: Option<u32>,
     loss: f64,
     remote_loss: Option<f64>,
+    /// Steady loss (in percent) that sending less does not lower.
+    radio_loss: f64,
     /// Host: sent packets by frame, and the ones a viewer asked for again.
     history: VecDeque<(u32, Vec<Bytes>)>,
     history_packets: usize,
@@ -201,6 +213,8 @@ pub(super) struct RawLink {
     lossy_until: Option<Instant>,
     /// Both ends split frames into evenly sized repair groups (7.0.9 and later).
     balanced_groups: bool,
+    /// Host: the viewer understands [`Repair::Deep`] (7.14 and later).
+    deep_repair: bool,
     /// Viewer: whether the host answers resend requests; unknown until its first delta.
     host_resends: Option<bool>,
     /// A reference is gone for good: nothing is worth repairing until the next keyframe.
@@ -222,6 +236,19 @@ struct Pending {
 }
 
 impl RawLink {
+    /// A host's and a viewer's end inside this computer, for the benchmark and the tests.
+    #[cfg(any(test, target_os = "windows", target_os = "linux"))]
+    pub(super) async fn local_pair() -> Result<(Self, Self)> {
+        let sender = UdpSocket::bind("127.0.0.1:0").await?;
+        let receiver = UdpSocket::bind("127.0.0.1:0").await?;
+        let sender_addr = sender.local_addr()?;
+        let receiver_addr = receiver.local_addr()?;
+        tokio::try_join!(
+            Self::new(sender, receiver_addr, [1; 32], [2; 32], true),
+            Self::new(receiver, sender_addr, [2; 32], [1; 32], false),
+        )
+    }
+
     pub(super) async fn new(
         socket: UdpSocket,
         peer_addr: SocketAddr,
@@ -273,12 +300,14 @@ impl RawLink {
             last_completed: None,
             loss: 0.0,
             remote_loss: None,
+            radio_loss: 0.0,
             history: VecDeque::new(),
             history_packets: 0,
             resend: VecDeque::new(),
             spacing: Duration::from_millis(1),
             lossy_until: None,
             balanced_groups: false,
+            deep_repair: false,
             host_resends: None,
             broken: true,
             front: None,
@@ -360,13 +389,23 @@ impl RawLink {
         Ok(())
     }
 
-    /// Whether every group gets `MAX_PARITY` repair packets. A resend costs a round trip
+    /// Whether every group gets `COMMON_PARITY` repair packets. A resend costs a round trip
     /// (40 to 80 ms on 5G), past the frame's deadline, while a repair packet fixes a loss as
     /// soon as it arrives. So the extra repair starts as soon as the viewer reports loss,
     /// not only after the first frame that already needed a resend.
     fn lossy(&self) -> bool {
         self.lossy_until.is_some_and(|until| Instant::now() < until)
             || self.remote_loss.is_some_and(|loss| loss >= REPORTED_LOSS_PCT)
+    }
+
+    fn repair_level(&self) -> Repair {
+        if self.deep_repair && self.balanced_groups && self.radio_loss >= DEEP_LOSS_PCT {
+            Repair::Deep
+        } else if self.lossy() {
+            Repair::Lossy
+        } else {
+            Repair::Light
+        }
     }
 
     fn queue_resend(&mut self, nack: &VideoNack) {
@@ -515,7 +554,8 @@ impl RawLink {
                 None => break,
             }
         }
-        self.flush_enet(false).await?;
+        // A greeting whose every try is lost costs the direct link.
+        self.flush_enet(self.peer.is_none()).await?;
         self.send_due_copies().await?;
         if !self.input.is_empty() {
             return Ok(());
@@ -552,6 +592,11 @@ impl RawLink {
         self.balanced_groups = balanced;
     }
 
+    /// Lets a host send more repair than viewers before 7.14 can use.
+    pub(super) fn allow_deep_repair(&mut self, deep: bool) {
+        self.deep_repair = deep;
+    }
+
     fn rtt(&self) -> Duration {
         self.peer.map(|peer| self.enet.peer(peer).round_trip_time()).unwrap_or_default()
     }
@@ -584,7 +629,8 @@ impl RawLink {
         let now = Instant::now();
         let rtt = self.rtt();
         // Time for two attempts, or one when the round trip is long.
-        let hold = (rtt * 5 / 2 + Duration::from_millis(40)).clamp(DELTA_AGE, MAX_HOLD);
+        let least = if SMOOTHEST.load(Ordering::Relaxed) { SMOOTHEST_HOLD } else { DELTA_AGE };
+        let hold = (rtt * 5 / 2 + Duration::from_millis(40)).clamp(least, MAX_HOLD);
         let retry = rtt * 5 / 4 + Duration::from_millis(10);
         if self.last_video.elapsed() >= SILENCE
             && let Some((frame, block)) = self.front
@@ -684,7 +730,8 @@ impl RawLink {
         }
         let group = usize::from(u16::from_be_bytes(bytes[6..8].try_into()?));
         let shard = usize::from(u16::from_be_bytes(bytes[8..10].try_into()?));
-        let data = usize::from(u16::from_be_bytes(bytes[10..12].try_into()?));
+        let size = u16::from_be_bytes(bytes[10..12].try_into()?);
+        let (data, deep) = (usize::from(size & !DEEP), size & DEEP != 0);
         if !(1..=MAX_SHARDS).contains(&data) || group >= data.div_ceil(GROUP) {
             return Ok(());
         }
@@ -722,6 +769,7 @@ impl RawLink {
             buffer.identify(data, keyframe);
         }
         buffer.balanced = self.balanced_groups;
+        buffer.deep = deep;
         if buffer.data != data || buffer.keyframe != keyframe {
             return Ok(());
         }
@@ -758,7 +806,8 @@ impl RawLink {
         }
         // Frame numbers only skip ahead at a keyframe, so a gap before a delta is loss.
         if ahead > 1 && !keyframe {
-            if ahead as u32 - 1 > MAX_LOST_FRAMES {
+            let most = if SMOOTHEST.load(Ordering::Relaxed) { SMOOTHEST_LOST_FRAMES } else { MAX_LOST_FRAMES };
+            if ahead as u32 - 1 > most {
                 self.give_up(frame);
                 return;
             }
@@ -818,6 +867,10 @@ impl StreamTransport for RawLink {
         self.remote_loss = Some(loss);
     }
 
+    fn update_radio_loss(&mut self, loss: f64) {
+        self.radio_loss = loss;
+    }
+
     fn can_accept_video(&self) -> bool {
         self.video.len() < VIDEO_QUEUE
     }
@@ -828,13 +881,13 @@ impl StreamTransport for RawLink {
         if self.video.len() >= VIDEO_QUEUE || frame.payload.len() + FRAME_INFO > BODY * MAX_SHARDS {
             return Ok(false);
         }
-        let lossy = self.lossy();
+        let repair = self.repair_level();
         let (id, keyframe, fps) = (frame.frame_id, frame.is_keyframe, frame.fps);
-        let shards = shards_in(frame, lossy, self.balanced_groups)?;
+        let shards = shards_in(frame, repair, self.balanced_groups)?;
         let mut wire_rate = if keyframe {
-            crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }).max(1)
+            crate::transport::paced_wire_rate(rate, repair.pace()).max(1)
         } else {
-            delta_wire_rate(rate, lossy, shards.len(), fps)
+            delta_wire_rate(rate, repair, shards.len(), fps)
         };
         let path = self.path();
         if !keyframe
@@ -1075,26 +1128,51 @@ fn parity(data: usize) -> usize {
 /// Repair packets for a group of `data` packets. Four on every group of a lossy link doubled
 /// what a 2 Mbps stream sends, as its frames are only four packets long: the repair filled the
 /// slow link it was meant to help.
-fn parity_for(data: usize, lossy: bool) -> usize {
-    if lossy { (data.div_ceil(4) + 1).min(MAX_PARITY) } else { parity(data) }
+fn parity_for(data: usize, repair: Repair) -> usize {
+    match repair {
+        Repair::Light => parity(data),
+        // Smaller frames have as many repair packets as data already.
+        Repair::Deep if data > 4 => (data.div_ceil(2) + 2).min(MAX_PARITY),
+        _ => (data.div_ceil(4) + 1).min(COMMON_PARITY),
+    }
+}
+
+/// How many repair packets go with the video.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Repair {
+    Light,
+    Lossy,
+    /// For steady loss, and only for viewers that said they understand it.
+    Deep,
+}
+
+impl Repair {
+    /// What `paced_wire_rate` adds for it, in thousandths of the bitrate.
+    fn pace(self) -> u16 {
+        match self {
+            Self::Light => 125,
+            Self::Lossy => 140,
+            Self::Deep => 450,
+        }
+    }
 }
 
 /// Wire bits per second a delta of `packets` is sent at. Never so slow that it takes longer
 /// than its own frame time, or every later frame waits behind it: at low bitrates the headers
 /// and repair packets weigh far more than the share `paced_wire_rate` allows for.
-fn delta_wire_rate(rate: u32, lossy: bool, packets: usize, fps: u16) -> u32 {
+fn delta_wire_rate(rate: u32, repair: Repair, packets: usize, fps: u16) -> u32 {
     let needed = packets as u64 * 1160 * 8 * u64::from(fps.max(1)) * 5 / 4;
-    crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }).max(needed.min(u64::from(u32::MAX)) as u32)
+    crate::transport::paced_wire_rate(rate, repair.pace()).max(needed.min(u64::from(u32::MAX)) as u32)
 }
 
 /// How many packets a frame of `data` packets takes and the time between them.
 #[cfg(test)]
-pub(crate) fn plan(data: usize, lossy: bool, rate: u32, fps: Option<u16>) -> (usize, Duration) {
+pub(crate) fn plan(data: usize, repair: Repair, rate: u32, fps: Option<u16>) -> (usize, Duration) {
     let groups = data.div_ceil(GROUP);
-    let count = data + (0..groups).map(|group| parity_for(group_len(data, group, true), lossy)).sum::<usize>();
+    let count = data + (0..groups).map(|group| parity_for(group_len(data, group, true), repair)).sum::<usize>();
     let wire_rate = match fps {
-        Some(fps) => delta_wire_rate(rate, lossy, count, fps),
-        None => crate::transport::paced_wire_rate(rate, if lossy { 140 } else { 125 }),
+        Some(fps) => delta_wire_rate(rate, repair, count, fps),
+        None => crate::transport::paced_wire_rate(rate, repair.pace()),
     };
     (count, Duration::from_secs_f64(1160.0 * 8.0 / f64::from(wire_rate.max(1))))
 }
@@ -1132,10 +1210,10 @@ fn coder(data: usize, parity_shards: usize) -> &'static ReedSolomon {
 }
 
 fn shards(frame: OutboundVideoFrame, lossy: bool) -> Result<Vec<Bytes>> {
-    shards_in(frame, lossy, false)
+    shards_in(frame, if lossy { Repair::Lossy } else { Repair::Light }, false)
 }
 
-fn shards_in(frame: OutboundVideoFrame, lossy: bool, balanced: bool) -> Result<Vec<Bytes>> {
+fn shards_in(frame: OutboundVideoFrame, repair: Repair, balanced: bool) -> Result<Vec<Bytes>> {
     let data = (frame.payload.len() + FRAME_INFO).div_ceil(BODY);
     // Nine packets get two repair packets instead of one, and receivers ignore the padding.
     let data = match data % GROUP {
@@ -1158,7 +1236,7 @@ fn shards_in(frame: OutboundVideoFrame, lossy: bool, balanced: bool) -> Result<V
         start += count;
         let mut pieces: Vec<_> = chunk.chunks(BODY).map(<[u8]>::to_vec).collect();
         // Deltas need two parity shards too: one loss repair per group failed ~6% of 5G frames.
-        let parity_shards = parity_for(count, lossy);
+        let parity_shards = parity_for(count, repair);
         pieces.resize_with(count + parity_shards, || vec![0; BODY]);
         coder(count, parity_shards).encode(&mut pieces)?;
         for (index, piece) in pieces.iter().enumerate() {
@@ -1168,7 +1246,7 @@ fn shards_in(frame: OutboundVideoFrame, lossy: bool, balanced: bool) -> Result<V
             bytes.put_u32(frame.frame_id);
             bytes.put_u16(group as u16);
             bytes.put_u16(index as u16);
-            bytes.put_u16(data as u16);
+            bytes.put_u16(data as u16 | if repair == Repair::Deep { DEEP } else { 0 });
             bytes.extend_from_slice(piece);
             // Its place within the block: every group is spread evenly over it.
             let place = (group / INTERLEAVE, (index * 2 + 1) * (GROUP + MAX_PARITY) * 64 / pieces.len());
@@ -1182,6 +1260,8 @@ fn shards_in(frame: OutboundVideoFrame, lossy: bool, balanced: bool) -> Result<V
 struct Assembly {
     /// Groups are evenly sized, see [`group_len`].
     balanced: bool,
+    /// Its groups have the repair packets of [`Repair::Deep`].
+    deep: bool,
     started: Instant,
     keyframe: bool,
     data: usize,
@@ -1210,14 +1290,7 @@ mod tests {
     use crate::protocol::VideoCodec;
 
     async fn loopback_pair() -> Result<(RawLink, RawLink)> {
-        let sender = UdpSocket::bind("127.0.0.1:0").await?;
-        let receiver = UdpSocket::bind("127.0.0.1:0").await?;
-        let sender_addr = sender.local_addr()?;
-        let receiver_addr = receiver.local_addr()?;
-        tokio::try_join!(
-            RawLink::new(sender, receiver_addr, [1; 32], [2; 32], true),
-            RawLink::new(receiver, sender_addr, [2; 32], [1; 32], false),
-        )
+        RawLink::local_pair().await
     }
 
     /// The viewer's address changes, as when a phone moves from Wi-Fi to 5G: the host follows
@@ -1870,25 +1943,27 @@ mod tests {
                 is_keyframe: false,
                 payload: payload.clone(),
             };
-            let balanced = shards_in(frame(1), true, true)?;
-            assert!(balanced.len() <= data + data.div_ceil(GROUP) * MAX_PARITY, "{data} packets: {}", balanced.len());
-            let groups = data.div_ceil(GROUP);
-            let sizes: Vec<_> = (0..groups).map(|group| group_len(data, group, true)).collect();
-            assert_eq!(sizes.iter().sum::<usize>(), data);
-            assert!(sizes.iter().max().unwrap() - sizes.iter().min().unwrap() <= 1);
-            // Losing as many packets of every group as it has repair packets is still repaired.
-            let mut frame = Assembly::new(data, false);
-            frame.balanced = true;
-            for datagram in &balanced {
-                let group = usize::from(u16::from_be_bytes(datagram[6..8].try_into()?));
-                let shard = usize::from(u16::from_be_bytes(datagram[8..10].try_into()?));
-                if shard < parity_for(group_len(data, group, true), true) {
-                    continue;
+            for repair in [Repair::Lossy, Repair::Deep] {
+                let balanced = shards_in(frame(1), repair, true)?;
+                assert!(balanced.len() <= data + data.div_ceil(GROUP) * MAX_PARITY, "{data} packets: {}", balanced.len());
+                let groups = data.div_ceil(GROUP);
+                let sizes: Vec<_> = (0..groups).map(|group| group_len(data, group, true)).collect();
+                assert_eq!(sizes.iter().sum::<usize>(), data);
+                assert!(sizes.iter().max().unwrap() - sizes.iter().min().unwrap() <= 1);
+                // Losing as many packets of every group as it has repair packets is still repaired.
+                let mut frame = Assembly::new(data, false);
+                frame.balanced = true;
+                for datagram in &balanced {
+                    let group = usize::from(u16::from_be_bytes(datagram[6..8].try_into()?));
+                    let shard = usize::from(u16::from_be_bytes(datagram[8..10].try_into()?));
+                    if shard < parity_for(group_len(data, group, true), repair) {
+                        continue;
+                    }
+                    frame.put(group, group_len(data, group, true), shard, &datagram[HEADER..])?;
                 }
-                frame.put(group, group_len(data, group, true), shard, &datagram[HEADER..])?;
+                assert_eq!(frame.groups_remaining, 0, "{data} packets, {repair:?}");
+                assert_eq!(frame.frame(1)?.unwrap().payload, payload);
             }
-            assert_eq!(frame.groups_remaining, 0, "{data} packets");
-            assert_eq!(frame.frame(1)?.unwrap().payload, payload);
         }
         Ok(())
     }
@@ -1911,7 +1986,7 @@ mod tests {
         let repaired = |balanced: bool| -> Result<bool> {
             let mut frame = Assembly::new(18, false);
             frame.balanced = balanced;
-            for datagram in shards_in(outbound.clone(), true, balanced)? {
+            for datagram in shards_in(outbound.clone(), Repair::Lossy, balanced)? {
                 let group = usize::from(u16::from_be_bytes(datagram[6..8].try_into()?));
                 let shard = usize::from(u16::from_be_bytes(datagram[8..10].try_into()?));
                 let start = (0..group).map(|g| group_len(18, g, balanced)).sum::<usize>();
@@ -1958,6 +2033,20 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn only_a_viewer_that_understands_it_gets_the_deep_repair() -> Result<()> {
+        let (mut host, _viewer) = loopback_pair().await?;
+        host.balance_groups(true);
+        host.update_remote_loss(6.0);
+        host.update_radio_loss(6.0);
+        assert_eq!(host.repair_level(), Repair::Lossy, "a viewer before 7.14");
+        host.allow_deep_repair(true);
+        assert_eq!(host.repair_level(), Repair::Deep);
+        host.update_radio_loss(0.0);
+        assert_eq!(host.repair_level(), Repair::Lossy, "loss from a full link");
+        Ok(())
+    }
+
     #[test]
     fn a_heavy_loss_is_asked_for_within_its_own_frame_and_once_more_soon_after() -> Result<()> {
         let (start, retry) = (Instant::now(), Duration::from_millis(60));
@@ -1988,8 +2077,34 @@ mod tests {
     async fn freezes_on_wifi() -> Result<()> {
         #[cfg(target_os = "windows")]
         let _timer = crate::capture::WindowsTimerPeriod::new();
+        // SMOOTHEST=1 measures that choice.
+        SMOOTHEST.store(std::env::var("SMOOTHEST").is_ok(), Ordering::Relaxed);
         let mbps = std::env::var("MBPS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
-        for link in crate::presenter::screen_sim::links() {
+        // The 2026-12-22 report: gaps of one to three seconds, then everything at once.
+        let gaps = Link {
+            name: "gaps",
+            one_way: 50_000.0,
+            jitter: 5_000.0,
+            stall_every: 6_000_000.0,
+            stall_len: (1_000_000.0, 3_000_000.0),
+            loss: 0.02,
+            burst: 4.0,
+            ..Link::default()
+        };
+        // The 2026-12-23 report: hardly any silence, but steady loss and a delay that swings.
+        let steady_loss = Link {
+            name: "steady loss",
+            one_way: 30_000.0,
+            jitter: 10_000.0,
+            swing: 100_000.0,
+            loss: 0.03,
+            burst: 3.0,
+            outage_every: 20_000_000.0,
+            outage_len: 4_000_000.0,
+            outage_loss: 0.12,
+            ..Link::default()
+        };
+        for link in crate::presenter::screen_sim::links().into_iter().chain([gaps, steady_loss]) {
             if std::env::var("WIFI").is_ok_and(|name| name != link.name) {
                 continue;
             }
@@ -2155,6 +2270,24 @@ mod tests {
         Ok(())
     }
 
+    /// Connects both ends. As in `setup`, the viewer goes on answering until the host is ready
+    /// too: the host repeats its greeting when the viewer's last answer was lost.
+    async fn greet(host: (UdpSocket, SocketAddr), viewer: (UdpSocket, SocketAddr)) -> Result<(RawLink, RawLink)> {
+        let (ready, host_ready) = oneshot::channel();
+        tokio::try_join!(
+            async {
+                let link = RawLink::new(host.0, host.1, [1; 32], [2; 32], true).await;
+                let _ = ready.send(());
+                link
+            },
+            async {
+                let mut link = RawLink::new(viewer.0, viewer.1, [2; 32], [1; 32], false).await?;
+                let _ = link.answer_until(host_ready).await;
+                Ok(link)
+            },
+        )
+    }
+
     /// Delay and loss in bursts of two on average.
     async fn lossy_session(rtt_ms: u64, mbps: u32, loss: f64, seconds: u64) -> Result<Seen> {
         let link = Link { one_way: rtt_ms as f64 * 500.0, loss, burst: 2.0, ..Link::default() };
@@ -2171,18 +2304,20 @@ mod tests {
         let (host_side, viewer_side) = (to_host.local_addr()?, to_viewer.local_addr()?);
         let wire = lossy_hop(Arc::clone(&to_host), Arc::clone(&to_viewer), viewer_addr, link.clone(), seed);
         lossy_hop(to_viewer, to_host, host_addr, link.clone(), 99 + seed);
-        let (mut host, mut viewer) = tokio::try_join!(
-            RawLink::new(host, host_side, [1; 32], [2; 32], true),
-            RawLink::new(viewer, viewer_side, [2; 32], [1; 32], false),
-        )?;
+        let (mut host, mut viewer) = greet((host, host_side), (viewer, viewer_side)).await?;
         // GROUPS=fixed measures the layout before 7.0.9.
         let balanced = std::env::var("GROUPS").map_or(true, |groups| groups != "fixed");
         host.balance_groups(balanced);
         viewer.balance_groups(balanced);
+        // REPAIR=old measures the most repair before 7.14.
+        let deep = std::env::var("REPAIR").map_or(true, |repair| repair != "old");
+        host.allow_deep_repair(deep);
 
         let rate = mbps * 1_000_000;
         let config = NetworkConfig { max_bitrate_bps: rate, initial_bitrate_bps: rate, upload_budget_bps: None, strict_upload_bps: None, ..Default::default() };
         let state = HostControl::new(&config);
+        // The loss of these links never comes from the rate.
+        state.0.radio_loss.store(deep, Ordering::Relaxed);
         let (control, control_rx) = mpsc::channel(8);
         let (social, social_rx) = mpsc::channel(8);
         let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble { large: 0, small: 0, pad: 0 });
@@ -2241,7 +2376,12 @@ mod tests {
                 }
             }
         };
-        ensure!(!hosting.is_finished() && !watching.is_finished(), "the session ended early");
+        if hosting.is_finished() {
+            bail!("the host ended early: {:?}", hosting.await?);
+        }
+        if watching.is_finished() {
+            bail!("the viewer ended early: {:?}", watching.await?);
+        }
         hosting.abort();
         watching.abort();
         let gaps: Vec<_> = arrivals.windows(2).map(|pair| pair[1].0 - pair[0].0).filter(|gap| *gap > Duration::from_micros(41_667)).collect();
@@ -2274,6 +2414,7 @@ impl Assembly {
             resent: 0,
             losses: vec![None; groups],
             balanced: false,
+            deep: false,
         }
     }
 
@@ -2323,7 +2464,8 @@ impl Assembly {
     /// packets for. A small frame is one block, so nothing else shows this before the next frame.
     fn note_gap(&mut self, group: usize, shard: usize, now: Instant) {
         let before = self.groups[group].iter().take(shard).filter(|part| part.is_none()).count();
-        if before > MAX_PARITY && self.losses[group].is_none() && !self.complete(group) {
+        let repair = if self.deep { parity_for(self.count(group), Repair::Deep) } else { COMMON_PARITY };
+        if before > repair && self.losses[group].is_none() && !self.complete(group) {
             self.losses[group] = Some(Loss { since: now, asked: None, echoed: false, packets: 0 });
         }
     }

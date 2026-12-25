@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ImageUp, X } from "lucide-react";
+import { readInvite } from "../lib/inviteLink";
 
 function parseScannedInvite(value: string | undefined) {
-  const invite = value?.trim();
+  const invite = readInvite(value ?? "");
   if (!invite || invite.length > 4096) return null;
   // The default "auto" host shares hybrid invites, which carry an iroh ticket instead of a signaling URL.
   if (/^vmax:\/\/join\/auto\?/i.test(invite)) {

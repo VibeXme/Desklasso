@@ -1,3 +1,118 @@
+## Desklasso 8.2.0
+
+**A smoother and sharper picture, many new looks, and the old name VmaX is gone.** Checked in automatic tests, on simulated networks and on one Windows PC, not yet on real phones or real weak connections.
+- New "Smoothness" choice in Settings: "Smoothest picture" hides most stutters on weak Wi-Fi and mobile data, but controls react a little later. On a simulated 5G link, stutters fell from 20-26 to 2-4 a minute. "Fast controls" stays the default.
+- Sharper picture for less data when the host has an NVIDIA card: 22 to 35% less data in our measurements.
+- 8 new themes, 11 ready-made looks, 6 backdrops, 2 fonts and a "Surprise me" button, with Undo for looks, pictures and CSS.
+- The stream preview now shows the same bar, menu layout and touch controls you get in a stream, and fits on phones.
+- Android: the picture can wait up to 100 ms for late frames instead of 50, which hides more stutters.
+- Accent colours stay readable on light themes, and the accent you picked no longer changes when you open Appearance again.
+- Windows: the program, its service and its start entry are now called Desklasso. The new setup also moves an installed copy out of the old VmaX folder. If you pinned the old icon to the taskbar, pin it again after that.
+- Linux: the package is now called `desklasso` and replaces `vma-x`. The command is `desklasso`; `vmax` still works. On Arch, download the new PKGBUILD and `desklasso.install` together.
+- Old invite links and look codes keep working.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 8.1.0
+
+**Steadier sound, and a phone, tablet or laptop as an extra display.** Checked with simulated networks and a real browser on one Windows PC, not yet on real phones, Linux or bad Wi-Fi, and not yet with a second screen over a cable.
+- Sound keeps playing when Wi-Fi loses packets. It is now compressed, and each packet carries a copy of the sound just before it. Update both sides for this.
+- Playback follows the connection: a short wait on a calm network, a longer one on a shaky one. Long stops in the connection can still be heard.
+- Guests in a web browser now hear the PC's sound. Before, they got none.
+- Extra display (Windows host): a viewer's device becomes one more screen of the PC while it watches. Turn it on on the Host page. It replaces "Virtual display", and needs the free Virtual Display Driver and Desklasso running as administrator.
+- Use a cable for it if you like: USB with USB tethering turned on for an Android phone or tablet, or a LAN, USB4 or Thunderbolt cable between two computers. An ordinary USB cable can't join two computers.
+- With both a cable and Wi-Fi between two devices, Desklasso picks the cable.
+- Voice chat recovers better from lost packets.
+
+## Desklasso 8.0.0
+
+**Friends can join from a web browser, without installing anything.** Checked in automatic tests and on one Windows PC, not yet between two real PCs.
+- Browser guests: on the Host page open "One-time link", choose "Browser (no install)" and send the link. Made for Chrome, Edge, Firefox and Safari, also on iPhone, iPad and Mac. So far only tried in Chrome's engine. Your permissions, your approval and the link's end time work as they do for the app.
+- Picture and input go directly to the browser guest. The page itself comes through Cloudflare, so use the app on both sides for anything sensitive.
+- Ctrl+Shift+Backspace takes control back from every guest at once, on Windows and Linux.
+- Linux on Wayland: push-to-talk and the overlay key can work while a game is in front. Your desktop asks once. Accented letters can be typed on Sway and Hyprland when `wtype` is installed. Not tried on real desktops yet.
+- Connections: home, Tailscale, ZeroTier, WireGuard and internet addresses are tried at the same time, and more routers can open a port by themselves. One badge says which path is used.
+- AV1 video is used first when both PCs handle it in hardware (Windows). Without it, nothing changes.
+- Your friends' voices no longer come back to them through the shared computer sound when that output was picked by name, and on Linux with PipeWire.
+- New speed test under Settings, General, Troubleshoot: streams your screen to itself and shows how long each step takes. In a terminal: `--benchmark`. `--self-test` now works on Windows too.
+- "Copy diagnostics" gives one report with addresses, names, codes and folders removed.
+- Your own relay is now called `desklasso-relay` and can have a speed limit. Your old settings keep working.
+- This page now has `SHA256SUMS.txt`, and the files for WinGet, Arch and Flatpak in `Desklasso-Packages.tar.gz`.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 7.17.0
+
+**Invite links you can tap in any chat, and a round of fixes for buttons and pop-ups.** Checked on test pages and in automatic tests, not yet between two real PCs.
+- "Copy invite link" now copies a normal web link, so it can be tapped in WhatsApp, Discord and other chats. The page opens Desklasso, or offers the download. The secret part of the link stays in the browser and is never sent to our website. Treat the link like a password, as before.
+- Windows and Linux: a notification tells you when someone wants to connect while Desklasso is in the tray or behind other windows.
+- New "Check this network" button under Host options: shows whether others can reach you directly or will need a relay.
+- Error messages now show on every page, also while you host or watch, and can be closed. Before, they were hidden at the bottom of one page.
+- Requests from several people no longer cover each other's buttons.
+- If the window has to reload while you host, the hosting page and its Stop button come back. An error on a page now shows a message with a Reload button instead of an empty window.
+- When a stream connects but no picture arrives, you can ask for it again or disconnect.
+- Desklasso remembers the monitor you share, "Match the viewer's screen" and full screen after a restart.
+- "Reset all settings" asks for a second press. The copied room code shows again after two seconds.
+- Phones: friend requests no longer squeeze the name, and small switches are easier to hit. In small windows the stream bar shows all of its numbers.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 7.16.1
+
+**Better mouse control, and three new controls in the stream menu.** Checked on test pages and in automatic tests, not yet between two real PCs.
+- Aiming on bad Wi-Fi: when packets with mouse movement get lost, the host now catches up on all of it. Before, losing more than about two in a row lost part of your turn. **Both devices need this version for it.** Mixing it with an older version still works.
+- A click now always comes after the mouse movement before it, so it lands where you aimed.
+- The desktop pointer reaches the host sooner: its position is sent up to 250 times a second instead of once per screen refresh.
+- New on Windows and Linux, under Controls: "Locked mouse speed" from 25% to 300% for games that lock the mouse, and "Reverse scrolling".
+- Windows now shows the app as Desklasso, not VmaX, in Task Manager and permission prompts.
+- New "Type text" button: types the text you copied on the host, for places where pasting does not work. Each new line presses Enter.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 7.15.1
+
+**Fixes the missing "One on each monitor" button on Windows.** Only the PC you watch on needs this update. The host needs 7.15.0 or newer for the monitor views.
+- 10-bit H.265 video, which many NVIDIA hosts send, now plays directly on the graphics card. Before, Desklasso switched to its backup player, and that hid the button.
+- After a playback error, Desklasso goes back to the graphics card by itself instead of staying on the backup player until you reconnect.
+- When "One on each monitor" can't be used, the button stays visible, and the reason is written under it. The diagnostics report names the reason too.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 7.15.0
+
+**The host PC needs this update for the monitor views and the smoother Wi-Fi, and your own PC needs it for the menu and the rotate button.** The Wi-Fi numbers are from our network simulator, not from real connections.
+- See all of the host's monitors at once: choose "All screens in one picture" in the stream menu. The host must be a Windows PC, and it sends about twice the picture for two monitors.
+- Experimental: "One on each monitor" puts the host's main screen on your main monitor and the next one on your next monitor. Both PCs need Windows and two or more monitors. Tried on one PC so far, not between two.
+- New Rotate button in the stream menu. On Android it turns the phone's picture upright. The Linux app can't rotate a hardware-decoded picture yet.
+- The stream menu on phones is one panel with named buttons instead of two rows of icons, and it no longer runs off the bottom of the screen. On a PC, screen and picture settings come first.
+- Shorter freezes on shaky Wi-Fi: a fast line that has one bad second gets its sharp picture back in about 4 seconds instead of minutes.
+- The mouse pointer now shows on host monitors that stand upright.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 7.14.1
+
+**Better picture on connections with an uneven ping.** The numbers are from our network simulator, not from real connections. **The host PC needs this update for it to work.**
+- The host no longer lowers the quality only because the ping jumps around while everything it sends arrives. A fast line with such a ping kept 20 Mbps instead of 8.
+- A signal gap of about 0.2 seconds no longer pauses the stream or cuts a fast line to 1 Mbps. With short gaps every few seconds, a fast line kept about 13 Mbps instead of 4.
+- On a line whose speed itself keeps swinging, the picture is sharper than before but can stutter more.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 7.14.0
+
+**Much better on connections that lose packets.** The numbers are from our network simulator, not from real connections.
+- Stronger repair: on a line that keeps losing packets, the host sends up to twice as much repair data, so fewer pictures have to be sent again. Visible stutters fell by about a quarter to a half on such a line, and by about a fifth on crowded 2.4 GHz Wi-Fi. **Both devices need this version for it, and it works on direct connections only.**
+- The bitrate stays up: the host tests whether it causes the loss itself, and no longer lowers the picture when it doesn't. A fast line losing 12% of its packets kept 17 Mbps instead of 5.5. The host PC needs this version for it.
+- The first contact between two devices is sent in quick copies, so a bad connection is less likely to cost you the direct link.
+- A line that is both slow and loses packets can freeze slightly more than before.
+- Versions up to 7.13.0 can't update to this one by themselves: download it once from this page.
+
+## Desklasso 7.13.3
+
+- Better picture on connections that lose packets: the host no longer mistakes lost video for a full line, which could cut a fast connection to 1 Mbps and pause the picture again and again. In our simulations a fast line losing 3 to 12% of its packets went from as many as 19 pauses a minute to 8 or fewer. **The host PC needs this update for it to work.**
+- A pause to let the line empty now ends after a fraction of a second. Where the delay stayed high, it could freeze the picture for about 6 seconds.
+- Heavy packet loss can still lower the picture quality a lot, and very slow lines can show a few more small stutters.
+- The files named VmaX are gone. Versions up to 7.13.0 can't update to this one by themselves: download this version once from this page.
+
+## Desklasso 7.13.2
+
+- Shorter freezes when the connection drops out for a few seconds: the host no longer holds the picture back after the gap because of late replies, and one lost frame no longer freezes the picture until the viewer can be heard again. In our tests the freezing beyond the gaps themselves fell by about 30%. **The host PC needs this update for it to work.**
+- The files named VmaX are only here so versions up to 7.13.0 can still update. A later release leaves them out.
+
 ## Desklasso 7.13.1
 
 - Smoother on weak 2.4 GHz Wi-Fi and mobile data: about 40% fewer visible stutters in our tests, from the first second on, for up to 15 ms more delay on such links. Good connections stay as fast as before.

@@ -9,5 +9,6 @@
 !src-tauri/src/signaling.rs
 !src-tauri/src/stun.rs
 !src-tauri/src/vmax_relay_ice.rs
+!src-tauri/src/vmax_relay_wire.rs
 !src-tauri/src/net/
 !src-tauri/src/net/regional_wire.rs

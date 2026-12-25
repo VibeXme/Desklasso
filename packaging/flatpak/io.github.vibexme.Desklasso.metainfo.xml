@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.vibexme.Desklasso</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=https://github.com/VibeXme/Desklasso/blob/main/LICENSE.md</project_license>
+  <name>Desklasso</name>
+  <summary>Remote desktop and game streaming</summary>
+  <developer id="io.github.vibexme"><name>VibeXme</name></developer>
+  <description>
+    <p>Share this computer's screen, sound and controls with someone you invite, or use a computer that was shared with you. The stream goes directly between the two devices where the networks allow it.</p>
+  </description>
+  <launchable type="desktop-id">io.github.vibexme.Desklasso.desktop</launchable>
+  <url type="homepage">https://vibexme.github.io/Desklasso/</url>
+  <url type="bugtracker">https://github.com/VibeXme/Desklasso/issues</url>
+  <screenshots>
+    <screenshot type="default"><image>https://raw.githubusercontent.com/VibeXme/Desklasso/main/docs/screenshots/live.webp</image></screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+  <releases><release version="{{version}}" date="{{date}}"/></releases>
+</component>

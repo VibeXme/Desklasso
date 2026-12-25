@@ -1,6 +1,6 @@
 # Self-hosted UDP relay
 
-`vmax-relay udp` is a small authenticated UDP relay for a cheap VPS. Use it when a direct
+`desklasso-relay udp` is a small authenticated UDP relay for a cheap VPS. Use it when a direct
 host-to-guest connection fails (strict NAT, bad ISP routes).
 
 - Only hosts that know the secret can register (HMAC token, expiry at most 24 h).
@@ -11,13 +11,20 @@ host-to-guest connection fails (strict NAT, bad ISP routes).
 ## Command
 
 ```
-vmax-relay udp --secret <TOKEN> [--bind 0.0.0.0:3479]
+desklasso-relay udp --secret <TOKEN> [--bind 0.0.0.0:3479] [--max-mbps <N>]
 ```
 
 Prefer the environment variables, so the secret does not show up in `ps`:
 
 - `VMAX_UDP_RELAY_SECRET`: the secret
 - `VMAX_UDP_RELAY_BIND`: control bind address (default `0.0.0.0:3479`)
+- `VMAX_UDP_RELAY_MAX_MBPS`: most one host may use, both ways together (default: no limit)
+
+One address gets 30 new ports or refused secrets a minute. After that the relay does not answer it.
+
+`--open` lets any host in without a secret. The app still asks for one: type any 16 characters. An
+open relay only sends to peers that wrote to it first, so it cannot be used to flood a stranger, but
+anyone can use up your traffic. Set `--max-mbps` with it.
 
 The secret must be at least 16 characters. Generate one with `openssl rand -hex 24`.
 
@@ -55,43 +62,29 @@ Open in the VPS firewall and the cloud security list:
 Build from the repository root (the Dockerfile copies paths relative to it):
 
 ```
-docker build -f deploy/server/Dockerfile -t vmax-relay .
+docker build -f deploy/server/Dockerfile -t desklasso-relay .
 ```
 
 The image's `ENTRYPOINT` is the binary, so pass only `udp`:
 
 ```
-docker run -d --name vmax-relay --restart unless-stopped --network host \
-  -e VMAX_UDP_RELAY_SECRET=<your-secret> vmax-relay udp
+docker run -d --name desklasso-relay --restart unless-stopped --network host \
+  -e VMAX_UDP_RELAY_SECRET=<your-secret> desklasso-relay udp
 ```
 
 `--network host` is required so the ephemeral relay ports are reachable on the VPS address.
 
 ## systemd unit
 
-Copy a release build of `vmax-relay` (`cargo build --release --manifest-path relay-server/Cargo.toml`)
-to `/usr/local/bin/`, then create `/etc/systemd/system/vmax-relay.service`:
-
-```ini
-[Unit]
-Description=Desklasso self-hosted UDP relay
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/vmax-relay udp
-Environment=VMAX_UDP_RELAY_SECRET=<your-secret>
-Environment=VMAX_UDP_RELAY_BIND=0.0.0.0:3479
-Restart=always
-DynamicUser=yes
-
-[Install]
-WantedBy=multi-user.target
-```
+Unpack `Desklasso-Relay-Linux-x86_64.tar.gz` from the release page (or build it with
+`cargo build --release --manifest-path relay-server/Cargo.toml`), then:
 
 ```
-sudo systemctl daemon-reload
-sudo systemctl enable --now vmax-relay
+sudo install desklasso-relay /usr/local/bin/
+sudo install -m 644 desklasso-relay.service /etc/systemd/system/
+echo "VMAX_UDP_RELAY_SECRET=$(openssl rand -hex 24)" | sudo install -m 600 /dev/stdin /etc/desklasso-relay.env
+sudo systemctl enable --now desklasso-relay
+sudo cat /etc/desklasso-relay.env   # the secret for the app
 ```
 
 ## Verify
@@ -100,13 +93,13 @@ sudo systemctl enable --now vmax-relay
 ss -ulpn | grep 3479
 ```
 
-`vmax-relay` should be bound to `0.0.0.0:3479`. The log should contain:
+`desklasso-relay` should be bound to `0.0.0.0:3479`. The log should contain:
 
 ```
 Desklasso UDP relay listening at 0.0.0.0:3479
 ```
 
-Logs: `journalctl -u vmax-relay -f` (systemd) or `docker logs -f vmax-relay` (Docker).
+Logs: `journalctl -u desklasso-relay -f` (systemd) or `docker logs -f desklasso-relay` (Docker).
 
 ## Connect Desklasso
 

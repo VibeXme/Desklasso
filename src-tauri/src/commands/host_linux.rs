@@ -9,6 +9,7 @@ use super::*;
 use crate::bitrate::{CaptureCadence, CaptureResolution};
 use crate::encoder::is_keyframe;
 use crate::input::DesktopArea;
+use crate::net::hybrid::benchmark::{Encoded, FPS, Film, RATE, SIZE, Shot};
 use gstreamer as gst;
 use gstreamer::glib;
 use gstreamer::prelude::*;
@@ -161,6 +162,8 @@ fn host_displays(app: &AppHandle) -> Option<Vec<crate::protocol::HostDisplay>> {
                 id: d.id,
                 width: d.width,
                 height: d.height,
+                x: 0,
+                y: 0,
             })
             .collect(),
     )
@@ -455,6 +458,7 @@ struct Capture {
 
 impl Capture {
     fn start(source: &Source, fps: u16, pointer: bool) -> Result<Self, String> {
+        crate::report::set_capture(if matches!(source, Source::Portal { .. }) { "PipeWire" } else { "X11" });
         let gst = Self::start_gst(source, fps, pointer);
         let Source::Portal { fd, node, .. } = source else { return gst };
         // pipewiresrc can start without complaint and then fail, or never send a picture, so
@@ -501,6 +505,11 @@ impl Capture {
                 y + *height as i32 - 1,
             ),
         };
+        Self::from_element(&head)
+    }
+
+    /// Keeps the newest picture of a GStreamer source.
+    fn from_element(head: &str) -> Result<Self, String> {
         let pipeline = launch(&format!(
             "{head} ! appsink name=out sync=false max-buffers=1 drop=true caps=video/x-raw"
         ))?;
@@ -915,7 +924,7 @@ impl Encoder {
     ) -> Result<Self, String> {
         let input = sample.caps_owned().ok_or("picture without a format")?;
         let info = gstreamer_video::VideoInfo::from_caps(&input).map_err(|e| e.to_string())?;
-        let size = fit_resolution(info.width(), info.height(), ceiling.0, ceiling.1);
+        let size = crate::capture::fit_resolution(info.width(), info.height(), ceiling.0, ceiling.1);
         let (media, parser) = match kind.codec {
             VideoCodec::Hevc => ("video/x-h265", "h265parse"),
             _ => ("video/x-h264", "h264parse"),
@@ -1578,6 +1587,125 @@ fn decoded_pictures(codec: VideoCodec, units: &[Vec<u8>]) -> Result<usize, Strin
     Ok(pictures)
 }
 
+/// The sending half of `net::hybrid::benchmark`.
+pub(crate) fn benchmark_film(codecs: &[VideoCodec], force: &AtomicBool, end: Instant, send: &dyn Fn(Encoded)) -> Result<Film, String> {
+    gst::init().map_err(|error| error.to_string())?;
+    // A Wayland desktop asks before it shares the screen, and nobody may be there to answer.
+    let wayland = crate::input::type_linux::is_wayland();
+    let capture = Capture::from_element(&if wayland {
+        format!("videotestsrc is-live=true pattern=ball ! video/x-raw,format=BGRx,width={},height={},framerate={FPS}/1", SIZE.0, SIZE.1)
+    } else {
+        format!("ximagesrc use-damage=false ! video/x-raw,framerate={FPS}/1")
+    })?
+    .with_picture()?;
+    let picture = || {
+        capture.wait(Instant::now() + Duration::from_secs(2))
+            .ok_or_else(|| capture.error().unwrap_or_else(|| "the screen gave no picture".into()))
+    };
+    let encoder = Encoder::start(&picture()?, SIZE, &codec_order(codecs, "auto"), EncoderModePreference::Hardware, "", FPS, RATE)?;
+    let size = (encoder.size.0 as u16, encoder.size.1 as u16);
+    let mut shots: Vec<Shot> = Vec::new();
+    for id in 1.. {
+        let sample = picture()?;
+        // The desktop hands its pictures over by itself, so their own cost can't be seen here.
+        let start = Instant::now();
+        if start >= end {
+            break;
+        }
+        if force.swap(false, Ordering::AcqRel) {
+            encoder.force_keyframe();
+        }
+        let units = encoder.encode(&sample, u64::from(id) * 1_000)?;
+        shots.push(Shot { id, start, captured: start, encoded: None });
+        for unit in units {
+            // The encoder's own first try is still in there, with a time no picture here has.
+            let Some(shot) = shots.iter_mut().rev().find(|shot| u64::from(shot.id) * 1_000 == unit.timestamp_us) else { continue };
+            shot.encoded = Some(Instant::now());
+            send(Encoded { id: shot.id, codec: encoder.kind.codec, size, keyframe: unit.keyframe, payload: unit.payload.into() });
+        }
+    }
+    let source = if wayland { "a test picture (this desktop asks before it shares the screen)" } else { "this screen" };
+    Ok(Film { encoder: encoder.label(), source, shots })
+}
+
+/// The receiving half: whatever decoder GStreamer picks, as in a Linux viewer.
+pub(crate) struct BenchmarkPlayer {
+    pipeline: gst::Pipeline,
+    source: AppSrc,
+    sink: AppSink,
+}
+
+impl BenchmarkPlayer {
+    pub(crate) fn new(codec: VideoCodec, _size: (u32, u32)) -> Result<Self, String> {
+        gst::init().map_err(|error| error.to_string())?;
+        let (media, parser) = match codec {
+            VideoCodec::H264 => ("video/x-h264", "h264parse"),
+            VideoCodec::Hevc => ("video/x-h265", "h265parse"),
+            _ => return Err("Linux plays H.264 and H.265 only".into()),
+        };
+        // GStreamer finds out about a missing decoder only at the first picture.
+        let caps = gst::Caps::builder(media).build();
+        if gst::ElementFactory::factories_with_type(gst::ElementFactoryType::DECODER, gst::Rank::Marginal).iter().all(|factory| !factory.can_sink_any_caps(&caps)) {
+            return Err(format!("no decoder for {media}"));
+        }
+        let pipeline = launch(&format!(
+            "appsrc name=in is-live=true format=time caps=\"{media},stream-format=byte-stream,alignment=au\" \
+             ! {parser} ! decodebin ! appsink name=out sync=false"
+        ))?;
+        let source = pipeline.by_name("in").and_then(|e| e.downcast::<AppSrc>().ok()).ok_or("no decoder input")?;
+        let sink = pipeline.by_name("out").and_then(|e| e.downcast::<AppSink>().ok()).ok_or("no decoder output")?;
+        play(&pipeline)?;
+        Ok(Self { pipeline, source, sink })
+    }
+
+    /// The pictures that came out, by number. A decoder may hold some back.
+    pub(crate) fn decode(&mut self, frame: &crate::protocol::ReassembledFrame) -> Result<Vec<u32>, String> {
+        let mut buffer = gst::Buffer::from_slice(frame.payload.clone());
+        if let Some(buffer) = buffer.get_mut() {
+            buffer.set_pts(gst::ClockTime::from_mseconds(frame.frame_id.into()));
+        }
+        self.source.push_buffer(buffer).map_err(|error| bus_error(&self.pipeline).unwrap_or_else(|| error.to_string()))?;
+        let (mut ids, mut wait) = (Vec::new(), gst::ClockTime::from_mseconds(15));
+        while let Some(sample) = self.sink.try_pull_sample(wait) {
+            ids.extend(sample.buffer().and_then(|buffer| buffer.pts()).map(|pts| pts.mseconds() as u32));
+            wait = gst::ClockTime::ZERO;
+        }
+        match bus_error(&self.pipeline) {
+            Some(error) => Err(error),
+            None => Ok(ids),
+        }
+    }
+}
+
+impl Drop for BenchmarkPlayer {
+    fn drop(&mut self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+/// Graphics cards, encoders and the desktop, for the report a user can copy.
+pub(crate) fn report_lines(capture: &str) -> Vec<(&'static str, String)> {
+    let gpus = list_gpus();
+    let encoders = match gst::init() {
+        Ok(()) => {
+            let mut found: Vec<&str> = ENCODERS
+                .iter()
+                .filter(|kind| kind.hardware && gst::ElementFactory::find(kind.element).is_some())
+                .map(|kind| kind.element)
+                .collect();
+            found.dedup();
+            found.join(", ")
+        }
+        Err(error) => format!("GStreamer could not start: {error}"),
+    };
+    let mut lines = vec![
+        ("gpu", gpus.iter().map(|gpu| format!("{} (/dev/dri/{})", gpu.name, gpu.node)).collect::<Vec<_>>().join(", ")),
+        ("encoders", encoders),
+    ];
+    lines.extend(super::linux_setup::report_lines(capture));
+    lines
+}
+
 /// `vmax --self-test`: captures the X11 screen, encodes and decodes it, with no window.
 /// CI runs it from the AppImage on other distros to prove the bundled GStreamer works there.
 pub(crate) fn self_test() -> Result<String, String> {
@@ -1602,6 +1730,10 @@ pub(crate) fn self_test() -> Result<String, String> {
     report += &super::linux_setup::report(&vendors);
     report.push('\n');
     let source = Source::X11 { x: 0, y: 0, width: 640, height: 480 };
+    if crate::input::type_linux::is_wayland() {
+        report += "The screen was not captured: this desktop asks you first. Start hosting once to try it.";
+        return Ok(report);
+    }
     let capture = Capture::start(&source, 30, true).map_err(|e| format!("{report}{e}"))?;
     let mut picture = || {
         capture

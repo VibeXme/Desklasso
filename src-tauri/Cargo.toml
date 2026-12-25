@@ -1,6 +1,6 @@
 [package]
 name = "vmax"
-version = "7.13.1"
+version = "8.2.0"
 description = "Desklasso — Ultra-low-latency P2P remote desktop and game streaming"
 authors = ["Desklasso Contributors"]
 edition = "2024"
@@ -85,7 +85,7 @@ gstreamer-video = "0.21"
 # The native viewer puts its picture under the WebView; both are already in Tauri's tree.
 gtk = "0.18"
 webkit2gtk = "2.0"
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop", "global_shortcuts"] }
 evdev = "0.13"
 # Typing phone text on X11 in any keyboard layout, seeing when a game hides the pointer, and
 # hearing Desklasso's own keys while a game is in front.
@@ -97,6 +97,8 @@ wl-clipboard-rs = "0.9"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-autostart = "2"
+# The version that plugin uses, to take away the entry with the old name.
+auto-launch = "0.6"
 tauri-plugin-notification = "2"
 tauri-plugin-clipboard-manager = "2"
 png = "0.18"
@@ -135,6 +137,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Kernel",
     "Win32_System_Pipes",
+    "Win32_System_Console",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_Services",
@@ -151,6 +154,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Sound is decoded on the sound card's thread, which has no time for unoptimized code.
+[profile.dev.package.opus1]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

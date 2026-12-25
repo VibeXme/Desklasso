@@ -58,7 +58,7 @@ This stack serves Desklasso **Auto** connections. Use an Ubuntu VPS close to the
 5. Install a renewal hook. Set `DEPLOY_DIR` to the absolute location of this folder on the VPS.
 
    ```sh
-   DEPLOY_DIR=/opt/VmaX/deploy/server
+   DEPLOY_DIR=/opt/Desklasso/deploy/server
    sudo tee /etc/letsencrypt/renewal-hooks/deploy/vmax-regional >/dev/null <<EOF
    #!/bin/sh
    set -eu

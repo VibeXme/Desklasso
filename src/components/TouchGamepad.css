@@ -191,22 +191,15 @@
   --pad-button: min(calc(var(--pad-base) * var(--pad-scale)), calc(100cqw / 9.6), calc(100cqh / 8.8));
 }
 
-.stream-handle,
-.stream-toolbar {
+.stream-handle {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: clamp(4px, 1.2vw, 14px);
   max-width: 100%;
   border: 1px solid #ffffff46;
-  border-radius: 28px;
-  background: rgb(16 17 20 / 91%);
   box-shadow: 0 8px 26px #0005;
   color: #f5f6f8;
-  backdrop-filter: blur(12px);
-}
-
-.stream-handle {
   min-height: 42px;
   padding: 4px 13px;
   /* Solid and nearly square: on Windows the video window is cut open as a
@@ -222,48 +215,19 @@
   justify-content: safe center;
 }
 
+/* The arrow stays, whatever has to be cut. */
+.stream-handle > svg { flex: none; }
+
 .stream-handle[data-compact="true"] {
   min-width: 66px;
   min-height: 30px;
 }
 
-.stream-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.stream-brand { font-weight: 750; }
 .stream-logo { border-radius: 6px; }
 
-.stream-toolbar { padding: 5px 9px; flex-wrap: wrap; }
-.stream-toolbar > .stream-brand { margin-inline: 4px; }
-.stream-toolbar button {
-  display: grid;
-  place-items: center;
-  width: clamp(32px, 8vw, 44px);
-  height: 36px;
-  border: 1px solid transparent;
-  border-radius: 18px;
-}
-
-/* Twelve buttons fit on one row down to a 360px phone instead of wrapping into a blob. */
 @media (max-width: 480px) {
   /* The stats get all the room chat leaves, instead of being cut to a third. */
   [data-native-video-group] { grid-template-columns: minmax(0, 1fr) auto 0; }
-  .stream-toolbar { gap: clamp(2px, .8vw, 6px); padding: 4px 5px; }
-  .stream-toolbar button { width: clamp(25px, 7vw, 34px); }
-}
-.stream-toolbar button:hover { background: #ffffff17; }
-.stream-toolbar button:disabled { opacity: .42; }
-.stream-toolbar button[aria-pressed="true"],
-.stream-toolbar button[aria-expanded="true"] { border-color: #1688ff; color: #4ba6ff; background: #081f39; }
-/* The bar stays dark in light themes, where the theme's red is too dark to see on it. */
-[data-stream-controls] .stream-toolbar .stream-disconnect { color: #ff7a7f; }
-
-@media (max-width: 530px) {
-  .stream-toolbar > .stream-brand { display: none; }
 }
 
 /* Live stats in the stream handle and its panel. */
@@ -276,9 +240,11 @@
 .stream-problems li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
 .stream-problems time { color: var(--vmax-muted); font-variant-numeric: tabular-nums; }
 .stream-problems small { display: block; color: var(--vmax-muted); }
-.stream-stat { display: inline-flex; align-items: baseline; gap: 4px; color: #aeb7bc; font-weight: 500; }
+.stream-stats { display: flex; align-items: baseline; font: 500 12px ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.stream-stat { display: inline-flex; align-items: baseline; gap: 4px; padding: 0 7px; border-left: 1px solid #ffffff2e; color: #a8a8a8; }
+.stream-stat:first-child { border-left: 0; }
 /* A fixed number width keeps the bar from resizing: on Windows each resize repaints the video under it. */
-.stream-stat b { min-width: 3ch; color: #f5f6f8; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.stream-stat b { min-width: 4ch; color: #f5f5f5; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
 .stream-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .stream-tiles > div { padding: 5px 7px; border-radius: var(--vmax-radius); background: var(--vmax-card); }
 .stream-tiles dt, .stream-details dt { color: var(--vmax-muted); font-size: 11px; }
@@ -292,8 +258,8 @@
 .stream-panel {
   display: flex;
   flex-direction: column;
-  width: min(19rem, calc(100vw - 1.5rem));
-  max-height: min(44rem, calc(100dvh - 4.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  width: min(21rem, calc(100vw - 1.5rem));
+  max-height: min(44rem, calc(100dvh - 4.5rem - var(--stream-title, 0px) - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   overflow: hidden;
   border: 1px solid var(--vmax-line);
   border-radius: 14px;
@@ -320,6 +286,10 @@
 .stream-setting select { min-height: 30px; max-width: 60%; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); }
 .stream-number { width: 5.5rem; min-height: 30px; padding: 0 8px; border: 1px solid var(--vmax-control-border); border-radius: var(--vmax-radius); background: var(--vmax-card); color: var(--vmax-text); font-variant-numeric: tabular-nums; }
 .stream-panel .stream-small-button { min-height: 30px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
+/* Quick actions: a picture and its name, big enough for a thumb. */
+.stream-tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr)); gap: 6px; }
+.stream-tile { flex-direction: column; gap: 5px; min-height: 58px; padding: 8px 4px; font-size: 12px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.stream-tile svg { flex: none; }
 .stream-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 10px; background: var(--vmax-card); }
 .stream-chips button { min-height: 28px; border: 0; border-radius: 7px; color: var(--vmax-muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
 .stream-chips button:hover { color: var(--vmax-text); background: color-mix(in srgb, var(--vmax-text) 7%, transparent); }
@@ -337,12 +307,14 @@
 }
 /* Phones held sideways: the panel keeps to the short height and scrolls. */
 @media (max-height: 500px) {
+  .stream-panel { width: min(30rem, calc(100vw - 1.5rem)); }
   .stream-panel-section { gap: 5px; padding: 7px 10px; }
   .stream-problems { max-height: 5.5rem; }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .stream-stat-extra { display: none; }
+  .stream-stat { padding: 0 6px; }
 }
 /* The health dot and its label still flag a lossy connection. */
 @media (max-width: 430px) {

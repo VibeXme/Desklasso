@@ -11,7 +11,6 @@
 
 <p align="center"><b>Free remote desktop and PC game streaming for Windows, Linux and Android.</b><br>Desklasso streams your Windows or Linux PC to an Android phone or another PC. Share a link, and whoever opens it sees your screen and can use your mouse, keyboard and controller. Free, no ads, no account needed.</p>
 
-<p align="center"><b>Desklasso was called VmaX until December 2026.</b> It is the same app, and installed copies get updates as before.</p>
 
 <p align="center">
   <a href="https://vibexme.github.io/Desklasso/"><b>Website and demo</b></a> ·
@@ -66,8 +65,8 @@ To show the Chromebook's screen, open **Host**, press **Start hosting** and allo
 ## Your first stream
 
 1. **On the PC you want to share,** open **Host** and press **Start hosting**. On Linux with Wayland, your desktop asks which screen to share.
-2. **Send the invite.** Copy the invite link, show the QR code, or read out the short code.
-3. **On the other device,** open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
+2. **Send the invite.** Copy the invite link and send it in any chat, show the QR code, or read out the short code.
+3. **On the other device,** tap the link and press **Open Desklasso**. Or open **Connect**, paste the link or code (or tap **Scan QR**) and press **Join**.
 
 Someone who types only the short code waits until you allow them in, and both screens show the same number so you know it's them. The [first stream guide](https://vibexme.github.io/Desklasso/start.html) walks through it with pictures.
 
@@ -108,7 +107,7 @@ There's no code and no approval, so use a strong password for your account.
 - **Hardware encoding on NVIDIA, AMD and Intel graphics**, built-in graphics included. If no graphics card can encode, Desklasso uses the processor. Pick one in **Encode with** in host settings.
 - **HDR and 10-bit Windows desktops look right.** The host converts them to normal colour before encoding.
 - **The PC's sound comes with the picture.** Leave chosen apps out of it if you like.
-- **A screen that fits the viewer.** On Windows, a virtual screen in the viewer's size can exist just while they watch. It needs the free [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest).
+- **A phone, tablet or laptop as an extra display.** On Windows, a viewer's device can become one more screen in its own size while it watches, over USB, a LAN cable or Wi-Fi. It needs the free [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest) and Desklasso running as administrator. On Android, turn on USB tethering to use the cable.
 - **Watch any of the host's screens.** Switch while you stream with Ctrl+Shift+M, or Ctrl+Shift+D for the next one.
 
 **Control**
@@ -123,6 +122,7 @@ There's no code and no approval, so use a strong password for your account.
 - **Touchscreen PCs and tablets work too.** On a touchscreen PC a tap lands where your finger is, and the picture can match a tablet's screen shape.
 
 **Sharing**
+- **Guests without the app.** Make a browser link, and a friend joins from Chrome, Edge, Firefox or Safari without installing anything.
 - **Four players, one PC.** Everyone gets a controller slot. The first to join also gets the keyboard and mouse.
 - **One-time links.** Make a link for one person that expires, and choose if they get the controller, keyboard or mouse.
 - **Chat, voice and files.** Talk with push-to-talk or an open microphone, and drop files on the stream to send them.
@@ -145,7 +145,7 @@ There's no code and no approval, so use a strong password for your account.
 - **No account needed.** Sign in only if you want your devices and settings to follow you.
 - **Stays up to date** by itself.
 
-By default, Windows' own Yes/No administrator prompts (UAC) and the lock screen are protected from ordinary apps. You can opt in to installing the `VmaXService` background service during `Desklasso-Setup.exe` or in **Settings → General** (note: anyone you allow to control your PC — including friends with Skip approval — can answer administrator prompts while it is enabled).
+By default, Windows' own Yes/No administrator prompts (UAC) and the lock screen are protected from ordinary apps. You can opt in to installing the `DesklassoService` background service during `Desklasso-Setup.exe` or in **Settings → General** (note: anyone you allow to control your PC — including friends with Skip approval — can answer administrator prompts while it is enabled).
 
 ## How it connects
 
@@ -157,22 +157,24 @@ Desklasso is built for Wi-Fi that isn't perfect, and for playing over the intern
 - **Bitrate that backs off.** When the link fills up, Desklasso lowers the bitrate to keep your ping down, down to 1 Mbps on a very slow link, then climbs back.
 - **Steadier far away with a free relay.** Guests never set anything up. On the host, a free relay account takes about three minutes. The [away from home guide](https://vibexme.github.io/Desklasso/away.html) shows how, and the [setup guide](SETUP.md) covers every optional step, including a self-hosted relay.
 
-The overlay shows how the two devices found each other: **Direct IPv6** or **Direct IPv4** is the best case, and **Relay** means the backup is carrying the stream.
+The overlay shows how the two devices found each other: **Direct LAN**, **Direct P2P** (over the internet) or **Direct Mesh** (Tailscale, ZeroTier or WireGuard) is the best case, and **Relay** means the backup is carrying the stream.
 
 ## Security and privacy
 
 Letting someone control your computer takes trust. Here is what Desklasso does, and what stays up to you.
 
 **What Desklasso does**
-- **Encrypts the session.** The default connection is QUIC over UDP with TLS. The optional Legacy Raw UDP mode isn't encrypted.
-- **Checks who it talks to.** Each device verifies the other's certificate against a SHA-256 fingerprint, so neither trusts an unknown computer.
+- **Encrypts the session.** The default connection is QUIC over UDP with TLS. Direct links use ChaCha20-Poly1305. The optional Legacy Raw UDP mode isn't encrypted.
+- **Checks who it talks to.** The invite link carries the host's public key, and a device with another key can't answer in its place.
 - **Asks you about codes.** Someone who types only the short code waits until you allow them.
 - **Keeps your screen private.** No ads, no analytics, and we don't record or store your screen. See the [Privacy Policy](PRIVACY.md).
 
 **What stays up to you**
 - **Guard the invite link.** Whoever has the full link joins right away while you're hosting.
 - **Use a strong account password.** With **Always available** on, your account opens your PC without a code.
-- **Get Desklasso from here or the website**, since it isn't code-signed.
+- **Get Desklasso from here or the website**, since it isn't code-signed. Each release from version 8 lists its checksums in `SHA256SUMS.txt`.
+
+[Security and protocol](SECURITY_AND_PROTOCOL.md) has the details, with the known limits.
 
 ## Desklasso on Linux
 
@@ -191,7 +193,7 @@ sudo apt install ./Desklasso-Linux-amd64.deb
 sudo dnf install ./Desklasso-Linux-x86_64.rpm
 ```
 
-The self-test checks screen capture, video encoding and decoding on your PC.
+The self-test checks screen capture, video encoding and decoding on your PC. `--benchmark` streams your screen to itself for eleven seconds and prints how long each step takes. Both also work on Windows, from a terminal.
 
 <details>
 <summary><b>When can a Linux PC host?</b></summary>
@@ -220,7 +222,7 @@ The self-test checks screen capture, video encoding and decoding on your PC.
 - Ubuntu or Debian: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-gtk3`
 - Fedora: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-good-gtk gstreamer1-plugins-bad-free`
 
-**Push-to-talk or the overlay keys do nothing in a game.** On Wayland these keys only work while Desklasso is in front. On X11 they work everywhere.
+**Push-to-talk or the overlay keys do nothing in a game.** On Wayland your desktop asks once whether Desklasso may use these keys, and you can change them in its keyboard settings. F6 to F8 only work while Desklasso is in front there. On X11 they all work everywhere.
 
 **Text typed on a phone comes out wrong.** On Wayland desktops that don't let apps type text, phone typing needs a US keyboard layout on the PC.
 
@@ -344,8 +346,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_vmax_release.ps1
 
 Outputs at the repository root:
 
-- `VmaX.exe` — portable executable
-- `VmaX-Setup.exe` — NSIS installer (per-user, no UAC; installs WebView2 if missing)
+- `Desklasso.exe` — portable executable
+- `Desklasso-Setup.exe` — NSIS installer (per-user, no UAC; installs WebView2 if missing)
 
 To remove Windows' "Unknown publisher" warning, configure a code-signing certificate as described in [SIGNING.md](SIGNING.md). Without one, both files are left unsigned with a warning.
 
@@ -362,7 +364,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup_android_env.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_vmax_release.ps1 -SkipWindows -SkipInstaller
 ```
 
-Output: `VmaX-Android-arm64.apk`
+Output: `Desklasso-Android-arm64.apk`
 
 > On Windows without Developer Mode, Tauri cannot create the jniLibs symlink, so
 > the build script copies the compiled `libvmax_lib.so` into the Gradle project
@@ -384,7 +386,7 @@ network path or capture-to-display latency.
 
 ### Optional TURN over UDP
 
-With a VmaX 5.3.4 or later viewer and signaling server, a compatible Windows
+With a version 5.3.4 or later viewer and signaling server, a compatible Windows
 host can use an authenticated IPv4 TURN allocation. To configure automatic
 credentials on a host with Cloudflare Realtime TURN support, create a TURN key
 in the Cloudflare dashboard and set
@@ -413,7 +415,7 @@ To run a relay on a machine near your players:
 
 ```sh
 cargo build --manifest-path relay-server/Cargo.toml --release --locked
-VMAX_RELAY_PORT=8787 ./relay-server/target/release/vmax-relay
+VMAX_RELAY_PORT=8787 ./relay-server/target/release/desklasso-relay
 ```
 
 The relay listens on loopback. Put a TLS reverse proxy with WebSocket support
@@ -424,6 +426,14 @@ relay.example.com {
     reverse_proxy 127.0.0.1:8787
 }
 ```
+
+The same program can also pass on streams when no direct path opens. It never sees inside them:
+
+```sh
+VMAX_UDP_RELAY_SECRET=$(openssl rand -hex 16) ./desklasso-relay udp --bind 0.0.0.0:3479 --max-mbps 50
+```
+
+`--help` lists the options. [deploy/server](deploy/server/README.md) has a Docker setup and [deploy/udp-relay](deploy/udp-relay/README.md) a systemd service.
 
 Run one instance per region and add the resulting `wss://` URLs in Network
 options or as a comma-separated `VMAX_PUBLIC_RELAY_URLS` value on the
@@ -441,7 +451,8 @@ and bandwidth depend on your hosting provider.
 | `src/` | React + TypeScript frontend |
 | `src-tauri/` | Rust backend (Tauri v2), capture, encode, transport |
 | `src-tauri/windows/` | NSIS installer script and prerequisites |
-| `relay-server/` | Signaling relay you can host yourself |
+| `relay-server/` | Signaling and stream relay you can host yourself |
+| `packaging/` | WinGet and Flatpak files, and the script that fills them in for a release |
 | `src-tauri/shaders/` | HLSL shaders for NV12/CAS presentation |
 | `docs/screenshots/` | Screenshots used in this README |
 | `gh-pages` branch | Sends the old website address to the new one, and holds the Google sign-in page. The website itself is in [vibexme.github.io](https://github.com/VibeXme/vibexme.github.io) |

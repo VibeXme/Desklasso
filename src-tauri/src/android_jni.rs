@@ -595,6 +595,11 @@ pub extern "system" fn Java_com_vmax_app_VmaxLowLatencyDecoder_nativeNotifyFrame
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_vmax_app_VmaxLowLatencyDecoder_nativeSmoothest(_env: JNIEnv<'_>, _this: JObject<'_>) -> jboolean {
+    jboolean::from(crate::presenter::SMOOTHEST.load(Ordering::Relaxed))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_vmax_app_VmaxLowLatencyDecoder_nativeReportDecoded(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,

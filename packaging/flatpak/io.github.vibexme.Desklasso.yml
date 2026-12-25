@@ -1,0 +1,65 @@
+# Repackages the release's .deb: a Tauri build needs the network, which flatpak-builder forbids.
+# The release attaches this file with the version and checksum filled in. To build it:
+#   flatpak-builder --user --install --install-deps-from=flathub build io.github.vibexme.Desklasso.yml
+id: io.github.vibexme.Desklasso
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+command: vmax
+
+finish-args:
+  # Streams, and finding other devices.
+  - --share=network
+  # The window. X11 only where there is no Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # The computer's sound, the microphone, and playing a stream.
+  - --socket=pulseaudio
+  # Drawing, and video encoding on the graphics card.
+  - --device=dri
+  # Reading a controller plugged into this computer.
+  - --device=input
+  # Received files, recordings and saved reports.
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.Notifications
+  # Left out on purpose: creating controllers for guests and controlling an X11 desktop needs
+  # /dev/uinput, which Flatpak only gives together with every other device. Who wants it runs:
+  #   flatpak override --user --device=all io.github.vibexme.Desklasso
+  # Sharing the screen and guests' mouse and keyboard on Wayland go through the desktop's own question.
+
+modules:
+  # The program links to libxdo.so.3, which the runtime does not have.
+  - name: xdotool
+    buildsystem: simple
+    build-commands:
+      - make PREFIX=/app WITHOUT_RPATH_FIX=1 libxdo.so
+      - install -Dm755 libxdo.so /app/lib/libxdo.so.3
+    sources:
+      - type: git
+        url: https://github.com/jordansissel/xdotool.git
+        tag: v3.20211022.1
+        commit: eb489de1b4fb3fd0cd935d68ae16ecd4c653ac7d
+
+  - name: desklasso
+    buildsystem: simple
+    build-commands:
+      - ar x Desklasso.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/vmax /app/bin/vmax
+      - |
+        for size in 32x32 128x128 256x256@2; do
+          icon=usr/share/icons/hicolor/$size/apps/vmax.png
+          [ ! -f "$icon" ] || install -Dm644 "$icon" "/app/share/icons/hicolor/$size/apps/$FLATPAK_ID.png"
+        done
+      - install -Dm644 usr/share/applications/*.desktop "/app/share/applications/$FLATPAK_ID.desktop"
+      - desktop-file-edit --set-icon="$FLATPAK_ID" "/app/share/applications/$FLATPAK_ID.desktop"
+      - install -Dm644 io.github.vibexme.Desklasso.metainfo.xml -t /app/share/metainfo
+    sources:
+      - type: file
+        url: https://github.com/VibeXme/Desklasso/releases/download/v{{version}}/Desklasso-Linux-amd64.deb
+        sha256: "{{deb_sha256}}"
+        dest-filename: Desklasso.deb
+        only-arches: [x86_64]
+      - type: file
+        path: io.github.vibexme.Desklasso.metainfo.xml

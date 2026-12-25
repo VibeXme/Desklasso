@@ -1,4 +1,4 @@
-//! Wire protocol shared between `VmaX.exe` and the optional `VmaXService.exe`
+//! Wire protocol shared between `Desklasso.exe` and the optional `DesklassoService.exe`
 //! secure-desktop helper over `\\.\pipe\VmaXSecureDesktop`.
 //!
 //! Kept free of third-party dependencies so `vmax-service.exe` stays small and
@@ -9,7 +9,11 @@
 use std::io::{self, Read, Write};
 
 pub const PIPE_NAME: &str = r"\\.\pipe\VmaXSecureDesktop";
-pub const SERVICE_NAME: &str = "VmaXService";
+pub const SERVICE_NAME: &str = "DesklassoService";
+/// Its names up to 8.1. The app keeps using such a service until the new one is installed.
+pub const OLD_SERVICE_NAME: &str = "VmaXService";
+/// The program's folder in Program Files, and its file: this version's, then the old one.
+pub const SERVICE_FILES: [(&str, &str); 2] = [("Desklasso", "DesklassoService.exe"), ("VmaX", "VmaXService.exe")];
 pub const PROTO_VERSION: u32 = 1;
 pub const MAX_FRAME_WIDTH: u32 = 4096;
 pub const MAX_FRAME_HEIGHT: u32 = 2160;

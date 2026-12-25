@@ -29,8 +29,10 @@ type EditHandlers = {
   select: (id: Control) => void;
 };
 
-export function TouchGamepad({ layout, opacity, size, editor }: {
+export function TouchGamepad({ layout, opacity, size, editor, still = false }: {
   layout: ControllerLayout; opacity: number; size: number; editor?: EditHandlers;
+  /** Only a picture of the controls: nothing is sent to a host. */
+  still?: boolean;
 }) {
   const area = useRef<HTMLDivElement>(null);
   const contacts = useRef(new Map<number, Contact>());
@@ -38,7 +40,7 @@ export function TouchGamepad({ layout, opacity, size, editor }: {
   const report = useRef<TouchReport | null>(null);
   const [display, setDisplay] = useState(NEUTRAL);
   const [portrait, setPortrait] = useState(false);
-  const editing = Boolean(editor);
+  const editing = Boolean(editor) || still;
   const gyro = useRef<Point>(CENTER);
 
   function send() {

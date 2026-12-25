@@ -1,8 +1,13 @@
 //! Persistent, authenticated room with separate transport and queues per viewer.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) mod benchmark;
 pub(crate) mod motion;
 pub(crate) mod raw;
 mod rtc;
 mod setup;
+pub(crate) mod sound;
+mod web;
+use rtc::RtcLink;
 
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
@@ -26,7 +31,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, onesh
 
 use super::host::{HOST_FULL_CODE, HOST_FULL_REASON, Limits, MAX_PLAYERS, PlayerPresence};
 use crate::{
-    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, codec_floor},
+    bitrate::{BitrateDecision, CongestionState, DrainGate, LinkReport, LossProbe, QueueEstimate, SentHistory, StreamRate, START_BITRATE_BPS, FULL_LINK_FOR, codec_floor, steady_loss, without_loss},
     net::regional,
     network::{
         ConnectionPath, ConnectionPhase, NetworkConfig, NetworkError, NetworkEvent,
@@ -51,9 +56,16 @@ fn close_text(error: &anyhow::Error) -> String {
     text[..end].to_owned()
 }
 const INVITE_PATH: &str = "/auto";
+/// Viewers report five times a second; this long without one is a gap in the link.
+const SILENT: Duration = Duration::from_millis(600);
+const LONG_SILENCE: Duration = Duration::from_secs(3);
+/// Time between the keyframes a silent viewer gets.
+const UNASKED_KEYFRAME: Duration = Duration::from_millis(500);
 const PLI_INTERVAL: Duration = Duration::from_millis(200);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const BUFFER: usize = 32;
+/// Browser connections at once: seated guests, people waiting and requests for the page.
+const MAX_BROWSER_CONNECTIONS: usize = 24;
 /// Room for two whole file parts and the talk around them.
 const SOCIAL_BUFFER: usize = 128;
 const REMOVED: &str = "The host removed you from the stream.";
@@ -103,6 +115,8 @@ trait StreamTransport: Send {
         false
     }
     fn update_remote_loss(&mut self, _loss: f64) {}
+    /// The part of it (in percent) that sending less does not lower.
+    fn update_radio_loss(&mut self, _loss: f64) {}
     fn can_accept_video(&self) -> bool {
         true
     }
@@ -140,6 +154,9 @@ struct HostState {
     codec: AtomicU32,
     /// Video bits handed to all viewers since the last bitrate decision.
     sent_bits: AtomicU64,
+    /// The loss probe found that the loss does not come from the stream's own rate.
+    /// shortcut: one verdict for all viewers, on the worst link; keep one each if mixed rooms suffer.
+    radio_loss: AtomicBool,
     backlog: VideoBacklog,
     /// A viewer that joined with the bare room code waits here for the host's answer.
     pending_join: SyncMutex<Option<oneshot::Sender<bool>>>,
@@ -148,6 +165,9 @@ struct HostState {
     /// The host in the people list.
     me: SyncMutex<Person>,
     passes: SyncMutex<Vec<Pass>>,
+    /// Connections from web browsers, and their way to the running host.
+    browsers: mpsc::Sender<tokio::net::TcpStream>,
+    browsers_rx: SyncMutex<Option<mpsc::Receiver<tokio::net::TcpStream>>>,
 }
 
 /// A link made for one person. Whoever uses it first keeps it until hosting ends, so a dropped
@@ -189,14 +209,19 @@ struct Player {
     limit: Option<u32>,
     codecs: Vec<VideoCodec>,
     remote_loss: f64,
+    /// `remote_loss` averaged over seconds, while it is the radio's and not a full link's; else 0.
+    radio_loss: f64,
+    average_loss: f64,
     min_rtt: Option<Duration>,
     rtt_window: Option<RttWindow>,
-    last_relative_motion: Option<u64>,
+    last_relative_motion: motion::Received,
     display: Option<crate::handshake::ClientDisplay>,
     /// The viewer's computer name, for the host's guest list.
     name: Option<String>,
     /// The viewer understands the host's screen list (7.1 and later).
     display_switch: bool,
+    /// The best sound this viewer can play, see `sound`.
+    sound: u8,
     /// Round trips measured from the host's own probe stamps.
     probes: Probes,
     /// Video wire bits per second the viewer received (viewers from 7.0 report it).
@@ -236,12 +261,15 @@ impl Player {
             limit: None,
             codecs,
             remote_loss: 0.0,
+            radio_loss: 0.0,
+            average_loss: 0.0,
             min_rtt: None,
             rtt_window: None,
-            last_relative_motion: None,
+            last_relative_motion: motion::Received::default(),
             display: None,
             name: None,
             display_switch: false,
+            sound: sound::PLAIN,
             probes: Probes::default(),
             received_bps: None,
             received_at: None,
@@ -262,10 +290,22 @@ struct Probes {
     /// A sample that arrived since the last tick, and when its probe left.
     fresh: Option<(Duration, Instant)>,
     last: Option<Duration>,
+    /// When the viewer was heard again after a silence. Probes from before it only measured that.
+    since: Option<Instant>,
 }
 
 impl Probes {
     const MAX_WAITING: usize = 64;
+
+    /// Measures afresh from `now`.
+    fn restart(&mut self, now: Instant) {
+        *self = Self { since: Some(now), ..Self::default() };
+    }
+
+    /// Nothing measured yet since the silence. A probe out for `SILENT` counts by itself.
+    fn unsettled(&self, now: Instant) -> bool {
+        self.last.is_none() && self.since.is_some_and(|since| now.saturating_duration_since(since) < SILENT)
+    }
 
     fn stamp(&mut self) -> u64 {
         let stamp = probe_stamp(Instant::now());
@@ -279,6 +319,9 @@ impl Probes {
 
     fn answer(&mut self, stamp: u64) {
         let Some(left) = probe_instant(stamp) else { return };
+        if self.since.is_some_and(|since| left < since) {
+            return;
+        }
         // A later answer also settles probes that were lost on the way.
         while self.waiting.front().is_some_and(|at| *at <= left) {
             self.waiting.pop_front();
@@ -295,6 +338,7 @@ impl Probes {
         let overdue = self.waiting.get(1).map(|left| now.saturating_duration_since(*left));
         match (self.last, overdue) {
             (Some(last), Some(overdue)) => Some(last.max(overdue)),
+            (None, Some(overdue)) if self.since.is_some() => Some(overdue),
             (last, _) => last,
         }
     }
@@ -344,6 +388,7 @@ impl Drop for Slot {
 
 impl HostControl {
     pub(crate) fn new(config: &NetworkConfig) -> Self {
+        let (browsers, browsers_rx) = mpsc::channel(8);
         Self(Arc::new(HostState {
             permits: Arc::new(Semaphore::new(MAX_PLAYERS)),
             slots: SyncMutex::default(),
@@ -360,12 +405,26 @@ impl HostControl {
             strict: AtomicBool::new(config.strict_upload_bps.is_some()),
             codec: AtomicU32::new(config.host_codec.unwrap_or(VideoCodec::Hevc) as u32),
             sent_bits: AtomicU64::new(0),
+            radio_loss: AtomicBool::new(false),
             backlog: VideoBacklog::new(),
             pending_join: SyncMutex::default(),
             ask_everyone: AtomicBool::new(false),
             me: SyncMutex::new(Person { id: social::HOST, social: true, ..Person::default() }),
             passes: SyncMutex::default(),
+            browsers,
+            browsers_rx: SyncMutex::new(Some(browsers_rx)),
         }))
+    }
+
+    /// Takes connections to the page for browser guests. Closed once hosting ended.
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    pub(crate) fn browser_door(&self) -> mpsc::Sender<tokio::net::TcpStream> {
+        self.0.browsers.clone()
+    }
+
+    /// Someone was removed, so even the full link needs the owner's yes.
+    fn asks_everyone(&self) -> bool {
+        self.0.ask_everyone.load(Ordering::Acquire)
     }
 
     /// Makes the key of a link that lets one person in, with these limits.
@@ -655,7 +714,57 @@ struct Admission {
     pair: String,
 }
 
+/// A guest's place in the room, and what the host says to them.
+struct Seat {
+    slot: Slot,
+    control: mpsc::Sender<ControlMessage>,
+    control_rx: mpsc::Receiver<ControlMessage>,
+    social_rx: mpsc::Receiver<Bytes>,
+    rumble_rx: watch::Receiver<crate::haptics::Rumble>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum NoSeat {
+    #[error("The host is full")]
+    Full,
+    #[error("{}", crate::network::BANDWIDTH_FULL)]
+    Bandwidth,
+    #[error("Viewer already connected")]
+    Twice,
+}
+
 impl Room {
+    fn seat(&self, id: EndpointId, codecs: Vec<VideoCodec>, limits: Option<Limits>) -> Result<Seat, NoSeat> {
+        let permit = self.state.0.permits.clone().try_acquire_owned().map_err(|_| NoSeat::Full)?;
+        let (control, control_rx) = mpsc::channel(BUFFER);
+        let (social, social_rx) = mpsc::channel(SOCIAL_BUFFER);
+        let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble::default());
+        let mut slots = self.state.0.slots.lock().unwrap();
+        let index = slots.iter().position(Option::is_none).ok_or(NoSeat::Full)?;
+        let hevc = |codecs: &[VideoCodec]| codecs.contains(&VideoCodec::Hevc);
+        let codec = if hevc(&codecs)
+            && self.state.codec() != VideoCodec::H264
+            && slots.iter().flatten().all(|player| hevc(&player.codecs))
+        {
+            VideoCodec::Hevc
+        } else {
+            VideoCodec::H264
+        };
+        if let Some(upload) = self.state.strict_upload()
+            && upload / codec_floor(codec) < slots.iter().flatten().count() as u32 + 1
+        {
+            return Err(NoSeat::Bandwidth);
+        }
+        if slots.iter().flatten().any(|player| player.id == id) {
+            return Err(NoSeat::Twice);
+        }
+        let mut player = Player::new(id, control.clone(), social, rumble, codecs);
+        player.limits = limits;
+        slots[index] = Some(player);
+        let slot = Slot { state: self.state.clone(), index, events: self.events.clone(), _permit: permit };
+        Ok(Seat { slot, control, control_rx, social_rx, rumble_rx })
+    }
+
     async fn accept_peer(&self, connection: &Connection) -> Result<()> {
         let (mut send, mut recv) =
             tokio::time::timeout(Duration::from_secs(5), connection.accept_bi()).await??;
@@ -664,60 +773,23 @@ impl Room {
         // and so does everyone once the host removed someone.
         let limits = self.state.use_pass(&hello.token, &hello.viewer)?;
         let invited = limits.is_some() || hello.token == self.token.as_ref();
-        if !invited || self.state.0.ask_everyone.load(Ordering::Acquire) {
+        if !invited || self.state.asks_everyone() {
             let pin = if hello.viewer.is_empty() { None } else { pairing_pin(connection) };
             self.state.ask_to_join(&self.events, pin, connection.closed()).await?;
         }
         // What the link can carry is known once it stands; the viewer then says its codecs again.
         let codecs = supported_codecs(hello.codecs, false);
-        let Ok(permit) = self.state.0.permits.clone().try_acquire_owned() else {
-            connection.close(HOST_FULL_CODE.into(), HOST_FULL_REASON);
-            return Ok(());
-        };
-        let (control, control_rx) = mpsc::channel(BUFFER);
-        let (social, social_rx) = mpsc::channel(SOCIAL_BUFFER);
-        let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble::default());
-        let index = {
-            let mut slots = self.state.0.slots.lock().unwrap();
-            let Some(index) = slots.iter().position(Option::is_none) else {
+        let Seat { slot, control_rx, social_rx, rumble_rx, .. } = match self.seat(connection.remote_id(), codecs, limits) {
+            Ok(seat) => seat,
+            Err(NoSeat::Full) => {
                 connection.close(HOST_FULL_CODE.into(), HOST_FULL_REASON);
                 return Ok(());
-            };
-            let codec = if codecs.contains(&VideoCodec::Hevc)
-                && self.state.codec() != VideoCodec::H264
-                && slots
-                    .iter()
-                    .flatten()
-                    .all(|player| player.codecs.contains(&VideoCodec::Hevc))
-            {
-                VideoCodec::Hevc
-            } else {
-                VideoCodec::H264
-            };
-            if let Some(upload) = self.state.strict_upload()
-                && upload / codec_floor(codec) < slots.iter().flatten().count() as u32 + 1
-            {
-                connection.close(
-                    BANDWIDTH_CODE.into(),
-                    crate::network::BANDWIDTH_FULL.as_bytes(),
-                );
+            }
+            Err(NoSeat::Bandwidth) => {
+                connection.close(BANDWIDTH_CODE.into(), crate::network::BANDWIDTH_FULL.as_bytes());
                 return Ok(());
             }
-            let id = connection.remote_id();
-            ensure!(
-                !slots.iter().flatten().any(|player| player.id == id),
-                "Viewer already connected"
-            );
-            let mut player = Player::new(id, control, social, rumble, codecs);
-            player.limits = limits;
-            slots[index] = Some(player);
-            index
-        };
-        let slot = Slot {
-            state: self.state.clone(),
-            index,
-            events: self.events.clone(),
-            _permit: permit,
+            Err(error) => return Err(error.into()),
         };
         let region = self.region.as_ref().filter(|_| hello.regional);
         let admission = region.and_then(|room| {
@@ -732,7 +804,7 @@ impl Room {
             })
         });
         let welcome = Welcome {
-            slot: index,
+            slot: slot.index,
             region: admission,
         };
         setup::write(&mut send, &welcome).await?;
@@ -761,6 +833,7 @@ impl Room {
         let mut video = self.frames.clone();
         video.borrow_and_update();
         let mut audio = self.audio.subscribe();
+        let mut copies = sound::Copies::default();
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let (removed, limits) = {
@@ -784,6 +857,7 @@ impl Room {
         let mut last_tick = Instant::now();
         // Video held back while seconds of it wait in a router on the way.
         let mut draining = false;
+        let mut last_pause: Option<Instant> = None;
         seed_base_rtt(self.state.0.slots.lock().unwrap()[index].as_mut().unwrap(), link.path().rtt);
         loop {
             tokio::select! {
@@ -833,7 +907,14 @@ impl Room {
                     }
                 }
                 result = audio.recv() => {
-                    if let Ok(packet) = result { link.send(packet.encode()).await?; }
+                    if let Ok(packet) = result {
+                        let plays = self.state.0.slots.lock().ok().and_then(|slots| Some(slots[index].as_ref()?.sound)).unwrap_or(sound::PLAIN);
+                        // Every packet comes twice, plain and compressed: each guest gets one of them.
+                        if (plays != sound::PLAIN) == (packet.header.codec == crate::protocol::AudioCodec::Opus as u8) {
+                            let packet = if plays >= sound::OPUS_COPIES { copies.pack(packet) } else { packet };
+                            link.send(packet.encode()).await?;
+                        }
+                    }
                 }
                 Some(message) = control.recv() => link.send(message.encode_datagram()?).await?,
                 Some(bytes) = social.recv() => link.send(bytes).await?,
@@ -857,47 +938,62 @@ impl Room {
                     last_tick = now;
                     let packets = link.take_sent_packets();
                     self.state.0.backlog.note_raw_packets(packets);
-                    let (pause, stamp) = {
+                    let silent;
+                    let radio = self.state.0.radio_loss.load(Ordering::Relaxed)
+                        && last_pause.is_none_or(|at| now.saturating_duration_since(at) >= FULL_LINK_FOR);
+                    let (pause, stamp, radio_loss) = {
                         let mut slots = self.state.0.slots.lock().unwrap();
                         let player = slots[index].as_mut().unwrap();
                         let mut path = link.path();
                         path.loss = path.loss.max(player.remote_loss);
+                        let waited = player.received_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+                        silent = waited >= SILENT;
                         // The transport's own RTT is smoothed over seconds; the probes show a
                         // queue as it builds, including probes still waiting for an answer.
                         if let Some(rtt) = player.probes.rtt(now) {
                             path.rtt = rtt;
                         }
-                        if !path.rtt.is_zero() {
+                        // A queue delays the viewer's reports but they keep coming; a radio gap stops
+                        // them. The late answers after one are no queue, and pausing for them only
+                        // made the freeze longer. Past `LONG_SILENCE` the video may well pile up.
+                        let gap = silent && waited < LONG_SILENCE || player.probes.unsettled(now);
+                        if !path.rtt.is_zero() && !gap {
                             track_min_rtt(&mut player.min_rtt, &mut player.rtt_window, path.rtt, now);
                         }
                         let base = player.min_rtt.unwrap_or(path.rtt);
                         player.sent.push(now, elapsed, packets * WIRE_PACKET_BITS);
                         // The viewer's report counts video that left a base round trip before
                         // the report arrived.
-                        let waited = player.received_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
                         let sent_bps = player.sent.rate(now, elapsed, base + waited);
+                        // A relay path judges its loss itself.
+                        player.radio_loss = if radio && path.estimate.is_none() { player.average_loss } else { 0.0 };
                         let report = LinkReport {
                             rtt: path.rtt,
                             base_rtt: base,
-                            received_bps: player.received_bps,
+                            received_bps: player.received_bps.map(|bps| without_loss(bps, player.radio_loss)),
                             sent_bps: Some(sent_bps),
                         }
                         .without_foreign_delay(player.drain.foreign_delay(now));
-                        let queue = player.estimate.update(elapsed, &report);
+                        let queue = if gap { None } else { player.estimate.update(elapsed, &report) };
                         let probe = player.probes.fresh.take().map(|(rtt, at)| (rtt.saturating_sub(base), at));
                         let pause = player.drain.update(now, queue, probe);
-                        player.report = (!path.rtt.is_zero()).then_some(report);
+                        player.report = (!path.rtt.is_zero() && !gap).then_some(report);
                         player.queue = queue;
                         player.path = Some(path);
-                        (pause, player.probes.stamp())
+                        (pause, player.probes.stamp(), player.radio_loss)
                     };
+                    link.update_radio_loss(radio_loss);
                     if pause && !draining {
                         tracing::info!(slot = index, "pausing video while the link's queue empties");
                         link.pause_video();
+                        last_pause = Some(now);
                         waiting_for_keyframe = true;
                     }
                     draining = pause;
-                    if waiting_for_keyframe && !draining && !link.keyframe_in_flight() {
+                    // A viewer that can't be heard can't ask for a keyframe either, and one lost
+                    // frame would freeze its picture until it is.
+                    let unasked = silent && last_pli.is_none_or(|at| at.elapsed() >= UNASKED_KEYFRAME);
+                    if (waiting_for_keyframe || unasked) && !draining && !link.keyframe_in_flight() {
                         self.request_idr(&mut last_pli);
                     }
                     link.send(ControlMessage::Ping { client_ts_us: stamp }.encode_datagram()?).await?;
@@ -953,6 +1049,7 @@ impl Room {
                     mut display,
                     display_switch,
                     name,
+                    sound,
                 } => {
                     let mut renamed = false;
                     let wants_screens = {
@@ -965,6 +1062,7 @@ impl Room {
                             display.hevc_444 = false;
                         }
                         player.display = display;
+                        player.sound = sound;
                         if let Some(name) = name.as_deref().and_then(crate::protocol::guest_name) {
                             renamed = player.name.as_ref() != Some(&name);
                             player.name = Some(name);
@@ -993,9 +1091,13 @@ impl Room {
                     let mut slots = self.state.0.slots.lock().unwrap();
                     let player = slots[slot].as_mut().unwrap();
                     player.remote_loss = loss_pct;
+                    player.average_loss = steady_loss(player.average_loss, loss_pct);
                     // 0 means the viewer does not report it (before 7.0), not that nothing arrived.
                     player.received_bps = (received_bps != 0).then_some(received_bps);
-                    player.received_at = Some(Instant::now());
+                    let now = Instant::now();
+                    if player.received_at.replace(now).is_some_and(|at| now.duration_since(at) >= SILENT) {
+                        player.probes.restart(now);
+                    }
                 }
                 ControlMessage::Disconnect { .. } => bail!("Viewer disconnected"),
                 message @ ControlMessage::ReconnectGamepad => {
@@ -1110,14 +1212,20 @@ fn track_min_rtt(min: &mut Option<Duration>, window: &mut Option<RttWindow>, rtt
     }
 }
 
-/// AV1 comes last: only a host that chose it in its settings moves it to the front.
+/// AV1, H.265, H.264, leaving out what the viewer or its link can't take. A viewer whose own
+/// player can't decode AV1 names it last, and it stays there for a host that picked AV1.
 fn supported_codecs(offered: Vec<VideoCodec>, av1: bool) -> Vec<VideoCodec> {
     let mut codecs = Vec::with_capacity(3);
+    let av1 = av1 && offered.contains(&VideoCodec::Av1);
+    let first = offered.first() == Some(&VideoCodec::Av1);
+    if av1 && first {
+        codecs.push(VideoCodec::Av1);
+    }
     if offered.contains(&VideoCodec::Hevc) {
         codecs.push(VideoCodec::Hevc);
     }
     codecs.push(VideoCodec::H264);
-    if av1 && offered.contains(&VideoCodec::Av1) {
+    if av1 && !first {
         codecs.push(VideoCodec::Av1);
     }
     codecs
@@ -1204,14 +1312,32 @@ pub(crate) async fn run_host(
         state,
         config,
         frames,
-        audio: broadcast::channel(8).0,
+        audio: broadcast::channel(64).0,
         events: events.clone(),
         region,
     };
     let router = Router::builder(endpoint).accept(ALPN, room.clone()).spawn();
+    let mut browsers = room.state.0.browsers_rx.lock().unwrap().take();
+    let mut browser_guests = tokio::task::JoinSet::new();
+    let guests = room.audio.clone();
+    // On a thread of its own, which ends with the sound: packing takes more stack than a network
+    // thread has to spare, and never holds the picture up there.
+    std::thread::Builder::new().name("vmax-sound".into()).spawn(move || {
+        crate::transport::raise_thread_priority();
+        let mut compressor = sound::Compressor::default();
+        while let Some(packet) = audio.blocking_recv() {
+            let small = compressor.add(&packet, crate::audio::sound_kbps());
+            let _ = guests.send(packet);
+            if let Some(small) = small {
+                let _ = guests.send(small);
+            }
+        }
+    })?;
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     let mut previous = None;
     let mut previous_rate = room.config.initial_bitrate_bps;
+    // A full link drops packets too; those say nothing the brake does not know already.
+    let queue_grows = |link: Option<LinkReport>, queue| link.is_some_and(|link| link.congested(queue));
     // Viewers are told the host's target, so their diagnostics can tell a calm screen that
     // needs few bits from a host that is holding the rate down.
     let mut told_viewers = 0usize;
@@ -1223,7 +1349,10 @@ pub(crate) async fn run_host(
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
-            Some(packet) = audio.recv() => { let _ = room.audio.send(packet); }
+            Some(stream) = async { browsers.as_mut()?.recv().await }, if browser_guests.len() < MAX_BROWSER_CONNECTIONS => {
+                browser_guests.spawn(room.clone().browser(stream, shutdown.clone()));
+            }
+            Some(_) = browser_guests.join_next() => {}
             Some(message) = controls.recv() => {
                 for player in room.state.0.slots.lock().unwrap().iter().flatten() {
                     let _ = player.control.try_send(message.clone());
@@ -1245,8 +1374,10 @@ pub(crate) async fn run_host(
                     let hevc = slots.iter().flatten().filter(|peer| peer.active)
                         .all(|peer| peer.codecs.contains(&VideoCodec::Hevc));
                     let mut codecs = if hevc { vec![VideoCodec::Hevc, VideoCodec::H264] } else { vec![VideoCodec::H264] };
-                    if count > 0 && slots.iter().flatten().filter(|peer| peer.active).all(|peer| peer.codecs.contains(&VideoCodec::Av1)) {
-                        codecs.push(VideoCodec::Av1);
+                    let every = |test: fn(&Player) -> bool| slots.iter().flatten().filter(|peer| peer.active).all(test);
+                    if count > 0 && every(|peer| peer.codecs.contains(&VideoCodec::Av1)) {
+                        let first = every(|peer| peer.codecs.first() == Some(&VideoCodec::Av1));
+                        codecs.insert(if first { 0 } else { codecs.len() }, VideoCodec::Av1);
                     }
                     let mut ceiling = room.ceiling(&slots);
                     // Fixed never lowers the picture for the link: only the pause answers a queue.
@@ -1264,7 +1395,7 @@ pub(crate) async fn run_host(
                             // swings by 20 to 40 ms on 5G and Wi-Fi with no queue at all, and
                             // reading that as congestion held the rate at a few Mbps. A real
                             // queue shows in `LinkReport::congested` below.
-                            path.loss > REPAIRED_LOSS_PCT
+                            path.loss > REPAIRED_LOSS_PCT && peer.radio_loss == 0.0
                             || path.estimate.is_some_and(|estimate| estimate < previous_rate * 9 / 10)
                         })
                     });
@@ -1275,10 +1406,11 @@ pub(crate) async fn run_host(
                     };
                     let link = LinkReport::worst(slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.report));
                     let queue = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.queue).max();
-                    let congested = congested || link.is_some_and(|link| link.congested(queue));
+                    let congested = congested || queue_grows(link, queue);
                     // A relay path's own estimate already reacts to loss.
                     let loss = slots.iter().flatten().filter(|peer| peer.active).filter_map(|peer| peer.path)
                         .filter(|path| path.estimate.is_none()).map(|path| path.loss).fold(0.0, f64::max);
+                    let loss = if queue_grows(link, queue) { 0.0 } else { loss };
                     (count, path, codecs, ceiling, congested, display, link, queue, fixed, loss)
                 };
                 let new_phase = if count == 0 { ConnectionPhase::WaitingForPeer } else { ConnectionPhase::Connected };
@@ -1289,7 +1421,13 @@ pub(crate) async fn run_host(
                 } else if let Some(cap) = loss_probe.cap(Instant::now(), loss, previous_rate, sent_bits) {
                     ceiling = ceiling.min(cap);
                 }
-                let rate = if count == 0 || fixed { ceiling } else {
+                room.state.0.radio_loss.store(loss_probe.radio_loss(Instant::now()), Ordering::Relaxed);
+                if count == 0 {
+                    // The next guest may be on a very different link.
+                    abr = StreamRate::default();
+                }
+                abr.note_sent(sent_bits, link);
+                let rate = if fixed { ceiling } else if count == 0 { ceiling.min(START_BITRATE_BPS) } else {
                     let now = Instant::now();
                     match abr.brake(now, previous_rate, ceiling, link, queue) {
                         Some(rate) => {
@@ -1314,7 +1452,7 @@ pub(crate) async fn run_host(
                 if count > 0 && (previous_codecs != codecs || previous_display != display) {
                     previous_codecs = codecs.clone();
                     previous_display = display;
-                    let _ = events.send(NetworkEvent::ControlReceived(ControlMessage::ClientCapabilities { preferred_codecs: codecs, display, display_switch: false, name: None }));
+                    let _ = events.send(NetworkEvent::ControlReceived(ControlMessage::ClientCapabilities { preferred_codecs: codecs, display, display_switch: false, name: None, sound: 0 }));
                 } else if count == 0 {
                     previous_codecs.clear();
                     previous_display = None;
@@ -1343,6 +1481,8 @@ pub(crate) async fn run_host(
             }
         }
     }
+    // Browser guests are told first; whatever still runs after that ends with this function.
+    let _ = tokio::time::timeout(Duration::from_millis(500), async { while browser_guests.join_next().await.is_some() {} }).await;
     let _ = router.shutdown().await;
     set_phase(ConnectionPhase::Disconnected, &telemetry, &events).await;
     Ok(())
@@ -1547,9 +1687,10 @@ async fn client_stream<T: StreamTransport>(
     // The ping shown to the player. The transport's own RTT is smoothed over seconds, so
     // after a hiccup it kept showing seconds of ping long after the stream was fine again.
     let mut probes = Probes::default();
+    let mut unpacker = sound::Unpacker::default();
     let mut relative_motion = motion::History::default();
     let mut motion_replay: Option<(Instant, Bytes)> = None;
-    // The pointer's last position, until a click made sure it arrived.
+    // The mouse's last movement, until a click made sure it arrived.
     let mut pointer: Option<Bytes> = None;
     loop {
         repeated &= waiting;
@@ -1589,7 +1730,9 @@ async fn client_stream<T: StreamTransport>(
                     match bytes.first().and_then(|tag| ChannelId::try_from(*tag).ok()) {
                         Some(ChannelId::Audio) => if let Ok(packet) = AudioPacket::decode(&bytes) {
                             audio += 1;
-                            let _ = events.send(NetworkEvent::AudioPacketReceived(packet));
+                            for packet in unpacker.unpack(packet) {
+                                let _ = events.send(NetworkEvent::AudioPacketReceived(packet));
+                            }
                         },
                         Some(ChannelId::Haptics) => if let Some(rumble) = crate::haptics::Rumble::decode(&bytes) {
                             let _ = events.send(NetworkEvent::RumbleReceived(rumble));
@@ -1613,13 +1756,13 @@ async fn client_stream<T: StreamTransport>(
             },
             Some(bytes) = social.recv() => link.send(bytes).await?,
             Some(packet) = input.recv() => {
-                // Positions may be lost on the way, clicks are not: a click whose position was
-                // lost landed wherever the pointer was before.
+                // Movement may be lost on the way, clicks are not: a click whose movement was
+                // lost landed, or a shot went, wherever the mouse was before.
                 let click = matches!(packet.event, InputEvent::MouseButton { .. } | InputEvent::MouseWheel { .. });
                 if click && let Some(position) = pointer.take() {
                     link.send_in_order(position).await?;
                 }
-                let moved = matches!(packet.event, InputEvent::MouseMoveAbs { .. });
+                let moved = packet.is_high_frequency_motion();
                 let replay = motion::relative(&packet)
                     || matches!(packet.event, crate::protocol::InputEvent::GamepadState { .. });
                 let bytes = relative_motion.encode(packet);
@@ -1702,7 +1845,14 @@ async fn client_stream<T: StreamTransport>(
 }
 
 fn report_path(snapshot: &mut NetworkTelemetry, path: Option<Path>) {
-    snapshot.connection_path = path.map(|path| path.kind);
+    snapshot.connection_path = path.map(|path| match (path.kind, path.address) {
+        (kind @ (ConnectionPath::Relay | ConnectionPath::Turn), _) | (kind, None) => kind,
+        (kind, Some(address)) => match (crate::stun::reach(address.ip()), kind) {
+            (crate::stun::Reach::Mesh, _) => ConnectionPath::DirectMesh,
+            (crate::stun::Reach::Lan, ConnectionPath::DirectInternet) => ConnectionPath::DirectLan,
+            _ => kind,
+        },
+    });
     snapshot.active_peer_addr = path.and_then(|path| path.address);
     snapshot.rtt_ms = path.map_or(0.0, |path| path.rtt.as_secs_f64() * 1000.0);
     snapshot.packet_loss_pct = path.map_or(0.0, |path| path.loss);
@@ -1726,6 +1876,25 @@ fn bitrate_decision(rate: u32, path: Option<Path>) -> BitrateDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_answers_from_a_gap_in_the_link_are_not_a_queue() {
+        let mut probes = Probes::default();
+        let old = probes.stamp();
+        std::thread::sleep(Duration::from_millis(5));
+        let heard_again = Instant::now();
+        probes.restart(heard_again);
+        probes.answer(old);
+        assert!(probes.fresh.is_none() && probes.unsettled(heard_again));
+        // Answers that stay away afterwards are a queue again.
+        probes.stamp();
+        probes.stamp();
+        assert!(probes.rtt(heard_again + Duration::from_secs(2)) > Some(Duration::from_secs(1)));
+        assert!(!probes.unsettled(heard_again + SILENT));
+        let new = probes.stamp();
+        probes.answer(new);
+        assert!(probes.fresh.is_some() && !probes.unsettled(heard_again));
+    }
 
     #[tokio::test]
     async fn a_viewer_that_gave_up_does_not_block_the_next_one() {
@@ -1796,9 +1965,11 @@ mod tests {
     }
 
     #[test]
-    fn av1_is_offered_last_and_only_where_the_link_carries_it() {
+    fn av1_goes_first_unless_the_viewer_or_the_link_says_no() {
         use VideoCodec::{Av1, H264, Hevc};
-        assert_eq!(supported_codecs(vec![Av1, Hevc, H264], true), [Hevc, H264, Av1]);
+        assert_eq!(supported_codecs(vec![Av1, Hevc, H264], true), [Av1, Hevc, H264]);
+        assert_eq!(supported_codecs(vec![Hevc, H264, Av1], true), [Hevc, H264, Av1]);
+        assert_eq!(supported_codecs(vec![Av1, H264], true), [Av1, H264]);
         assert_eq!(supported_codecs(vec![Av1, Hevc, H264], false), [Hevc, H264]);
     }
 
@@ -2005,7 +2176,7 @@ mod tests {
             connected(&mut rtc).await;
             assert!(matches!(
                 rtc.telemetry.lock().await.connection_path,
-                Some(ConnectionPath::DirectInternet | ConnectionPath::Relay | ConnectionPath::Turn)
+                Some(ConnectionPath::DirectLan | ConnectionPath::DirectInternet | ConnectionPath::Relay | ConnectionPath::Turn)
             ));
             while host.telemetry.lock().await.active_players != 2 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -2079,6 +2250,31 @@ mod tests {
                     }
                 }
             }
+            // Viewers that say so get compressed sound on every kind of link, older ones plain.
+            for index in [0, 3] {
+                viewers[index].tx.control_tx.try_send(ControlMessage::ClientCapabilities {
+                    preferred_codecs: vec![VideoCodec::H264], display: None, display_switch: false, name: None, sound: sound::OPUS_COPIES,
+                }).unwrap();
+            }
+            let microphone = host.tx.audio_tx.clone();
+            let playing = tokio::spawn(async move {
+                for seq in 0.. {
+                    let header = crate::protocol::AudioPacketHeader { codec: crate::protocol::AudioCodec::PcmI16 as u8, flags: 0, channels: 2, seq, timestamp_us: u64::from(seq) * 5_000 };
+                    let _ = microphone.send(AudioPacket { header, payload: Bytes::from(vec![0; 960]) }).await;
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            for (index, codec) in [(0, crate::protocol::AudioCodec::Opus), (1, crate::protocol::AudioCodec::PcmI16), (3, crate::protocol::AudioCodec::Opus)] {
+                let (mut run, mut last) = (0, None);
+                while run < 20 {
+                    if let NetworkEvent::AudioPacketReceived(packet) = viewers[index].event_rx.recv().await.unwrap() {
+                        let follows = last.is_some_and(|last: u32| last + 1 == packet.header.seq);
+                        run = if follows && packet.header.codec == codec as u8 { run + 1 } else { 0 };
+                        last = Some(packet.header.seq);
+                    }
+                }
+            }
+            playing.abort();
             viewers[2]
                 .tx
                 .input_tx

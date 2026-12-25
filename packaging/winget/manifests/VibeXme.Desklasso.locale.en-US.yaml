@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+PackageIdentifier: VibeXme.Desklasso
+PackageVersion: "{{version}}"
+PackageLocale: en-US
+Publisher: VibeXme
+PublisherUrl: https://github.com/VibeXme
+PublisherSupportUrl: https://github.com/VibeXme/Desklasso/issues
+PrivacyUrl: https://github.com/VibeXme/Desklasso/blob/main/PRIVACY.md
+PackageName: Desklasso
+PackageUrl: https://vibexme.github.io/Desklasso/
+License: Proprietary (free to use)
+LicenseUrl: https://github.com/VibeXme/Desklasso/blob/main/LICENSE.md
+Copyright: Copyright (c) 2026 VibeXme
+ShortDescription: Free remote desktop and PC game streaming, directly between two devices.
+Moniker: desklasso
+Tags:
+  - game-streaming
+  - remote-desktop
+  - remote-play
+  - screen-sharing
+ReleaseNotesUrl: https://github.com/VibeXme/Desklasso/releases/tag/v{{version}}
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

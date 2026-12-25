@@ -6,11 +6,15 @@
 //! shortcut: beside a real monitor it is a second, empty desktop until the user makes it the main
 //! screen once in Windows' display settings, which Windows then remembers.
 
-/// "missing" without the driver, else "on" or "off".
+/// "missing" without the driver, "locked" while Desklasso may not switch it, else "on" or "off".
 #[tauri::command]
 pub async fn virtual_display() -> Result<&'static str, String> {
     #[cfg(target_os = "windows")]
-    return tauri::async_runtime::spawn_blocking(|| win::device(|_, on| Ok(if on { "on" } else { "off" })))
+    return tauri::async_runtime::spawn_blocking(|| win::device(|_, on| Ok(match on {
+        _ if !unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool() => "locked",
+        true => "on",
+        false => "off",
+    })))
         .await
         .map_err(|error| error.to_string())?
         .map(|state| state.unwrap_or("missing"));
@@ -138,7 +142,7 @@ mod win {
 
     /// What this run of Desklasso changed about the screens, for the next one if this one crashes.
     fn note() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("ProgramData")?).join("VmaX").join("screens-changed.txt"))
+        Some(PathBuf::from(std::env::var_os("ProgramData")?).join("Desklasso").join("screens-changed.txt"))
     }
 
     fn remember(line: &str, on: bool) {

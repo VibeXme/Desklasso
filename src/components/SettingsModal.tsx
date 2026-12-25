@@ -47,6 +47,8 @@ interface RelaySecretsStatus {
 }
 
 import { AdminPrompts } from "./AdminPrompts";
+import { DiagnosticsButtons, appReport } from "./DiagnosticsButtons";
+import { LatencyTest } from "./LatencyTest";
 import { SoundDevices } from "./SoundDevices";
 
 interface SettingsModalProps {
@@ -91,7 +93,7 @@ const CATEGORY_GROUPS: readonly {
   { title: "Desklasso", items: [
     { id: "general", label: "General", about: "Updates and how Desklasso starts.", icon: Settings },
     { id: "customization", label: "Appearance", about: "Pick a look for Desklasso.", icon: Palette },
-    { id: "account", label: "Account", about: "Sign in to find your own devices.", icon: CircleUser },
+    { id: "account", label: "Account", about: "Your sign-in, your picture and your own devices.", icon: CircleUser },
   ] },
   { title: "Streaming", items: [
     { id: "video", label: "Video", about: "What this device sends when it hosts.", icon: Monitor },
@@ -304,6 +306,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const desktop = !/Android|iPhone|iPad/i.test(navigator.userAgent);
   const [presetName, setPresetName] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
   const activePreset = presets.find((preset) => preset.id === activePresetId) ?? null;
   const [autostart, setAutostart] = useState(false);
   const [autostartError, setAutostartError] = useState("");
@@ -667,7 +670,7 @@ export function SettingsModal({
                 <SettingGroup title="Picture">
                   <SettingRow
                     title="Resolution"
-                    hint="Target capture and display canvas size"
+                    hint="The largest picture this device sends."
                   >
                     <SelectControl
                       id="vmax-resolution"
@@ -909,6 +912,17 @@ export function SettingsModal({
                       <span className="text-sm text-[var(--vmax-text)]">{graphicsCaps?.effective ?? "—"}</span>
                     </SettingRow>
                   )}
+                  <SettingRow title="Smoothness" hint="Smoothest hides most stutters on weak Wi-Fi and mobile data, but controls react later.">
+                    <SelectControl
+                      id="vmax-smoothness"
+                      ariaLabel="Smoothness"
+                      value={config.customization.smoothest ? "smoothest" : "fastest"}
+                      options={[
+                        { value: "fastest", label: "Fast controls" },
+                        { value: "smoothest", label: "Smoothest picture" },
+                      ]}
+                      onChangeValue={(value) => onUpdateCustomization({ smoothest: value === "smoothest" })} />
+                  </SettingRow>
                   <SettingRow title="Viewer sharpening" hint="Sharpens the picture on this device. 0% turns it off.">
                     <div className="flex items-center gap-2 text-xs text-[var(--vmax-text)]">
                       <input type="range" aria-label="Viewer sharpening" min={0} max={100} step={5}
@@ -1360,7 +1374,7 @@ export function SettingsModal({
                         </button>
                       )}
                     </div>
-                    <p className="mt-2 text-xs text-[var(--vmax-muted)]">Run vmax-relay udp --secret TOKEN on any free VPS. See deploy/udp-relay/README.md.</p>
+                    <p className="mt-2 text-xs text-[var(--vmax-muted)]">Run desklasso-relay udp --secret TOKEN on any free VPS. See deploy/udp-relay/README.md.</p>
                   </section>
 
                   {relayError && <p role="alert" className="vmax-error text-xs">{relayError}</p>}
@@ -1427,6 +1441,15 @@ export function SettingsModal({
                 )}
               </>
             )}
+            {activeTab === "general" && (
+              <SettingGroup title="Troubleshoot">
+                <div className="grid gap-3 px-4 py-3">
+                  <p className="text-xs text-[var(--vmax-muted)]">For a GitHub issue. Addresses, invites and names are left out.</p>
+                  <DiagnosticsButtons build={() => appReport()} />
+                  {pcHost && <LatencyTest />}
+                </div>
+              </SettingGroup>
+            )}
             {activeTab === "customization" && appearancePanel}
             {activeTab === "account" && accountPanel}
           </div>
@@ -1436,11 +1459,15 @@ export function SettingsModal({
         <div className="vmax-settings-footer shrink-0 flex items-center justify-between gap-3 border-t border-[var(--vmax-glass-edge)] bg-[var(--vmax-surface)]/80 px-4 sm:px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
-            onClick={onReset}
+            onClick={() => {
+              setConfirmReset(!confirmReset);
+              if (confirmReset) onReset();
+            }}
+            onBlur={() => setConfirmReset(false)}
             className="vmax-secondary vmax-danger-button"
           >
             <RotateCcw className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-            <span>Reset all settings</span>
+            <span>{confirmReset ? "Press again to reset" : "Reset all settings"}</span>
           </button>
 
           <button

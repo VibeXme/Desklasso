@@ -1,0 +1,22 @@
+[Unit]
+Description=Desklasso relay for encrypted streams
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# VMAX_UDP_RELAY_SECRET=..., and if wanted VMAX_UDP_RELAY_BIND=... and VMAX_UDP_RELAY_MAX_MBPS=...
+EnvironmentFile=/etc/desklasso-relay.env
+ExecStart=/usr/local/bin/desklasso-relay udp
+Restart=always
+RestartSec=2
+DynamicUser=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

@@ -292,7 +292,7 @@ export function FriendsPage(props: FriendsPageProps) {
                     return (
                       <div className="vmax-device-row" key={computer.id} data-state={computer.state}>
                         <Monitor size={18} aria-hidden="true" />
-                        <span><b>{computer.name}</b><small>{computer.platform ? `${computer.platform} · ` : ""}
+                        <span><b>{computer.name}</b><small>{computer.platform ? `${computer.platform[0].toUpperCase()}${computer.platform.slice(1)} · ` : ""}
                           {computer.state === "hosting" ? `Hosting · ${computer.players}/4 players` : computer.state === "ready" ? (computer.invite ? "Ready" : "Online") : `Offline · ${ago(computer.updated)}`}
                         </small></span>
                         {isWaiting ? (

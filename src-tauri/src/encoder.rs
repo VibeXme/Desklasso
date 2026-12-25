@@ -222,7 +222,7 @@ pub mod win {
         data4: [u8; 8],
     }
 
-    fn preset_p4_guid() -> mini_nvcodec::nvenc_sys::GUID {
+    pub(crate) fn preset_p4_guid() -> mini_nvcodec::nvenc_sys::GUID {
         let raw = RawGuid {
             data1: 0x90a7_b826,
             data2: 0xdf06,
@@ -421,6 +421,26 @@ pub mod win {
         }
 
         Err("no hardware or software video encoder could initialize".to_string())
+    }
+
+    /// The video encoders in this PC's graphics cards, such as "NVENC H.265".
+    pub fn hardware_encoders() -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        for gpu in list_gpus() {
+            let family = match gpu.vendor_id {
+                NVIDIA_VENDOR_ID => "NVENC",
+                0x1002 => "AMF",
+                0x8086 => "Quick Sync",
+                _ => "Media Foundation",
+            };
+            for (codec, name) in [(VideoCodec::Av1, "AV1"), (VideoCodec::Hevc, "H.265"), (VideoCodec::H264, "H.264")] {
+                let name = format!("{family} {name}");
+                if !found.contains(&name) && MftVideoEncoder::candidates(codec, false, Some(&gpu)).is_ok_and(|list| !list.is_empty()) {
+                    found.push(name);
+                }
+            }
+        }
+        found
     }
 
     #[derive(Clone)]

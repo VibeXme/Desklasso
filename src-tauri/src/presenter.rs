@@ -15,7 +15,13 @@
 // Windows and Linux (native_client*.rs) and the simulations use this; other targets build it for the tests.
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+/// The viewer's "Smoothest" choice: hide even a single long stall, for more delay.
+pub(crate) static SMOOTHEST: AtomicBool = AtomicBool::new(false);
 
 /// Adaptive playout buffer: maps the host's frame timestamps onto local time and
 /// holds each frame until `host time + fastest transit + jitter buffer`.
@@ -27,13 +33,15 @@ pub(crate) struct Playout {
     lateness: [u32; Self::WINDOW],
     next: usize,
     filled: usize,
-    /// Worst lateness in each of the last `SECONDS` seconds of host time, and which second it is.
-    peaks: [u32; Self::SECONDS],
-    peak_second: [u64; Self::SECONDS],
+    /// Worst lateness in each of the last `LONG_SECONDS` seconds of host time, and which second it is.
+    peaks: [u32; Self::LONG_SECONDS],
+    peak_second: [u64; Self::LONG_SECONDS],
     /// Delay in use; follows `delay_us` gradually.
     applied_us: u32,
     /// Frames until the start of a stream is over.
     starting: u32,
+    /// [`SMOOTHEST`], read again with every frame.
+    pub(crate) smoothest: bool,
 }
 
 impl Playout {
@@ -42,10 +50,14 @@ impl Playout {
     /// Most delay added on a bad link; beyond this the latency costs more than a hitch.
     /// A lost packet's resend lands 65 to 90 ms late on crowded 2.4 GHz Wi-Fi (`freezes_on_wifi`).
     pub(crate) const MAX_DELAY_US: u32 = 100_000;
+    /// The same with [`SMOOTHEST`]: long enough for a second resend on a 100 ms link.
+    const SMOOTHEST_US: u32 = 250_000;
     /// Frames remembered for the percentile: ~8 s at 60 FPS.
     const WINDOW: usize = 512;
     /// Stalls are counted per second of host time, so 120 FPS sees the same ones as 60.
     const SECONDS: usize = 8;
+    /// [`SMOOTHEST`] remembers them longer.
+    const LONG_SECONDS: usize = 30;
     /// Consecutive late frames that mean the path itself got slower.
     const MOVED: usize = 64;
     /// Occasional lateness under half a 60 Hz frame is not visible, so it earns no delay.
@@ -63,10 +75,11 @@ impl Playout {
             lateness: [0; Self::WINDOW],
             next: 0,
             filled: 0,
-            peaks: [0; Self::SECONDS],
-            peak_second: [u64::MAX; Self::SECONDS],
+            peaks: [0; Self::LONG_SECONDS],
+            peak_second: [u64::MAX; Self::LONG_SECONDS],
             applied_us: 0,
             starting: Self::START,
+            smoothest: SMOOTHEST.load(Ordering::Relaxed),
         }
     }
 
@@ -91,7 +104,7 @@ impl Playout {
         self.filled = (self.filled + 1).min(self.lateness.len());
         self.starting = self.starting.saturating_sub(1);
         let second = sent_us / 1_000_000;
-        let slot = (second % Self::SECONDS as u64) as usize;
+        let slot = (second % Self::LONG_SECONDS as u64) as usize;
         if self.peak_second[slot] != second {
             self.peak_second[slot] = second;
             self.peaks[slot] = 0;
@@ -117,7 +130,7 @@ impl Playout {
     /// or skip a picture. Call once per frame.
     pub(crate) fn next_delay(&mut self) -> u32 {
         let target = self.delay_us();
-        let step = if self.starting > 0 { 4_000 } else { 1_000 };
+        let step = if self.starting > 0 || self.smoothest { 4_000 } else { 1_000 };
         self.applied_us = if target > self.applied_us {
             (self.applied_us + step).min(target)
         } else {
@@ -133,6 +146,10 @@ impl Playout {
     /// on crowded 2.4 GHz, for 13 to 20 ms more delay there and none on a clean link.
     /// A single stall still costs nothing.
     pub(crate) fn delay_us(&self) -> u32 {
+        if self.smoothest {
+            let worst = self.worst_two(Self::LONG_SECONDS)[0];
+            return if worst > Self::VISIBLE_US { (worst + Self::MARGIN_US).min(Self::SMOOTHEST_US) } else { 0 };
+        }
         if self.starting > 0 && self.filled >= 4 {
             let worst = self.lateness[..self.filled].iter().copied().max().unwrap_or(0);
             if worst > Self::VISIBLE_US {
@@ -146,19 +163,26 @@ impl Playout {
         let recent = &mut sorted[..self.filled];
         recent.sort_unstable();
         let p95 = recent[(self.filled * 95).div_ceil(100) - 1];
-        let mut peaks = self.peaks;
-        peaks.sort_unstable_by(|a, b| b.cmp(a));
-        let recurring = peaks[1];
+        let recurring = self.worst_two(Self::SECONDS)[1];
         if recurring > Self::VISIBLE_US {
             return (recurring + Self::MARGIN_US).min(Self::MAX_DELAY_US);
         }
         if p95 <= Self::CLEAN_US { 0 } else { p95.min(Self::MAX_DELAY_US) }
     }
 
+    /// The two worst peaks of the last `seconds` seconds, worst first.
+    fn worst_two(&self, seconds: usize) -> [u32; 2] {
+        let known = || self.peak_second.iter().zip(&self.peaks).filter(|(second, _)| **second != u64::MAX);
+        let newest = known().map(|(second, _)| *second).max().unwrap_or(0);
+        known().filter(|(second, _)| **second + seconds as u64 > newest).fold([0, 0], |[first, next], (_, &peak)| {
+            if peak > first { [peak, first] } else { [first, next.max(peak)] }
+        })
+    }
+
     /// How long until a frame sent at `sent_us` is due, or `None` if it is due now.
     pub(crate) fn wait(&self, sent_us: u64, delay_us: u32) -> Option<Duration> {
         let left = self.due_us(sent_us, delay_us)? - self.now_us(Instant::now());
-        (left > 0).then(|| Duration::from_micros(left.min(i64::from(Self::MAX_DELAY_US)) as u64))
+        (left > 0).then(|| Duration::from_micros(left.min(i64::from(Self::SMOOTHEST_US)) as u64))
     }
 
     /// When a frame sent at `sent_us` is due, in µs since `origin`.
@@ -266,6 +290,7 @@ impl Pace {
     /// `next_sent` is the host time of the frame waiting behind it.
     pub(crate) fn hold(&mut self, now: Instant, arrival: Instant, sent_us: u64, next_sent: Option<u64>) -> Duration {
         self.playout.observe(arrival, sent_us);
+        self.playout.smoothest = SMOOTHEST.load(Ordering::Relaxed);
         let delay = self.playout.next_delay();
         self.interval_us = frame_interval(self.interval_us, self.previous_sent.replace(sent_us), sent_us);
         let now = self.playout.now_us(now);
@@ -283,7 +308,7 @@ impl Pace {
             self.released_us = slot;
             slot
         };
-        let longest = i64::from(Playout::MAX_DELAY_US) + self.interval_us;
+        let longest = i64::from(Playout::SMOOTHEST_US) + self.interval_us;
         Duration::from_micros((release - now).clamp(0, longest) as u64)
     }
 }
@@ -350,6 +375,24 @@ mod playout_tests {
             .collect();
         let (hitches, _) = replay_playout(&frames, Duration::from_micros(16_667));
         assert!(hitches <= 1, "{hitches} hitches: only the first stall may show");
+    }
+
+    #[test]
+    fn smoothest_covers_a_single_long_stall_and_a_clean_link_stays_fast() {
+        let start = Instant::now();
+        let delay = |smoothest, stall: u64| {
+            let mut playout = Playout { origin: start, smoothest, ..Playout::new() };
+            // 20 s with one stall after 5 s.
+            for i in 0..1_200u64 {
+                let late = if i == 300 { stall } else { 0 };
+                playout.observe(start + Duration::from_micros(i * 16_667 + late), i * 16_667);
+                playout.next_delay();
+            }
+            playout.next_delay()
+        };
+        assert!((150_000..=250_000).contains(&delay(true, 150_000)));
+        assert!(delay(false, 150_000) < 20_000);
+        assert_eq!(delay(true, 0), 0);
     }
 
     #[test]
@@ -726,6 +769,10 @@ pub(crate) mod screen_sim {
         AndroidRelease,
         /// [`Cadence`]: late frames on consecutive refreshes, one drop in four to catch up.
         Cadence,
+        /// The same with [`SMOOTHEST`].
+        Smoothest,
+        /// The same with the 50 ms Android had up to 8.1.
+        Cadence50,
         /// 7.4.0 on Linux: every frame at once; the sink draws the newest at each refresh.
         LinuxNow,
         /// [`Pace`] in front of the same sink.
@@ -758,7 +805,7 @@ pub(crate) mod screen_sim {
         let origin = Instant::now();
         let at = |us: i64| origin + Duration::from_micros(us.max(0) as u64);
         let vsync_after = |t: i64| (t + refresh - 1).div_euclid(refresh) * refresh;
-        let mut playout = Playout { origin, ..Playout::new() };
+        let mut playout = Playout { origin, smoothest: rule == Rule::Smoothest, ..Playout::new() };
         let mut cadence = Cadence::default();
         let mut pace = Pace { playout: Playout { origin, ..Playout::new() }, ..Pace::new() };
         let mut free_at = 0i64;
@@ -792,7 +839,7 @@ pub(crate) mod screen_sim {
             playout.observe(at(now), frame.sent);
             let delay = playout.next_delay();
             // Android schedules at most three frames ahead.
-            let delay = if rule == Rule::AndroidRelease { delay.min((3 * interval) as u32) } else { delay };
+            let delay = if rule == Rule::AndroidRelease { delay.min((3 * interval) as u32) } else if rule == Rule::Cadence50 { delay.min((3 * interval).min(50_000) as u32) } else { delay };
             let due = playout.due_us(frame.sent, delay).unwrap_or(now);
             match rule {
                 Rule::AndroidRelease => {
@@ -818,7 +865,7 @@ pub(crate) mod screen_sim {
                     free_at = release;
                     queued.push((release, release, frame.sent, frame.at));
                 }
-                Rule::SkipToNewest | Rule::Cadence => {
+                Rule::SkipToNewest | Rule::Cadence | Rule::Smoothest | Rule::Cadence50 => {
                     let vsync = vsync_after(due.max(now + LATCH)).max(last_vsync + refresh);
                     let next = frames.get(index + 1);
                     let newer_ready = next.is_some_and(|next| next.at + LATCH <= vsync);
@@ -912,7 +959,7 @@ pub(crate) mod screen_sim {
                 link.name, net.delivered, net.sent, net.resent_frames, net.recoveries, net.recovering_us / 1000.0
             );
             for &hz in &displays {
-                for rule in [Rule::AndroidRelease, Rule::SkipToNewest, Rule::Cadence, Rule::LinuxNow, Rule::LinuxPace] {
+                for rule in [Rule::AndroidRelease, Rule::SkipToNewest, Rule::Cadence50, Rule::Cadence, Rule::Smoothest, Rule::LinuxNow, Rule::LinuxPace] {
                     let shown = screen(&decoded, interval, 1_000_000 / hz, rule);
                     println!("  {:>3} Hz {}", hz, line(link.name, rule, seconds, &shown));
                 }

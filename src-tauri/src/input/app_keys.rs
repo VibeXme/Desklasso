@@ -5,7 +5,7 @@
 //! shortcut: a key let go while Windows shows its secure screen is missed, so talking goes on
 //! until the key is pressed and let go again. A missed Ctrl or Alt likewise stops F6 to F8.
 use std::sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering}};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use windows::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
     System::Threading::GetCurrentThreadId,
@@ -87,8 +87,6 @@ pub fn note(scan: u32, pressed: bool) {
     if OVERLAY.load(Ordering::Relaxed) && let Some(key) = super::overlay_key(&HELD, scan, pressed) && scan != talk && let Some(app) = APP.get() {
         let app = app.clone();
         // The hook has to return at once.
-        tauri::async_runtime::spawn(async move {
-            let _ = app.emit("vmax://overlay-key", key);
-        });
+        tauri::async_runtime::spawn(async move { super::app_key(&app, key) });
     }
 }

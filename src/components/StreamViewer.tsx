@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
   type MouseEvent as ReactMouseEvent,
@@ -14,7 +15,6 @@ import { listen } from "@tauri-apps/api/event";
 import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import {
-  Activity,
   Camera,
   Circle,
   ChevronDown,
@@ -23,6 +23,8 @@ import {
   Gauge,
   Command,
   Keyboard,
+  ArrowDownUp,
+  ClipboardPaste,
   LogOut,
   Maximize,
   MessageCircle,
@@ -31,13 +33,14 @@ import {
   MousePointer2,
   Pencil,
   PictureInPicture2,
+  RotateCw,
   Settings,
   SlidersHorizontal,
   Square,
-  X,
 } from "lucide-react";
-import { nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
-import { MotionSender, RelativeMotion, countsPerUnit, lockPointer, type LockKind } from "../lib/rawMouse";
+import { ALL_SCREENS, isAllScreens, nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
+import { onePerMonitor, pointIn, unturn, unturnMotion, type Edges, type Piece } from "../lib/picture";
+import { MOUSE_SPEEDS, MotionSender, RelativeMotion, countsPerUnit, lockPointer, readMouseSpeed, type LockKind } from "../lib/rawMouse";
 import { cornerRadius } from "../lib/videoHoles";
 import {
   characterToCode,
@@ -46,6 +49,7 @@ import {
 } from "../config/scancodes";
 import {
   connectionPathLabel,
+  connectionPathWhy,
   type ConnectionPath,
   type ParsecTelemetryPayload,
   type RemoteInputPayload,
@@ -55,6 +59,7 @@ import { FramePresenter } from "../lib/framePresenter";
 import { DecoderHealth } from "../lib/decodeHealth";
 import { buildDiagnosticsReport, codecFromPipeline } from "../lib/diagnostics";
 import { DiagnosticsButtons } from "./DiagnosticsButtons";
+import { PANEL_TABS, StatsStrip, type PanelTab } from "./StatsStrip";
 import type { StreamHealth } from "../lib/streamHealth";
 import { useStreamHealth } from "../lib/useStreamHealth";
 import { sessionReport } from "../lib/streamHealth";
@@ -107,6 +112,10 @@ interface StreamViewerProps {
   settingsOpen: boolean;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  /** Monitors the window covers, in the window's own pixels. Empty while it covers one at most. */
+  monitors?: readonly Edges[];
+  /** Spreads the window over this many monitors; 0 puts it back. */
+  onSpan?: (monitors: number) => void;
   /** Complete frames received since the session started. */
   videoFramesReceived: number;
   windowModeError?: string | null;
@@ -276,14 +285,14 @@ function normalizeBinaryFrame(payload: unknown): Uint8Array | null {
 
 let inputTransitions: Promise<void> = Promise.resolve();
 
-/** `inOrder` waits for the keys and buttons before it, as a position just before a click must. */
-function dispatchRemoteInput(input: RemoteInputPayload, inOrder = input.kind === "key" || input.kind === "mouse_button") {
+/** `inOrder` waits for the keys and buttons before it, as a position just before a click must, and for `after`. */
+function dispatchRemoteInput(input: RemoteInputPayload, inOrder = input.kind === "key" || input.kind === "mouse_button", after?: Promise<void>) {
   if (!hasTauriRuntime()) {
     return Promise.resolve();
   }
   const send = () => invoke<void>("send_input_event", { input }).catch(() => {});
   if (inOrder) {
-    inputTransitions = inputTransitions.then(send);
+    inputTransitions = inputTransitions.then(() => after).then(send);
     return inputTransitions;
   }
   return send();
@@ -311,6 +320,10 @@ function savedReleaseKey(): ReleaseKey {
     : "F12";
 }
 
+/** Where each host screen goes on the canvas while every monitor shows one. */
+const piecesOf = new WeakMap<HTMLCanvasElement, Piece[]>();
+const turnOf = (canvas: HTMLCanvasElement) => Number(canvas.dataset.turn) || 0;
+
 function getVideoBounds(canvas: HTMLCanvasElement) {
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0 || canvas.width <= 0 || canvas.height <= 0) {
@@ -318,14 +331,14 @@ function getVideoBounds(canvas: HTMLCanvasElement) {
   }
 
   const containerAspect = rect.width / rect.height;
-  const videoAspect = canvas.width / canvas.height;
+  const videoAspect = turnOf(canvas) % 2 ? canvas.height / canvas.width : canvas.width / canvas.height;
 
   let drawWidth = rect.width;
   let drawHeight = rect.height;
   let offsetX = 0;
   let offsetY = 0;
 
-  if (canvas.dataset.pictureFit === "stretch") {
+  if (canvas.dataset.pictureFit === "stretch" || piecesOf.has(canvas)) {
     // The picture covers the whole canvas.
   } else if (containerAspect > videoAspect) {
     drawWidth = rect.height * videoAspect;
@@ -347,7 +360,7 @@ async function matchWindowToPicture(canvas: HTMLCanvasElement) {
   }
   const rect = canvas.getBoundingClientRect();
   if (rect.height <= 0 || canvas.height <= 0) return;
-  const aspect = canvas.width / canvas.height;
+  const aspect = turnOf(canvas) % 2 ? canvas.height / canvas.width : canvas.width / canvas.height;
   const width = Math.min(rect.width, rect.height * aspect);
   await appWindow.setSize(new LogicalSize(
     Math.round(window.innerWidth - rect.width + width),
@@ -363,18 +376,19 @@ function mapCanvasPointerNormalized(
 ): StreamPoint | null {
   const bounds = getVideoBounds(canvas);
   if (!bounds) return null;
+  const pieces = piecesOf.get(canvas);
+  if (pieces) return pointIn(pieces, clientX - bounds.rect.left, clientY - bounds.rect.top, clamp);
   const xNorm = (clientX - bounds.rect.left - bounds.x) / bounds.width;
   const yNorm = (clientY - bounds.rect.top - bounds.y) / bounds.height;
   if (!clamp && (xNorm < 0 || xNorm > 1 || yNorm < 0 || yNorm > 1)) return null;
-  return { xNorm: Math.min(1, Math.max(0, xNorm)), yNorm: Math.min(1, Math.max(0, yNorm)) };
+  return unturn({ xNorm: Math.min(1, Math.max(0, xNorm)), yNorm: Math.min(1, Math.max(0, yNorm)) }, turnOf(canvas));
 }
 
-type PanelTab = "performance" | "stream" | "controls";
-const PANEL_TABS: { id: PanelTab; label: string }[] = [
-  { id: "performance", label: "Performance" },
-  { id: "stream", label: "Stream" },
-  { id: "controls", label: "Controls" },
-];
+/** A quick action in the stream panel. */
+interface Action { label: string; short: string; icon: ReactNode; pressed?: boolean; disabled?: boolean; run: () => void }
+
+
+const NO_MONITORS: readonly Edges[] = [];
 
 export function StreamViewer({
   connected,
@@ -403,6 +417,8 @@ export function StreamViewer({
   settingsOpen,
   fullscreen,
   onToggleFullscreen,
+  monitors = NO_MONITORS,
+  onSpan,
   windowModeError,
   onOpenSettings,
   onDisconnect,
@@ -509,8 +525,7 @@ export function StreamViewer({
     };
   }, []);
 
-  const [connectionOpen, setConnectionOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState<PanelTab>("performance");
+  const [panelTab, setPanelTab] = useState<PanelTab>(touchFirst ? "controls" : "performance");
   const [gaming, setGaming] = useState(false);
   const [editingController, setEditingController] = useState(false);
   const [controllerLayout, setControllerLayout] = useState(loadControllerLayout);
@@ -630,7 +645,31 @@ export function StreamViewer({
   }, []);
 
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
+  /** Connected for a while and still no picture: offer a way on instead of an endless wait. */
+  const [noPicture, setNoPicture] = useState(false);
+  useEffect(() => {
+    setNoPicture(false);
+    if (!connected || hasFirstFrame) return;
+    const timer = window.setTimeout(() => setNoPicture(true), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [connected, hasFirstFrame]);
   const [nativeVideo, setNativeVideo] = useState(false);
+  /** Why the graphics card isn't playing the stream directly. */
+  const [nativeProblem, setNativeProblem] = useState<string | null>(null);
+  /** Quarter turns clockwise. On Android the phone's own picture turns instead. */
+  const [turn, setTurn] = useState(0);
+  const turnRef = useRef(turn);
+  turnRef.current = turn;
+  const [upright, setUpright] = useState(false);
+  /** One host screen on each monitor, once the host shows all of them. */
+  const [perMonitor, setPerMonitor] = useState(false);
+  const spanning = perMonitor && connected && nativeVideo && isAllScreens(hostScreens);
+  const spanCount = spanning ? hostScreens?.displays.length ?? 0 : 0;
+  useEffect(() => {
+    onSpan?.(spanCount);
+    return () => onSpan?.(0);
+  }, [spanCount, onSpan]);
+  useEffect(() => { if (!connected) { setPerMonitor(false); setTurn(0); } }, [connected]);
   const nativeVideoRef = useRef(false);
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
@@ -735,6 +774,17 @@ export function StreamViewer({
     };
   }, []);
 
+  useEffect(() => {
+    if (!windowsClient || !connected || nativeVideo) {
+      setNativeProblem(null);
+      return;
+    }
+    const read = () => void invoke<string | null>("native_video_problem").then(setNativeProblem).catch(() => {});
+    read();
+    const timer = window.setInterval(read, 2000);
+    return () => window.clearInterval(timer);
+  }, [windowsClient, connected, nativeVideo]);
+
   // Linux draws native video under the WebView, so the page must let it show through.
   useEffect(() => {
     if (!linuxClient) return;
@@ -751,9 +801,12 @@ export function StreamViewer({
     const update = () => {
       const canvas = canvasRef.current;
       if (!canvas || disposed || inFlight) return;
+      const scale = window.devicePixelRatio || 1;
+      const spread = spanning ? onePerMonitor(hostScreens, monitors) : null;
+      if (spread) piecesOf.set(canvas, spread.map((piece) => ({ ...piece, to: piece.to.map((edge) => edge / scale) as Edges })));
+      else piecesOf.delete(canvas);
       const bounds = getVideoBounds(canvas);
       if (!bounds) return;
-      const scale = window.devicePixelRatio || 1;
       const pixels = (x: number, y: number, width: number, height: number) => ({
         x: Math.round(x * scale),
         y: Math.round(y * scale),
@@ -780,8 +833,11 @@ export function StreamViewer({
             })
             .map(hole)
         : [];
+      const picture = pixels(bounds.rect.x + bounds.x, bounds.rect.y + bounds.y, bounds.width, bounds.height);
       const layout = {
-        picture: pixels(bounds.rect.x + bounds.x, bounds.rect.y + bounds.y, bounds.width, bounds.height),
+        picture,
+        pieces: spread?.map((piece) => ({ ...piece, to: piece.to.map(Math.round) }))
+          ?? (turn ? [{ from: [0, 0, 1, 1], to: [0, 0, picture.width, picture.height], turn }] : []),
         controls,
         sharpness: Math.round(Math.max(0, Math.min(100, viewerSharpness))),
         // Android may call the page hidden while the stream plays on in a small window.
@@ -807,7 +863,7 @@ export function StreamViewer({
       document.removeEventListener("visibilitychange", update);
     };
     // Re-run on overlay changes so the hole opens with the overlay, not up to 100 ms later.
-  }, [windowsClient, androidClient, linuxClient, connected, inputBlocked, viewerSharpness, overlayVisible, connectionOpen, panelTab, pictureFit, socialOpen]);
+  }, [windowsClient, androidClient, linuxClient, connected, inputBlocked, viewerSharpness, overlayVisible, panelTab, pictureFit, socialOpen, turn, spanning, hostScreens, monitors]);
 
   useEffect(() => {
     if (!connected || inputBlocked) releaseKeyboardCapture();
@@ -939,7 +995,8 @@ export function StreamViewer({
     const bounds = canvas && getVideoBounds(canvas);
     if (!cursor || !bounds) return;
     lastTouchPoint.current = point;
-    cursor.style.transform = `translate(${bounds.x + bounds.width * point.xNorm}px, ${bounds.y + bounds.height * point.yNorm}px)`;
+    const shown = unturn(point, 4 - turnOf(canvas));
+    cursor.style.transform = `translate(${bounds.x + bounds.width * shown.xNorm}px, ${bounds.y + bounds.height * shown.yNorm}px)`;
     cursor.hidden = false;
   }, []);
   const sendDesktopTouch = useCallback(
@@ -1128,7 +1185,6 @@ export function StreamViewer({
     if (!androidClient || !connected) return;
     const listener = onBackButtonPress(() => {
       if (settingsOpenRef.current) return;
-      setConnectionOpen(false);
       setOverlayVisible((visible) => !visible);
     });
     return () => void listener.then((back) => back.unregister()).catch(() => {});
@@ -1147,7 +1203,8 @@ export function StreamViewer({
     };
   }, []);
 
-  const chooseScreen = useCallback(async (id: string | null) => {
+  const chooseScreen = useCallback(async (id: string | null, onePerMonitor = false) => {
+    setPerMonitor(onePerMonitor);
     const menu = hostScreensRef.current;
     if (!menu?.can_switch && !menu?.can_ask) return;
     setScreenFeedback(null);
@@ -1768,13 +1825,23 @@ export function StreamViewer({
         ? { ...next, dx: queued.dx + next.dx, dy: queued.dy + next.dy }
         : next,
   );
-  const flushMouseMotion = useCallback(() => mouseSender.current!.flush(), []);
+  /** A press or release lands where the movement before it ended. */
+  const sendMouseButton = useCallback((button: number, pressed: boolean) => {
+    void dispatchRemoteInput({ kind: "mouse_button", button, pressed }, true, mouseSender.current!.flush());
+  }, []);
+  const pushPointerPosition = useCallback((canvas: HTMLCanvasElement, clientX: number, clientY: number) => {
+    const coords = mapCanvasPointerNormalized(canvas, clientX, clientY, true);
+    if (coords) mouseSender.current!.push({ kind: "mouse_move_abs", xNorm: coords.xNorm, yNorm: coords.yNorm });
+  }, []);
+  const [mouseSpeed, setMouseSpeed] = useState(() => readMouseSpeed(localStorage.getItem("vmax.mouse-speed")));
+  relativeMotion.current.speed = mouseSpeed / 100;
+  const [reverseScroll, setReverseScroll] = useState(() => localStorage.getItem("vmax.reverse-scroll") === "1");
   const clearMouseMotion = useCallback(() => {
     mouseSender.current!.clear();
     relativeMotion.current.reset();
   }, []);
   const pushRelativeMotion = useCallback((movementX: number, movementY: number) => {
-    relativeMotion.current.add(movementX, movementY);
+    relativeMotion.current.add(...unturnMotion(movementX, movementY, turnRef.current));
     const delta = relativeMotion.current.take();
     if (delta) mouseSender.current!.push({ kind: "mouse_move_rel", ...delta });
   }, []);
@@ -1790,13 +1857,18 @@ export function StreamViewer({
   const rawUpdates = useRef(false);
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!pointerLocked || !canvas || !connected || inputBlocked) {
-      rawUpdates.current = false;
-      return;
-    }
+    if (!canvas || !connected || inputBlocked) return;
+    let sentAt = 0;
     const onRaw = (event: Event) => {
       const pointer = event as PointerEvent;
-      if (pointer.pointerType !== "mouse" || document.pointerLockElement !== canvas) return;
+      if (pointer.pointerType !== "mouse") return;
+      if (document.pointerLockElement !== canvas) {
+        // Positions replace each other, so 250 a second is plenty; pointermove sends the last one.
+        if (pointer.timeStamp - sentAt < 4) return;
+        sentAt = pointer.timeStamp;
+        pushPointerPosition(canvas, pointer.clientX, pointer.clientY);
+        return;
+      }
       rawUpdates.current = true;
       pushRelativeMotion(pointer.movementX, pointer.movementY);
     };
@@ -1805,7 +1877,7 @@ export function StreamViewer({
       canvas.removeEventListener("pointerrawupdate", onRaw);
       rawUpdates.current = false;
     };
-  }, [pointerLocked, connected, inputBlocked, pushRelativeMotion]);
+  }, [connected, inputBlocked, pushRelativeMotion, pushPointerPosition]);
   useEffect(() => {
     if (!pointerLocked) setMouseLockKind(null);
   }, [pointerLocked]);
@@ -1906,9 +1978,7 @@ export function StreamViewer({
 
     const onMouseUp = (event: MouseEvent) => {
       if (pressedMouse.current.delete(event.button)) {
-        // The release has to land where the drag ended.
-        void flushMouseMotion();
-        void dispatchRemoteInput({ kind: "mouse_button", button: event.button, pressed: false });
+        sendMouseButton(event.button, false);
       }
     };
 
@@ -1942,7 +2012,7 @@ export function StreamViewer({
       window.removeEventListener("mouseup", onMouseUp, true);
       onBlur();
     };
-  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, flushMouseMotion, holdModifiers, setAndroidCapture]);
+  }, [connected, inputBlocked, releaseKeyboardCapture, releaseMouse, sendMouseButton, holdModifiers, setAndroidCapture]);
 
   useEffect(() => {
     if (!connected || inputBlocked) clearMouseMotion();
@@ -1973,14 +2043,7 @@ export function StreamViewer({
       return;
     }
 
-    const coords = mapCanvasPointerNormalized(canvas, event.clientX, event.clientY, true);
-    if (coords) {
-      mouseSender.current!.push({
-        kind: "mouse_move_abs",
-        xNorm: coords.xNorm,
-        yNorm: coords.yNorm,
-      });
-    }
+    pushPointerPosition(canvas, event.clientX, event.clientY);
   };
 
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -2044,9 +2107,7 @@ export function StreamViewer({
     if (!connected || inputBlocked || event.button < 0 || event.button > 4) return;
     event.preventDefault();
     pressedMouse.current.add(event.button);
-    // The press has to land where the movement before it ended.
-    void flushMouseMotion();
-    void dispatchRemoteInput({ kind: "mouse_button", button: event.button, pressed: true });
+    sendMouseButton(event.button, true);
   };
 
   const handleCanvasPointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -2063,12 +2124,13 @@ export function StreamViewer({
         return;
       }
       const scale = event.deltaMode === 1 ? 40 : 1.2;
+      const way = reverseScroll ? -1 : 1;
       const clampI16 = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v)));
       // wheelDelta is 120 a notch everywhere. deltaY shrinks with Windows' display scaling and
       // scroll lines, and games ignore less than a whole notch.
       const native = event.nativeEvent as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
-      const deltaX = clampI16(native.wheelDeltaX ? -native.wheelDeltaX : event.deltaX * scale);
-      const deltaY = clampI16(native.wheelDeltaY ? -native.wheelDeltaY : event.deltaY * scale);
+      const deltaX = clampI16(way * (native.wheelDeltaX ? -native.wheelDeltaX : event.deltaX * scale));
+      const deltaY = clampI16(way * (native.wheelDeltaY ? -native.wheelDeltaY : event.deltaY * scale));
       if (deltaX !== 0 || deltaY !== 0) {
         dispatchRemoteInput({
           kind: "mouse_wheel",
@@ -2077,7 +2139,7 @@ export function StreamViewer({
         });
       }
     },
-    [inputBlocked],
+    [inputBlocked, reverseScroll],
   );
 
   const handleTogglePointerLock = async () => {
@@ -2179,7 +2241,16 @@ export function StreamViewer({
     onNotice(`Can’t draw: ${String(error)}`);
   }, [onNotice]);
 
-  const actions = [
+  function rotate() {
+    if (!androidClient) {
+      setTurn((turn + 1) % 4);
+      return;
+    }
+    setUpright(!upright);
+    void invoke("set_stream_upright", { active: !upright }).catch((error) => onNotice(String(error)));
+  }
+
+  const actions: Action[] = [
     { label: "Take a screenshot", short: "Screenshot", icon: <Camera size={18} className="shrink-0" />, disabled: savingPicture || !hasFirstFrame, run: () => void saveScreenshot() },
     { label: recording ? "Stop recording" : "Record the stream", short: recording ? "Stop recording" : "Record", pressed: recording, icon: recording ? <Square size={17} /> : <Circle size={18} />, run: () => void toggleRecording() },
     ...social.features.draw ? [{ label: "Draw on the host’s screen", short: "Draw", pressed: drawing, icon: <Pencil size={18} />, run: () => {
@@ -2187,11 +2258,30 @@ export function StreamViewer({
       setDrawing(!drawing);
       closeOverlay();
     } }] : [],
+    { label: "Type this device’s copied text on the host, where pasting does not work", short: "Type text", icon: <ClipboardPaste size={18} />, run: () => {
+      closeOverlay();
+      void invoke("type_clipboard").catch((error) => onNotice(String(error)));
+    } },
+    // The Linux player has no way to turn its picture.
+    ...linuxClient && nativeVideo ? [] : [{ label: androidClient ? "Turn the phone" : "Rotate the picture", short: turn ? `Rotated ${turn * 90}°` : "Rotate",
+      pressed: androidClient ? upright : turn > 0, disabled: spanning, icon: <RotateCw size={18} />, run: rotate }],
     ...androidClient ? [{ label: "Small window", short: "Small window", icon: <PictureInPicture2 size={18} />, run: () => {
       closeOverlay();
       void invoke("enter_small_window").catch((error) => onNotice(String(error)));
     } }] : [],
+    ...fullscreen !== undefined && onToggleFullscreen ? [{ label: fullscreen ? "Exit fullscreen" : "Fullscreen", short: fullscreen ? "Windowed" : "Fullscreen",
+      disabled: spanning, icon: fullscreen ? <Minimize size={18} /> : <Maximize size={18} />, run: onToggleFullscreen }] : [],
   ];
+
+  const tiles = (list: Action[]) => (
+    <div className="stream-tile-grid">
+      {list.map(({ label, short, icon, pressed, disabled, run }) => (
+        <button key={label} type="button" className="vmax-secondary stream-tile" title={label} disabled={disabled} aria-pressed={pressed} onClick={run}>
+          {icon}<span>{short}</span>
+        </button>
+      ))}
+    </div>
+  );
 
   async function chooseBitrate(mbps: number) {
     keepForGame({ mbps: mbps >= MAX_STREAM_BITRATE_MBPS ? null : mbps });
@@ -2251,8 +2341,9 @@ export function StreamViewer({
         presentJitterMs: playback?.jitterMs ?? null,
         supersededFrames: playback?.superseded ?? null,
         transport: pathLabel,
-        relayReason: pathLabel === "Relay" ? relayReason ?? null : null,
+        relayReason: pathLabel === "RELAY" ? relayReason ?? null : null,
         nativePath: nativeVideo,
+        nativeProblem,
         sharpness: viewerSharpness,
       },
       {
@@ -2268,10 +2359,11 @@ export function StreamViewer({
 
   const hideCursor = !hardwareCursor || pointerLocked;
   const touchButton = "vmax-secondary inline-flex w-full items-center justify-center gap-2";
-  const pathLabel = connectionPathLabel(connectionPath, relayed, activePeerAddr);
+  const pathLabel = connectionPathLabel(connectionPath, relayed);
+  const pathWhy = connectionPathWhy(connectionPath, relayed, activePeerAddr, relayReason);
   const screensOpen = !!hostScreens && (hostScreens.can_switch || hostScreens.can_ask);
-  // On a touch screen the toolbar holds the controls.
-  const panelTabs = touchFirst ? PANEL_TABS.slice(0, 2) : PANEL_TABS;
+  // Fingers need the controls first, a PC has its own keyboard and mouse.
+  const panelTabs = touchFirst ? [...PANEL_TABS].reverse() : PANEL_TABS;
 
   // Latency parts, in ms with two decimals.
   const displayDecodeMs =
@@ -2300,7 +2392,6 @@ export function StreamViewer({
     parsecTelemetry?.pipelineLabel ||
     `${shownCodecLabel} ${displayWidth}x${displayHeight}`;
 
-  const activeResolution = displayHeight > 0 ? `${displayWidth}×${displayHeight}` : "—";
   const { fps: averageFps, health: measuredHealth, events: problems, session } = useStreamHealth(connected && hasFirstFrame && !inputBlocked, {
     captureFps,
     framesReceived: videoFramesReceived,
@@ -2309,7 +2400,7 @@ export function StreamViewer({
     pingMs,
     jitterMs,
     encodeMs: displayEncodeMs,
-    relayed: pathLabel === "Relay",
+    relayed: pathLabel === "RELAY",
     webFps: nativeVideo ? null : playback?.fps ?? null,
   });
   const health = measuredHealth ?? CHECKING;
@@ -2327,10 +2418,7 @@ export function StreamViewer({
     <div title={title}><dt>{label}</dt><dd>{value}</dd></div>
   );
 
-  function closeOverlay() {
-    setOverlayVisible(false);
-    setConnectionOpen(false);
-  }
+  const closeOverlay = () => setOverlayVisible(false);
 
   function toggleController() {
     cancelFocus();
@@ -2348,14 +2436,62 @@ export function StreamViewer({
     setEditingController(true);
   }
 
+  /** Runs and shows the picture again. */
+  const thenClose = (run: () => void) => () => { run(); closeOverlay(); };
+  const touchControls: Action[] = [
+    { label: "Keyboard", short: "Keyboard", icon: <Keyboard size={20} />, pressed: keyboardOpen, disabled: !desktopTouchEnabled, run: thenClose(() => {
+      cancelFocus();
+      changeKeyboard(!keyboardOpen);
+    }) },
+    { label: "Shortcut keys (Alt+Tab, Esc, F1–F12)", short: "Shortcut keys", icon: <Command size={19} />, pressed: shortcutKeysOpen, disabled: !desktopTouchEnabled, run: thenClose(() => {
+      if (shortcutKeysOpen) holdModifiers([]);
+      setShortcutKeysOpen(!shortcutKeysOpen);
+    }) },
+    { label: "Tap where you point, instead of moving the mouse like on a trackpad", short: "Direct touch", icon: <MousePointer2 size={20} />, pressed: mouseMode === "direct" && !gaming, run: () => {
+      if (gaming) toggleController();
+      else thenClose(() => setMouseMode(mouseMode === "trackpad" ? "direct" : "trackpad"))();
+    } },
+    { label: "Relative mouse for games", short: "Game mouse", icon: <Crosshair size={20} />, pressed: androidClient ? relativeMouse || pointerLocked : pointerLocked, run: () => {
+      // A mouse plugged into the phone is captured like on a PC.
+      if (!androidClient || pointerLocked || matchMedia("(any-pointer: fine)").matches) {
+        void handleTogglePointerLock();
+        return;
+      }
+      if (gaming) toggleController();
+      setMouseMode("trackpad");
+      setRelativeMouse(!relativeMouse);
+      closeOverlay();
+    } },
+    ...touchControllerAvailable ? [
+      { label: "Touch controller", short: "Controller", icon: <Gamepad2 size={21} />, pressed: gaming, disabled: settingsOpen, run: toggleController },
+      { label: "Edit controller layout", short: "Edit controller", icon: <SlidersHorizontal size={19} />, disabled: settingsOpen, run: openControllerEditor },
+    ] : [],
+    ...hostScreens && screensOpen ? [{ label: "Show the host's next screen", short: "Next screen", icon: <Monitor size={19} />, run: () => void chooseScreen(nextScreen(hostScreens)) }] : [],
+  ];
+
+  // Over several monitors, the controls stay on the main one.
+  const main = spanning && monitors.length > 1 ? monitors[0] : null;
+  const mainMonitor = main ? {
+    "--main-left": `${main[0] / window.devicePixelRatio}px`,
+    "--main-top": `${main[1] / window.devicePixelRatio}px`,
+    "--main-right": `${(Math.max(...monitors.map((monitor) => monitor[2])) - main[2]) / window.devicePixelRatio}px`,
+    "--main-bottom": `${(Math.max(...monitors.map((monitor) => monitor[3])) - main[3]) / window.devicePixelRatio}px`,
+  } as CSSProperties : undefined;
+  const turned = turn === 0 ? undefined : turn === 2 ? { transform: "rotate(180deg)" } : {
+    position: "absolute", inset: "50% auto auto 50%", width: "100cqh", height: "100cqw", maxWidth: "none", maxHeight: "none",
+    transform: `translate(-50%, -50%) rotate(${turn * 90}deg)`,
+  } as const;
+
   return (
-    <div className="vmax-stream relative w-full min-w-0 min-h-0 flex-1 overflow-hidden bg-black flex flex-col select-none">
-      <div className="relative flex-1 min-w-0 min-h-0">
+    <div style={mainMonitor} className="vmax-stream relative w-full min-w-0 min-h-0 flex-1 overflow-hidden bg-black flex flex-col select-none">
+      <div className="relative flex-1 min-w-0 min-h-0 [container-type:size]">
         <canvas
           id="stream-canvas"
           ref={canvasRef}
           tabIndex={-1}
           data-picture-fit={pictureFit}
+          data-turn={turn}
+          style={turned}
           onPointerMove={handleCanvasPointerMove}
           onPointerDown={handleCanvasPointerDown}
           onMouseDown={handleMouseDown}
@@ -2376,7 +2512,7 @@ export function StreamViewer({
           className={`w-full h-full max-w-full max-h-full ${pictureFit === "stretch" ? "object-fill" : "object-contain"} block touch-none outline-none ${nativeVideo ? "opacity-0" : ""} ${hideCursor ? "cursor-none" : "cursor-default"}`}
         />
 
-        <canvas ref={fallbackCanvasRef} hidden aria-hidden="true"
+        <canvas ref={fallbackCanvasRef} hidden aria-hidden="true" style={turned}
           className={`pointer-events-none absolute inset-0 h-full w-full ${pictureFit === "stretch" ? "object-fill" : "object-contain"} ${nativeVideo ? "opacity-0" : ""}`} />
         {desktopTouchEnabled && hardwareCursor && (
           <div
@@ -2397,6 +2533,13 @@ export function StreamViewer({
             {!connected && (
               <button type="button" data-stream-controls className="vmax-secondary pointer-events-auto" onClick={onDisconnect}>Cancel</button>
             )}
+            {connected && noPicture && <>
+              <p className="max-w-xs text-center text-xs text-zinc-400">Connected, but the host’s picture hasn’t arrived. Its screen may be asleep or still starting.</p>
+              <div data-stream-controls className="vmax-chip-row pointer-events-auto">
+                <button type="button" className="vmax-primary" onClick={() => void invoke("request_keyframe", { reason: "no picture yet", lastGoodFrameId: null }).catch(() => {})}>Ask again</button>
+                <button type="button" className="vmax-secondary" onClick={onDisconnect}>Disconnect</button>
+              </div>
+            </>}
           </div>
         )}
       </div>
@@ -2520,17 +2663,14 @@ export function StreamViewer({
             )
               event.preventDefault();
           }}
-          className="pointer-events-none absolute top-1 left-3 z-40 grid w-max grid-cols-[auto_auto_1fr] *:pointer-events-auto max-w-[calc(100vw-1.5rem)] items-start justify-items-start gap-2 pt-[env(safe-area-inset-top)]"
+          className="pointer-events-none absolute top-[calc(var(--main-top)+4px)] left-[calc(var(--main-left)+12px)] z-40 grid w-max grid-cols-[minmax(0,max-content)_auto_minmax(0,1fr)] *:pointer-events-auto max-w-[calc(100vw-1.5rem)] items-start justify-items-start gap-2 pt-[env(safe-area-inset-top)]"
         >
           <button
             type="button"
             aria-expanded={overlayVisible}
-            aria-controls={touchFirst ? "stream-touch-toolbar" : "stream-overlay-panel"}
+            aria-controls="stream-overlay-panel"
             aria-label={overlayVisible ? "Hide stream controls" : "Show stream controls"}
-            onClick={() => {
-              setOverlayVisible(!overlayVisible);
-              setConnectionOpen(false);
-            }}
+            onClick={() => setOverlayVisible(!overlayVisible)}
             className="stream-handle"
             data-compact={gaming || !showTelemetryPill}
           >
@@ -2538,14 +2678,10 @@ export function StreamViewer({
               <>
                 <span className="stream-health" data-level={health.level} role="img" aria-label={`Stream: ${health.label}`} title={health.text} />
                 {health.level !== "good" && <span className="stream-cause" data-level={health.level}>{health.label}</span>}
-                <span className="stream-stat"><b>{displayFps ?? "—"}</b>FPS</span>
-                <span className="stream-stat"><b>{pingMs > 0 ? Math.round(pingMs) : "—"}</b>ms ping</span>
-                <span className="stream-stat" title="Encode + one-way network + decode">
-                  <b>{displayPipelineMs !== null ? Math.round(displayPipelineMs) : "—"}</b>ms delay
-                </span>
-                <span className="stream-stat stream-stat-loss"><b>{packetLossPct !== undefined ? packetLossPct.toFixed(1) : "—"}</b>% loss</span>
-                <span className="stream-stat stream-stat-extra"><b>{displayBitrateMbps.toFixed(1)}</b>Mbps</span>
-                <span className="stream-stat stream-stat-extra">{activeResolution} · {pathLabel}</span>
+                <StatsStrip stats={{
+                  codec: shownCodecLabel, path: pathLabel, pathWhy, fps: displayFps ?? null, encodeMs: displayEncodeMs,
+                  rttMs: pingMs > 0 ? pingMs : null, decodeMs: displayDecodeMs, lossPct: packetLossPct ?? null, mbps: displayBitrateMbps,
+                }} />
               </>
             )}
             {(gaming || !showTelemetryPill) && <>
@@ -2566,162 +2702,10 @@ export function StreamViewer({
             </button>
           )}
 
-          {overlayVisible && touchFirst && (
-            <div
-              id="stream-touch-toolbar"
-              className="stream-toolbar col-span-3"
-              role="toolbar"
-              aria-label="Stream controls"
-            >
-              <span className="stream-brand">
-                <VmaXLogo size={24} className="stream-logo" /> Desklasso
-              </span>
-              <button
-                type="button"
-                aria-label="Toggle FPS mouse lock"
-                title="Relative mouse for games"
-                aria-pressed={androidClient ? relativeMouse || pointerLocked : pointerLocked}
-                onClick={() => {
-                  // A mouse plugged into the phone is captured like on a PC.
-                  if (!androidClient || pointerLocked || matchMedia("(any-pointer: fine)").matches) {
-                    void handleTogglePointerLock();
-                    return;
-                  }
-                  if (gaming) toggleController();
-                  setMouseMode("trackpad");
-                  setRelativeMouse(!relativeMouse);
-                  closeOverlay();
-                }}
-              >
-                <Crosshair size={20} />
-              </button>
-              <button
-                type="button"
-                aria-label="Keyboard"
-                title="Keyboard"
-                aria-pressed={keyboardOpen}
-                disabled={!desktopTouchEnabled}
-                onClick={() => {
-                  cancelFocus();
-                  changeKeyboard(!keyboardOpen);
-                  closeOverlay();
-                }}
-              >
-                <Keyboard size={20} />
-              </button>
-              <button
-                type="button"
-                aria-label="Shortcut keys"
-                title="Shortcut keys (Alt+Tab, Esc, F1–F12)"
-                aria-pressed={shortcutKeysOpen}
-                disabled={!desktopTouchEnabled}
-                onClick={() => {
-                  if (shortcutKeysOpen) holdModifiers([]);
-                  setShortcutKeysOpen(!shortcutKeysOpen);
-                  closeOverlay();
-                }}
-              >
-                <Command size={19} />
-              </button>
-              <button
-                type="button"
-                aria-label="Toggle mouse mode"
-                title={`Mouse: ${mouseMode === "trackpad" ? "Trackpad" : "Direct touch"}`}
-                aria-pressed={mouseMode === "direct" && !gaming}
-                onClick={() => {
-                  if (gaming) toggleController();
-                  else {
-                    setMouseMode(mouseMode === "trackpad" ? "direct" : "trackpad");
-                    closeOverlay();
-                  }
-                }}
-              >
-                <MousePointer2 size={20} />
-              </button>
-              {touchControllerAvailable && (
-                <>
-                  <button
-                    type="button"
-                    aria-pressed={gaming}
-                    disabled={settingsOpen}
-                    aria-label={gaming ? "Hide touch controller" : "Show touch controller"}
-                    title="Touch controller"
-                    onClick={toggleController}
-                  >
-                    <Gamepad2 size={22} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={settingsOpen}
-                    aria-label="Edit controller layout"
-                    title="Edit controller layout"
-                    onClick={openControllerEditor}
-                  >
-                    <SlidersHorizontal size={19} />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                aria-label="Connection details"
-                title="Connection details"
-                aria-expanded={connectionOpen}
-                onClick={() => setConnectionOpen(!connectionOpen)}
-              >
-                <Activity size={19} />
-              </button>
-              <button
-                type="button"
-                aria-label="Open settings"
-                title="Stream settings"
-                onClick={onOpenSettings}
-              >
-                <Settings size={19} />
-              </button>
-              {hostScreens && screensOpen && (
-                <button
-                  type="button"
-                  aria-label="Show the host's next screen"
-                  title="Next host screen"
-                  onClick={() => void chooseScreen(nextScreen(hostScreens))}
-                >
-                  <Monitor size={19} />
-                </button>
-              )}
-              {fullscreen !== undefined && onToggleFullscreen && (
-                <button
-                  type="button"
-                  aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                  title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                  onClick={onToggleFullscreen}
-                >
-                  {fullscreen ? <Minimize size={19} /> : <Maximize size={19} />}
-                </button>
-              )}
-              <button
-                type="button"
-                className="stream-disconnect"
-                data-danger aria-label="Disconnect"
-                title="Disconnect"
-                onClick={onDisconnect}
-              >
-                <LogOut size={20} />
-              </button>
-            </div>
-          )}
-          {overlayVisible && touchFirst && (
-            <div className="stream-toolbar col-span-3" role="toolbar" aria-label="Picture and drawing">
-              {actions.map(({ label, icon, run, ...state }) => (
-                <button key={label} type="button" aria-label={label} title={label} disabled={"disabled" in state && state.disabled}
-                  aria-pressed={"pressed" in state ? state.pressed : undefined} onClick={run}>{icon}</button>
-              ))}
-            </div>
-          )}
-
           <div
             id="stream-overlay-panel"
-            aria-label={touchFirst ? "Connection details" : "Stream controls"}
-            className={overlayVisible && (!touchFirst || connectionOpen) ? "stream-panel col-span-3" : "hidden"}
+            aria-label="Stream controls"
+            className={overlayVisible ? "stream-panel col-span-3" : "hidden"}
           >
             <div className="stream-panel-tabs">
               <div className="vmax-switch" role="group" aria-label="Panel">
@@ -2729,9 +2713,6 @@ export function StreamViewer({
                   <button key={tab.id} type="button" aria-pressed={panelTab === tab.id} onClick={() => setPanelTab(tab.id)}>{tab.label}</button>
                 ))}
               </div>
-              {touchFirst && (
-                <button type="button" className="vmax-icon-button" aria-label="Close connection details" onClick={() => setConnectionOpen(false)}><X size={17} /></button>
-              )}
             </div>
             <div className="stream-panel-body">
             {panelTab === "performance" && <>
@@ -2748,7 +2729,7 @@ export function StreamViewer({
                   )}
                 </div>
               </div>
-              {/* The bar above already shows these four unless it is hidden or compact. */}
+              {/* The bar above already shows most of these unless it is hidden or compact. */}
               {(gaming || !showTelemetryPill) && (
                 <dl className="stream-tiles">
                   {row("FPS", displayFps ?? "—", "Frames drawn per second")}
@@ -2759,7 +2740,8 @@ export function StreamViewer({
               )}
               <dl className="stream-details">
                 {row("Picture", parsecFormatString)}
-                {row("Connection", pathLabel)}
+                {!gaming && showTelemetryPill && row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
+                {row("Connection", pathLabel, pathWhy)}
                 {row("Bitrate", `${displayBitrateMbps.toFixed(1)} Mbps`)}
                 {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}
                 {row("Frame pacing", playback && playback.intervalMs > 0 ? `${playback.intervalMs.toFixed(1)} ± ${playback.jitterMs.toFixed(1)} ms` : "—",
@@ -2767,7 +2749,7 @@ export function StreamViewer({
                 {!touchFirst && row("Game mouse", mouseLockKind === "raw" ? "Raw, no acceleration" : mouseLockKind === "system" ? "System cursor" : "Not locked",
                   "Raw reads the mouse itself, so the pointer speed and acceleration settings on this computer don't change how far the game turns")}
               </dl>
-              {pathLabel === "Relay" && <p className="text-xs text-[var(--vmax-warm)]">
+              {pathLabel === "RELAY" && <p className="text-xs text-[var(--vmax-warm)]">
                 Relayed. For a steadier stream, turn on UPnP on the host’s router.
               </p>}
             </section>
@@ -2806,44 +2788,65 @@ export function StreamViewer({
             </section>
             </>}
 
-            {panelTab === "stream" && (
+            {panelTab === "stream" && <>
+            {!touchFirst && <section className="stream-panel-section">{tiles(actions)}</section>}
             <section className="stream-panel-section">
-              {!touchFirst && (
-                <div className="grid grid-cols-2 gap-2">
-                  {actions.map(({ label, short, icon, run, ...state }) => (
-                    <button key={label} type="button" className={touchButton} title={label} disabled={"disabled" in state && state.disabled}
-                      aria-pressed={"pressed" in state ? state.pressed : undefined} onClick={run}>{icon} {short}</button>
-                  ))}
-                </div>
+              {hostScreens && hostScreens.displays.length > 0 && (
+                <>
+                  <div className="stream-setting">
+                    <span id="stream-screen-label">Host screen</span>
+                    {!touchFirst && screensOpen && <span className="text-zinc-400"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> next</span>}
+                  </div>
+                  <div className="stream-chips stream-screen-chips" role="group" aria-labelledby="stream-screen-label">
+                    <button type="button" aria-pressed={hostScreens.current === null} disabled={!screensOpen}
+                      onClick={() => void chooseScreen(null)}>Automatic</button>
+                    {hostScreens.displays.map((screen) => (
+                      <button key={screen.id} type="button" aria-pressed={hostScreens.current === screen.id}
+                        disabled={!screensOpen} onClick={() => void chooseScreen(screen.id)}>
+                        {screenLabel(hostScreens.displays, screen)}
+                      </button>
+                    ))}
+                    {hostScreens.can_combine && (
+                      <button type="button" aria-pressed={isAllScreens(hostScreens) && !perMonitor} disabled={!screensOpen}
+                        onClick={() => void chooseScreen(ALL_SCREENS)}>All screens in one picture</button>
+                    )}
+                    {hostScreens.can_combine && onSpan && windowsClient && (
+                      <button type="button" aria-pressed={isAllScreens(hostScreens) && perMonitor} disabled={!screensOpen || !nativeVideo}
+                        aria-describedby={nativeVideo ? undefined : "stream-span-problem"}
+                        title="Their main screen on your main monitor, the next one on your next monitor"
+                        onClick={() => void chooseScreen(ALL_SCREENS, true)}>One on each monitor <small>Experimental</small></button>
+                    )}
+                  </div>
+                  {hostScreens.can_combine && onSpan && windowsClient && !nativeVideo && (
+                    <p id="stream-span-problem" className="text-xs text-zinc-400">One on each monitor needs the graphics card to play the stream directly, and it isn’t right now.{nativeProblem && ` Reason: ${nativeProblem}.`}</p>
+                  )}
+                  {!hostScreens.can_switch && hostScreens.displays.length > 1 && (
+                    <p role="status" className="text-xs text-zinc-400">{screenAsked ? "Asked the host. Waiting for an answer."
+                      : hostScreens.can_ask ? "The host is asked first." : "The host hasn’t allowed you to change screens."}</p>
+                  )}
+                  {screenFeedback && <p role="alert" className="text-xs text-[var(--vmax-danger)]">{screenFeedback}</p>}
+                </>
               )}
               <label className="stream-setting">
-                Settings for
-                <select value={game ?? ""} onChange={(event) => chooseGame(event.target.value || null)}>
-                  <option value="">Every game</option>
-                  {Object.keys(profiles).sort().map((name) => <option key={name} value={name} translate="no">{name}</option>)}
+                Picture
+                <select value={pictureFit} onChange={(event) => {
+                  const fit = event.target.value === "stretch" ? "stretch" : "fit";
+                  localStorage.setItem("vmax.picture-fit", fit);
+                  setPictureFit(fit);
+                }}>
+                  <option value="fit">Keep host shape</option>
+                  <option value="stretch">Stretch to fill</option>
                 </select>
               </label>
-              {game ? (
-                <div className="stream-setting">
-                  <span className="text-xs text-zinc-400">Changes to the bitrate, frame rate and touch controller stay with this game.</span>
-                  <button type="button" className="vmax-secondary stream-small-button" onClick={() => forgetGame(game)}>Forget</button>
-                </div>
-              ) : (
-                <form className="stream-setting" key={social.playing} onSubmit={(event) => {
-                  event.preventDefault();
-                  const name = String(new FormData(event.currentTarget).get("game")).trim();
-                  if (!name) return;
-                  beforeGame.current = { mbps: bitrateLimit, fps: fpsLimit };
-                  keepForGame({}, name);
-                  setGame(name);
-                }}>
-                  <label htmlFor="stream-game-name">Game</label>
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <input id="stream-game-name" name="game" className="stream-number stream-game-name" maxLength={80} required placeholder="Name" defaultValue={social.playing ?? ""} />
-                    <button type="submit" className="vmax-secondary stream-small-button">Add</button>
-                  </span>
-                </form>
+              {fullscreen === false && onToggleFullscreen && pictureFit === "fit" && (
+                <button type="button" className="vmax-secondary stream-small-button w-full" onClick={() => {
+                  setWindowSizeError(false);
+                  if (canvasRef.current) void matchWindowToPicture(canvasRef.current).catch(() => setWindowSizeError(true));
+                }}>Match window to host</button>
               )}
+              {windowSizeError && <p role="alert" className="text-xs text-[var(--vmax-danger)]">Could not resize the window.</p>}
+            </section>
+            <section className="stream-panel-section">
               <div className="stream-setting">
                 <span id="stream-fps-label">Frame rate</span>
                 <span className="text-zinc-400">{fpsLimit ? `At most ${fpsLimit} FPS` : "As fast as this screen"}</span>
@@ -2880,48 +2883,41 @@ export function StreamViewer({
                 </span>
               </form>
               {bitrateFeedback && <p role="status" className="text-xs text-zinc-400">{bitrateFeedback}</p>}
-              {hostScreens && hostScreens.displays.length > 0 && (
-                <>
-                  <div className="stream-setting">
-                    <span id="stream-screen-label">Host screen</span>
-                    {!touchFirst && screensOpen && <span className="text-zinc-400"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> next</span>}
-                  </div>
-                  <div className="stream-chips stream-screen-chips" role="group" aria-labelledby="stream-screen-label">
-                    <button type="button" aria-pressed={hostScreens.current === null} disabled={!screensOpen}
-                      onClick={() => void chooseScreen(null)}>Automatic</button>
-                    {hostScreens.displays.map((screen) => (
-                      <button key={screen.id} type="button" aria-pressed={hostScreens.current === screen.id}
-                        disabled={!screensOpen} onClick={() => void chooseScreen(screen.id)}>
-                        {screenLabel(hostScreens.displays, screen)}
-                      </button>
-                    ))}
-                  </div>
-                  {!hostScreens.can_switch && hostScreens.displays.length > 1 && (
-                    <p role="status" className="text-xs text-zinc-400">{screenAsked ? "Asked the host. Waiting for an answer."
-                      : hostScreens.can_ask ? "The host is asked first." : "The host hasn’t allowed you to change screens."}</p>
-                  )}
-                  {screenFeedback && <p role="alert" className="text-xs text-[var(--vmax-danger)]">{screenFeedback}</p>}
-                </>
-              )}
+            </section>
+            <section className="stream-panel-section">
               <label className="stream-setting">
-                Picture
-                <select value={pictureFit} onChange={(event) => {
-                  const fit = event.target.value === "stretch" ? "stretch" : "fit";
-                  localStorage.setItem("vmax.picture-fit", fit);
-                  setPictureFit(fit);
-                }}>
-                  <option value="fit">Keep host shape</option>
-                  <option value="stretch">Stretch to fill</option>
+                Settings for
+                <select value={game ?? ""} onChange={(event) => chooseGame(event.target.value || null)}>
+                  <option value="">Every game</option>
+                  {Object.keys(profiles).sort().map((name) => <option key={name} value={name} translate="no">{name}</option>)}
                 </select>
               </label>
-              {fullscreen === false && onToggleFullscreen && pictureFit === "fit" && (
-                <button type="button" className="vmax-secondary stream-small-button w-full" onClick={() => {
-                  setWindowSizeError(false);
-                  if (canvasRef.current) void matchWindowToPicture(canvasRef.current).catch(() => setWindowSizeError(true));
-                }}>Match window to host</button>
+              {game ? (
+                <div className="stream-setting">
+                  <span className="text-xs text-zinc-400">Changes to the bitrate, frame rate and touch controller stay with this game.</span>
+                  <button type="button" className="vmax-secondary stream-small-button" onClick={() => forgetGame(game)}>Forget</button>
+                </div>
+              ) : (
+                <form className="stream-setting" key={social.playing} onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = String(new FormData(event.currentTarget).get("game")).trim();
+                  if (!name) return;
+                  beforeGame.current = { mbps: bitrateLimit, fps: fpsLimit };
+                  keepForGame({}, name);
+                  setGame(name);
+                }}>
+                  <label htmlFor="stream-game-name">Game</label>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <input id="stream-game-name" name="game" className="stream-number stream-game-name" maxLength={80} required placeholder="Name" defaultValue={social.playing ?? ""} />
+                    <button type="submit" className="vmax-secondary stream-small-button">Add</button>
+                  </span>
+                </form>
               )}
-              {windowSizeError && <p role="alert" className="text-xs text-[var(--vmax-danger)]">Could not resize the window.</p>}
             </section>
+            </>}
+
+            {panelTab === "controls" && touchFirst && (
+              <section className="stream-panel-section">{tiles([...touchControls, ...actions])}</section>
             )}
 
             {panelTab === "controls" && !touchFirst && (
@@ -2964,6 +2960,32 @@ export function StreamViewer({
                   <span>{pointerLocked ? "Unlock mouse" : "Lock mouse"}</span>
                 </button>
 
+                {!androidClient && (
+                  <>
+                    <label className="stream-setting">
+                      Locked mouse speed
+                      <select value={mouseSpeed} onChange={(event) => {
+                        localStorage.setItem("vmax.mouse-speed", event.target.value);
+                        setMouseSpeed(Number(event.target.value));
+                      }}>
+                        {MOUSE_SPEEDS.map((speed) => <option key={speed} value={speed}>{speed}%</option>)}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      aria-pressed={reverseScroll}
+                      onClick={() => {
+                        localStorage.setItem("vmax.reverse-scroll", reverseScroll ? "0" : "1");
+                        setReverseScroll(!reverseScroll);
+                      }}
+                      className={touchButton}
+                    >
+                      <ArrowDownUp className="h-4 w-4" />
+                      <span>Reverse scrolling: {reverseScroll ? "on" : "off"}</span>
+                    </button>
+                  </>
+                )}
+
                 <button
                   type="button"
                   aria-pressed={recoverStalls}
@@ -2973,17 +2995,6 @@ export function StreamViewer({
                   <Gauge className="h-4 w-4" />
                   <span>Stall recovery: {recoverStalls ? "on" : "off"}</span>
                 </button>
-
-                {fullscreen !== undefined && onToggleFullscreen && (
-                  <button type="button" onClick={onToggleFullscreen} className={touchButton}>
-                    {fullscreen ? (
-                      <Minimize className="h-4 w-4" />
-                    ) : (
-                      <Maximize className="h-4 w-4" />
-                    )}
-                    {fullscreen ? "Windowed" : "Fullscreen"}
-                  </button>
-                )}
 
                 {shortcutCaptureClient && (
                   <div className="grid gap-2">
@@ -3026,12 +3037,10 @@ export function StreamViewer({
               </section>
             )}
             </div>
-            {!touchFirst && (
-              <div className="stream-panel-foot">
-                <button type="button" className="vmax-icon-button" aria-label="Open settings" title="Settings" onClick={onOpenSettings}><Settings size={16} /></button>
-                <button type="button" className="vmax-secondary vmax-danger-button" data-danger aria-label="Disconnect" onClick={onDisconnect}><LogOut size={15} /> Disconnect</button>
-              </div>
-            )}
+            <div className="stream-panel-foot">
+              <button type="button" className="vmax-icon-button" aria-label="Open settings" title="Settings" onClick={onOpenSettings}><Settings size={16} /></button>
+              <button type="button" className="vmax-secondary vmax-danger-button" data-danger aria-label="Disconnect" onClick={onDisconnect}><LogOut size={15} /> Disconnect</button>
+            </div>
           </div>
           {(pointerLockError || windowModeError) && (
             <p role="status" className="col-span-3 rounded-lg bg-black px-3 py-2 text-xs text-white">

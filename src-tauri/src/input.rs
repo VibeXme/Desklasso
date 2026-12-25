@@ -858,7 +858,8 @@ mod win32 {
 }
 
 /// What an overlay key asks for: Ctrl+Shift+O the overlay itself, F6 its performance line, F7 its
-/// voices, F8 everything. `held` has a bit for each Ctrl, Shift and Alt, O and the three keys.
+/// voices, F8 everything. Ctrl+Shift+Backspace takes control back from every guest. `held` has a bit
+/// for each Ctrl, Shift and Alt, O, the three keys and Backspace.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn overlay_key(held: &std::sync::atomic::AtomicU16, scan: u32, pressed: bool) -> Option<&'static str> {
     use std::sync::atomic::Ordering;
@@ -873,11 +874,26 @@ fn overlay_key(held: &std::sync::atomic::AtomicU16, scan: u32, pressed: bool) ->
         0x40 => (128, Some("stats")),
         0x41 => (256, Some("voice")),
         0x42 => (512, Some("all")),
+        0x0e => (1024, Some(TAKE_BACK)),
         _ => return None,
     };
     let before = if pressed { held.fetch_or(bit, Ordering::Relaxed) } else { held.fetch_and(!bit, Ordering::Relaxed) };
-    let combined = if bit == 64 { before & 3 != 0 && before & 12 != 0 } else { before & 63 == 0 };
+    let combined = if bit == 64 || bit == 1024 { before & 3 != 0 && before & 12 != 0 } else { before & 63 == 0 };
     asks.filter(|_| pressed && before & bit == 0 && combined)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const TAKE_BACK: &str = "take-back";
+
+/// Does what `overlay_key` found. Taking control back does not wait for the page.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn app_key(app: &tauri::AppHandle, key: &'static str) {
+    use tauri::Emitter;
+    if key == TAKE_BACK {
+        crate::commands::take_input_back(app.clone());
+    } else {
+        let _ = app.emit("vmax://overlay-key", key);
+    }
 }
 
 #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
@@ -900,4 +916,8 @@ fn overlay_keys_count_once_per_press() {
     assert_eq!(overlay_key(&held, 0x18, true), None);
     overlay_key(&held, 0x18, false);
     assert_eq!(overlay_key(&held, 0x18, true), Some("open"));
+    assert_eq!(overlay_key(&held, 0x0e, true), Some(TAKE_BACK));
+    overlay_key(&held, 0x0e, false);
+    overlay_key(&held, 0x36, false);
+    assert_eq!(overlay_key(&held, 0x0e, true), None, "Ctrl+Backspace deletes a word");
 }

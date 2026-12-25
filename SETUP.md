@@ -74,7 +74,7 @@ To recreate it in another project: Google Cloud → Google Auth Platform → Cli
 
 ## 4. Self-hosted relay (optional)
 
-Run `vmax-relay udp --secret <TOKEN>` on a free VPS. See `deploy/udp-relay/README.md`. Then in Desklasso, open Settings → Relay → Self-hosted relay, enter `your-server:3479` and the secret, and press Save.
+Run `desklasso-relay udp --secret <TOKEN>` on a free VPS. See `deploy/udp-relay/README.md`. Then in Desklasso, open Settings → Relay → Self-hosted relay, enter `your-server:3479` and the secret, and press Save.
 
 ## 5. Cloudflare TURN (optional, needs a card)
 
@@ -86,7 +86,7 @@ Free up to 1,000 GB a month, but Cloudflare asks for a payment card before turni
 
 1. Both PCs run the same Desklasso version.
 2. The host presses **Host** and sends the invite. The friend pastes it and presses **Join Stream**.
-3. Open the overlay. **Direct IPv6** or **Direct IPv4** is best. **Relay** means the backup is working.
+3. Open the overlay. **Direct LAN**, **Direct P2P** or **Direct Mesh** is best. **Relay** means the backup is working.
 4. If the host is on 2.4 GHz Wi-Fi: use Ethernet or 5 GHz. A relay can't fix bad Wi-Fi.
 
 ## Admin Console

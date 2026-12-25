@@ -41,10 +41,12 @@ export class RelativeMotion {
   private y = 0;
   /** Counts per reported unit: 1 for raw movement, the screen's scale for CSS pixels. */
   scale = 1;
+  /** The player's own mouse speed. */
+  speed = 1;
 
   add(movementX: number, movementY: number) {
-    if (Number.isFinite(movementX)) this.x += movementX * this.scale;
-    if (Number.isFinite(movementY)) this.y += movementY * this.scale;
+    if (Number.isFinite(movementX)) this.x += movementX * this.scale * this.speed;
+    if (Number.isFinite(movementY)) this.y += movementY * this.scale * this.speed;
   }
 
   /** The whole counts gathered so far, or null when there is nothing to send yet. */
@@ -63,6 +65,12 @@ export class RelativeMotion {
   }
 }
 
+/** Mouse speeds to pick from, in percent. */
+export const MOUSE_SPEEDS = [25, 50, 75, 100, 125, 150, 200, 300];
+export function readMouseSpeed(saved: string | null) {
+  return MOUSE_SPEEDS.includes(Number(saved)) ? Number(saved) : 100;
+}
+
 /** Raw movement arrives in mouse counts; the system lock reports CSS pixels, so scale those back to screen pixels. */
 export function countsPerUnit(kind: LockKind, devicePixelRatio: number) {
   if (kind === "raw") return 1;
@@ -75,8 +83,11 @@ export function countsPerUnit(kind: LockKind, devicePixelRatio: number) {
  * a timer and nothing is sent out of order.
  */
 export class MotionSender<T> {
-  private running: Promise<void> | null = null;
+  private running = false;
   private pending: T | null = null;
+  /** Who waits for the movement on its way, and for the one queued behind it. */
+  private sending: (() => void)[] = [];
+  private queued: (() => void)[] = [];
 
   private readonly send: (input: T) => Promise<unknown>;
   private readonly merge: (queued: T, next: T) => T;
@@ -88,13 +99,13 @@ export class MotionSender<T> {
 
   push(input: T) {
     this.pending = this.pending === null ? input : this.merge(this.pending, input);
-    this.running ??= this.pump();
+    if (!this.running) void this.pump();
   }
 
-  /** Resolves once everything queued has gone, so a click lands after the movement before it. */
-  async flush() {
-    while (this.running) await this.running;
-    if (this.pending !== null) await (this.running = this.pump());
+  /** Resolves once the movement so far has gone, so a click lands after it. Later movement is not waited for. */
+  flush() {
+    if (!this.running) return Promise.resolve();
+    return new Promise<void>((resolve) => (this.pending === null ? this.sending : this.queued).push(resolve));
   }
 
   clear() {
@@ -102,18 +113,20 @@ export class MotionSender<T> {
   }
 
   private async pump() {
-    try {
-      while (this.pending !== null) {
-        const next = this.pending;
-        this.pending = null;
-        try {
-          await this.send(next);
-        } catch {
-          // A failed call drops only this movement; the next one still goes.
-        }
+    this.running = true;
+    while (this.pending !== null) {
+      const next = this.pending;
+      this.pending = null;
+      this.sending = this.queued.splice(0);
+      try {
+        await this.send(next);
+      } catch {
+        // A failed call drops only this movement; the next one still goes.
       }
-    } finally {
-      this.running = null;
+      for (const resolve of this.sending.splice(0)) resolve();
     }
+    this.running = false;
+    // Queued movement that was cleared never goes; nobody may wait for it.
+    for (const resolve of this.queued.splice(0)) resolve();
   }
 }

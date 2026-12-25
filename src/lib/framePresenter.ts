@@ -296,7 +296,9 @@ export class FramePresenter {
     const rect = canvas.getBoundingClientRect();
     if (rect.width >= 2 && rect.height >= 2) {
       const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
-      const scale = Math.min(rect.width / width, rect.height / height);
+      // The box of a picture turned on its side has its sides swapped.
+      const [across, down] = Number(canvas.dataset.turn) % 2 ? [height, width] : [width, height];
+      const scale = Math.min(rect.width / across, rect.height / down);
       if (scale > 0) {
         targetW = Math.round(width * scale * dpr);
         targetH = Math.round(height * scale * dpr);

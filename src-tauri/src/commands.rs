@@ -5,7 +5,7 @@ use crate::bitrate::FramePacing;
 use crate::capture::{
     HardwareTelemetryPayload, latest_decode_latency_ms, parse_resolution_ceiling,
     record_decode_latency_us, record_encode_latency_us, record_network_rtt_us, sample_cpu_load_pct,
-    set_constant_fps, fit_resolution,
+    set_constant_fps,
 };
 use crate::connections::{
     SavedConnections, normalize_endpoint, read_json, write_json,
@@ -55,6 +55,11 @@ mod host_linux;
 mod pw_capture;
 #[cfg(target_os = "linux")]
 mod linux_setup;
+
+#[cfg(target_os = "linux")]
+pub(crate) use host_linux::report_lines as linux_report_lines;
+#[cfg(target_os = "linux")]
+pub(crate) use host_linux::{BenchmarkPlayer, benchmark_film};
 
 /// `vmax --self-test`: prints what this Linux build can capture, encode and decode; 0 when it works.
 #[cfg(target_os = "linux")]
@@ -459,7 +464,7 @@ pub struct StartSessionParams {
     /// Never fall back to a relay; a viewer that can't connect directly gets an error.
     #[serde(default)]
     pub direct_only: bool,
-    /// Self-hosted `vmax-relay udp` address (`host:port`); its secret stays in the secret store.
+    /// Self-hosted `desklasso-relay udp` address (`host:port`); its secret stays in the secret store.
     #[serde(default)]
     pub custom_relay_url: String,
     /// Stop using the host's Cloudflare TURN key at 900 GB this month.
@@ -720,6 +725,9 @@ struct HostRuntimeControls {
     screen_requests: Arc<StdMutex<std::collections::HashMap<usize, Option<String>>>>,
 }
 
+/// Asked for instead of one screen's name: all of them in one picture.
+pub(crate) const ALL_SCREENS: &str = "*all*";
+
 const SCREENS_ASK: u8 = 0;
 const SCREENS_ALLOWED: u8 = 1;
 const SCREENS_REFUSED: u8 = 2;
@@ -780,6 +788,7 @@ impl HostRuntimeControls {
             current: screens.current.clone(),
             can_switch: choice && right == SCREENS_ALLOWED,
             can_ask: choice && right == SCREENS_ASK,
+            can_combine: choice && cfg!(target_os = "windows"),
         }
     }
 
@@ -819,7 +828,10 @@ impl HostRuntimeControls {
     /// Queues a screen to show. Refuses screens the host does not have.
     fn request_display(&self, id: Option<String>) -> bool {
         let known = self.screens.lock().is_ok_and(|screens| {
-            id.as_ref().is_none_or(|id| screens.list.iter().any(|screen| &screen.id == id))
+            id.as_ref().is_none_or(|id| {
+                screens.list.iter().any(|screen| &screen.id == id)
+                    || cfg!(target_os = "windows") && id == ALL_SCREENS && screens.list.len() > 1
+            })
         });
         if known && let Ok(mut pending) = self.switch_display.lock() {
             *pending = Some(id);
@@ -955,6 +967,12 @@ pub struct AppState {
     haptics: Arc<crate::haptics::HapticsConfig>,
     #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
     internet: Mutex<Option<crate::internet::InternetTunnel>>,
+    /// The page for browser guests, while one was invited.
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    browser_door: crate::internet::SharedDoor,
+    /// One link is made at a time, so two quick clicks share the door.
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    opening_door: Mutex<()>,
     pub active_tx: Arc<Mutex<Option<SessionTx>>>,
     pub telemetry: Arc<Mutex<Option<Arc<Mutex<NetworkTelemetry>>>>>,
     pub local_relay: Arc<Mutex<Option<LocalSignalingServer>>>,
@@ -991,6 +1009,10 @@ impl AppState {
         if let Ok(mut tunnel) = self.internet.try_lock() {
             *tunnel = None;
         }
+        #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+        if let Ok(mut door) = self.browser_door.lock() {
+            *door = None;
+        }
     }
 }
 
@@ -999,6 +1021,10 @@ impl Default for AppState {
         Self {
             #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
             internet: Mutex::new(None),
+            #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+            browser_door: Default::default(),
+            #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+            opening_door: Mutex::new(()),
             haptics: Arc::new(crate::haptics::HapticsConfig::default()),
             active_tx: Arc::new(Mutex::new(None)),
             telemetry: Arc::new(Mutex::new(None)),
@@ -1574,7 +1600,7 @@ async fn spawn_host_capture_thread(
                 if let Some(choice) = controls.take_display_switch() {
                     let next = choice.clone().or_else(|| params.capture_display.clone());
                     if next != selected_display {
-                        emit_packet_log(&app_thread, "CAPTURE", "SCREEN", format!("Showing {}", next.as_deref().unwrap_or("the main screen")));
+                        emit_packet_log(&app_thread, "CAPTURE", "SCREEN", format!("Showing {}", match next.as_deref() { None => "the main screen", Some(ALL_SCREENS) => "all screens", Some(id) => id }));
                         selected_display = next;
                         drop(encoder.take());
                         drop(capturer.take());
@@ -1646,7 +1672,7 @@ async fn spawn_host_capture_thread(
                     controls.publish_screens(list_screens(), Some(None));
                 }
                 // The virtual screen already has the viewer's size.
-                if let Some(monitor) = selected_display.as_deref().filter(|_| params.match_viewer_display && virtual_screen.is_none()) {
+                if let Some(monitor) = selected_display.as_deref().filter(|id| params.match_viewer_display && virtual_screen.is_none() && *id != ALL_SCREENS) {
                     let requested = controls.connected.load(Ordering::Relaxed).then(|| {
                         controls.client_display.lock().ok().and_then(|display| *display)
                     }).flatten()
@@ -1807,12 +1833,7 @@ async fn spawn_host_capture_thread(
                     let dims_changed = if retry_capture {
                         true
                     } else if let Some(cap_ref) = capturer.as_ref() {
-                        let (new_w, new_h) = fit_resolution(
-                            cap_ref.native_width,
-                            cap_ref.native_height,
-                            next_max_w,
-                            next_max_h,
-                        );
+                        let (new_w, new_h) = cap_ref.fitted(next_max_w, next_max_h);
                         new_w != cap_ref.encode_width || new_h != cap_ref.encode_height
                     } else {
                         false
@@ -2402,6 +2423,16 @@ fn native_route_state(playback: native_client::Playback) -> NativeVideoState {
         width: size.map(|(width, _)| width),
         height: size.map(|(_, height)| height),
     }
+}
+
+/// Why the graphics card isn't playing the stream directly, while it isn't.
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub fn native_video_problem(state: State<'_, AppState>) -> Option<String> {
+    if !crate::graphics::native_d3d11_allowed() {
+        return Some("Viewer graphics isn't set to Direct3D 11, or it doesn't work on this PC".into());
+    }
+    state.native_viewer.lock().unwrap().as_ref().and_then(native_client::Viewer::problem)
 }
 
 #[cfg(target_os = "windows")]
@@ -3410,11 +3441,11 @@ fn register_session<'a>(
                                 .emit("vmax://host-encode-ms", f64::from(round_2dp(smooth_ms)));
                         }
                         if ctx.role == SessionRole::Client
-                            && let ControlMessage::HostDisplays { displays, current, can_switch, can_ask } = &msg
+                            && let ControlMessage::HostDisplays { displays, current, can_switch, can_ask, can_combine } = &msg
                         {
                             let _ = ctx.app.emit(
                                 "vmax://host-displays",
-                                serde_json::json!({ "displays": displays, "current": current, "can_switch": can_switch, "can_ask": can_ask }),
+                                serde_json::json!({ "displays": displays, "current": current, "can_switch": can_switch, "can_ask": can_ask, "can_combine": can_combine }),
                             );
                         }
                         if let ControlMessage::ClientBitrateLimit { mbps } = &msg
@@ -3452,9 +3483,9 @@ fn register_session<'a>(
                                 preferred_codecs.push(VideoCodec::Hevc444);
                             }
                             if display.is_some_and(|display| display.hevc_main10)
-                                && preferred_codecs.contains(&VideoCodec::Hevc)
+                                && let Some(hevc) = preferred_codecs.iter().position(|codec| *codec == VideoCodec::Hevc)
                             {
-                                preferred_codecs.insert(0, VideoCodec::HevcMain10);
+                                preferred_codecs.insert(hevc, VideoCodec::HevcMain10);
                             }
                             if let Ok(mut previous) = host_ctrl.client_display.lock() {
                                 *previous = display;
@@ -3887,7 +3918,7 @@ async fn start_host_session_internal(
         .await
         .as_ref()
         .filter(|tunnel| normalize_endpoint(&tunnel.url).ok().as_ref() == Some(&profile_endpoint))
-        .map(|tunnel| tunnel.origin_url().to_string());
+        .and_then(|tunnel| tunnel.origin_url().map(str::to_owned));
     #[cfg(not(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64"))))]
     let tunnel_origin: Option<String> = None;
     let managed_tunnel = tunnel_origin.is_some();
@@ -4616,6 +4647,7 @@ pub async fn send_remote_text(state: State<'_, AppState>, text: String) -> Resul
     for character in text.chars() {
         let scan_code = match character {
             '\u{8}' => 0x0e,
+            '\t' => 0x0f,
             '\n' => 0x1c,
             _ => 0,
         };
@@ -4644,6 +4676,18 @@ pub async fn send_remote_text(state: State<'_, AppState>, text: String) -> Resul
         }
     }
     Ok(())
+}
+
+/// Types this device's clipboard on the host, for places where pasting does not work.
+#[tauri::command]
+pub async fn type_clipboard(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let Some(text) = crate::clipboard::text(&app).await else {
+        return Err("There is no text on this device's clipboard.".into());
+    };
+    if text.len() > 4096 {
+        return Err("The copied text is too long to type. Copy a shorter part.".into());
+    }
+    send_remote_text(state, text).await
 }
 
 /// Limits one guest (player slot) to the listed devices.
@@ -4703,6 +4747,41 @@ pub async fn one_time_invite(
     crate::net::hybrid::invite_with_key(&invite, &key).ok_or_else(|| "The invite is not ready yet.".into())
 }
 
+/// Makes a one-time link that opens in a web browser, without the app.
+#[tauri::command]
+pub async fn browser_invite(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    minutes: u32,
+    limits: crate::net::host::Limits,
+) -> Result<String, String> {
+    let host = state.active_tx.lock().await.as_ref().and_then(|tx| tx.hybrid.clone());
+    let Some(host) = host else {
+        return Err("Browser links need hosting with the Auto connection.".into());
+    };
+    #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        use crate::internet::BrowserDoor;
+        let _one = state.opening_door.lock().await;
+        let guests = host.browser_door();
+        let address = match BrowserDoor::address(&state.browser_door, &guests) {
+            Some(address) => address,
+            None => {
+                let directory = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("internet");
+                BrowserDoor::open(&state.browser_door, &directory, guests).await?
+            }
+        };
+        let key = host.one_time_key(limits, Duration::from_secs(u64::from(minutes.clamp(1, 24 * 60)) * 60));
+        // After the #, which browsers keep to themselves.
+        Ok(format!("{address}/#{key}"))
+    }
+    #[cfg(not(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64"))))]
+    {
+        let _ = (app, host, minutes, limits);
+        Err("Browser links need Windows or 64-bit Linux on the host.".into())
+    }
+}
+
 /// How this network's router hands out ports, which decides whether two people can connect directly.
 #[tauri::command]
 pub async fn nat_type() -> String {
@@ -4721,6 +4800,25 @@ pub async fn nat_type() -> String {
         NatBehavior::Symmetric => "symmetric (direct connections may need a relay)",
     }
     .into()
+}
+
+/// Tells the person at this computer that someone waits for them, unless Desklasso is in front of them.
+#[tauri::command]
+pub fn notify_if_away(app: AppHandle, title: String, body: String) {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let window = app.get_webview_window("main");
+        if window.as_ref().is_some_and(|window| window.is_focused().unwrap_or(false)) {
+            return;
+        }
+        let _ = app.notification().builder().title(title).body(body).show();
+        if let Some(window) = window {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, title, body);
 }
 
 /// Saves a diagnostics report in Downloads and says where.
@@ -4800,6 +4898,15 @@ pub fn set_host_only_input(state: State<'_, AppState>, enabled: bool) -> Result<
         .ok_or_else(|| "Start hosting before changing live input permissions.".to_string())?;
     controls.host_only_input.store(enabled, Ordering::Release);
     Ok(())
+}
+
+/// The host's own key for "Only I control this PC". It never gives control away, so pressing it twice
+/// is harmless.
+#[tauri::command]
+pub fn take_input_back(app: AppHandle) {
+    if set_host_only_input(app.state(), true).is_ok() {
+        let _ = app.emit("vmax://input-taken-back", ());
+    }
 }
 
 #[tauri::command]
@@ -4938,6 +5045,16 @@ pub async fn report_client_capabilities(
     if !normalized.contains(&VideoCodec::H264) {
         normalized.push(VideoCodec::H264);
     }
+    // The page can decode AV1 where the faster built-in player can't: then H.265 stays first.
+    // Phones keep H.265 first as well: their AV1 player has never been tried on a real one.
+    if let Some(index) = normalized.iter().position(|codec| *codec == VideoCodec::Av1) {
+        #[cfg(target_os = "windows")]
+        let first = tokio::task::spawn_blocking(native_client::plays_av1).await.unwrap_or(false);
+        #[cfg(not(target_os = "windows"))]
+        let first = false;
+        let av1 = normalized.remove(index);
+        normalized.insert(if first { 0 } else { normalized.len() }, av1);
+    }
     if let Ok(mut guard) = state.client_codecs.lock() {
         *guard = normalized;
     }
@@ -4948,6 +5065,52 @@ pub async fn report_client_capabilities(
         send_viewer_codecs(&state, &tx);
     }
     Ok(())
+}
+
+/// The latency self-test in Settings. A session needs the same encoder, so not beside one.
+#[tauri::command]
+pub async fn run_benchmark(state: State<'_, AppState>) -> Result<String, String> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        static RUNNING: AtomicBool = AtomicBool::new(false);
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                RUNNING.store(false, Ordering::Release);
+            }
+        }
+        if get_network_snapshot(state).await?.role.is_some() {
+            return Err("Stop hosting or leave the stream first.".into());
+        }
+        if RUNNING.swap(true, Ordering::AcqRel) {
+            return Err("The test is already running.".into());
+        }
+        let _done = Done;
+        crate::net::hybrid::benchmark::run().await
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = state;
+        Err("The test needs a computer that can host.".into())
+    }
+}
+
+/// `--benchmark`: the same test in a terminal.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn print_benchmark() -> i32 {
+    println!("Filming this screen for 11 seconds…");
+    // On a worker, like a real session: the main thread's stack on Windows is too small for a stream.
+    let result = tauri::async_runtime::block_on(tauri::async_runtime::spawn(crate::net::hybrid::benchmark::run()));
+    match result.unwrap_or_else(|error| Err(error.to_string())) {
+        Ok(text) => {
+            println!("{text}");
+            0
+        }
+        Err(error) => {
+            println!("{error}");
+            1
+        }
+    }
 }
 
 /// What this viewer can decode now, best first.
@@ -4967,6 +5130,7 @@ fn send_viewer_codecs(state: &AppState, tx: &SessionTx) {
         display: state.client_display.lock().ok().and_then(|display| *display),
         display_switch: true,
         name: viewer_name(),
+        sound: crate::net::hybrid::sound::OPUS_COPIES,
     });
 }
 
@@ -5055,6 +5219,12 @@ pub async fn update_runtime_audio_denoise(
         ac.set_rnnoise_enabled(enabled);
     }
     Ok(())
+}
+
+/// Smoothest playback on this device: a longer buffer, for more delay.
+#[tauri::command]
+pub fn set_smoothest(enabled: bool) {
+    crate::presenter::SMOOTHEST.store(enabled, Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -5352,31 +5522,9 @@ pub fn layout_native_video(
     }).map_err(|error| error.to_string())
 }
 
-/// Push Opus audio packet to client playback buffer
-#[tauri::command]
-pub async fn push_opus_audio_packet(
-    state: State<'_, AppState>,
-    seq: u32,
-    timestamp_us: u64,
-    flags: u8,
-    payload: Vec<u8>,
-) -> Result<(), String> {
-    let _ = (state, seq, timestamp_us, flags, payload);
-    Ok(())
-}
-
-/// Get Opus PLC statistics
-#[tauri::command]
-pub async fn get_opus_plc_stats(
-    state: State<'_, AppState>,
-) -> Result<u32, String> {
-    let _ = state;
-    Ok(0)
-}
-
-/// Crash log directory: %TEMP%\VmaX
+/// Crash log directory: %TEMP%\Desklasso
 fn crash_log_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("VmaX")
+    std::env::temp_dir().join("Desklasso")
 }
 
 fn crash_log_path() -> std::path::PathBuf {
@@ -5428,8 +5576,8 @@ fn a_guest_asks_before_changing_screens_and_the_hosts_own_account_does_not() {
     assert!(!host.viewer_picked_display(0, None), "not even let in yet");
     host.viewer_allowed.store(true, Ordering::Release);
     host.publish_screens(Some(vec![
-        crate::protocol::HostDisplay { id: "a".into(), width: 1920, height: 1080, main: true },
-        crate::protocol::HostDisplay { id: "b".into(), width: 1920, height: 1080, main: false },
+        crate::protocol::HostDisplay { id: "a".into(), width: 1920, height: 1080, main: true, x: 0, y: 0 },
+        crate::protocol::HostDisplay { id: "b".into(), width: 1920, height: 1080, main: false, x: 1920, y: 0 },
     ]), None);
     let menu = |host: &HostRuntimeControls, slot| match host.screens_message(slot) {
         ControlMessage::HostDisplays { can_switch, can_ask, .. } => (can_switch, can_ask),

@@ -550,7 +550,7 @@ impl UpnpMapper {
 <NewInternalPort>{internal}</NewInternalPort>
 <NewInternalClient>{ip}</NewInternalClient>
 <NewEnabled>1</NewEnabled>
-<NewPortMappingDescription>VmaX</NewPortMappingDescription>
+<NewPortMappingDescription>Desklasso</NewPortMappingDescription>
 <NewLeaseDuration>{lease}</NewLeaseDuration>
 </u:AddPortMapping></s:Body></s:Envelope>"#,
             service = self.service_type,
@@ -939,7 +939,7 @@ mod tests {
     }
 }
 
-/// STUN candidates plus, for internet sessions, a UPnP router mapping, gathered concurrently.
+/// STUN candidates plus, for internet sessions, a port opened on the router, gathered concurrently.
 pub(crate) async fn gather_candidates_with_upnp(
     socket: &tokio::net::UdpSocket,
     stun_servers: &[String],
@@ -952,12 +952,72 @@ pub(crate) async fn gather_candidates_with_upnp(
     };
     let (mut candidates, mapped) = tokio::join!(
         crate::stun::gather_candidates(socket, stun_servers, enable_stun),
-        map_upnp_port(lan_ip, port),
+        map_router_port(lan_ip, port),
     );
     candidates.upnp_mapped = mapped
         .zip(candidates.public_reflexive)
         .map(|(mapped, public)| SocketAddr::new(public.ip(), mapped));
     candidates
+}
+
+/// Asks the router for the port both ways at once; the first yes counts.
+async fn map_router_port(lan_ip: Option<Ipv4Addr>, port: u16) -> Option<u16> {
+    let pmp = async {
+        let gateway = crate::stun::gateway_of(lan_ip?)?;
+        map_natpmp_port(SocketAddr::new(gateway.into(), NATPMP_PORT), port).await
+    };
+    tokio::select! {
+        Some(mapped) = pmp => Some(mapped),
+        Some(mapped) = map_upnp_port(lan_ip, port) => Some(mapped),
+        else => None,
+    }
+}
+
+const NATPMP_PORT: u16 = 5351;
+
+/// NAT-PMP (RFC 6886), for routers that have it and not UPnP: Apple's, many OpenWrt and pfSense ones.
+async fn map_natpmp_port(gateway: SocketAddr, port: u16) -> Option<u16> {
+    let socket = tokio::net::UdpSocket::bind("0.0.0.0:0").await.ok()?;
+    // Only this router's answers arrive.
+    socket.connect(gateway).await.ok()?;
+    let mut request = [0u8; 12];
+    request[1] = 1; // Map UDP.
+    request[4..6].copy_from_slice(&port.to_be_bytes());
+    request[6..8].copy_from_slice(&port.to_be_bytes());
+    request[8..].copy_from_slice(&3600u32.to_be_bytes());
+    let mut answer = [0u8; 16];
+    for wait in [250, 500] {
+        socket.send(&request).await.ok()?;
+        if let Ok(Ok(size)) = tokio::time::timeout(Duration::from_millis(wait), socket.recv(&mut answer)).await {
+            return natpmp_mapped(&answer[..size], port);
+        }
+    }
+    None
+}
+
+/// The outside port in a router's answer about `port`.
+fn natpmp_mapped(answer: &[u8], port: u16) -> Option<u16> {
+    let number = |at: usize| Some(u16::from_be_bytes([*answer.get(at)?, *answer.get(at + 1)?]));
+    let granted = answer.len() >= 16 && answer[..2] == [0, 129] && number(2) == Some(0) && number(8) == Some(port);
+    number(10).filter(|&outside| granted && outside != 0)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_natpmp_router_opens_a_port() {
+    let router = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = router.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut request = [0; 32];
+        // The first request is lost.
+        let _ = router.recv_from(&mut request).await.unwrap();
+        let (size, from) = router.recv_from(&mut request).await.unwrap();
+        assert_eq!(request[..size], [0, 1, 0, 0, 0x0b, 0xb8, 0x0b, 0xb8, 0, 0, 0x0e, 0x10]);
+        router.send_to(&[0, 129, 0, 0, 0, 0, 0, 9, 0x0b, 0xb8, 0x9c, 0x40, 0, 0, 0x0e, 0x10], from).await.unwrap();
+    });
+    assert_eq!(map_natpmp_port(address, 3000).await, Some(40000));
+    assert_eq!(natpmp_mapped(&[0, 129, 0, 2, 0, 0, 0, 9, 0x0b, 0xb8, 0x9c, 0x40, 0, 0, 0x0e, 0x10], 3000), None, "refused");
+    assert_eq!(natpmp_mapped(&[0, 129, 0, 0], 3000), None, "cut short");
 }
 
 /// Ask the router (UPnP IGD) to forward this UDP port. Bounded so it never delays connecting.

@@ -7,7 +7,7 @@ Exec={{exec}}
 StartupWMClass={{exec}}
 Icon={{icon}}
 Name=Desklasso
-Keywords=VmaX;
+Keywords=remote;desktop;streaming;
 Terminal=false
 Type=Application
 {{#if mime_type}}
