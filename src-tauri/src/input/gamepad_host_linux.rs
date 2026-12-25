@@ -399,15 +399,15 @@ fn real_linux_devices_receive_input() {
         evdev::enumerate().map(|(_, device)| device).find(|d| d.name() == Some(name))
     };
     super::host_linux::prepare().unwrap();
-    for name in ["VmaX keyboard", "VmaX mouse", "VmaX pointer"] {
+    for name in ["Desklasso keyboard", "Desklasso mouse", "Desklasso pointer"] {
         assert!(find(name).is_some(), "{name}");
     }
     let packet = |seq, event| InputPacket { seq, client_ts_us: 0, event };
     let mut held = super::HeldRemoteInputs::default();
     held.inject(&packet(1, InputEvent::Key { scan_code: 0x1e, pressed: true, modifiers: 0 }), None);
-    assert!(find("VmaX keyboard").unwrap().get_key_state().unwrap().contains(KeyCode::KEY_A));
+    assert!(find("Desklasso keyboard").unwrap().get_key_state().unwrap().contains(KeyCode::KEY_A));
     drop(held);
-    let keys = find("VmaX keyboard").unwrap().get_key_state().unwrap();
+    let keys = find("Desklasso keyboard").unwrap().get_key_state().unwrap();
     assert!(!keys.contains(KeyCode::KEY_A), "a lost viewer must not leave keys pressed");
 
     let mut pad = HostGamepad::default();

@@ -119,7 +119,11 @@ fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
         return None;
     }
     #[cfg(windows)]
-    return Some(("Desklasso.exe", Some(std::env::current_exe().ok()?)));
+    {
+        let program = std::env::current_exe().ok()?;
+        // The new setup moves a copy out of the old VmaX folder, so that copy updates through it once.
+        return Some(if old_install(&program) { ("Desklasso-Setup.exe", None) } else { ("Desklasso.exe", Some(program)) });
+    }
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
     return Some(("Desklasso-Android-arm64.apk", None));
     #[cfg(all(target_os = "android", target_arch = "x86_64"))]
@@ -142,6 +146,28 @@ fn package(app: &AppHandle) -> Option<(&'static str, Option<PathBuf>)> {
         all(target_os = "linux", target_arch = "x86_64")
     )))]
     None
+}
+
+/// A copy that a setup from before 8.2 put in place as ...\VmaX\VmaX.exe. Windows shows that path in
+/// its firewall prompt. A downloaded VmaX.exe on its own has no Uninstall.exe beside it and stays.
+#[cfg(any(windows, test))]
+fn old_install(program: &Path) -> bool {
+    program.file_name().is_some_and(|name| name.eq_ignore_ascii_case("VmaX.exe")) && program.with_file_name("Uninstall.exe").exists()
+}
+
+/// Runs the new setup quietly. It closes this copy, moves it to the Desklasso folder and opens it there.
+#[cfg(windows)]
+async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(), String> {
+    use tauri::Manager;
+    // Out of the update folder, which is emptied as soon as this returns.
+    let setup = std::env::temp_dir().join("Desklasso-Setup.exe");
+    std::fs::copy(file, &setup).map_err(|error| format!("Could not save the update: {error}"))?;
+    std::process::Command::new(&setup)
+        .args(["/S", "/relaunch"])
+        .spawn()
+        .map_err(|error| format!("Could not start the update: {error}"))?;
+    window.app_handle().exit(0);
+    Ok(())
 }
 
 /// Installs a deb or rpm as administrator, after the system's password prompt.
@@ -191,7 +217,7 @@ async fn install_package(window: &tauri::WebviewWindow, file: &Path) -> Result<(
     if answer.is_empty() { Ok(()) } else { Err(answer) }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 async fn install_package(_: &tauri::WebviewWindow, _: &Path) -> Result<(), String> {
     Err("Desklasso updates itself here.".into())
 }
@@ -591,6 +617,18 @@ mod tests {
         assert!(verify(&asset(Some(abc)), b"abd").is_err());
         assert!(verify(&asset(Some(abc)), b"abcd").is_err());
         assert!(verify(&asset(None), b"abc").is_err());
+    }
+
+    #[test]
+    fn only_a_copy_the_old_setup_installed_moves() {
+        let dir = std::env::temp_dir().join(format!("vmax-old-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!old_install(&dir.join("VmaX.exe")), "a downloaded VmaX.exe stays where it is");
+        std::fs::write(dir.join("Uninstall.exe"), b"").unwrap();
+        assert!(old_install(&dir.join("VmaX.exe")));
+        assert!(old_install(&dir.join("vmax.exe")));
+        assert!(!old_install(&dir.join("Desklasso.exe")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

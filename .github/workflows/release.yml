@@ -173,11 +173,11 @@ jobs:
           }
           $staging = Join-Path $nsisDir 'app'
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -LiteralPath 'Desklasso.exe' -Destination (Join-Path $staging 'VmaX.exe') -Force
+          Copy-Item -LiteralPath 'Desklasso.exe' -Destination (Join-Path $staging 'Desklasso.exe') -Force
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           & $makensis "/DPRODUCT_VERSION=$version" (Join-Path $nsisDir 'vmax.nsi')
           if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
-          Copy-Item -LiteralPath (Join-Path $nsisDir 'VmaX-Setup.exe') -Destination 'Desklasso-Setup.exe' -Force
+          Copy-Item -LiteralPath (Join-Path $nsisDir 'Desklasso-Setup.exe') -Destination 'Desklasso-Setup.exe' -Force
 
       - name: Sign Windows installer
         shell: pwsh

@@ -200,7 +200,7 @@ function Build-WindowsInstaller {
     Remove-LockedDirectory $stagingDir
     New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
 
-    $stagedExe = Join-Path $stagingDir 'VmaX.exe'
+    $stagedExe = Join-Path $stagingDir 'Desklasso.exe'
     $stagedService = Join-Path $stagingDir 'VmaXService.exe'
     Copy-Item -LiteralPath $exe -Destination $stagedExe -Force
     Copy-Item -LiteralPath $serviceExe -Destination $stagedService -Force
@@ -220,9 +220,9 @@ function Build-WindowsInstaller {
     if ($LASTEXITCODE) { throw "NSIS build failed with exit code $LASTEXITCODE." }
 
     # Move installer to repo root
-    $installer = Join-Path $PSScriptRoot 'src-tauri\windows\nsis\VmaX-Setup.exe'
+    $installer = Join-Path $PSScriptRoot 'src-tauri\windows\nsis\Desklasso-Setup.exe'
     if (-not (Test-Path $installer)) { throw "NSIS installer not produced at $installer." }
-    $destination = Join-Path $PSScriptRoot 'VmaX-Setup.exe'
+    $destination = Join-Path $PSScriptRoot 'Desklasso-Setup.exe'
     Copy-Item -LiteralPath $installer -Destination $destination -Force
     & (Join-Path $PSScriptRoot 'tools\sign-windows.ps1') -Path $destination
     Write-Host "Windows installer at $destination"

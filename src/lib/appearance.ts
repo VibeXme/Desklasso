@@ -147,7 +147,9 @@ export const FONTS: { id: FontChoice; name: string; stack: string }[] = [
 const STORAGE_KEY = "vmax.appearance";
 const MY_LOOKS_KEY = "vmax.looks";
 const MAX_MY_LOOKS = 12;
-const LOOK_CODE = "VMAX-";
+const LOOK_CODE = "DESKLASSO-";
+/** Codes copied from versions before 8.2 still open. */
+const OLD_LOOK_CODE = "VMAX-";
 const WALLPAPER_KEY = "vmax.wallpaper";
 const CUSTOM_STYLE_ID = "vmax-custom-css";
 
@@ -237,9 +239,10 @@ export function lookCode(look: Appearance): string {
 /** The look in a pasted code, or null when it isn't one. Keeps this device's own custom CSS. */
 export function lookFromCode(code: string, current: Appearance): Appearance | null {
   const text = code.trim();
-  if (!text.startsWith(LOOK_CODE) || text.length > 4000) return null;
+  const prefix = [LOOK_CODE, OLD_LOOK_CODE].find((start) => text.startsWith(start));
+  if (!prefix || text.length > 4000) return null;
   try {
-    const value: unknown = JSON.parse(atob(text.slice(LOOK_CODE.length)));
+    const value: unknown = JSON.parse(atob(text.slice(prefix.length)));
     if (!value || typeof value !== "object") return null;
     return { ...parseAppearance(value), customCss: current.customCss, customCssOn: current.customCssOn };
   } catch {

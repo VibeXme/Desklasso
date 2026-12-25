@@ -376,7 +376,7 @@ mod win {
         };
         let exe = match action {
             "install" => bundled_service_exe().ok_or(
-                "VmaXService.exe was not found next to VmaX.exe. Run Desklasso-Setup.exe to install the optional UAC service.",
+                "VmaXService.exe was not found next to Desklasso.exe. Run Desklasso-Setup.exe to install the optional UAC service.",
             )?,
             _ => installed_service_exe()
                 .or_else(bundled_service_exe)

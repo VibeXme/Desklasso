@@ -1,9 +1,9 @@
-//! Sets NVIDIA "Power management mode: Prefer maximum performance" for vmax.exe.
+//! Sets NVIDIA "Power management mode: Prefer maximum performance" for Desklasso.exe.
 //!
 //! On an idle desktop the NVIDIA GPU clocks down and NVENC time climbs from
 //! ~6 ms to ~20 ms per frame, which caps the stream at 30 FPS. A driver profile
 //! for this exe keeps the clocks up (Sunshine applies the same setting). The
-//! change lives in the driver's own profile store, touches only a "VmaX"
+//! change lives in the driver's own profile store, touches only a "Desklasso"
 //! profile, and is skipped quietly when there is no NVIDIA driver.
 
 use std::ffi::c_void;
@@ -55,7 +55,7 @@ const _: () = assert!(size_of::<Setting>() == 12_320);
 const PREFERRED_PSTATE_ID: u32 = 0x1057_EB71;
 const PREFERRED_PSTATE_PREFER_MAX: u32 = 1;
 const DWORD_TYPE: u32 = 0;
-const PROFILE_NAME: &str = "VmaX";
+const PROFILE_NAME: &str = "Desklasso";
 
 type Handle = *mut c_void;
 
