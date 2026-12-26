@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::info;
 
+/// Whatever the usual output plays, Desklasso's own sound included.
+pub(super) const USUAL_MONITOR: &str = "@DEFAULT_MONITOR@";
+
 /// What to send from this computer.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Choice {
@@ -160,7 +163,10 @@ fn description(choice: &Choice, serials: &[(u64, u64)]) -> String {
         "audioconvert ! audioresample ! {OUT},rate={RNNOISE_SAMPLE_RATE} ! appsink name=out sync=false max-buffers=8 drop=true"
     );
     if let Choice::Output(output) = choice {
-        let device = output.as_deref().map_or("@DEFAULT_MONITOR@".to_owned(), |id| format!("{id}.monitor"));
+        let device = match output.as_deref() {
+            None | Some(USUAL_MONITOR) => USUAL_MONITOR.to_owned(),
+            Some(id) => format!("{id}.monitor"),
+        };
         return format!("pulsesrc device=\"{device}\" buffer-time=40000 latency-time=10000 ! {tail}");
     }
     // Silence keeps the stream going while no chosen program plays.

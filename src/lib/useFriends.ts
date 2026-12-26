@@ -38,12 +38,16 @@ interface Options {
   visible: boolean;
   /** Guests on this PC while hosting, to give friends their own permissions. */
   guests: GuestTelemetry[] | undefined;
+  /** Guests only watch until the host allows more, friends too. */
+  watchFirst: boolean;
+  /** The voice chat friends may join. */
+  voice: string | null;
 }
 
 /**
  * Keeps the friends list, presence and this PC's share up to date while signed in.
  * Reads are spaced out (presence 2 min, list 1 min or 20 s while visible, knocks 10 s while
- * hosting-capable) to stay inside Firebase's free daily quota.
+ * hosting-capable, 20 s on a phone in use) to stay inside Firebase's free daily quota.
  */
 /** Plain data from the server: equal JSON means nothing changed. */
 export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -51,7 +55,7 @@ export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) ===
 const sameProfile = (a: Profile, b: Profile) =>
   a.name === b.name && a.code === b.code && a.avatar === b.avatar && same(a.badge ?? null, b.badge ?? null);
 
-export function useFriends({ signedIn, email, canHost, computer, visible, guests }: Options) {
+export function useFriends({ signedIn, email, canHost, computer, visible, guests, watchFirst, voice }: Options) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [knocks, setKnocks] = useState<Knock[]>([]);
@@ -139,11 +143,11 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
   const hosting = !!computer?.hosting;
   useEffect(() => {
     if (!profile) return;
-    const beat = () => void publishPresence(profile, hosting).catch(() => {});
+    const beat = () => void publishPresence(profile, hosting, voice).catch(() => {});
     beat();
     const timer = window.setInterval(beat, 2 * 60_000);
     return () => window.clearInterval(timer);
-  }, [profile, hosting]);
+  }, [profile, hosting, voice]);
 
   // This PC on each friend's list. Re-sent when something friends see changes, and as a heartbeat.
   const shareKey = computer ? JSON.stringify([computer.name, computer.hosting, computer.players, computer.invite,
@@ -157,12 +161,12 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, canHost, shareKey]);
 
-  // Friends asking to connect to this PC.
+  // Friends asking to connect to this PC, or calling to a voice chat.
   useEffect(() => {
-    if (!profile || !canHost) return;
-    const check = () => void loadKnocks(profile).then((next) => setKnocks((previous) => same(previous, next) ? previous : next)).catch(() => {});
+    if (!profile) return;
+    const check = () => (canHost || document.visibilityState === "visible") && void loadKnocks(profile).then((next) => setKnocks((previous) => same(previous, next) ? previous : next)).catch(() => {});
     check();
-    const timer = window.setInterval(check, 10_000);
+    const timer = window.setInterval(check, canHost ? 10_000 : 20_000);
     return () => window.clearInterval(timer);
   }, [profile, canHost]);
 
@@ -179,7 +183,7 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
       if (!friend) continue;
       names[guest.slot] = friend.name;
       // A name proves nothing: whoever came with a one-time link keeps that link's limits.
-      if (guest.limits) continue;
+      if (guest.limits || watchFirst) continue;
       const key = `${friend.uid}:${JSON.stringify(friend.permissions)}`;
       if (applied.current.get(guest.slot) === key) continue;
       applied.current.set(guest.slot, key);
@@ -195,7 +199,7 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
       const kept = Object.fromEntries(Object.entries(current).filter(([slot]) => seen.has(Number(slot))));
       return Object.keys(kept).length === Object.keys(current).length ? current : kept;
     });
-  }, [guests, friends]);
+  }, [guests, friends, watchFirst]);
 
   return {
     profile,

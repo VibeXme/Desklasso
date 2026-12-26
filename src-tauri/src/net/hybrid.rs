@@ -4,7 +4,7 @@ pub(crate) mod benchmark;
 pub(crate) mod motion;
 pub(crate) mod raw;
 mod rtc;
-mod setup;
+pub(crate) mod setup;
 pub(crate) mod sound;
 mod web;
 use rtc::RtcLink;
@@ -531,8 +531,8 @@ impl HostControl {
                     player.voice = *joined;
                     player.muted = *muted;
                 }
-                // Only the host says who is here.
-                SocialMessage::Roster { .. } | SocialMessage::Features { .. } => return,
+                // Only the host says who is here, and who may control its PC.
+                SocialMessage::Roster { .. } | SocialMessage::Features { .. } | SocialMessage::Control { .. } => return,
                 _ => {
                     drop(slots);
                     self.pass_on(&bytes, from);

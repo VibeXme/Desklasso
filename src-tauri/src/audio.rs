@@ -646,37 +646,66 @@ fn capture_process_audio(
     result.map_err(|err| format!("Filtered audio unavailable for PID {pid}: {err}"))
 }
 
-/// The default microphone as 10 ms mono packets with the background noise taken out.
+/// The microphone as it is, in 10 ms mono blocks. Voice chat cleans it on its own thread.
 pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCaptureHandle, String> {
+    start_listening(false, audio_tx)
+}
+
+/// Everything this device plays, in the same blocks, so voice chat can take it out of the microphone.
+#[cfg(not(target_os = "android"))]
+pub fn start_speaker_reference(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCaptureHandle, String> {
+    start_listening(true, audio_tx)
+}
+
+/// Windows only hands over what a speaker plays while something plays, so silence does.
+#[cfg(target_os = "windows")]
+fn keep_playing(device: &cpal::Device, config: &cpal::SupportedStreamConfig) -> Option<Stream> {
+    let silence = device
+        .build_output_stream_raw(config.clone().into(), config.sample_format(), |out: &mut cpal::Data, _| out.bytes_mut().fill(0), |_| {}, None)
+        .ok()?;
+    silence.play().ok()?;
+    Some(silence)
+}
+
+fn start_listening(speaker: bool, audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCaptureHandle, String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let rnnoise_flag = Arc::new(AtomicBool::new(true));
     let stop_worker = Arc::clone(&stop_flag);
     let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let thread = std::thread::Builder::new()
-        .name("vmax-microphone".to_string())
+        .name(if speaker { "vmax-echo" } else { "vmax-microphone" }.to_string())
         .spawn(move || {
             crate::transport::raise_thread_priority();
             let sequence = Arc::new(AtomicU32::new(1));
+            #[cfg(target_os = "linux")]
+            if speaker {
+                let monitor = linux::Choice::Output(Some(linux::USUAL_MONITOR.into()));
+                let denoise = AtomicBool::new(false);
+                keep_capturing(&stop_worker, &init_tx, || linux::capture(&monitor, 1, &sequence, &audio_tx, &stop_worker, &denoise, &init_tx));
+                return;
+            }
             #[cfg(target_os = "android")]
             keep_capturing(&stop_worker, &init_tx, || {
                 let mut processor = HostAudioProcessor::new(RNNOISE_SAMPLE_RATE, 1, 1, false);
                 crate::android_jni::record_voice(
                     &stop_worker,
                     || { let _ = init_tx.send(Ok(())); },
-                    |samples| processor.push_and_emit(samples, true, &sequence, &audio_tx),
+                    |samples| processor.push_and_emit(samples, false, &sequence, &audio_tx),
                 )
             });
             #[cfg(not(target_os = "android"))]
             keep_capturing(&stop_worker, &init_tx, || {
                 let version = CHOSEN_VERSION.load(Ordering::Relaxed);
-                let device = chosen_input().ok_or("No microphone was found.")?;
-                let config = device
-                    .default_input_config()
+                let device = if speaker { chosen_output() } else { chosen_input() }.ok_or("No microphone was found.")?;
+                // Listening to a speaker is recording from it.
+                let config = if speaker { device.default_output_config() } else { device.default_input_config() }
                     .map_err(|e| format!("The microphone can't be opened: {e}"))?;
                 let format = config.sample_format();
                 let stream_cfg: StreamConfig = config.clone().into();
                 let mut processor =
-                    HostAudioProcessor::new(config.sample_rate(), usize::from(config.channels()), 1, false);
+                    HostAudioProcessor::new(config.sample_rate(), usize::from(config.channels()), 1, speaker);
+                #[cfg(target_os = "windows")]
+                let _silence = speaker.then(|| keep_playing(&device, &config));
                 let lost = Arc::new(AtomicBool::new(false));
                 let lost_cb = Arc::clone(&lost);
                 let on_error = move |err: cpal::Error| {
@@ -696,7 +725,7 @@ pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCapt
                             move |data: &[$sample], _| {
                                 let samples: Vec<f32> =
                                     data.iter().map(|s| cpal::Sample::to_sample::<f32>(*s)).collect();
-                                processor.push_and_emit(&samples, true, &seq, &tx);
+                                processor.push_and_emit(&samples, false, &seq, &tx);
                             },
                             on_error,
                             None,
@@ -734,7 +763,24 @@ pub fn start_microphone(audio_tx: mpsc::Sender<AudioPacket>) -> Result<AudioCapt
     }
 }
 
+/// How one person's voice arrives, counted since it was last asked for.
+#[derive(Default)]
+pub struct Arrivals {
+    pub jitter_us: AtomicU32,
+    pub played: AtomicU32,
+    pub lost: AtomicU32,
+}
+
+/// Plays the stream's sound, which steps back while someone talks.
 pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
+    start_playback(true, Arc::default())
+}
+
+pub fn start_voice_playback(arrivals: Arc<Arrivals>) -> Result<AudioPlaybackHandle, String> {
+    start_playback(false, arrivals)
+}
+
+fn start_playback(steps_back: bool, arrivals: Arc<Arrivals>) -> Result<AudioPlaybackHandle, String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let (packets, arrived) = std::sync::mpsc::sync_channel::<(AudioPacket, Instant)>(256);
     let volume = Arc::new(AtomicU32::new(1f32.to_bits()));
@@ -762,6 +808,8 @@ pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
             };
 
             let mut playout = playout::Playout::new(cfg.sample_rate(), cfg.channels());
+            playout.arrivals = arrivals;
+            playout.duck = steps_back.then(|| crate::voice_dsp::Ducker::new(cfg.sample_rate()));
             let sample_format = cfg.sample_format();
             let stream_cfg: StreamConfig = cfg.into();
 

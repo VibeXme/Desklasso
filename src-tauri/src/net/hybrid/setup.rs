@@ -44,7 +44,7 @@ const GUESSES_PER_TICK: usize = 16;
 const NEAR_PORTS: u16 = 1024;
 const MAX_MESSAGE: usize = 32 * 1024;
 
-pub(super) async fn write<T: Serialize>(send: &mut SendStream, message: &T) -> Result<()> {
+pub(crate) async fn write<T: Serialize>(send: &mut SendStream, message: &T) -> Result<()> {
     let bytes = serde_json::to_vec(message)?;
     ensure!(bytes.len() <= MAX_MESSAGE, "Handshake message is too large");
     timeout(SETUP_TIMEOUT, async {
@@ -59,7 +59,7 @@ pub(super) async fn read<T: DeserializeOwned>(recv: &mut RecvStream) -> Result<T
     read_within(recv, SETUP_TIMEOUT).await
 }
 
-pub(super) async fn read_within<T: DeserializeOwned>(recv: &mut RecvStream, limit: Duration) -> Result<T> {
+pub(crate) async fn read_within<T: DeserializeOwned>(recv: &mut RecvStream, limit: Duration) -> Result<T> {
     timeout(limit, async {
         let mut header = [0; 4];
         recv.read_exact(&mut header).await?;

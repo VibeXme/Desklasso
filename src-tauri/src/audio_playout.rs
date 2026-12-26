@@ -89,6 +89,9 @@ pub(super) struct Playout {
     /// The most that waited since the last look, and the frames played since.
     peak: usize,
     since: usize,
+    pub(super) arrivals: Arc<Arrivals>,
+    /// Only for sound that steps back for a voice.
+    pub(super) duck: Option<crate::voice_dsp::Ducker>,
 }
 
 impl Playout {
@@ -108,6 +111,8 @@ impl Playout {
             extra: 0.0,
             peak: 0,
             since: 0,
+            arrivals: Arc::default(),
+            duck: None,
         }
     }
 
@@ -175,8 +180,14 @@ impl Playout {
         }
         let start = self.played * self.channels;
         let mut power = 0.0;
-        for (slot, sample) in out.iter_mut().zip(self.samples.range(start.min(self.samples.len())..)) {
-            let sample = (sample * volume).clamp(-1.0, 1.0);
+        self.arrivals.jitter_us.store(self.lateness.usual().as_micros() as u32, Ordering::Relaxed);
+        let target = crate::voice_dsp::duck_target();
+        let mut loudness = volume;
+        for (index, (slot, sample)) in out.iter_mut().zip(self.samples.range(start.min(self.samples.len())..)).enumerate() {
+            if index % self.channels == 0 && let Some(duck) = &mut self.duck {
+                loudness = volume * duck.next(target);
+            }
+            let sample = (sample * loudness).clamp(-1.0, 1.0);
             power += sample * sample;
             *slot = T::from_sample(sample);
         }
@@ -202,6 +213,8 @@ impl Playout {
                 return;
             }
             let (packet, frames) = self.pending.swap_remove(index);
+            self.arrivals.played.fetch_add(1, Ordering::Relaxed);
+            self.arrivals.lost.fetch_add(lost.min(50), Ordering::Relaxed);
             let skipped = lost > MOST_FILLED;
             self.append(&packet, frames, if skipped { 0 } else { lost }, skipped);
             self.last_seq = Some(seq);

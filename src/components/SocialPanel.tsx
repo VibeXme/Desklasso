@@ -3,10 +3,12 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Download, FileIcon, Gamepad2, Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Paperclip, PhoneOff, Send, SlidersHorizontal, X } from "lucide-react";
 import { HOST_ID, fileSize, messageParts, personName, startsTurn, transferLabel, type ChatItem } from "../lib/social";
 import type { Social } from "../lib/useSocial";
+import { Check } from "./TalkKey";
+import { RoomPeople, VoiceButtons, VoiceSettings } from "./VoiceParts";
 import { hasNativePicker, pickFiles } from "../lib/pickFile";
 import { CORNERS, type GameOverlayControl } from "../lib/gameOverlay";
-import { keyName, type StreamTools } from "../lib/useStreamTools";
-import { keyboardCodeToAtScancode } from "../config/scancodes";
+import type { StreamTools } from "../lib/useStreamTools";
+import type { VoiceRoom } from "../lib/useVoiceRoom";
 import { SoundDevices } from "./SoundDevices";
 import { UserAvatar } from "./UserAvatar";
 
@@ -43,27 +45,6 @@ function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>;
   );
 }
 
-function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return <label className="vmax-check"><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>;
-}
-
-/** Shows the talk key; after a click the next key pressed becomes it. */
-function TalkKey({ tools }: { tools: StreamTools }) {
-  const [asking, setAsking] = useState(false);
-  useEffect(() => {
-    if (!asking) return;
-    const choose = (event: KeyboardEvent) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setAsking(false);
-      if (event.code !== "Escape" && keyboardCodeToAtScancode(event.code) !== null) tools.setTalkKey(event.code);
-    };
-    window.addEventListener("keydown", choose, true);
-    return () => window.removeEventListener("keydown", choose, true);
-  }, [asking, tools]);
-  return <button type="button" className="vmax-secondary" aria-pressed={asking} onClick={() => setAsking(!asking)}>{asking ? "Press a key" : keyName(tools.talkKey)}</button>;
-}
-
 function Games({ social, tools }: { social: Social; tools: StreamTools }) {
   const [started, setStarted] = useState<number | null>(null);
   const host = social.me === HOST_ID;
@@ -91,7 +72,7 @@ function Games({ social, tools }: { social: Social; tools: StreamTools }) {
 }
 
 /** Voice, chat and files for everyone in the stream. */
-export function SocialPanel({ social, overlay, tools, onClose }: { social: Social; overlay: GameOverlayControl; tools: StreamTools; onClose?: () => void }) {
+export function SocialPanel({ social, overlay, tools, room, onClose }: { social: Social; overlay: GameOverlayControl; tools: StreamTools; /** Takes the place of the stream's own voice while it is on. */ room: VoiceRoom; onClose?: () => void }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState<"options" | "games" | null>(null);
   const options = open === "options";
@@ -111,7 +92,7 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
     <section className="vmax-social" aria-label="Chat and voice">
       <header>
         <div className="vmax-chip-row">
-          {voice.joined ? <>
+          {room.room ? <VoiceButtons voice={room} /> : voice.joined ? <>
             <button type="button" className="vmax-icon-button" aria-pressed={voice.muted} aria-label={voice.muted ? "Unmute" : "Mute"} title={voice.muted ? "Unmute" : "Mute"}
               onClick={() => void setVoice({ ...voice, muted: !voice.muted })}>{voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}</button>
             <button type="button" className="vmax-icon-button" aria-pressed={voice.deafened} aria-label={voice.deafened ? "Hear others" : "Deafen"} title={voice.deafened ? "Hear others" : "Deafen"}
@@ -140,10 +121,6 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
           {/* A phone picks its own microphone and speaker. */}
           {!PHONE && <>
             <SoundDevices />
-            <div className="vmax-row-tight">
-              <Check label="Push to talk" checked={tools.pushToTalk} onChange={tools.setPushToTalk} />
-              {tools.pushToTalk && <TalkKey tools={tools} />}
-            </div>
             {overlay.on && <>
               <label className="stream-setting"><span>Overlay</span>
                 <select value={overlay.options.corner} onChange={(event) => overlay.change({ corner: event.target.value as typeof overlay.options.corner })}>
@@ -158,6 +135,7 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
               </div>
             </>}
           </>}
+          <VoiceSettings voice={room} tools={tools} live={voice.joined || !!room.room} />
           {voice.joined && others.map((person) => (
             <label key={person.id} className="vmax-slider">
               <span>{personName(people, person.id)}<b>{social.volumes[person.id] ?? 100}%</b></span>
@@ -167,6 +145,7 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
           ))}
         </div>
       )}
+      {room.room && <RoomPeople voice={room} canWatch={false} />}
       <ul className="vmax-people" aria-label="People" translate="no">
         {people.map((person) => (
           <li key={person.id} data-voice={person.voice} data-speaking={social.speaking.has(person.id)}
@@ -188,6 +167,7 @@ export function SocialPanel({ social, overlay, tools, onClose }: { social: Socia
           </li>
         ))}
       </ul>
+      {room.error && <p className="vmax-error" role="alert">{room.error}</p>}
       {social.error && <p className="vmax-error" role="alert">{social.error}</p>}
       <form onPaste={(event) => {
         // Windows blocks drops from Explorer while Desklasso runs as administrator; pasting works.

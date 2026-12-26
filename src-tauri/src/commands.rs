@@ -449,6 +449,9 @@ pub struct StartSessionParams {
     pub host_only_input: bool,
     #[serde(default)]
     pub guest_controller_only: bool,
+    /// New guests only watch until the host lets them do more.
+    #[serde(default)]
+    pub guests_watch_first: bool,
     #[serde(default = "default_true")]
     pub exclusive_input: bool,
     pub signaling_url: String,
@@ -674,8 +677,11 @@ impl Default for VmaXSettingsPayload {
 
 #[derive(Clone, Default)]
 struct HostRuntimeControls {
-    /// What a new guest may not use.
-    default_blocked: u8,
+    /// What a new guest may not use, and what that was when hosting started.
+    default_blocked: Arc<AtomicU8>,
+    start_blocked: u8,
+    /// What a guest may still not use after the host gave it control.
+    never_allowed: u8,
     /// Input the host took away from one guest (per player slot; a single viewer is slot 0).
     slot_input_blocked: Arc<[AtomicU8; crate::net::host::MAX_PLAYERS]>,
     host_only_input: Arc<AtomicBool>,
@@ -874,6 +880,40 @@ impl HostRuntimeControls {
             .get(slot.unwrap_or(0))
             .map_or(0, |blocked| GUEST_ALL & !blocked.load(Ordering::Acquire))
     }
+
+    /// Gives one guest control, or lets it only watch. Nobody else gains anything: when only the
+    /// host had control, the others and whoever comes later watch from now on.
+    fn set_control(&self, slot: usize, allow: bool) {
+        let Some(blocked) = self.slot_input_blocked.get(slot) else { return };
+        if allow && self.host_only_input.load(Ordering::Acquire) {
+            self.default_blocked.store(GUEST_ALL, Ordering::Release);
+            self.slot_input_blocked.iter().for_each(|blocked| blocked.store(GUEST_ALL, Ordering::Release));
+        }
+        blocked.store(if allow { self.never_allowed } else { GUEST_ALL }, Ordering::Release);
+        if allow {
+            self.host_only_input.store(false, Ordering::Release);
+        }
+    }
+
+    /// What a new guest may not use.
+    fn first_blocked(&self, slot: usize, limits: Option<crate::net::host::Limits>) -> u8 {
+        match limits {
+            Some(may) => slot_block_mask(may.keyboard, may.mouse, may.controller),
+            // The host's own other device.
+            None if self.owner_viewer && slot == 0 => self.never_allowed,
+            None => self.default_blocked.load(Ordering::Acquire),
+        }
+    }
+}
+
+/// How a guest hears what it may use.
+fn control_message(slot: usize, allowed: u8) -> bytes::Bytes {
+    let may = |device: u8| allowed & device != 0;
+    crate::social::message(slot as u8, &crate::social::SocialMessage::Control {
+        keyboard: may(GUEST_KEYBOARD),
+        mouse: may(GUEST_MOUSE),
+        controller: may(GUEST_CONTROLLER),
+    })
 }
 
 fn encoder_mode_to_u8(mode: EncoderModePreference) -> u8 {
@@ -993,6 +1033,7 @@ pub struct AppState {
     last_host_config: Arc<StdMutex<Option<LastHostConfig>>>,
     pub(crate) social: Arc<crate::social::Social>,
     pub(crate) voice: Arc<StdMutex<Option<crate::voice::Voice>>>,
+    pub(crate) room: crate::voice_room::Current,
 }
 
 impl AppState {
@@ -1005,6 +1046,7 @@ impl AppState {
 
     pub fn stop_internet_on_exit(&self) {
         self.host_auto_rehost.store(false, Ordering::Release);
+        self.room.leave_on_exit();
         #[cfg(any(target_os = "windows", all(target_os = "linux", target_arch = "x86_64")))]
         if let Ok(mut tunnel) = self.internet.try_lock() {
             *tunnel = None;
@@ -1046,6 +1088,7 @@ impl Default for AppState {
             last_host_config: Arc::new(StdMutex::new(None)),
             social: Arc::default(),
             voice: Arc::default(),
+            room: Default::default(),
         }
     }
 }
@@ -2488,6 +2531,9 @@ fn register_session<'a>(
             let mut screen_viewers = [false; crate::net::host::MAX_PLAYERS];
             let mut legacy_screen_viewer = false;
             let mut screens_sent = None;
+            // What each guest may use as last applied here, and as last told to it.
+            let mut control_applied = [GUEST_ALL; crate::net::host::MAX_PLAYERS];
+            let mut control_told = [None; crate::net::host::MAX_PLAYERS];
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut last_input_rejection: Option<Instant> = None;
             #[cfg(target_os = "windows")]
@@ -2559,6 +2605,36 @@ fn register_session<'a>(
                             if holder != shown_turn {
                                 shown_turn = holder;
                                 let _ = ctx.app.emit("vmax://input-turn", holder);
+                            }
+                        }
+                        if let Some(host) = ctx.host_controls.as_ref() {
+                            for slot in 0..control_told.len() {
+                                let allowed = host.slot_guest_input(Some(slot));
+                                let lost = control_applied[slot] & !allowed;
+                                control_applied[slot] = allowed;
+                                // Whatever it held down goes up at once.
+                                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                                {
+                                    if lost & GUEST_KEYBOARD != 0 {
+                                        held_inputs[slot].release_keyboard();
+                                    }
+                                    if lost & GUEST_MOUSE != 0 {
+                                        held_inputs[slot].release_mouse();
+                                    }
+                                    if lost & GUEST_CONTROLLER != 0
+                                        && let Some(pad) = player_pads[slot].as_mut()
+                                    {
+                                        let _ = pad.neutralize();
+                                    }
+                                }
+                                #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+                                let _ = lost;
+                                // A guest that can't be told yet is told once it can.
+                                if control_told[slot] != Some(allowed)
+                                    && session_tx.hybrid.as_ref().is_some_and(|group| group.send_social(&control_message(slot, allowed)))
+                                {
+                                    control_told[slot] = Some(allowed);
+                                }
                             }
                         }
                         if let Some(host) = ctx.host_controls.as_ref()
@@ -2861,7 +2937,8 @@ fn register_session<'a>(
                         crate::privacy::guest(presence.slot, presence.joined);
                         // Whoever takes the seat next starts without the last guest's limits.
                         if let Some(host) = ctx.host_controls.as_ref() {
-                            let blocked = presence.limits.map_or(host.default_blocked, |may| slot_block_mask(may.keyboard, may.mouse, may.controller));
+                            let blocked = host.first_blocked(presence.slot, presence.limits);
+                            control_told[presence.slot] = None;
                             host.slot_input_blocked[presence.slot].store(blocked, Ordering::Release);
                             host.forget_screens(presence.slot);
                         }
@@ -3963,9 +4040,15 @@ async fn start_host_session_internal(
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let (max_w, max_h) = parse_resolution_ceiling(&params.resolution);
-    let default_blocked = if params.guest_controller_only { GUEST_KEYBOARD | GUEST_MOUSE } else { 0 };
+    let never_allowed = if params.guest_controller_only { GUEST_KEYBOARD | GUEST_MOUSE } else { 0 };
+    // Nobody is there to allow anything when hosting started by itself, and only guests of
+    // Auto hosting can be allowed one by one.
+    let watch_first = params.guests_watch_first && !params.unattended && handle.tx.hybrid.is_some();
+    let default_blocked = if watch_first { GUEST_ALL } else { never_allowed };
     let controls = HostRuntimeControls {
-        default_blocked,
+        default_blocked: Arc::new(AtomicU8::new(default_blocked)),
+        start_blocked: default_blocked,
+        never_allowed,
         slot_input_blocked: Arc::new(std::array::from_fn(|_| AtomicU8::new(default_blocked))),
         exclusive_input: Arc::new(AtomicBool::new(params.exclusive_input)),
         host_only_input: Arc::new(AtomicBool::new(params.host_only_input)),
@@ -4715,6 +4798,36 @@ pub fn set_guest_slot_permissions(
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct GuestControl {
+    host_only: bool,
+    /// What each player slot may use.
+    slots: Vec<crate::net::host::Limits>,
+}
+
+/// Lets one guest control this PC, or only watch. Says what every guest may use now.
+#[tauri::command]
+pub async fn set_guest_control(state: State<'_, AppState>, slot: usize, allow: bool) -> Result<GuestControl, String> {
+    let answer = {
+        let pipeline = state.active_pipeline.lock().map_err(|err| err.to_string())?;
+        let host = pipeline
+            .as_ref()
+            .and_then(|pipeline| pipeline.host_controls.as_ref())
+            .ok_or_else(|| "Start hosting before changing guest permissions.".to_string())?;
+        host.set_control(slot, allow);
+        let slots = host.slot_input_blocked.iter().map(|blocked| {
+            let may = |device: u8| blocked.load(Ordering::Acquire) & device == 0;
+            crate::net::host::Limits { keyboard: may(GUEST_KEYBOARD), mouse: may(GUEST_MOUSE), controller: may(GUEST_CONTROLLER) }
+        });
+        GuestControl { host_only: host.host_only_input.load(Ordering::Acquire), slots: slots.collect() }
+    };
+    // A no to someone who could only watch changes nothing, so it is said here.
+    if !allow && let Some(host) = state.active_tx.lock().await.as_ref().and_then(|tx| tx.hybrid.clone()) {
+        host.send_social(&control_message(slot, 0));
+    }
+    Ok(answer)
+}
+
 /// Lets one guest change which screen everyone sees, or stops it.
 #[tauri::command]
 pub fn set_guest_screens(state: State<'_, AppState>, slot: usize, allowed: bool) -> Result<(), String> {
@@ -4896,6 +5009,9 @@ pub fn set_host_only_input(state: State<'_, AppState>, enabled: bool) -> Result<
         .as_ref()
         .and_then(|pipeline| pipeline.host_controls.as_ref())
         .ok_or_else(|| "Start hosting before changing live input permissions.".to_string())?;
+    if !enabled {
+        controls.default_blocked.store(controls.start_blocked, Ordering::Release);
+    }
     controls.host_only_input.store(enabled, Ordering::Release);
     Ok(())
 }
@@ -5621,6 +5737,30 @@ fn one_guest_can_lose_input_without_the_others() {
     assert_eq!(host.slot_guest_input(Some(99)), 0);
     host.host_only_input.store(true, Ordering::Release);
     assert_eq!(host.slot_guest_input(Some(0)), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn control_goes_to_one_guest_at_a_time() {
+    let host = HostRuntimeControls::default();
+    host.viewer_allowed.store(true, Ordering::Release);
+    assert_eq!(host.first_blocked(0, None), 0);
+    let invited = crate::net::host::Limits { keyboard: true, mouse: false, controller: false };
+    assert_eq!(host.first_blocked(0, Some(invited)), GUEST_MOUSE | GUEST_CONTROLLER);
+    // Allowing one guest while only the host had control must not let the others back in.
+    host.host_only_input.store(true, Ordering::Release);
+    host.set_control(1, true);
+    assert_eq!([0, 1, 2, 3].map(|slot| host.slot_guest_input(Some(slot))), [0, GUEST_ALL, 0, 0]);
+    assert_eq!(host.first_blocked(3, None), GUEST_ALL, "nor may someone who comes later");
+    host.set_control(2, true);
+    assert_eq!([0, 1, 2, 3].map(|slot| host.slot_guest_input(Some(slot))), [0, GUEST_ALL, GUEST_ALL, 0]);
+    host.set_control(1, false);
+    assert_eq!(host.slot_guest_input(Some(1)), 0);
+    host.set_control(99, true);
+    let host = HostRuntimeControls { never_allowed: GUEST_KEYBOARD | GUEST_MOUSE, owner_viewer: true, ..host };
+    host.set_control(0, true);
+    assert_eq!(host.slot_guest_input(Some(0)), GUEST_CONTROLLER, "controllers only stays that way");
+    assert_eq!(host.first_blocked(0, None), GUEST_KEYBOARD | GUEST_MOUSE, "the host's own device");
 }
 
 #[cfg(test)]

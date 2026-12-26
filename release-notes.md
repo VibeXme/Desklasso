@@ -1,3 +1,16 @@
+## Desklasso 8.3.0
+
+**Voice chat any time, with or without a stream.** Checked in automatic tests and with two copies on one Windows PC, not yet on real phones, on Linux or between two homes.
+- New Voice page: start a voice chat and send the link, or join one. Up to 8 people talk directly to each other. Everyone needs Desklasso 8.3.0.
+- Mute, deafen, a volume from 0 to 200% for each person, push to talk or automatic, and a ring around whoever is speaking. If someone's connection breaks, they come back by themselves.
+- Friends can see and join a voice chat you started, and you can call a friend who is online. You can turn this off under the invite.
+- "Share my screen" in a voice chat: the others click Watch. Hosting for someone else stays private until you press it.
+- Clearer voices: background noise and echo removed, volume evened out. Each can be turned off. Voice quality goes up to 128 kbps.
+- The stream gets quieter while someone talks. Change how much, or turn it off, in the voice settings. Games running on your own PC are not lowered.
+- Whoever watches from a voice chat can only watch until you allow more. They see "View only" and can ask for control; you allow it, refuse it or take it back with one click. Ctrl+Shift+Backspace takes it back from everyone.
+- "New guests watch first" on the Host page does the same for normal invites and friends. It is off, so those work as before.
+- The stream's Performance tab shows the voice chat's delay, lost sound and data use.
+
 ## Desklasso 8.2.0
 
 **A smoother and sharper picture, many new looks, and the old name VmaX is gone.** Checked in automatic tests, on simulated networks and on one Windows PC, not yet on real phones or real weak connections.

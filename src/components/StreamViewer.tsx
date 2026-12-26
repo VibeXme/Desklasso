@@ -22,6 +22,7 @@ import {
   Gamepad2,
   Gauge,
   Command,
+  Eye,
   Keyboard,
   ArrowDownUp,
   ClipboardPaste,
@@ -31,6 +32,7 @@ import {
   Monitor,
   Minimize,
   MousePointer2,
+  MousePointerClick,
   Pencil,
   PictureInPicture2,
   RotateCw,
@@ -79,11 +81,16 @@ import { hevcSequence, type VideoSize } from "../config/hevc";
 import { useDesktopTouch, type StreamPoint } from "./useDesktopTouch";
 
 import { toBase64, type Social } from "../lib/useSocial";
+import { onlyWatches } from "../lib/social";
 import { FPS_PICKS, loadProfiles, profileFor, storeProfiles, type GameProfile, type GameProfiles } from "../lib/gameProfiles";
 import { DrawLayer } from "./DrawLayer";
 import { usePen } from "./usePen";
 import type { GameOverlayControl } from "../lib/gameOverlay";
 import type { StreamTools } from "../lib/useStreamTools";
+import type { VoiceRoom } from "../lib/useVoiceRoom";
+import { personName } from "../lib/social";
+import { roomName } from "../lib/voiceRoom";
+import { VoiceNumbers } from "./VoiceParts";
 import { SocialPanel } from "./SocialPanel";
 
 interface StreamViewerProps {
@@ -127,6 +134,8 @@ interface StreamViewerProps {
   social: Social;
   gameOverlay: GameOverlayControl;
   tools: StreamTools;
+  /** The voice chat that goes on beside the stream. */
+  voice: VoiceRoom;
   onNotice: (text: string) => void;
 }
 
@@ -425,6 +434,7 @@ export function StreamViewer({
   social,
   gameOverlay,
   tools,
+  voice,
   onNotice,
 }: StreamViewerProps) {
   const sharpnessRef = useRef(viewerSharpness / 100);
@@ -693,9 +703,23 @@ export function StreamViewer({
     superseded: number;
   } | null>(null);
 
-  const inputBlocked = settingsOpen || editingController;
-  const settingsOpenRef = useRef(inputBlocked);
-  settingsOpenRef.current = inputBlocked;
+  /** Something of Desklasso covers the stream. */
+  const covered = settingsOpen || editingController;
+  const settingsOpenRef = useRef(covered);
+  settingsOpenRef.current = covered;
+  // The host decides and enforces this; here it only keeps the mouse and keyboard free.
+  const { control } = social;
+  const watching = onlyWatches(control);
+  const inputBlocked = covered || (control !== null && !control.keyboard && !control.mouse);
+  const { askControl, controlAsked } = social;
+  const controlBefore = useRef(control);
+  useEffect(() => {
+    const before = controlBefore.current;
+    controlBefore.current = control;
+    if (!before || !control || onlyWatches(before) === watching) return;
+    onNotice(watching ? "The host took control back. You can still watch." : "The host gave you control.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [control]);
   const desktopTouchEnabled =
     connected && hasFirstFrame && touchAvailable && !inputBlocked && !gaming;
   const desktopTouchRef = useRef(desktopTouchEnabled);
@@ -841,7 +865,7 @@ export function StreamViewer({
         controls,
         sharpness: Math.round(Math.max(0, Math.min(100, viewerSharpness))),
         // Android may call the page hidden while the stream plays on in a small window.
-        visible: connected && (!document.hidden || document.documentElement.classList.contains("vmax-small-window")) && (!windowsClient || !inputBlocked),
+        visible: connected && (!document.hidden || document.documentElement.classList.contains("vmax-small-window")) && (!windowsClient || !covered),
       };
       const key = JSON.stringify([layout, nativeVideoRef.current]);
       if (key === lastLayout) return;
@@ -863,7 +887,7 @@ export function StreamViewer({
       document.removeEventListener("visibilitychange", update);
     };
     // Re-run on overlay changes so the hole opens with the overlay, not up to 100 ms later.
-  }, [windowsClient, androidClient, linuxClient, connected, inputBlocked, viewerSharpness, overlayVisible, panelTab, pictureFit, socialOpen, turn, spanning, hostScreens, monitors]);
+  }, [windowsClient, androidClient, linuxClient, connected, covered, viewerSharpness, overlayVisible, panelTab, pictureFit, socialOpen, turn, spanning, hostScreens, monitors]);
 
   useEffect(() => {
     if (!connected || inputBlocked) releaseKeyboardCapture();
@@ -2144,7 +2168,7 @@ export function StreamViewer({
 
   const handleTogglePointerLock = async () => {
     const canvas = canvasRef.current;
-    if (!canvas) {
+    if (!canvas || inputBlocked) {
       return;
     }
     if (androidClient) {
@@ -2357,7 +2381,7 @@ export function StreamViewer({
     return `${report}\n[session]\n${sessionReport(session.current)}\n\nRecent problems\n${history.join("\n") || "  none"}\n`;
   }
 
-  const hideCursor = !hardwareCursor || pointerLocked;
+  const hideCursor = !watching && (!hardwareCursor || pointerLocked);
   const touchButton = "vmax-secondary inline-flex w-full items-center justify-center gap-2";
   const pathLabel = connectionPathLabel(connectionPath, relayed);
   const pathWhy = connectionPathWhy(connectionPath, relayed, activePeerAddr, relayReason);
@@ -2392,7 +2416,7 @@ export function StreamViewer({
     parsecTelemetry?.pipelineLabel ||
     `${shownCodecLabel} ${displayWidth}x${displayHeight}`;
 
-  const { fps: averageFps, health: measuredHealth, events: problems, session } = useStreamHealth(connected && hasFirstFrame && !inputBlocked, {
+  const { fps: averageFps, health: measuredHealth, events: problems, session } = useStreamHealth(connected && hasFirstFrame && !covered, {
     captureFps,
     framesReceived: videoFramesReceived,
     framesLost: droppedFrames,
@@ -2544,7 +2568,7 @@ export function StreamViewer({
         )}
       </div>
 
-      {connected && drawing && !inputBlocked && <>
+      {connected && drawing && !covered && <>
         <DrawLayer map={pointOnStream} onError={drawingFailed} />
         <button type="button" data-stream-controls className="vmax-secondary absolute bottom-4 left-1/2 z-30 -translate-x-1/2"
           onClick={() => setDrawing(false)}><Pencil size={15} /> Stop drawing</button>
@@ -2594,7 +2618,7 @@ export function StreamViewer({
         />
       )}
 
-      {connected && !inputBlocked && touchControllerAvailable && gaming && (
+      {connected && !covered && control?.controller !== false && touchControllerAvailable && gaming && (
         <TouchGamepad
           layout={controllerLayout}
           opacity={controllerOpacity}
@@ -2693,13 +2717,20 @@ export function StreamViewer({
             </>}
             <ChevronDown size={20} className={overlayVisible ? "rotate-180" : ""} />
           </button>
-          {social.me !== null && (overlayVisible || socialOpen || social.unread > 0 || social.voice.joined) && (
+          {(social.me !== null || voice.room) && (overlayVisible || socialOpen || social.unread > 0 || social.voice.joined || voice.room) && (
             <button type="button" className="stream-handle" aria-pressed={socialOpen} data-compact
               aria-label={social.unread > 0 ? `Chat, ${social.unread} new` : "Chat and voice"} title="Chat and voice"
               onClick={() => setSocialOpen(!socialOpen)}>
               <MessageCircle size={18} />
               {social.unread > 0 && <span className="vmax-nav-badge">{social.unread}</span>}
             </button>
+          )}
+          {control && (watching || overlayVisible) && (
+            <span className="stream-control" data-watching={watching} role="status">
+              {watching ? <><Eye size={15} aria-hidden="true" /><span>View only</span></>
+                : <><MousePointerClick size={15} aria-hidden="true" /><span>{control.keyboard || control.mouse ? "Control enabled" : "Controller only"}</span></>}
+              {watching && <button type="button" className="vmax-secondary stream-small-button" disabled={controlAsked} onClick={() => void askControl()}>{controlAsked ? "Asked the host" : "Request control"}</button>}
+            </span>
           )}
 
           <div
@@ -2749,6 +2780,10 @@ export function StreamViewer({
                 {!touchFirst && row("Game mouse", mouseLockKind === "raw" ? "Raw, no acceleration" : mouseLockKind === "system" ? "System cursor" : "Not locked",
                   "Raw reads the mouse itself, so the pointer speed and acceleration settings on this computer don't change how far the game turns")}
               </dl>
+              {overlayVisible && (voice.room || social.voice.joined) && <VoiceNumbers nameOf={(id) => {
+                const person = voice.room?.people.find((person) => person.id === id);
+                return person ? roomName(person) : personName(social.people, id);
+              }} />}
               {pathLabel === "RELAY" && <p className="text-xs text-[var(--vmax-warm)]">
                 Relayed. For a steadier stream, turn on UPnP on the host’s router.
               </p>}
@@ -2916,11 +2951,14 @@ export function StreamViewer({
             </section>
             </>}
 
-            {panelTab === "controls" && touchFirst && (
+            {panelTab === "controls" && inputBlocked && !covered && (
+              <section className="stream-panel-section"><p className="vmax-status">{watching ? "You can only watch until the host gives you control." : "The host lets you use a controller, not the keyboard and mouse."}</p></section>
+            )}
+            {panelTab === "controls" && !watching && touchFirst && (
               <section className="stream-panel-section">{tiles([...touchControls, ...actions])}</section>
             )}
 
-            {panelTab === "controls" && !touchFirst && (
+            {panelTab === "controls" && !watching && !touchFirst && (
               <section className="stream-panel-section">
               <div className="stream-setting">
                 <span>Controller port {gamepadPort ?? "—"}</span>
@@ -2950,6 +2988,7 @@ export function StreamViewer({
                 )}
                 <button
                   type="button"
+                  disabled={inputBlocked}
                   onClick={handleTogglePointerLock}
                   title="Lock the mouse to the stream for games that turn the camera with it"
                   aria-label="Toggle FPS mouse lock"
@@ -3001,6 +3040,7 @@ export function StreamViewer({
                     <button
                       type="button"
                       aria-pressed={keyboardCapture}
+                      disabled={inputBlocked}
                       className={touchButton}
                       onClick={() => void toggleKeyboardCapture()}
                     >
@@ -3049,9 +3089,9 @@ export function StreamViewer({
           )}
         </div>
       )}
-      {connected && !editingController && socialOpen && social.me !== null && (
+      {connected && !editingController && socialOpen && (social.me !== null || voice.room) && (
         <div data-stream-controls className="stream-social">
-          <SocialPanel social={social} overlay={gameOverlay} tools={tools} onClose={() => setSocialOpen(false)} />
+          <SocialPanel social={social} overlay={gameOverlay} tools={tools} room={voice} onClose={() => setSocialOpen(false)} />
         </div>
       )}
     </div>

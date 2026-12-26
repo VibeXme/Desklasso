@@ -1,0 +1,78 @@
+/* A voice chat that needs no stream, as src-tauri/src/voice_room.rs reports it. */
+
+export interface RoomPerson {
+  id: number;
+  /** False while their connection is being made again. */
+  connected: boolean;
+  name: string | null;
+  avatar: string | null;
+  muted: boolean;
+  deafened: boolean;
+  /** Shares a screen the others may watch. */
+  streaming: boolean;
+}
+
+export interface RoomView {
+  link: string;
+  me: { muted: boolean; deafened: boolean };
+  people: RoomPerson[];
+}
+
+export const MAX_ROOM = 8;
+
+/** True for the link of a voice chat, not a stream. */
+export function isRoomLink(link: string): boolean {
+  return /^vmax:\/\/join\/voice\?/i.test(link.trim());
+}
+
+/** Everyone in a voice chat has a link of their own to it; the key in them is the same. */
+export function sameRoom(one: string | null | undefined, other: string | null | undefined): boolean {
+  const key = (link: string | null | undefined) => /[?&]key=([^&]+)/.exec(link ?? "")?.[1];
+  return key(one) !== undefined && key(one) === key(other);
+}
+
+export function roomName(person: RoomPerson): string {
+  return person.name ?? `Guest ${person.id + 1}`;
+}
+
+/** What to say about who came, left or began to share since the last look. */
+export function roomNews(before: readonly RoomPerson[], after: readonly RoomPerson[]): string[] {
+  const was = new Map(before.map((person) => [person.id, person]));
+  const here = new Set(after.map((person) => person.id));
+  return [
+    // Nobody has a name before the first connection.
+    ...after.filter((person) => person.connected && !was.get(person.id)?.name && !(was.get(person.id)?.connected)).map((person) => `${roomName(person)} joined the voice chat`),
+    ...after.filter((person) => person.streaming && !was.get(person.id)?.streaming).map((person) => `${roomName(person)} shares their screen`),
+    ...before.filter((person) => !here.has(person.id) && person.name).map((person) => `${roomName(person)} left the voice chat`),
+  ];
+}
+
+export interface VoiceOptions {
+  echo: boolean;
+  noise: boolean;
+  gain: boolean;
+  /** In dB, or null while Desklasso tells speech from noise by itself. */
+  threshold: number | null;
+  kbps: number;
+  duckOn: boolean;
+  /** How much quieter the stream gets while someone talks, in percent. */
+  duck: number;
+}
+
+export const VOICE_KBPS = [32, 64, 96, 128] as const;
+const FIRST: VoiceOptions = { echo: true, noise: true, gain: true, threshold: null, kbps: 64, duckOn: true, duck: 70 };
+
+/** Saved options, with anything odd put back to normal. */
+export function readVoiceOptions(saved: unknown): VoiceOptions {
+  const value = (typeof saved === "object" && saved !== null ? saved : {}) as Partial<Record<keyof VoiceOptions, unknown>>;
+  const within = (number: unknown, low: number, high: number) => typeof number === "number" && number >= low && number <= high ? number : null;
+  return {
+    echo: value.echo !== false,
+    noise: value.noise !== false,
+    gain: value.gain !== false,
+    threshold: within(value.threshold, -80, 0),
+    kbps: VOICE_KBPS.find((kbps) => kbps === value.kbps) ?? FIRST.kbps,
+    duckOn: value.duckOn !== false,
+    duck: within(value.duck, 50, 85) ?? FIRST.duck,
+  };
+}

@@ -75,6 +75,8 @@ mod service_proto;
 mod cloud_sync;
 mod vmax_relay_client;
 pub mod voice;
+pub mod voice_dsp;
+pub mod voice_room;
 pub mod vmax_relay_wire;
 pub mod signaling;
 pub mod social;
@@ -922,10 +924,20 @@ pub fn run() {
             virtual_display::virtual_display,
             social::ask_games,
             social::ask_start_game,
+            social::ask_control,
             social::send_drawing,
             voice::set_push_to_talk,
             voice::push_to_talk_down,
             voice::set_app_keys,
+            voice_dsp::set_voice_options,
+            voice_dsp::voice_level,
+            voice_room::voice_room,
+            voice_room::voice_room_join,
+            voice_room::voice_room_leave,
+            voice_room::voice_room_me,
+            voice_room::voice_room_volume,
+            voice_room::voice_room_watch,
+            voice_room::voice_stats,
             social::send_chat,
             social::send_profile,
             social::offer_file,
@@ -937,6 +949,7 @@ pub fn run() {
             social::sound_devices,
             social::set_sound_devices,
             commands::set_guest_slot_permissions,
+            commands::set_guest_control,
             commands::remove_guest,
             commands::one_time_invite,
             commands::browser_invite,

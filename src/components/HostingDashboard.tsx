@@ -13,6 +13,7 @@ import { buildHostReport } from "../lib/diagnostics";
 import type { Social } from "../lib/useSocial";
 import type { GameOverlayControl } from "../lib/gameOverlay";
 import type { StreamTools } from "../lib/useStreamTools";
+import type { VoiceRoom } from "../lib/useVoiceRoom";
 import { DiagnosticsButtons } from "./DiagnosticsButtons";
 import { HardwareStats } from "./HardwareStats";
 import { OneTimeInvite } from "./OneTimeInvite";
@@ -50,6 +51,11 @@ interface HostingDashboardProps {
   /** Limits set for one guest, by player slot (missing = what every guest starts with). */
   slotPermissions: Record<number, GuestPermissions>;
   onSlotPermissions: (slot: number, permissions: GuestPermissions) => Promise<void>;
+  /** New guests only watch. */
+  watchFirst: boolean;
+  /** Gives one guest control, or lets it only watch. */
+  onControl: (slot: number, allow: boolean) => Promise<void>;
+  voice: VoiceRoom;
   /** Guests that may change which screen everyone sees. */
   screenSlots: Record<number, boolean>;
   onScreenSlot: (slot: number, allowed: boolean) => Promise<void>;
@@ -79,13 +85,14 @@ const PHASE_LABEL: Record<ConnectionPhase, string> = {
 
 const ALL_INPUT: GuestPermissions = { keyboard: true, mouse: true, controller: true };
 const CONTROLLER_ONLY: GuestPermissions = { keyboard: false, mouse: false, controller: true };
+const NO_INPUT: GuestPermissions = { keyboard: false, mouse: false, controller: false };
 const INPUTS = [
   ["controller", "Controller", Gamepad2],
   ["keyboard", "Keyboard", Keyboard],
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, watchFirst, onControl, voice, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   useEffect(() => {
     if (copyState === null || copyState === "failed") return;
@@ -141,6 +148,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
   }
 
   const guests = telemetry.guests ?? [];
+  const startWith = watchFirst ? NO_INPUT : guestControllerOnly ? CONTROLLER_ONLY : ALL_INPUT;
   const playerCount = auto ? telemetry.active_players ?? guests.length : connected ? 1 : 0;
   const bitrate = (connected ? telemetry.target_bitrate_bps / 1_000_000 : config.video.bitrateMbps).toFixed(1);
 
@@ -179,7 +187,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
               </div>
               {copyState === "failed" && <p className="vmax-status" role="status">Select the link and copy it manually.</p>}
             </div>
-            {auto && <OneTimeInvite start={guestControllerOnly ? CONTROLLER_ONLY : ALL_INPUT} />}
+            {auto && <OneTimeInvite start={startWith} />}
           </section>
         )}
 
@@ -232,7 +240,8 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             {guests.length > 0 && (
               <ul className="vmax-guest-list" aria-label="Guests">
                 {guests.map((guest) => {
-                  const mine = slotPermissions[guest.slot] ?? guest.limits ?? (guestControllerOnly ? CONTROLLER_ONLY : ALL_INPUT);
+                  const mine = slotPermissions[guest.slot] ?? guest.limits ?? startWith;
+                  const controls = !hostOnlyInput && (mine.keyboard || mine.mouse || mine.controller);
                   const name = guest.name ?? `Player ${guest.slot + 1}`;
                   const matchedFriend = friends?.find((item) => item.status === "accepted" && sameGuestName(guest.name, item.name));
                   return (
@@ -245,8 +254,13 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                           {friendSlots[guest.slot] && <span className="vmax-chip">Friend</span>}
                           {exclusiveInput && turn === guest.slot && <span className="vmax-chip vmax-chip-accent">In control</span>}
                         </b>
-                        <small>Player {guest.slot + 1} · {guest.rtt_ms > 0 ? `${Math.round(guest.rtt_ms)} ms` : "—"}</small>
+                        <small>{controls ? "Can control" : "View only"} · Player {guest.slot + 1} · {guest.rtt_ms > 0 ? `${Math.round(guest.rtt_ms)} ms` : "—"}</small>
                       </span>
+                      {!watchOnly && auto && <button type="button" className={controls ? "vmax-secondary" : "vmax-primary"} aria-label={controls ? `Let ${name} only watch` : `Give ${name} control`}
+                        onClick={() => {
+                          setInputError("");
+                          void onControl(guest.slot, !controls).catch((err) => setInputError(String(err)));
+                        }}>{controls ? "Take back" : "Give control"}</button>}
                       <span className="vmax-guest-perms" role="group" aria-label={`What ${name} can use`}>
                         {INPUTS.map(([device, label, Icon]) => (
                           <button key={device} type="button" className="vmax-icon-button" aria-label={`${label} for ${name}`} title={label} aria-pressed={mine[device] && !hostOnlyInput}
@@ -276,7 +290,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
         )}
 
         {connected && social.me !== null && (
-          <div className="vmax-glass-card vmax-host-social"><SocialPanel social={social} overlay={gameOverlay} tools={tools} /></div>
+          <div className="vmax-glass-card vmax-host-social"><SocialPanel social={social} overlay={gameOverlay} tools={tools} room={voice} /></div>
         )}
 
         {logs.some((entry) => entry.summary.includes("ViGEmBus")) && (

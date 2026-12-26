@@ -4,6 +4,8 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import { afterOverlayKey, type OverlayKey } from "./overlayKeys";
 import { personName, type ChatItem } from "./social";
 import type { Social } from "./useSocial";
+import type { VoiceRoom } from "./useVoiceRoom";
+import { roomName } from "./voiceRoom";
 
 /* The window itself is made in src-tauri/src/game_overlay.rs and drawn by components/GameOverlay. */
 
@@ -57,7 +59,7 @@ export function recentLines(items: readonly ChatItem[], now: number): OverlayLin
 }
 
 /** Keeps the overlay window open while `on`, and up to date. */
-export function useGameOverlay(active: boolean, host: boolean, social: Social, ping: number, fps: number,
+export function useGameOverlay(active: boolean, host: boolean, social: Social, room: VoiceRoom, ping: number, fps: number,
   bar: { shown: boolean; show: (shown: boolean) => void }, onError: (message: string) => void) {
   const [on, setOn] = useState(() => {
     try { return localStorage.getItem(KEY) === "1"; } catch { return false; }
@@ -108,7 +110,10 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, p
     const data: OverlayData = {
       ping: Math.round(ping),
       fps: Math.round(fps),
-      voices: people.filter((person) => voices && person.voice).map((person) => ({
+      voices: !voices ? [] : room.room ? [
+        { id: -1, name: "You", avatar: room.avatar, muted: room.me.muted || room.me.deafened, speaking: room.speaking.has(null) },
+        ...room.room.people.map((person) => ({ id: person.id, name: roomName(person), avatar: person.avatar, muted: person.muted || person.deafened, speaking: room.speaking.has(person.id) })),
+      ] : people.filter((person) => person.voice).map((person) => ({
         id: person.id, name: person.id === me ? "You" : personName(people, person.id),
         avatar: (person.id === me ? myAvatar : person.profile?.avatar) ?? null,
         muted: person.muted, speaking: speaking.has(person.id),
@@ -117,7 +122,7 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, p
       corner, size, showStats: stats,
     };
     void emitTo(OVERLAY_LABEL, DATA, data).catch(() => {});
-  }, [open, ready, people, speaking, items, me, myAvatar, Math.round(ping), Math.round(fps), corner, size, stats, voices, messages]);
+  }, [open, ready, room.room, room.me, room.speaking, room.avatar, people, speaking, items, me, myAvatar, Math.round(ping), Math.round(fps), corner, size, stats, voices, messages]);
   return { on, hidden, toggle: () => press("open"), press, options, change };
 }
 
