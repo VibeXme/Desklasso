@@ -71,6 +71,7 @@ interface SettingsModalProps {
   onApplyPreset: (id: string) => void;
   onSavePreset: (name: string) => void;
   onDeletePreset: (id: string) => void;
+  voicePanel: ReactNode;
   savedConnections: ReactNode;
   accountPanel: ReactNode;
   updatePanel: ReactNode;
@@ -299,6 +300,7 @@ export function SettingsModal({
   onAutomaticConfig,
   onLongDistanceConfig,
   buildVersion,
+  voicePanel,
   savedConnections,
   accountPanel,
   updatePanel,
@@ -971,6 +973,7 @@ export function SettingsModal({
                     <div className="p-3"><SoundDevices /></div>
                   </SettingGroup>
                 )}
+                <SettingGroup title="Voice chat"><div className="p-3">{voicePanel}</div></SettingGroup>
                 <SettingGroup title="Sound">
                   <SettingRow title="Stream computer audio" hint="Capture playback in the next hosted session.">
                     <ToggleSwitch

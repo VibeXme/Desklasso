@@ -11,6 +11,7 @@ import {
   Megaphone,
   Monitor,
   MonitorPlay,
+  Mic,
   Palette,
   ScanLine,
   Radio,
@@ -41,6 +42,8 @@ import { AppearanceStudio, LookPicker } from "./components/AppearanceStudio";
 import { FriendsPage } from "./components/FriendsPage";
 import { AdminConsole } from "./components/AdminConsole";
 import { StreamPreview } from "./components/StreamPreview";
+import { VoicePage } from "./components/VoicePage";
+import { VoiceBar, VoiceSettings } from "./components/VoiceParts";
 import { measureRefreshHz, recommendPreset, type EncoderGpu, type Recommendation } from "./config/recommend";
 import { loadLocalAvatar, saveLocalAvatar } from "./lib/avatar";
 import { installWindowsPicker } from "./lib/pickFile";
@@ -58,11 +61,14 @@ import {
 } from "./lib/appearance";
 import { declineKnock, grantKnock, type Knock, type MyComputer } from "./lib/friends";
 import { updateProfileAvatar } from "./lib/friends";
-import { useFriends } from "./lib/useFriends";
+import { useFriends, type SlotPermissions } from "./lib/useFriends";
 import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
 import { useSocial } from "./lib/useSocial";
 import { useGameOverlay } from "./lib/gameOverlay";
 import { useStreamTools } from "./lib/useStreamTools";
+import { useSaved } from "./lib/saved";
+import { useVoiceRoom } from "./lib/useVoiceRoom";
+import { isRoomLink, sameRoom } from "./lib/voiceRoom";
 import { readInvite } from "./lib/inviteLink";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
@@ -176,7 +182,7 @@ function hasTauriRuntime(): boolean {
   );
 }
 
-type Page = "home" | "friends" | "sessions" | "preview" | "appearance" | "admin";
+type Page = "home" | "friends" | "voice" | "sessions" | "preview" | "appearance" | "admin";
 
 function storedPalette(): string[] | null {
   try {
@@ -345,6 +351,12 @@ export function App() {
   const [guestControllerOnly, setGuestControllerOnly] = useState(() => storedFlag("vmax.guestControllerOnly"));
   // One person at a time on the keyboard and mouse, the host first.
   const [exclusiveInput, setExclusiveInput] = useState(() => !storedFlag("vmax.everyoneControls"));
+  /** New guests only watch until the host gives them control. */
+  const [guestsWatchFirst, setGuestsWatchFirst] = useState(() => storedFlag("vmax.guestsWatchFirst"));
+  /** The host let someone in although only the host had control. Until this session ends, everyone else watches. */
+  const [controlGiven, setControlGiven] = useState(false);
+  const hostOnlyNow = hostOnlyInput && !controlGiven;
+  const watchFirst = guestsWatchFirst || controlGiven;
   /** While someone is connected this PC's screens are black, and it locks when they leave. */
   const [privacy, setPrivacy] = useState(() => ({ hide: storedFlag("vmax.hideScreen"), lock: storedFlag("vmax.lockAfter") }));
   const canHide = hasTauriRuntime() && /Windows/i.test(navigator.userAgent);
@@ -359,10 +371,11 @@ export function App() {
     storeFlag("vmax.hostOnlyInput", hostOnlyInput);
     storeFlag("vmax.guestControllerOnly", guestControllerOnly);
     storeFlag("vmax.everyoneControls", !exclusiveInput);
-  }, [hostOnlyInput, guestControllerOnly, exclusiveInput]);
+    storeFlag("vmax.guestsWatchFirst", guestsWatchFirst);
+  }, [hostOnlyInput, guestControllerOnly, exclusiveInput, guestsWatchFirst]);
   useEffect(() => {
     if (!hasTauriRuntime()) return;
-    const taken = listen("vmax://input-taken-back", () => setHostOnlyInput(true));
+    const taken = listen("vmax://input-taken-back", () => { setHostOnlyInput(true); setControlGiven(false); });
     return () => void taken.then((stop) => stop());
   }, []);
   const [viewerRequest, setViewerRequest] = useState<{ pin: string | null } | null>(null);
@@ -525,16 +538,11 @@ export function App() {
     return () => { superseded = true; };
   }, [canChangeStreamWindow, wantsFullscreen, windowPreference, span]);
 
-  useEffect(() => {
-    if (hasTauriRuntime()) {
-      void invoke("set_stream_input_paused", { paused: settingsOpen }).catch(() => {});
-    }
-  }, [settingsOpen]);
-
   const isSessionActive =
     telemetry.phase !== "idle" &&
     telemetry.phase !== "disconnected" &&
     telemetry.phase !== "failed";
+  useEffect(() => { if (!isSessionActive) setControlGiven(false); }, [isSessionActive]);
 
   // A host that only waits for viewers (Always available keeps one waiting all day) still
   // looks for updates; a viewer watching or joining does not.
@@ -766,6 +774,7 @@ export function App() {
       exclusive_input: exclusiveInput,
       direct_only: directOnly,
       guest_controller_only: guestControllerOnly,
+      guests_watch_first: guestsWatchFirst,
       audio_process_id: config.audio.gameOnly ? Number(config.audio.gamePid) : null,
       exclude_discord_audio: config.audio.excludeDiscord,
       exclude_apps: config.audio.gameOnly ? [] : config.audio.excludeApps.split(",").map((app) => app.trim()).filter(Boolean),
@@ -843,6 +852,11 @@ export function App() {
       setUiError("Paste an invite link or a code to join.");
       return;
     }
+    if (isRoomLink(trimmed)) {
+      setPage("voice");
+      await voice.join(trimmed);
+      return;
+    }
     if (trimmed.startsWith("vmax://join/cloud/")) {
       setUiError("This is an old account link. Ask the host for their Desklasso invite link or QR code.");
       return;
@@ -889,7 +903,14 @@ export function App() {
     return () => { current = false; void unlisten.then((stop) => stop()).catch(() => {}); };
   }, []);
 
+  /** A voice chat that a link outside Desklasso leads to. It opens the microphone, so it asks first. */
+  const [voiceAsk, setVoiceAsk] = useState<string | null>(null);
   useEffect(() => {
+    if (queuedLink && isRoomLink(readInvite(queuedLink))) {
+      setQueuedLink(null);
+      setVoiceAsk(readInvite(queuedLink));
+      return;
+    }
     if (!queuedLink || busy || isSessionActive) return;
     const link = queuedLink;
     setQueuedLink(null);
@@ -1005,21 +1026,82 @@ export function App() {
     // Friends don't need to know this PC's network card.
     invite: hostInvite ?? wakeLink?.replace(/&mac=[^&]*/, "") ?? null,
   } : null, [canHost, thisComputerName, hostingNow, activePlayers, hostInvite, wakeLink]);
+  const [sharedVoice, setSharedVoice] = useState<string | null>(null);
   const friendsState = useFriends({
     signedIn,
     email: account?.email ?? null,
     canHost,
     computer: myComputer,
-    visible: page === "friends" && view === "lobby",
+    visible: (page === "friends" || page === "voice") && view === "lobby",
     guests: telemetry.role === "host" ? telemetry.guests : undefined,
+    watchFirst,
+    voice: sharedVoice,
   });
   const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
   // The account's picture wins, also when it was removed on another device.
   const myAvatar = friendsState.profile?.avatar === undefined ? localAvatar : friendsState.profile.avatar;
   const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, myAvatar);
-  const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, telemetry.rtt_ms, hardware.fps,
+  // The host drops the controller of a guest that only watches; this saves sending it.
+  const inputPaused = settingsOpen || (telemetry.role === "client" && social.control?.controller === false);
+  useEffect(() => {
+    if (hasTauriRuntime()) void invoke("set_stream_input_paused", { paused: inputPaused }).catch(() => {});
+  }, [inputPaused]);
+  // The voice chat that needs no stream. It goes on when a stream starts or ends.
+  const [guestName, setGuestName] = useSaved("vmax.voiceName", "");
+  const [voiceOpen, setVoiceOpen] = useSaved("vmax.voiceOpen", true);
+  /** Hosting alone shows the voice chat nothing: this person has to share their screen with it. */
+  const [sharedInVoice, setSharedInVoice] = useState(false);
+  const voiceName = friendsState.profile?.name ?? (guestName.trim() || null);
+  const voice = useVoiceRoom({
+    name: voiceName,
+    avatar: social.myAvatar,
+    streaming: sharedInVoice && hostingNow && !!hostInvite?.startsWith("vmax://join/auto?"),
+    onNotice: notify,
+    beforeJoin: async () => { if (social.voice.joined) await social.setVoice({ joined: false, muted: false, deafened: false }); },
+    onWatch: (link) => void watchStream(link),
+  });
+  async function watchStream(link: string) {
+    if (isSessionActive || busy) {
+      setUiError("Leave the current stream before you watch another.");
+      return;
+    }
+    if (voiceName) await invoke("set_viewer_label", { label: voiceName }).catch(() => {});
+    friendJoin.current = !!voiceName;
+    await handleJoin({ code: link });
+  }
+  // Ends with the stream or the voice chat, so the next stream is private again.
+  useEffect(() => { if (sharedInVoice && (!voice.room || (!hostingNow && !busy))) setSharedInVoice(false); }, [sharedInVoice, voice.room, hostingNow, busy]);
+  function shareInVoice() {
+    if (hostingNow ? !hostInvite?.startsWith("vmax://join/auto?") : config.network.protocol !== "auto") {
+      setUiError("Sharing in a voice chat needs the Auto connection. You can change it in Settings.");
+      return;
+    }
+    setSharedInVoice(true);
+    if (!hostingNow) void handleStartHost();
+  }
+  // Only a voice chat this person opened: the others' chats are not theirs to show.
+  const voiceForFriends = voice.mine && voiceOpen ? voice.room?.link ?? null : null;
+  useEffect(() => setSharedVoice(voiceForFriends), [voiceForFriends]);
+  const calls = friendsState.knocks.filter((request) => request.kind === "voice" && !sameRoom(request.link, voice.room?.link));
+  const knocks = canHost ? friendsState.knocks.filter((request) => request.kind !== "voice") : [];
+  function answerCall(request: Knock, join: boolean) {
+    friendsState.setKnocks((previous) => previous.filter((item) => item.friendUid !== request.friendUid));
+    if (friendsState.profile) void declineKnock(friendsState.profile, request.friendUid).catch(() => {});
+    if (!join || !request.link) return;
+    setPage("voice");
+    void voice.join(request.link);
+  }
+  /** Gives one guest control, or lets it only watch. The host side enforces it. */
+  async function giveControl(slot: number, allow: boolean) {
+    const now = await invoke<{ host_only: boolean; slots: SlotPermissions[] }>("set_guest_control", { slot, allow });
+    if (hostOnlyNow && !now.host_only) setControlGiven(true);
+    const here = new Set(telemetry.guests?.map((guest) => guest.slot));
+    friendsState.setSlotPermissions(Object.fromEntries([...now.slots.entries()].filter(([slot]) => here.has(slot))));
+    social.answered(slot);
+  }
+  const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, voice, telemetry.rtt_ms, hardware.fps,
     { shown: config.customization.statsOverlay, show: (statsOverlay) => updateCustomization({ statsOverlay }) }, setUiError);
-  const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined, gameOverlay.press);
+  const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined || !!voice.room, gameOverlay.press);
   // A picture chosen before the profile had loaded, or that never reached the account, is sent now.
   const pendingAvatar = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -1301,13 +1383,17 @@ export function App() {
     }
   }
 
-  const asking = !!viewerRequest || (isConnected && view === "hosting" && screenRequests.length > 0) || (canHost && friendsState.knocks.length > 0);
+  const wants = isConnected && view === "hosting" ? social.wants : [];
+  const guestLabel = (slot: number) => telemetry.guests?.find((guest) => guest.slot === slot)?.name ?? `Player ${slot + 1}`;
+  const asking = !!viewerRequest || (isConnected && view === "hosting" && screenRequests.length > 0) || knocks.length > 0 || calls.length > 0 || wants.length > 0 || !!voiceAsk;
   // Someone waits for a yes: say so outside the window too, once for each of them.
-  const waitingFor = viewerRequest ? "Someone wants to connect" : canHost && friendsState.knocks.length > 0 ? `${friendsState.knocks[friendsState.knocks.length - 1].name} wants to connect`
+  const waitingFor = viewerRequest ? "Someone wants to connect" : calls.length > 0 ? `${calls[calls.length - 1].name} calls you to a voice chat`
+    : knocks.length > 0 ? `${knocks[knocks.length - 1].name} wants to connect`
+    : wants.length > 0 ? `${guestLabel(wants[0])} asks for control`
     : view === "hosting" && screenRequests.length > 0 ? "A guest wants to change the screen" : null;
   useEffect(() => {
-    if (waitingFor && canHost && hasTauriRuntime()) void invoke("notify_if_away", { title: waitingFor, body: "Open Desklasso to answer." }).catch(() => {});
-  }, [waitingFor, viewerRequest, canHost]);
+    if (waitingFor && hasTauriRuntime()) void invoke("notify_if_away", { title: waitingFor, body: "Open Desklasso to answer." }).catch(() => {});
+  }, [waitingFor, viewerRequest]);
 
   const titleBar = (
     <TitleBar
@@ -1379,7 +1465,7 @@ export function App() {
             <output aria-label="Their number" className="vmax-pin">{viewerRequest.pin}</output>
             <p>Their screen shows this number. If it’s different, deny them.</p>
           </>}
-          <p>If you allow them, they see this screen and {guestControllerOnly ? "can use a controller" : "can use the keyboard, mouse and controller"}.</p>
+          <p>If you allow them, they see this screen and {hostOnlyNow || watchFirst ? "can only watch" : guestControllerOnly ? "can use a controller" : "can use the keyboard, mouse and controller"}.</p>
           <div className="vmax-chip-row">
             <button type="button" className="vmax-primary" onClick={() => { setViewerRequest(null); void invoke("answer_join_request", { allow: true }).catch((error) => setUiError(String(error))); }}>Allow</button>
             <button type="button" className="vmax-secondary" onClick={() => { setViewerRequest(null); void invoke<boolean>("answer_join_request", { allow: false }).then((perViewer) => { if (!perViewer) void handleStop(); }, () => void handleStop()); }}>Deny</button>
@@ -1396,9 +1482,42 @@ export function App() {
           </div>
         </aside>
       )}
-      {canHost && friendsState.knocks.length > 0 && (
+      {wants.length > 0 && (
+        <aside role="alertdialog" aria-label="Guest asks for control" className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
+          <h2 className="font-semibold">{guestLabel(wants[0])} asks for control</h2>
+          <p>They can then use {guestControllerOnly ? "a controller" : "the keyboard, mouse and controller"} on this PC until you take it back. Ctrl+Shift+Backspace takes it back from everyone.</p>
+          <div className="vmax-chip-row">
+            <button type="button" className="vmax-primary" onClick={() => void giveControl(wants[0], true).catch((error) => setUiError(String(error)))}>Allow</button>
+            <button type="button" className="vmax-secondary" onClick={() => void giveControl(wants[0], false).catch((error) => setUiError(String(error)))}>Don’t allow</button>
+          </div>
+        </aside>
+      )}
+      {voiceAsk && (
+        <aside role="alertdialog" aria-label="Join a voice chat" className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-950 p-4 text-sm text-zinc-100 shadow-xl">
+          <h2 className="font-semibold">Join this voice chat?</h2>
+          <p>Everyone there can hear you once you join.</p>
+          <div className="vmax-chip-row">
+            <button type="button" className="vmax-primary" onClick={() => { setVoiceAsk(null); setPage("voice"); void voice.join(voiceAsk); }}>Join</button>
+            <button type="button" className="vmax-secondary" onClick={() => setVoiceAsk(null)}>Cancel</button>
+          </div>
+        </aside>
+      )}
+      {calls.length > 0 && (
+        <aside aria-label="Voice calls" className="vmax-knocks vmax-glass-card space-y-3 p-4 text-sm">
+          {calls.map((request) => (
+            <div key={request.friendUid} className="space-y-2">
+              <p><strong>{request.name}</strong> calls you to a voice chat.</p>
+              <div className="vmax-chip-row">
+                <button type="button" className="vmax-primary" disabled={voice.busy} onClick={() => answerCall(request, true)}>Join</button>
+                <button type="button" className="vmax-secondary" onClick={() => answerCall(request, false)}>Decline</button>
+              </div>
+            </div>
+          ))}
+        </aside>
+      )}
+      {knocks.length > 0 && (
         <aside aria-label="Friends asking to connect" className="vmax-knocks vmax-glass-card space-y-3 p-4 text-sm">
-          {friendsState.knocks.map((request) => (
+          {knocks.map((request) => (
             <div key={request.friendUid} className="space-y-2">
               <p><strong>{request.name}</strong> wants to connect to this PC.</p>
               <p className="vmax-muted">{hostInvite
@@ -1456,7 +1575,7 @@ export function App() {
             onDisconnect={() => void handleStop()}
             pairingPin={pairingPin}
             social={social}
-            gameOverlay={gameOverlay} tools={tools}
+            gameOverlay={gameOverlay} tools={tools} voice={voice}
             onNotice={notify}
           />
         </div>
@@ -1469,11 +1588,13 @@ export function App() {
             {canShare && <button type="button" aria-pressed={page === "sessions"} onClick={openSessions}><Radio size={20} />Host{view === "hosting" && <span className="vmax-live-dot" data-live="true" aria-label="live" />}</button>}
             <button type="button" aria-pressed={page === "friends"} onClick={() => { setPage("friends"); setMode("join"); }}><Users size={20} />Friends
               {friendsState.friends.some((friend) => friend.status === "incoming") && <span className="vmax-nav-badge" aria-label="new requests">{friendsState.friends.filter((friend) => friend.status === "incoming").length}</span>}</button>
+            <button type="button" aria-pressed={page === "voice"} onClick={() => setPage("voice")}><Mic size={20} />Voice</button>
             <button type="button" aria-pressed={page === "preview"} onClick={() => setPage("preview")}><MonitorPlay size={20} /><span>Stream <span className="vmax-nav-long">Preview</span></span></button>
             <button type="button" aria-pressed={page === "appearance"} onClick={() => setPage("appearance")}><Palette size={20} />Appearance</button>
             {signedIn && friendsState.isAdmin && (
               <button type="button" aria-pressed={page === "admin"} onClick={() => setPage("admin")}><Shield size={20} />Admin</button>
             )}
+            <VoiceBar voice={voice} onOpen={() => setPage("voice")} />
           </nav>
           {view === "hosting" && page === "sessions" ? (
               <HostingDashboard
@@ -1483,7 +1604,10 @@ export function App() {
                 config={config}
                 logs={logs}
                 busy={busy}
-                hostOnlyInput={hostOnlyInput || chromebook}
+                hostOnlyInput={hostOnlyNow || chromebook}
+                watchFirst={watchFirst}
+                onControl={giveControl}
+                voice={voice}
                 watchOnly={chromebook}
                 guestControllerOnly={guestControllerOnly}
                 exclusiveInput={exclusiveInput}
@@ -1496,8 +1620,9 @@ export function App() {
                 social={social}
                 gameOverlay={gameOverlay} tools={tools}
                 onToggleHostOnly={async () => {
-                  await invoke("set_host_only_input", { enabled: !hostOnlyInput });
-                  setHostOnlyInput(!hostOnlyInput);
+                  await invoke("set_host_only_input", { enabled: !hostOnlyNow });
+                  setHostOnlyInput(!hostOnlyNow);
+                  setControlGiven(false);
                 }}
                 slotPermissions={friendsState.slotPermissions}
                 onSlotPermissions={async (slot, permissions) => {
@@ -1564,6 +1689,12 @@ export function App() {
                   ))}</div>}
                   {accountDevicesError && <p className="vmax-status">{accountDevicesError}</p>}
                 </section>
+              )}
+              {page === "voice" && (
+                <VoicePage voice={voice} tools={tools} profile={friendsState.profile} friends={friendsState.friends}
+                  guestName={guestName} onGuestName={setGuestName} open={voiceOpen} onOpen={setVoiceOpen}
+                  sharing={canShare ? { on: hostingNow && sharedInVoice, busy, start: shareInVoice, stop: () => void handleStop() } : null}
+                  canWatch={!busy && !isSessionActive} onScan={() => setQrOpen(true)} />
               )}
               {page === "friends" && (
                 <>
@@ -1651,6 +1782,11 @@ export function App() {
                       <span><strong>Host-only input</strong><small>Guests only watch</small></span>
                       <input type="checkbox" checked={hostOnlyInput} disabled={busy || isSessionActive}
                         onChange={(event) => setHostOnlyInput(event.target.checked)} />
+                    </label>
+                    <label className="vmax-row">
+                      <span><strong>New guests watch first</strong><small>They can ask you for control. Friends too. Hosting that starts by itself ignores this.</small></span>
+                      <input type="checkbox" checked={guestsWatchFirst} disabled={hostOnlyInput || busy || isSessionActive}
+                        onChange={(event) => setGuestsWatchFirst(event.target.checked)} />
                     </label>
                     {canHide && <>
                       <label className="vmax-row">
@@ -1867,8 +2003,9 @@ export function App() {
       )}
       {qrOpen && <QrScanner onClose={() => setQrOpen(false)} onInvite={(invite) => {
         setQrOpen(false);
-        setInviteInput(invite);
-        if (!busy && !isSessionActive) void handleJoin({ code: invite });
+        const room = isRoomLink(readInvite(invite));
+        if (!room) setInviteInput(invite);
+        if (room || (!busy && !isSessionActive)) void handleJoin({ code: invite });
       }} />}
       <SettingsModal
         open={settingsOpen}
@@ -1934,6 +2071,7 @@ export function App() {
             onUpdateNetwork={updateNetwork}
           />
         }
+        voicePanel={<VoiceSettings voice={voice} tools={tools} live={!!voice.room || social.voice.joined} />}
         savedConnections={
           <SavedConnectionsPanel
             saved={saved}

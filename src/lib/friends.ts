@@ -4,7 +4,7 @@
  *   profiles/{uid}          name and friend ID, readable by any signed-in user
  *   friendCodes/{ID}        friend ID → uid, so a friend can be added by ID
  *   friendships/{a_b}       one request or friendship per pair (uids sorted)
- *   presence/{uid}          online / hosting, readable by friends only
+ *   presence/{uid}          online / hosting / in a voice chat, readable by friends only
  *   shares/{host_friend}    what a host shows one friend: computers, permissions, a one-time grant
  *   knocks/{host_friend}    a friend asking to connect, or asking the host to start hosting
  *   admins/{uid}            who may use the Admin Console; the role is "owner" or "admin"
@@ -15,6 +15,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { safeAvatarUrl } from "./avatar.ts";
+import { isRoomLink } from "./voiceRoom.ts";
 
 export interface FriendsCall {
   method: "GET" | "PATCH" | "DELETE" | "QUERY" | "COUNT";
@@ -302,6 +303,10 @@ export interface Friend {
   status: "accepted" | "incoming" | "outgoing";
   online: boolean;
   hosting: boolean;
+  /** The link of the voice chat they are in and show to friends. */
+  voice: string | null;
+  /** Their Desklasso can be called into a voice chat; older ones would take the call for something else. */
+  canVoice: boolean;
   lastSeen: number;
   /** What I allow this friend on my computers. */
   permissions: FriendPermissions;
@@ -427,6 +432,8 @@ export async function loadFriends(me: Profile): Promise<Friend[]> {
       status,
       online: false,
       hosting: false,
+      voice: null,
+      canVoice: false,
       lastSeen: 0,
       permissions: DEFAULT_FRIEND_PERMISSIONS,
       computers: [],
@@ -446,6 +453,8 @@ export async function loadFriends(me: Profile): Promise<Friend[]> {
       ...base,
       online: now() - seen < ONLINE_SECONDS,
       hosting: now() - seen < ONLINE_SECONDS && presence?.hosting === true,
+      voice: now() - seen < ONLINE_SECONDS ? voiceLink(presence?.voice) : null,
+      canVoice: typeof presence?.voice === "string",
       lastSeen: seen,
       permissions: permissionsFrom(mine) ?? DEFAULT_FRIEND_PERMISSIONS,
       computers: computersFrom(theirs),
@@ -471,8 +480,13 @@ export interface MyComputer {
   invite: string | null;
 }
 
-export async function publishPresence(me: Profile, hosting: boolean) {
-  await setDoc(`presence/${me.uid}`, { updated: now(), hosting });
+/** `voice` is the link of a voice chat friends may join. Empty still says that this app has voice chats. */
+export async function publishPresence(me: Profile, hosting: boolean, voice: string | null) {
+  await setDoc(`presence/${me.uid}`, { updated: now(), hosting, voice: voice ?? "" });
+}
+
+function voiceLink(value: unknown): string | null {
+  return typeof value === "string" && value.length < 2_000 && isRoomLink(value) ? value : null;
 }
 
 /**
@@ -504,8 +518,10 @@ export async function publishComputer(me: Profile, friends: Friend[], computer: 
 export interface Knock {
   friendUid: string;
   name: string;
-  /** "connect": let me in now. "host": please start hosting so I can join. */
-  kind: "connect" | "host";
+  /** "connect": let me in now. "host": please start hosting so I can join. "voice": come to my voice chat. */
+  kind: "connect" | "host" | "voice";
+  /** For "voice": the way in. */
+  link?: string;
   deviceId: string;
   at: number;
 }
@@ -514,6 +530,11 @@ export const KNOCK_SECONDS = 90;
 
 export async function knock(me: Profile, friend: Friend, kind: Knock["kind"], deviceId: string) {
   await setDoc(`knocks/${friend.uid}_${me.uid}`, { host: friend.uid, friend: me.uid, name: me.name, kind, deviceId, at: now() });
+}
+
+/** Calls a friend to a voice chat. Only for friends with `canVoice`. */
+export async function inviteToVoice(me: Profile, friendUid: string, link: string) {
+  await setDoc(`knocks/${friendUid}_${me.uid}`, { host: friendUid, friend: me.uid, name: me.name, kind: "voice", link, deviceId: "", at: now() });
 }
 
 export async function cancelKnock(me: Profile, friendUid: string) {
@@ -525,10 +546,12 @@ export async function loadKnocks(me: Profile): Promise<Knock[]> {
   return rows.flatMap(({ data }) => {
     const at = typeof data.at === "number" ? data.at : 0;
     if (now() - at > KNOCK_SECONDS || typeof data.friend !== "string") return [];
+    const link = data.kind === "voice" ? voiceLink(data.link) : null;
+    if (data.kind === "voice" && !link) return [];
     return [{
       friendUid: data.friend,
       name: cleanName(String(data.name ?? "")) || "A friend",
-      kind: data.kind === "host" ? "host" : "connect",
+      ...link ? { kind: "voice", link } : { kind: data.kind === "host" ? "host" : "connect" },
       deviceId: String(data.deviceId ?? ""),
       at,
     } satisfies Knock];

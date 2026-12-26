@@ -89,6 +89,10 @@ pub enum SocialMessage {
     Draw { line: u32, points: Vec<[u16; 2]> },
     /// The host started a game for someone.
     GameStarted { name: String },
+    /// A guest that may only watch asks for more.
+    AskControl,
+    /// What this guest may use now, from the host. Also its answer when it says no.
+    Control { keyboard: bool, mouse: bool, controller: bool },
     #[serde(other)]
     Unknown,
 }
@@ -326,7 +330,10 @@ impl Social {
                         let _ = (line, points);
                         return None;
                     }
-                    SocialMessage::Features { .. } if from != HOST => return None,
+                    SocialMessage::Features { .. } | SocialMessage::Control { .. } if from != HOST => return None,
+                    SocialMessage::Control { .. } => {}
+                    SocialMessage::AskControl if !self.hosting() => return None,
+                    SocialMessage::AskControl => {}
                     SocialMessage::Features { .. } => {}
                     // Only the host has games to show.
                     SocialMessage::Games { .. } | SocialMessage::GameStarted { .. } if from != HOST => return None,
@@ -506,7 +513,7 @@ fn mark_from_internet(path: &Path) {
 }
 
 /// A picture small enough for one packet, and nothing but a picture.
-fn is_small_avatar(avatar: &str) -> bool {
+pub(crate) fn is_small_avatar(avatar: &str) -> bool {
     avatar.len() <= MAX_AVATAR
         && avatar.strip_prefix("data:image/jpeg;base64,").is_some_and(|data| {
             !data.is_empty() && data.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
@@ -603,6 +610,12 @@ pub async fn ask_start_game(state: State<'_, AppState>, id: u32) -> Result<(), S
     sent(session(&state).await?.send_social(message(HOST, &SocialMessage::StartGame { id })))
 }
 
+/// Asks the host for the keyboard, mouse and controller. The answer arrives as a message.
+#[tauri::command]
+pub async fn ask_control(state: State<'_, AppState>) -> Result<(), String> {
+    sent(session(&state).await?.send_social(message(HOST, &SocialMessage::AskControl)))
+}
+
 /// Part of a line on the host's shared screen. No points: drawing is about to begin.
 #[tauri::command]
 pub async fn send_drawing(state: State<'_, AppState>, line: u32, points: Vec<[u16; 2]>) -> Result<(), String> {
@@ -657,6 +670,9 @@ pub async fn set_voice(
 ) -> Result<Option<String>, String> {
     let tx = session(&state).await?;
     let mut problem = None;
+    if joined && state.room.joined().await {
+        return Err("You are already in a voice chat.".into());
+    }
     if joined {
         if state.voice.lock().map_err(|e| e.to_string())?.is_none() {
             let (talk, speaker) = (tx.clone(), app.clone());

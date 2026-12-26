@@ -42,6 +42,8 @@ export type SocialEvent =
     | { type: "games"; on: boolean; first: boolean; list: Game[] }
     | { type: "game_started"; name: string }
     | ({ type: "features" } & HostFeatures)
+    | ({ type: "control" } & ControlRights)
+    | { type: "ask_control" }
     | { type: "file_accept" | "file_cancel"; id: number }
     | { type: "voice" } }
   | { from: number; id: number; received: number; path: string | null };
@@ -49,6 +51,9 @@ export type SocialEvent =
 export interface Game { id: number; name: string }
 /** What this host takes from a guest besides mouse, keyboard and controller. */
 export interface HostFeatures { pen: boolean; draw: boolean }
+
+/** What the host lets this device use. All false means it can only watch. */
+export interface ControlRights { keyboard: boolean; mouse: boolean; controller: boolean }
 
 export interface SocialState {
   /** My own id, or null without a room that can chat. */
@@ -60,9 +65,13 @@ export interface SocialState {
   /** The game the host started last because someone here asked. */
   playing: string | null;
   features: HostFeatures;
+  /** Null until the host says; versions before 8.3 never do, and decide without a word. */
+  control: ControlRights | null;
+  /** Guests that asked this host for control, the first one first. */
+  wants: number[];
 }
 
-export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [], games: null, playing: null, features: { pen: false, draw: false } };
+export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [], games: null, playing: null, features: { pen: false, draw: false }, control: null, wants: [] };
 /** Old lines go first. */
 const MAX_ITEMS = 300;
 
@@ -102,7 +111,7 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
         const profile = state.people.find((before) => before.id === person.id)?.profile;
         return profile ? { ...person, profile } : person;
       });
-      let next: SocialState = { ...state, me: message.you, people };
+      let next: SocialState = { ...state, me: message.you, people, wants: state.wants.filter((id) => here.has(id)) };
       // A transfer with someone who left is over.
       for (const item of state.items) {
         if (item.kind !== "file") continue;
@@ -126,11 +135,20 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
       return { ...addItem(state, { ...about, kind: "text", text: `started ${message.name}` }), playing: message.name };
     case "features":
       return { ...state, features: { pen: message.pen === true, draw: message.draw === true } };
+    case "control":
+      return { ...state, control: { keyboard: message.keyboard === true, mouse: message.mouse === true, controller: message.controller === true } };
+    case "ask_control":
+      return state.wants.includes(from) ? state : { ...state, wants: [...state.wants, from] };
     case "file_cancel":
       return setTransfer(state, from, message.id, "stopped");
     default:
       return state;
   }
+}
+
+/** True while nothing this device sends would reach the host. */
+export function onlyWatches(control: ControlRights | null): boolean {
+  return !!control && !control.keyboard && !control.mouse && !control.controller;
 }
 
 /** Lines by the same person within this time share one name. */

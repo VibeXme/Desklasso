@@ -1,0 +1,156 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { askForMicrophone } from "./useSocial";
+import { useSaved } from "./saved";
+import { readVoiceOptions, roomName, roomNews, type RoomView, type VoiceOptions } from "./voiceRoom";
+
+const HERE = "__TAURI_INTERNALS__" in window;
+/** Someone counts as talking until this long after their last sound. */
+const SPEAKING_MS = 450;
+/** How long someone has to send the link to their stream. */
+const WATCH_MS = 12_000;
+
+interface Options {
+  name: string | null;
+  avatar: string | null;
+  /** This device shares a screen that others in the voice chat may watch. */
+  streaming: boolean;
+  onNotice: (text: string) => void;
+  /** Runs before a voice chat starts: only one can use the microphone. */
+  beforeJoin: () => Promise<void>;
+  /** The link to a stream this person asked to watch. */
+  onWatch: (link: string, name: string) => void;
+}
+
+/** The voice chat this device is in, which goes on whatever happens to streams. */
+export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, onWatch }: Options) {
+  const [room, setRoom] = useState<RoomView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [me, setMe] = useState({ muted: false, deafened: false });
+  /** This device opened the voice chat, so it may show it to friends. */
+  const [mine, setMine] = useState(false);
+  /** Who is talking; null is this device. */
+  const [speaking, setSpeaking] = useState<ReadonlySet<number | null>>(new Set());
+  const [volumes, setVolumes] = useState<Record<number, number>>({});
+  const [asked, setAsked] = useState<number | null>(null);
+  const now = useRef({ room, me, asked, name, avatar, streaming, onNotice, beforeJoin, onWatch });
+  now.current = { room, me, asked, name, avatar, streaming, onNotice, beforeJoin, onWatch };
+
+  const [saved, setSaved] = useSaved<unknown>("vmax.voice", null);
+  const options = readVoiceOptions(saved);
+  const change = (patch: Partial<VoiceOptions>) => setSaved({ ...options, ...patch });
+  const key = JSON.stringify(options);
+  useEffect(() => {
+    if (!HERE) return;
+    const { threshold, duckOn, duck, ...rest } = readVoiceOptions(JSON.parse(key));
+    void invoke("set_voice_options", { options: { ...rest, threshold_db: threshold, duck: duckOn ? duck : 0 } }).catch(() => {});
+  }, [key]);
+
+  const show = useCallback((next: RoomView | null) => {
+    const before = now.current.room;
+    if (before && next) roomNews(before.people, next.people).forEach((text) => now.current.onNotice(text));
+    now.current.room = next;
+    setRoom(next);
+    if (next) return;
+    setMine(false);
+    setMe({ muted: false, deafened: false });
+    setVolumes({});
+    setSpeaking(new Set());
+    setAsked(null);
+  }, []);
+
+  useEffect(() => {
+    if (!HERE) return;
+    // The page was loaded again while the voice chat went on.
+    void invoke<RoomView | null>("voice_room").then((room) => {
+      if (!room || now.current.room) return;
+      setMe({ muted: room.me.muted, deafened: room.me.deafened });
+      show(room);
+    }).catch(() => {});
+    const timers = new Map<number | null, number>();
+    const listening = [
+      listen<RoomView | null>("vmax://voice-room", ({ payload }) => show(payload)),
+      listen<number | null>("vmax://voice-room-speaking", ({ payload: id }) => {
+        window.clearTimeout(timers.get(id));
+        timers.set(id, window.setTimeout(() => setSpeaking((all) => new Set([...all].filter((other) => other !== id))), SPEAKING_MS));
+        setSpeaking((all) => all.has(id) ? all : new Set([...all, id]));
+      }),
+      listen<string | null>("vmax://voice-room-watch", ({ payload: link }) => {
+        const { asked, room, onNotice, onWatch } = now.current;
+        const person = room?.people.find((person) => person.id === asked);
+        if (!person) return;
+        setAsked(null);
+        if (link) onWatch(link, roomName(person));
+        else onNotice(`${roomName(person)} does not share a screen right now`);
+      }),
+    ];
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      listening.forEach((one) => void one.then((stop) => stop()));
+    };
+  }, [show]);
+
+  // The others see every change of name, picture, microphone and sharing.
+  const inRoom = room !== null;
+  useEffect(() => {
+    if (inRoom) void invoke("voice_room_me", { me: { name, avatar, streaming, ...me } }).catch(() => {});
+  }, [inRoom, name, avatar, streaming, me]);
+
+  const join = useCallback(async (link?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (!HERE) throw "Voice chat only works in the Desklasso app.";
+      await now.current.beforeJoin();
+      await askForMicrophone().catch(() => {});
+      const { name, avatar, streaming, me } = now.current;
+      const joined = await invoke<{ room: RoomView; problem: string | null }>("voice_room_join", { link: link ?? null, me: { name, avatar, streaming, ...me } });
+      show(joined.room);
+      setMine(!link);
+      if (joined.problem) setError(`${joined.problem} You can still listen.`);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, [show]);
+
+  const leave = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    await invoke("voice_room_leave").catch((reason) => setError(String(reason)));
+    setBusy(false);
+  }, []);
+
+  const setVolume = useCallback((who: number, percent: number) => {
+    setVolumes((all) => ({ ...all, [who]: percent }));
+    void invoke("voice_room_volume", { who, percent }).catch(() => {});
+  }, []);
+
+  const watch = useCallback(async (who: number) => {
+    setError(null);
+    setAsked(who);
+    try {
+      await invoke("voice_room_watch", { who });
+    } catch (reason) {
+      setAsked(null);
+      setError(String(reason));
+    }
+  }, []);
+  useEffect(() => {
+    if (asked === null) return;
+    const timer = window.setTimeout(() => {
+      setAsked(null);
+      setError("Their stream did not answer. Try again.");
+    }, WATCH_MS);
+    return () => window.clearTimeout(timer);
+  }, [asked]);
+
+  return { room, busy, error, me, setMe, mine, name, avatar, speaking, volumes, setVolume, asked, join, leave, watch, options, change };
+}
+
+export type VoiceRoom = ReturnType<typeof useVoiceRoom>;

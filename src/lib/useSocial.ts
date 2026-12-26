@@ -22,7 +22,7 @@ export function toBase64(part: Blob): Promise<string> {
 }
 
 /** Android asks for the microphone through the page; on a computer Desklasso opens it itself. */
-async function askForMicrophone() {
+export async function askForMicrophone() {
   if (!/Android/i.test(navigator.userAgent)) return;
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   stream.getTracks().forEach((track) => track.stop());
@@ -35,6 +35,8 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unread, setUnread] = useState(0);
+  /** This device asked the host for control and waits for the answer. */
+  const [controlAsked, setControlAsked] = useState(false);
   /** How loud each person is here, in percent; missing means 100. */
   const [volumes, setVolumes] = useState<Record<number, number>>({});
   const [speaking, setSpeaking] = useState<ReadonlySet<number>>(new Set());
@@ -97,6 +99,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
       update((state) => applySocial(state, payload, String(nextKey.current++)));
       if (!("message" in payload)) return;
       const { message, from } = payload;
+      if (message.type === "control") setControlAsked(false);
       if (message.type === "file_accept") void send(from, message.id);
       if ((message.type === "chat" || message.type === "file_offer") && !visible.current) {
         setUnread((count) => count + 1);
@@ -129,6 +132,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
     update(() => EMPTY_SOCIAL);
     setVoiceState(VOICE_OFF);
     setUnread(0);
+    setControlAsked(false);
     setError(null);
   }, [active, update]);
 
@@ -220,6 +224,13 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
     await invoke(current.current.me === HOST_ID ? "start_game" : "ask_start_game", { id: game.id });
   }), [attempt]);
 
+  const askControl = useCallback(() => attempt(async () => {
+    await invoke("ask_control");
+    setControlAsked(true);
+  }), [attempt]);
+  /** The host decided about this guest's wish. */
+  const answered = useCallback((slot: number) => update((state) => ({ ...state, wants: state.wants.filter((id) => id !== slot) })), [update]);
+
   const answer = useCallback((from: number, id: number, accept: boolean) => attempt(async () => {
     await invoke("answer_file", { from, id, accept });
     update((state) => setTransfer(state, from, id, accept ? 0 : "stopped"));
@@ -263,7 +274,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
     if (shown) setUnread(0);
   }, []);
 
-  return { ...state, myAvatar: small, voice, voiceBusy, error, unread, speaking, volumes, setVolume, dropping, askGames, startGame, say, offer, answer, cancel, setVoice, setVisible };
+  return { ...state, myAvatar: small, voice, voiceBusy, error, unread, speaking, volumes, setVolume, dropping, controlAsked, askControl, answered, askGames, startGame, say, offer, answer, cancel, setVoice, setVisible };
 }
 
 export type Social = ReturnType<typeof useSocial>;
