@@ -1,6 +1,6 @@
 ## Desklasso 8.3.0
 
-**Voice chat any time, with or without a stream.** Checked in automatic tests and with two copies on one Windows PC, not yet on real phones, on Linux or between two homes.
+**Voice chat any time, with or without a stream.** Checked in automatic tests only, not yet in a real call between two devices.
 - New Voice page: start a voice chat and send the link, or join one. Up to 8 people talk directly to each other. Everyone needs Desklasso 8.3.0.
 - A proper call screen: a tile for each person in their own colour, a ring around whoever is speaking, connection bars, and one row of buttons for mute, deafen, sharing, settings and leaving. It fits phones and every theme.
 - A volume from 0 to 200% for each person, push to talk or automatic, and a soft tone when someone comes or leaves. If someone's connection breaks, they come back by themselves. Your mute is remembered for the next voice chat.
