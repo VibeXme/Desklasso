@@ -160,7 +160,9 @@ impl Playout {
         if self.pending.len() >= 200 || self.pending.iter().any(|(packet, _)| packet.header.seq == header.seq) {
             return;
         }
-        self.lateness.note(&header, (frames * 1_000_000 / RATE) as i64, at);
+        if header.flags & audio_flags::LEAD_IN == 0 {
+            self.lateness.note(&header, (frames * 1_000_000 / RATE) as i64, at);
+        }
         self.pending.push((packet, frames));
     }
 

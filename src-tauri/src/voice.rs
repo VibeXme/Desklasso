@@ -19,6 +19,8 @@ use std::{
 const FRAME: usize = 960; // 20 ms at 48 kHz
 /// Keeps sending this long after the last sound, so word endings are not cut.
 const TAIL: Duration = Duration::from_millis(350);
+/// This many frames from before are sent along when someone starts to speak.
+const LEAD_IN: usize = 2;
 /// How often the page hears that someone is speaking.
 const SPEAKING_EVERY: Duration = Duration::from_millis(200);
 
@@ -66,6 +68,22 @@ pub async fn set_app_keys(app: tauri::AppHandle, talk: Option<u32>, overlay: boo
 type Volumes = Arc<Mutex<HashMap<u8, f32>>>;
 /// How each person's voice arrives.
 type Reports = Arc<Mutex<HashMap<u8, Arc<Arrivals>>>>;
+
+/// Percent of packets lost on the way to whoever hears this device worst, and `UNKNOWN` until that is measured.
+static LOSS: AtomicU8 = AtomicU8::new(UNKNOWN);
+const UNKNOWN: u8 = u8::MAX;
+
+pub fn set_loss(percent: Option<u8>) {
+    LOSS.store(percent.unwrap_or(UNKNOWN), Ordering::Relaxed);
+}
+
+/// Whether packets carry a rough copy of the one before. That costs clarity: Opus then has to use its
+/// narrower mode, which blurs what is above 4 kHz about three times as much at 96 kbps. So only
+/// where it helps more than it harms.
+/// shortcut: a stream's own voice chat does not measure loss, so it always carries copies; measure it at its host if that is heard.
+fn wants_copies(loss: u8, now: bool) -> bool {
+    loss >= if now { 2 } else { 4 }
+}
 
 /// Voice bytes that left the encoder since the last look.
 static SENT: AtomicU64 = AtomicU64::new(0);
@@ -275,10 +293,11 @@ fn talk(
 ) {
     let Ok(mut encoder) = OpusEncoder::new(SampleRate::Hz48000, Channels::Mono, Application::Voip) else { return };
     let mut bitrate = 0;
-    // Each packet carries a rough copy of the one before, for the listeners that lost it.
-    encoder.set_inband_fec(InbandFec::On);
+    // No DTX: it forces the narrower mode too, and the gate below already stops sending.
     let _ = encoder.set_packet_loss_perc(10);
-    encoder.set_dtx(true);
+    let mut copies = false;
+    // What the microphone heard just before someone counts as speaking: a soft "h" or "s".
+    let mut before: VecDeque<Vec<f32>> = VecDeque::with_capacity(LEAD_IN + 1);
     // Counts 20 ms steps since 1970. Someone who leaves and comes back then always continues
     // above their old numbers; lower ones would be dropped as late.
     let mut seq = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() / 20) as u32;
@@ -303,6 +322,7 @@ fn talk(
         let silent = push == WAITING && pushed.is_none_or(|at| at.elapsed() > PUSH_TAIL);
         if silent || muted.load(Ordering::Relaxed) {
             samples.clear();
+            before.clear();
             speech = false;
             gate = Gate::default();
             continue;
@@ -318,31 +338,39 @@ fn talk(
             let said = std::mem::take(&mut speech);
             let (played, heard) = take_levels();
             let echoes = speaker.is_none() && options.echo.load(Ordering::Relaxed) && echo.is_echo(played, heard);
+            before.push_back(frame);
             if !gate.open(said && !echoes, now) {
+                if before.len() > LEAD_IN {
+                    before.pop_front();
+                }
                 continue;
+            }
+            let wanted = wants_copies(LOSS.load(Ordering::Relaxed), copies);
+            if wanted != copies {
+                copies = wanted;
+                encoder.set_inband_fec(if copies { InbandFec::On } else { InbandFec::Off });
             }
             let wanted = options.bitrate.load(Ordering::Relaxed);
             if wanted != bitrate && let Some(rate) = NonZeroU32::new(wanted) {
                 bitrate = wanted;
                 encoder.set_bitrate(Bitrate::BitsPerSecond(rate));
             }
-            let Ok(len) = encoder.encode(&frame, FRAME, &mut out) else { continue };
-            // The encoder heard only silence, which needs no packet.
-            if len <= 2 {
-                continue;
+            while let Some(frame) = before.pop_front() {
+                let Ok(len) = encoder.encode(&frame, FRAME, &mut out) else { continue };
+                SENT.fetch_add(len as u64, Ordering::Relaxed);
+                seq = seq.wrapping_add(1);
+                let early = before.len() as u64;
+                send(encode(&AudioPacket {
+                    header: AudioPacketHeader {
+                        codec: AudioCodec::Opus as u8,
+                        flags: audio_flags::VOICE_TRACK | audio_flags::DENOISED | if early > 0 { audio_flags::LEAD_IN } else { 0 },
+                        channels: 1,
+                        seq,
+                        timestamp_us: packet.header.timestamp_us.saturating_sub(early * 20_000),
+                    },
+                    payload: Bytes::copy_from_slice(&out[..len]),
+                }));
             }
-            SENT.fetch_add(len as u64, Ordering::Relaxed);
-            seq = seq.wrapping_add(1);
-            send(encode(&AudioPacket {
-                header: AudioPacketHeader {
-                    codec: AudioCodec::Opus as u8,
-                    flags: audio_flags::VOICE_TRACK | audio_flags::DENOISED,
-                    channels: 1,
-                    seq,
-                    timestamp_us: packet.header.timestamp_us,
-                },
-                payload: Bytes::copy_from_slice(&out[..len]),
-            }));
             if told.is_none_or(|at| now.duration_since(at) >= SPEAKING_EVERY) {
                 told = Some(now);
                 speaking(None);
@@ -439,6 +467,40 @@ mod tests {
         let (_, voice) = held(0.0);
         assert!(voice == 0, "headphones: {voice}% of speech held back");
         assert!(!EchoGuard::default().is_echo(0.0, 0.1), "nothing plays, so nothing echoes");
+    }
+
+    #[test]
+    fn copies_are_only_sent_where_packets_get_lost() {
+        assert!(!wants_copies(0, true) && !wants_copies(3, false));
+        assert!(wants_copies(4, false) && wants_copies(3, true));
+        assert!(wants_copies(UNKNOWN, false));
+    }
+
+    #[test]
+    fn the_start_of_a_word_is_sent_too() {
+        let (mic, rx) = tokio::sync::mpsc::channel(32);
+        // 160 ms too quiet to count, then 40 ms of a tone.
+        for block in 0..20u32 {
+            let loudness = if block < 16 { 60.0 } else { 12_000.0 };
+            let mut payload = BytesMut::new();
+            for i in 0..480 {
+                let t = (block * 480 + i) as f32 / 48_000.0;
+                payload.put_i16_le(((t * 440.0 * std::f32::consts::TAU).sin() * loudness) as i16);
+            }
+            let header = AudioPacketHeader { codec: AudioCodec::PcmI16 as u8, flags: 0, channels: 1, seq: block, timestamp_us: 1_000_000 + u64::from(block) * 10_000 };
+            mic.try_send(AudioPacket { header, payload: payload.freeze() }).unwrap();
+        }
+        drop(mic);
+        let options = Options::new();
+        options.noise.store(false, Ordering::Relaxed);
+        options.gain.store(false, Ordering::Relaxed);
+        options.threshold.store(0.05f32.to_bits(), Ordering::Relaxed);
+        let sent = std::sync::Mutex::new(Vec::new());
+        talk(rx, None, &options, &AtomicBool::new(false), |_| {}, |bytes| sent.lock().unwrap().push(decode(&bytes).unwrap().1.header));
+        let sent = sent.into_inner().unwrap();
+        let early: Vec<bool> = sent.iter().map(|header| header.flags & audio_flags::LEAD_IN != 0).collect();
+        assert_eq!(early, [true, true, false, false]);
+        assert!(sent.windows(2).all(|pair| pair[1].seq == pair[0].seq + 1 && pair[1].timestamp_us == pair[0].timestamp_us + 20_000));
     }
 
     #[test]

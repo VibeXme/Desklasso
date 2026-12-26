@@ -588,6 +588,35 @@ async fn hear(room: Weak<Room>, id: EndpointId, connection: Connection) {
     }
 }
 
+/// Tells the encoder how many packets get lost on the way to whoever has it worst.
+async fn watch_loss(room: Weak<Room>) {
+    /// Fewer packets say nothing yet.
+    const ENOUGH: u64 = 50;
+    let mut before: HashMap<EndpointId, (u64, u64, u8)> = HashMap::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let Some(room) = room.upgrade().filter(|room| !room.closed()) else { return crate::voice::set_loss(None) };
+        let links: Vec<_> = room.state().peers.iter().filter_map(|(id, peer)| Some((*id, peer.link.as_ref()?.connection.clone()))).collect();
+        before.retain(|id, _| links.iter().any(|(here, _)| here == id));
+        for (id, connection) in links {
+            let (sent, lost) = connection.paths().iter().find(|path| path.is_selected()).map_or((0, 0), |path| {
+                let stats = path.stats();
+                // Probes for bigger packets are meant to get lost.
+                (stats.sent_packets - stats.sent_plpmtud_probes, stats.lost_packets.saturating_sub(stats.lost_plpmtud_probes))
+            });
+            let (was_sent, was_lost, percent) = before.entry(id).or_default();
+            // Another path or another connection counts from the start again.
+            if sent < *was_sent || lost < *was_lost {
+                (*was_sent, *was_lost) = (sent, lost);
+            } else if sent - *was_sent >= ENOUGH {
+                *percent = ((lost - *was_lost) * 100 / (sent - *was_sent)).min(100) as u8;
+                (*was_sent, *was_lost) = (sent, lost);
+            }
+        }
+        crate::voice::set_loss(before.values().map(|(.., percent)| *percent).max());
+    }
+}
+
 // ---------------------------------------------------------------- commands ---
 
 /// The room this device is in.
@@ -672,6 +701,7 @@ pub async fn voice_room_join(app: AppHandle, state: Managed<'_, crate::commands:
         // The link needs the relay's address to work from another network.
         let _ = timeout(SETUP, endpoint.online()).await;
     }
+    tauri::async_runtime::spawn(watch_loss(Arc::downgrade(&room)));
     let later = Arc::downgrade(&room);
     tauri::async_runtime::spawn(async move {
         endpoint.online().await;

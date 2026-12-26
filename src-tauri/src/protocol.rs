@@ -141,6 +141,8 @@ pub mod audio_flags {
     pub const DENOISED: u8 = 1 << 0;
     pub const VOICE_TRACK: u8 = 1 << 1;
     pub const SYSTEM_TRACK: u8 = 1 << 2;
+    /// Sound from just before someone was heard to speak. It is late on purpose, not because of the network.
+    pub const LEAD_IN: u8 = 1 << 3;
 }
 
 #[repr(u8)]

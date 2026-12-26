@@ -40,7 +40,7 @@ impl Options {
             noise: AtomicBool::new(true),
             gain: AtomicBool::new(true),
             threshold: AtomicU32::new(0),
-            bitrate: AtomicU32::new(64_000),
+            bitrate: AtomicU32::new(96_000),
         }
     }
 
