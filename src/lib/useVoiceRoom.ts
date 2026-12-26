@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { askForMicrophone } from "./useSocial";
 import { useSaved } from "./saved";
+import { playTone } from "./voiceTone";
 import { readVoiceOptions, roomName, roomNews, type RoomView, type VoiceOptions } from "./voiceRoom";
 
 const HERE = "__TAURI_INTERNALS__" in window;
@@ -28,34 +29,38 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
   const [room, setRoom] = useState<RoomView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [me, setMe] = useState({ muted: false, deafened: false });
+  // Kept for the next voice chat: whoever left muted does not want to be heard by surprise.
+  const [me, setMe] = useSaved("vmax.voiceMe", { muted: false, deafened: false });
   /** This device opened the voice chat, so it may show it to friends. */
   const [mine, setMine] = useState(false);
+  /** When this device came in. */
+  const [since, setSince] = useState(0);
   /** Who is talking; null is this device. */
   const [speaking, setSpeaking] = useState<ReadonlySet<number | null>>(new Set());
   const [volumes, setVolumes] = useState<Record<number, number>>({});
   const [asked, setAsked] = useState<number | null>(null);
-  const now = useRef({ room, me, asked, name, avatar, streaming, onNotice, beforeJoin, onWatch });
-  now.current = { room, me, asked, name, avatar, streaming, onNotice, beforeJoin, onWatch };
-
   const [saved, setSaved] = useSaved<unknown>("vmax.voice", null);
   const options = readVoiceOptions(saved);
+  const now = useRef({ room, me, asked, name, avatar, streaming, onNotice, beforeJoin, onWatch, tones: options.tones });
+  now.current = { room, me, asked, name, avatar, streaming, onNotice, beforeJoin, onWatch, tones: options.tones };
   const change = (patch: Partial<VoiceOptions>) => setSaved({ ...options, ...patch });
   const key = JSON.stringify(options);
   useEffect(() => {
     if (!HERE) return;
-    const { threshold, duckOn, duck, ...rest } = readVoiceOptions(JSON.parse(key));
+    const { threshold, duckOn, duck, tones: _, ...rest } = readVoiceOptions(JSON.parse(key));
     void invoke("set_voice_options", { options: { ...rest, threshold_db: threshold, duck: duckOn ? duck : 0 } }).catch(() => {});
   }, [key]);
 
   const show = useCallback((next: RoomView | null) => {
     const before = now.current.room;
     if (before && next) roomNews(before.people, next.people).forEach((text) => now.current.onNotice(text));
+    if (!before && next) setSince(Date.now());
+    const count = (room: RoomView | null) => room ? 1 + room.people.filter((person) => person.name).length : 0;
+    if (now.current.tones && !now.current.me.deafened && count(before) !== count(next)) playTone(count(next) > count(before));
     now.current.room = next;
     setRoom(next);
     if (next) return;
     setMine(false);
-    setMe({ muted: false, deafened: false });
     setVolumes({});
     setSpeaking(new Set());
     setAsked(null);
@@ -150,7 +155,7 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
     return () => window.clearTimeout(timer);
   }, [asked]);
 
-  return { room, busy, error, me, setMe, mine, name, avatar, speaking, volumes, setVolume, asked, join, leave, watch, options, change };
+  return { room, since, busy, error, me, setMe, mine, name, avatar, speaking, volumes, setVolume, asked, join, leave, watch, options, change };
 }
 
 export type VoiceRoom = ReturnType<typeof useVoiceRoom>;

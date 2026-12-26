@@ -35,6 +35,25 @@ export function roomName(person: RoomPerson): string {
   return person.name ?? `Guest ${person.id + 1}`;
 }
 
+/** Everyone keeps their own colour, on every device. */
+export function personHue(name: string): number {
+  let sum = 0;
+  for (const letter of name) sum = (sum * 31 + letter.codePointAt(0)!) % 9_973;
+  return sum * 137 % 360;
+}
+
+/** 1 weak, 2 fair, 3 good. */
+export function linkQuality(rttMs: number, lossPct: number): 1 | 2 | 3 {
+  return rttMs > 250 || lossPct > 6 ? 1 : rttMs > 140 || lossPct > 2 ? 2 : 3;
+}
+
+export function callTime(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1_000));
+  const two = (value: number) => String(value).padStart(2, "0");
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}:${two(seconds % 60)}` : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(seconds % 60)}`;
+}
+
 /** What to say about who came, left or began to share since the last look. */
 export function roomNews(before: readonly RoomPerson[], after: readonly RoomPerson[]): string[] {
   const was = new Map(before.map((person) => [person.id, person]));
@@ -57,10 +76,13 @@ export interface VoiceOptions {
   duckOn: boolean;
   /** How much quieter the stream gets while someone talks, in percent. */
   duck: number;
+  /** A short tone when someone comes or leaves. */
+  tones: boolean;
 }
 
 export const VOICE_KBPS = [32, 64, 96, 128] as const;
-const FIRST: VoiceOptions = { echo: true, noise: true, gain: true, threshold: null, kbps: 64, duckOn: true, duck: 70 };
+export const VOICE_QUALITY: Record<(typeof VOICE_KBPS)[number], string> = { 32: "Low data", 64: "Standard", 96: "High", 128: "Studio" };
+const FIRST: VoiceOptions = { echo: true, noise: true, gain: true, threshold: null, kbps: 96, duckOn: true, duck: 70, tones: true };
 
 /** Saved options, with anything odd put back to normal. */
 export function readVoiceOptions(saved: unknown): VoiceOptions {
@@ -74,5 +96,6 @@ export function readVoiceOptions(saved: unknown): VoiceOptions {
     kbps: VOICE_KBPS.find((kbps) => kbps === value.kbps) ?? FIRST.kbps,
     duckOn: value.duckOn !== false,
     duck: within(value.duck, 50, 85) ?? FIRST.duck,
+    tones: value.tones !== false,
   };
 }

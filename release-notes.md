@@ -2,10 +2,12 @@
 
 **Voice chat any time, with or without a stream.** Checked in automatic tests and with two copies on one Windows PC, not yet on real phones, on Linux or between two homes.
 - New Voice page: start a voice chat and send the link, or join one. Up to 8 people talk directly to each other. Everyone needs Desklasso 8.3.0.
-- Mute, deafen, a volume from 0 to 200% for each person, push to talk or automatic, and a ring around whoever is speaking. If someone's connection breaks, they come back by themselves.
+- A proper call screen: a tile for each person in their own colour, a ring around whoever is speaking, connection bars, and one row of buttons for mute, deafen, sharing, settings and leaving. It fits phones and every theme.
+- A volume from 0 to 200% for each person, push to talk or automatic, and a soft tone when someone comes or leaves. If someone's connection breaks, they come back by themselves. Your mute is remembered for the next voice chat.
 - Friends can see and join a voice chat you started, and you can call a friend who is online. You can turn this off under the invite.
-- "Share my screen" in a voice chat: the others click Watch. Hosting for someone else stays private until you press it.
-- Clearer voices: background noise and echo removed, volume evened out. Each can be turned off. Voice quality goes up to 128 kbps.
+- "Share screen" in a voice chat: the others click Watch. Hosting for someone else stays private until you press it.
+- Clearer voices: background noise and echo removed, volume evened out. Each can be turned off. Four quality levels up to 128 kbps; the normal one is now 96.
+- Closer to the original voice on a good connection, and the first sound of a word is no longer cut off. Extra repair data is only sent when packets really get lost.
 - The stream gets quieter while someone talks. Change how much, or turn it off, in the voice settings. Games running on your own PC are not lowered.
 - Whoever watches from a voice chat can only watch until you allow more. They see "View only" and can ask for control; you allow it, refuse it or take it back with one click. Ctrl+Shift+Backspace takes it back from everyone.
 - "New guests watch first" on the Host page does the same for normal invites and friends. It is off, so those work as before.

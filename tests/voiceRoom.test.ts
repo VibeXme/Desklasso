@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readInvite, webInvite } from "../src/lib/inviteLink.ts";
 import { EMPTY_SOCIAL, applySocial, onlyWatches } from "../src/lib/social.ts";
-import { isRoomLink, readVoiceOptions, roomNews, sameRoom, type RoomPerson } from "../src/lib/voiceRoom.ts";
+import { callTime, isRoomLink, linkQuality, personHue, readVoiceOptions, roomNews, sameRoom, type RoomPerson } from "../src/lib/voiceRoom.ts";
 
 const person = (id: number, name: string | null, more: Partial<RoomPerson> = {}): RoomPerson =>
   ({ id, name, connected: name !== null, avatar: null, muted: false, deafened: false, streaming: false, ...more });
@@ -27,10 +27,17 @@ test("coming, leaving and sharing are told once, a broken connection is not", ()
   assert.deepEqual(roomNews([ann], []), ["Ann left the voice chat"]);
 });
 
+test("a call shows its length, each person's colour and how good the connection is", () => {
+  assert.deepEqual([callTime(-5), callTime(61_500), callTime(3_661_000)], ["0:00", "1:01", "1:01:01"]);
+  assert.equal(personHue("Riya"), personHue("Riya"));
+  assert.ok(["", "Riya", "Sam", "अनु"].every((name) => personHue(name) >= 0 && personHue(name) < 360));
+  assert.deepEqual([linkQuality(20, 0), linkQuality(180, 0), linkQuality(20, 9)], [3, 2, 1]);
+});
+
 test("saved voice options are put back in range", () => {
-  assert.deepEqual(readVoiceOptions(null), { echo: true, noise: true, gain: true, threshold: null, kbps: 64, duckOn: true, duck: 70 });
+  assert.deepEqual(readVoiceOptions(null), { echo: true, noise: true, gain: true, threshold: null, kbps: 96, duckOn: true, duck: 70, tones: true });
   const odd = readVoiceOptions({ echo: false, threshold: 5, kbps: 9999, duck: 100, duckOn: false });
-  assert.deepEqual([odd.echo, odd.threshold, odd.kbps, odd.duck, odd.duckOn], [false, null, 64, 70, false]);
+  assert.deepEqual([odd.echo, odd.threshold, odd.kbps, odd.duck, odd.duckOn], [false, null, 96, 70, false]);
 });
 
 test("the host's word on control, and guests waiting for it", () => {

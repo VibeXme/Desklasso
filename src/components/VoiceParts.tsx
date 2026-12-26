@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HeadphoneOff, Headphones, Mic, MicOff, MonitorPlay, PhoneOff, WifiOff } from "lucide-react";
-import { VOICE_KBPS, roomName, type RoomPerson } from "../lib/voiceRoom";
+import { VOICE_KBPS, VOICE_QUALITY, personHue, roomName, type RoomPerson } from "../lib/voiceRoom";
 import type { VoiceRoom } from "../lib/useVoiceRoom";
 import type { StreamTools } from "../lib/useStreamTools";
 import { UserAvatar } from "./UserAvatar";
 import { Check, TalkKey } from "./TalkKey";
+import { CallTime } from "./VoiceStage";
 
 const PHONE = /Android/i.test(navigator.userAgent);
 
@@ -29,11 +30,10 @@ export function VoiceBar({ voice, onOpen }: { voice: VoiceRoom; onOpen: () => vo
   return (
     <div className="vmax-voice-bar" role="group" aria-label="Voice chat">
       <button type="button" className="vmax-voice-bar-open" onClick={onOpen}>
-        <span className="vmax-live-dot" data-live="true" aria-hidden="true" />
-        <span className="vmax-voice-faces" aria-hidden="true">{others.slice(0, 4).map((person) => (
-          <span key={person.id} data-speaking={voice.speaking.has(person.id)}><UserAvatar name={roomName(person)} avatar={person.avatar} size="sm" /></span>
+        <span className="vmax-voice-bar-text"><b>Voice connected</b><small>{others.length === 0 ? "Just you" : `${others.length + 1} in voice`} · <CallTime since={voice.since} /></small></span>
+        <span className="vmax-voice-faces" aria-hidden="true">{others.slice(0, 3).map((person) => (
+          <span key={person.id} style={{ "--hue": personHue(roomName(person)) } as CSSProperties} data-speaking={voice.speaking.has(person.id)}><UserAvatar name={roomName(person)} avatar={person.avatar} size="sm" /></span>
         ))}</span>
-        <span>{others.length === 0 ? "Just you" : `${others.length + 1} in voice`}</span>
       </button>
       <VoiceButtons voice={voice} />
     </div>
@@ -52,14 +52,14 @@ export function RoomPeople({ voice, canWatch }: { voice: VoiceRoom; canWatch: bo
   if (!voice.room) return null;
   return (
     <ul className="vmax-room" aria-label="People in the voice chat">
-      <li data-speaking={voice.speaking.has(null)}>
+      <li style={{ "--hue": personHue(voice.name ?? "You") } as CSSProperties} data-speaking={voice.speaking.has(null)}>
         <UserAvatar name={voice.name ?? "You"} avatar={voice.avatar} />
         <span className="vmax-guest-text"><b>You</b><PersonState person={{ connected: true, ...voice.me }} /></span>
       </li>
       {voice.room.people.map((person) => {
         const volume = voice.volumes[person.id] ?? 100;
         return (
-          <li key={person.id} data-speaking={voice.speaking.has(person.id)} data-away={!person.connected}>
+          <li key={person.id} style={{ "--hue": personHue(roomName(person)) } as CSSProperties} data-speaking={voice.speaking.has(person.id)} data-away={!person.connected}>
             <UserAvatar name={roomName(person)} avatar={person.avatar} />
             <span className="vmax-guest-text"><b translate="no">{roomName(person)}</b><PersonState person={person} /></span>
             {person.streaming && (
@@ -78,7 +78,7 @@ export function RoomPeople({ voice, canWatch }: { voice: VoiceRoom; canWatch: bo
 const QUIETEST = -60;
 
 /** How loud the microphone is right now, beside the level that counts as talking. */
-function Level({ threshold }: { threshold: number }) {
+function Level({ threshold }: { /** Null while Desklasso decides by itself. */ threshold: number | null }) {
   const [level, setLevel] = useState(QUIETEST);
   useEffect(() => {
     const timer = window.setInterval(() => void invoke<number>("voice_level").then(setLevel).catch(() => {}), 100);
@@ -86,8 +86,8 @@ function Level({ threshold }: { threshold: number }) {
   }, []);
   const place = (db: number) => `${Math.max(0, Math.min(100, (1 - db / QUIETEST) * 100))}%`;
   return (
-    <div className="vmax-level" role="meter" aria-label="Your microphone" aria-valuemin={QUIETEST} aria-valuemax={0} aria-valuenow={Math.round(Math.max(QUIETEST, level))} data-open={level >= threshold}>
-      <span style={{ width: place(level) }} /><i style={{ left: place(threshold) }} />
+    <div className="vmax-level" role="meter" aria-label="Your microphone" aria-valuemin={QUIETEST} aria-valuemax={0} aria-valuenow={Math.round(Math.max(QUIETEST, level))} data-open={level >= (threshold ?? -50)}>
+      <span style={{ width: place(level) }} />{threshold !== null && <i style={{ left: place(threshold) }} />}
     </div>
   );
 }
@@ -97,49 +97,70 @@ export function VoiceSettings({ voice, tools, live }: { voice: VoiceRoom; tools:
   const { options, change } = voice;
   return (
     <div className="vmax-voice-settings">
-      {!PHONE && (
-        <div className="vmax-row-tight">
+      <section>
+        <h3>Voice quality</h3>
+        <div className="vmax-switch" role="group" aria-label="Voice quality">{VOICE_KBPS.map((kbps) => (
+          <button key={kbps} type="button" aria-pressed={options.kbps === kbps} title={`${kbps} kbps to each person while you talk`} onClick={() => change({ kbps })}>{VOICE_QUALITY[kbps]}</button>
+        ))}</div>
+      </section>
+      <section>
+        <h3>When others hear you</h3>
+        {!PHONE && <>
           <Check label="Push to talk" hint="Others only hear you while you hold the key." checked={tools.pushToTalk} onChange={tools.setPushToTalk} />
           {tools.pushToTalk && <TalkKey tools={tools} />}
-        </div>
-      )}
-      <Check label="Find my voice automatically" hint="Off: you choose how loud counts as talking." checked={options.threshold === null} onChange={(on) => change({ threshold: on ? null : -45 })} />
-      {options.threshold !== null && <>
-        <label className="vmax-slider"><span>Heard from<b>{options.threshold} dB</b></span>
-          <input type="range" min={QUIETEST} max={-10} step={1} value={options.threshold} onChange={(event) => change({ threshold: Number(event.target.value) })} /></label>
+        </>}
+        <Check label="Find my voice automatically" hint="Off: you choose how loud counts as talking." checked={options.threshold === null} onChange={(on) => change({ threshold: on ? null : -45 })} />
+        {options.threshold !== null && (
+          <label className="vmax-slider"><span>Heard from<b>{options.threshold} dB</b></span>
+            <input type="range" min={QUIETEST} max={-10} step={1} value={options.threshold} onChange={(event) => change({ threshold: Number(event.target.value) })} /></label>
+        )}
         {live ? <Level threshold={options.threshold} /> : <p className="vmax-status">Join a voice chat to see how loud you are.</p>}
-      </>}
-      <Check label="Remove background noise" checked={options.noise} onChange={(noise) => change({ noise })} />
-      <Check label="Remove echo" hint={PHONE ? "Your phone also does this by itself." : "Keeps your speakers out of your microphone."} checked={options.echo} onChange={(echo) => change({ echo })} />
-      <Check label="Even out my volume" checked={options.gain} onChange={(gain) => change({ gain })} />
-      <label className="stream-setting"><span>Voice quality</span>
-        <select value={options.kbps} onChange={(event) => change({ kbps: Number(event.target.value) })}>
-          {VOICE_KBPS.map((kbps) => <option key={kbps} value={kbps}>{kbps} kbps</option>)}
-        </select></label>
-      <Check label="Lower the stream while someone talks" checked={options.duckOn} onChange={(duckOn) => change({ duckOn })} />
-      {options.duckOn && (
-        <label className="vmax-slider"><span>Lower it by<b>{options.duck}%</b></span>
-          <input type="range" min={50} max={85} step={5} value={options.duck} onChange={(event) => change({ duck: Number(event.target.value) })} /></label>
-      )}
+      </section>
+      <section>
+        <h3>Clean up my microphone</h3>
+        <Check label="Remove background noise" hint="Fans, keys and traffic." checked={options.noise} onChange={(noise) => change({ noise })} />
+        <Check label="Remove echo" hint={PHONE ? "Your phone also does this by itself." : "Keeps your speakers out of your microphone."} checked={options.echo} onChange={(echo) => change({ echo })} />
+        <Check label="Even out my volume" hint="Quiet gets louder, loud never distorts." checked={options.gain} onChange={(gain) => change({ gain })} />
+      </section>
+      <section>
+        <h3>What you hear</h3>
+        <Check label="Lower the stream while someone talks" checked={options.duckOn} onChange={(duckOn) => change({ duckOn })} />
+        {options.duckOn && (
+          <label className="vmax-slider"><span>Lower it by<b>{options.duck}%</b></span>
+            <input type="range" min={50} max={85} step={5} value={options.duck} onChange={(event) => change({ duck: Number(event.target.value) })} /></label>
+        )}
+        <Check label="Tone when someone joins or leaves" checked={options.tones} onChange={(tones) => change({ tones })} />
+      </section>
     </div>
   );
 }
 
-interface VoiceStats {
+export interface VoiceStats {
   kbps: number;
   ducking: boolean;
   people: { id: number; rtt_ms: number | null; relayed: boolean; jitter_ms: number; loss_pct: number }[];
 }
 
-/** Voice numbers, for the stream's measurements and the Voice page. */
-export function VoiceNumbers({ nameOf }: { nameOf: (id: number) => string }) {
+/** How everyone's voice arrives. Each look starts the count again, so a page asks only once. */
+export function useVoiceStats(on: boolean): VoiceStats | null {
   const [stats, setStats] = useState<VoiceStats | null>(null);
   useEffect(() => {
+    setStats(null);
+    if (!on) return;
     const look = () => void invoke<VoiceStats>("voice_stats").then(setStats).catch(() => {});
     look();
     const timer = window.setInterval(look, 2_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [on]);
+  return stats;
+}
+
+/** Voice numbers, for the stream's measurements. */
+export function VoiceNumbers({ nameOf }: { nameOf: (id: number) => string }) {
+  return <VoiceDetails stats={useVoiceStats(true)} nameOf={nameOf} />;
+}
+
+export function VoiceDetails({ stats, nameOf }: { stats: VoiceStats | null; nameOf: (id: number) => string }) {
   if (!stats) return null;
   return (
     <dl className="stream-details">

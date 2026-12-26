@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, Copy, Mic, MonitorUp, PhoneCall, ScanLine, Square } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AudioLines, ChevronDown, Copy, Mic, PhoneCall, ScanLine } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { inviteToVoice, type Friend, type Profile } from "../lib/friends";
 import { readInvite, webInvite } from "../lib/inviteLink";
@@ -9,7 +9,8 @@ import type { VoiceRoom } from "../lib/useVoiceRoom";
 import { SoundDevices } from "./SoundDevices";
 import { Check } from "./TalkKey";
 import { UserAvatar } from "./UserAvatar";
-import { RoomPeople, VoiceButtons, VoiceNumbers, VoiceSettings } from "./VoiceParts";
+import { VoiceDetails, VoiceSettings, useVoiceStats } from "./VoiceParts";
+import { CallTime, VoiceDock, VoiceStage } from "./VoiceStage";
 
 const PHONE = /Android/i.test(navigator.userAgent);
 
@@ -37,6 +38,14 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
   const [note, setNote] = useState<string | null>(null);
   const [called, setCalled] = useState<Record<string, true>>({});
   useEffect(() => { setNote(null); setCalled({}); }, [room === null]);
+  const [settings, setSettings] = useState(false);
+  const stats = useVoiceStats(room !== null);
+  const settingsPanel = (
+    <div className="vmax-glass-card vmax-voice-panel">
+      {!PHONE && <section><h3>Devices</h3><SoundDevices /></section>}
+      <VoiceSettings voice={voice} tools={tools} live={!!room} />
+    </div>
+  );
   const accepted = friends.filter((friend) => friend.status === "accepted");
   // One's own voice chat is not news.
   const talking = accepted.filter((friend) => friend.voice && !sameRoom(friend.voice, room?.link));
@@ -52,59 +61,51 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
     void voice.join(target).then((joined) => { if (joined) setLink(""); });
   }
 
-  let invite: ReactNode = null;
-  if (room) {
-    const address = webInvite(room.link);
-    invite = (
-      <section className="vmax-glass-card vmax-invite" aria-label="Invite to the voice chat">
-        <div className="vmax-qr"><QRCodeSVG value={address} size={112} level="L" /></div>
-        <div className="vmax-form">
-          <p className="vmax-section-label">Invite</p>
-          <input aria-label="Voice chat link" readOnly value={address} onFocus={(event) => event.currentTarget.select()} />
-          <div className="vmax-chip-row">
-            <button type="button" className="vmax-primary" onClick={() => void navigator.clipboard.writeText(address)
-              .then(() => setNote("Copied. Anyone with this link can join while someone is here."), () => setNote("Select the link and copy it manually."))}><Copy size={16} /> Copy link</button>
-          </div>
-          {voice.mine && profile && <Check label="My friends can see and join this" checked={open} onChange={onOpen} />}
-        </div>
-      </section>
-    );
-  }
+  const address = room ? webInvite(room.link) : "";
+  const copy = () => void navigator.clipboard.writeText(address)
+    .then(() => setNote("Link copied. Anyone who has it can join while someone is here."), () => setNote("Select the link and copy it manually."));
 
   return (
     <>
-      <header className="vmax-home">
-        <div><p className="vmax-kicker">Voice</p><h1>Voice chat</h1><p>Talk any time, with or without a stream. Up to {MAX_ROOM} people, connected directly to each other.</p></div>
+      <header className="vmax-home vmax-call-head">
+        <div><p className="vmax-kicker">{room ? <><span className="vmax-live-dot" data-live="true" aria-hidden="true" /> Connected</> : "Voice"}</p>
+          <h1>Voice chat</h1>
+          {room ? <p>{room.people.length + 1} of {MAX_ROOM} people · <CallTime since={voice.since} /></p>
+            : <p>Talk any time, with or without a stream. Up to {MAX_ROOM} people, connected directly to each other.</p>}</div>
       </header>
       {voice.error && <p className="vmax-error" role="alert">{voice.error}</p>}
       {note && <p className="vmax-status" role="status">{note}</p>}
 
       {room ? <>
-        <section className="vmax-glass-card vmax-form" aria-label="Voice chat">
-          <div className="vmax-row-tight">
-            <h2 className="vmax-section-label">In voice <span className="vmax-muted-count">{room.people.length + 1}/{MAX_ROOM}</span></h2>
-            <div className="vmax-chip-row">
-              {sharing && (sharing.on
-                ? <button type="button" className="vmax-secondary vmax-danger-button" disabled={sharing.busy} title="Ends the stream for everyone" onClick={sharing.stop}><Square size={15} /> Stop sharing</button>
-                : <button type="button" className="vmax-secondary" disabled={sharing.busy} title="People here can watch. They can’t control anything until you allow it." onClick={sharing.start}><MonitorUp size={15} /> Share my screen</button>)}
-              <VoiceButtons voice={voice} />
-            </div>
+        <VoiceStage voice={voice} stats={stats} sharing={!!sharing?.on} canWatch={canWatch} onInvite={copy} />
+        <VoiceDock voice={voice} sharing={sharing} settings={settings} onSettings={() => setSettings(!settings)} />
+        {settings && settingsPanel}
+        <section className="vmax-glass-card vmax-invite" aria-label="Invite to the voice chat">
+          <div className="vmax-qr"><QRCodeSVG value={address} size={104} level="L" /></div>
+          <div className="vmax-form">
+            <p className="vmax-section-label">Invite</p>
+            <div className="vmax-field-row"><input aria-label="Voice chat link" readOnly value={address} onFocus={(event) => event.currentTarget.select()} />
+              <button type="button" className="vmax-primary" onClick={copy}><Copy size={16} /> Copy</button></div>
+            {voice.mine && profile && <Check label="My friends can see and join this" checked={open} onChange={onOpen} />}
           </div>
-          <RoomPeople voice={voice} canWatch={canWatch} />
-          {room.people.length === 0 && <p className="vmax-status">Nobody else is here yet. Send them the link.</p>}
         </section>
-        {invite}
       </> : (
-        <section className="vmax-glass-card vmax-form" aria-label="Start or join">
-          {!profile && (
-            <label className="stream-setting"><span>Your name</span>
-              <input value={guestName} maxLength={32} placeholder="Guest" onChange={(event) => onGuestName(event.target.value)} /></label>
-          )}
-          <button type="button" className="vmax-primary" disabled={busy} onClick={() => void voice.join()}><Mic size={16} /> {busy ? "Connecting…" : "Start a voice chat"}</button>
-          <form className="vmax-field-row vmax-friend-invite-row" aria-label="Join a voice chat" onSubmit={(event) => { event.preventDefault(); joinLink(); }}>
+        <section className="vmax-lounge" aria-label="Start or join">
+          <div className="vmax-glass-card vmax-lounge-start">
+            <span className="vmax-lounge-mark" aria-hidden="true"><AudioLines size={30} /></span>
+            <h2>Start a voice chat</h2>
+            <p>Send the link to whoever should come. You can share your screen at any time.</p>
+            {!profile && <input aria-label="Your name" value={guestName} maxLength={32} placeholder="Your name" onChange={(event) => onGuestName(event.target.value)} />}
+            <button type="button" className="vmax-primary" disabled={busy} onClick={() => void voice.join()}><Mic size={16} /> {busy ? "Connecting…" : "Start talking"}</button>
+          </div>
+          <form className="vmax-glass-card vmax-form" aria-label="Join a voice chat" onSubmit={(event) => { event.preventDefault(); joinLink(); }}>
+            <h2>Join with a link</h2>
+            <p className="vmax-status">Paste what a friend sent you, or scan their code.</p>
             <input aria-label="Voice chat link" value={link} onChange={(event) => setLink(event.target.value)} placeholder="Voice chat link" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy} />
-            <button type="button" className="vmax-secondary" aria-label="Scan QR" title="Scan QR" disabled={busy} onClick={onScan}><ScanLine size={17} /></button>
-            <button type="submit" className="vmax-secondary" disabled={busy || !link.trim()}>Join</button>
+            <div className="vmax-chip-row">
+              <button type="submit" className="vmax-secondary" disabled={busy || !link.trim()}>Join</button>
+              <button type="button" className="vmax-secondary" disabled={busy} onClick={onScan}><ScanLine size={16} /> Scan QR</button>
+            </div>
           </form>
         </section>
       )}
@@ -140,17 +141,16 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
         </section>
       )}
 
-      <details className="vmax-disclosure">
-        <summary>Voice settings<ChevronDown size={15} /></summary>
-        <div className="vmax-form">
-          {!PHONE && <SoundDevices />}
-          <VoiceSettings voice={voice} tools={tools} live={!!room} />
-        </div>
-      </details>
-      {room && (
+      {!room && (
+        <details className="vmax-disclosure">
+          <summary>Voice settings<ChevronDown size={15} /></summary>
+          {settingsPanel}
+        </details>
+      )}
+      {room && room.people.length > 0 && (
         <details className="vmax-disclosure">
           <summary>Connection<ChevronDown size={15} /></summary>
-          <VoiceNumbers nameOf={(id) => { const person = room.people.find((person) => person.id === id); return person ? roomName(person) : `Guest ${id + 1}`; }} />
+          <VoiceDetails stats={stats} nameOf={(id) => { const person = room.people.find((person) => person.id === id); return person ? roomName(person) : `Guest ${id + 1}`; }} />
         </details>
       )}
     </>
