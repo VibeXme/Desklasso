@@ -34,7 +34,7 @@ Install Desklasso on both devices: the PC you share, and the phone or computer y
 | **Linux, any recent 64-bit distro** | [AppImage](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-x86_64.AppImage) | Host or view. One file, nothing to install, updates itself |
 | **Ubuntu or Debian** | [.deb](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-amd64.deb) | Host or view. Also sets up the virtual keyboard, mouse and controller |
 | **Fedora** | [.rpm](https://github.com/VibeXme/Desklasso/releases/latest/download/Desklasso-Linux-x86_64.rpm) | Host or view. Also sets up the virtual keyboard, mouse and controller |
-| **Arch Linux** | [PKGBUILD](https://github.com/VibeXme/Desklasso/releases/latest/download/PKGBUILD) and [vmax.install](https://github.com/VibeXme/Desklasso/releases/latest/download/vmax.install) | Host or view. Put both in one folder and run `makepkg -si` |
+| **Arch Linux** | [PKGBUILD](https://github.com/VibeXme/Desklasso/releases/latest/download/PKGBUILD) and [desklasso.install](https://github.com/VibeXme/Desklasso/releases/latest/download/desklasso.install) | Host or view. Put both in one folder and run `makepkg -si` |
 
 Older versions are on the [releases page](https://github.com/VibeXme/Desklasso/releases).
 
