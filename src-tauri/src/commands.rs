@@ -4180,52 +4180,6 @@ pub async fn start_host_session(
     start_host_session_internal(app, &state, params, None, None, false).await
 }
 
-pub(crate) async fn expire_waiting_invite(app: &AppHandle, route: &str) {
-    let state = app.state::<AppState>();
-    let _lifecycle = state.session_lifecycle.lock().await;
-    if let Ok(snapshot) = get_network_snapshot(app.state()).await
-        && snapshot.phase == ConnectionPhase::WaitingForPeer
-        && snapshot.invite_uri.as_deref() == Some(route)
-    {
-        stop_active_internal(&state).await;
-    }
-}
-
-pub(crate) async fn host_approved_device(
-    app: AppHandle,
-    params: StartSessionParams,
-    fingerprint: String,
-    same_account: bool,
-) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    start_host_session_internal(app.clone(), &state, params, None, Some(fingerprint), same_account).await?;
-    let route = tokio::time::timeout(Duration::from_secs(12), async {
-        loop {
-            let snapshot = get_network_snapshot(app.state::<AppState>()).await?;
-            if let Some(invite) = snapshot.invite_uri {
-                return Ok(invite);
-            }
-            if matches!(
-                snapshot.phase,
-                ConnectionPhase::Failed | ConnectionPhase::Disconnected
-            ) {
-                return Err(snapshot
-                    .last_error
-                    .unwrap_or_else(|| "Host session ended".into()));
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await;
-    match route {
-        Ok(result) => result,
-        Err(_) => {
-            let _ = stop_session(app.clone(), app.state()).await;
-            Err("Timed out starting the approved session".into())
-        }
-    }
-}
-
 #[tauri::command]
 pub fn list_host_audio_outputs() -> Result<Vec<crate::audio::AudioOutput>, String> {
     crate::audio::list_audio_outputs()
@@ -4341,6 +4295,36 @@ pub async fn get_network_snapshot(state: State<'_, AppState>) -> Result<NetworkT
     } else {
         Ok(NetworkTelemetry::default())
     }
+}
+
+/// The invite of the running session, under the same conditions as the Host page shows it.
+#[cfg(desktop)]
+fn shareable_invite(now: &NetworkTelemetry) -> Option<&str> {
+    let invite = now.invite_uri.as_deref().filter(|_| now.role == Some(SessionRole::Host))?;
+    let open = now.phase == ConnectionPhase::WaitingForPeer
+        || now.phase == ConnectionPhase::Connected && invite.starts_with("vmax://join/auto?");
+    open.then_some(invite)
+}
+
+#[cfg(desktop)]
+pub(crate) async fn live_invite(state: State<'_, AppState>) -> Result<String, String> {
+    shareable_invite(&get_network_snapshot(state).await?)
+        .map(str::to_owned)
+        .ok_or_else(|| "There is no invite to copy right now. Start hosting first.".into())
+}
+
+#[cfg(test)]
+#[test]
+fn only_an_open_host_session_has_an_invite_to_copy() {
+    let auto = "vmax://join/auto?x=1";
+    let shown = |role, phase, invite: &str| {
+        shareable_invite(&NetworkTelemetry { role: Some(role), phase, invite_uri: Some(invite.into()), ..Default::default() }).is_some()
+    };
+    assert!(shown(SessionRole::Host, ConnectionPhase::WaitingForPeer, "vmax://join/ABCD-EFGH"));
+    assert!(shown(SessionRole::Host, ConnectionPhase::Connected, auto));
+    assert!(!shown(SessionRole::Host, ConnectionPhase::Connected, "vmax://join/ABCD-EFGH"));
+    assert!(!shown(SessionRole::Host, ConnectionPhase::Disconnected, auto));
+    assert!(!shown(SessionRole::Client, ConnectionPhase::Connected, auto));
 }
 
 pub(crate) fn app_data_file(app: &AppHandle, filename: &str) -> Result<std::path::PathBuf, String> {
