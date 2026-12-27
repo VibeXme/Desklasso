@@ -275,6 +275,7 @@ async fn handle(conn: TcpStream, rooms: Rooms, config: Arc<Config>) -> Result<()
     Ok(())
 }
 
+/// The app keeps the invite's secret key to itself, so there is none to ask for here.
 fn valid_invite(invite: &str) -> bool {
     invite.len() <= 2048
         && url::Url::parse(invite).is_ok_and(|url| {
@@ -284,9 +285,6 @@ fn valid_invite(invite: &str) -> bool {
                 && url
                     .query_pairs()
                     .any(|(key, value)| key == "ticket" && !value.is_empty())
-                && url
-                    .query_pairs()
-                    .any(|(key, value)| key == "key" && value.len() == 32)
         })
 }
 
@@ -446,7 +444,7 @@ mod tests {
     type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
     const TURN_SECRET: &str = "local-test-secret-only-0123456789";
     const HOST_TOKEN: &str = "local-test-token-only-abcdefghij";
-    const INVITE: &str = "vmax://join/auto?ticket=local-test&key=0123456789abcdef0123456789abcdef";
+    const INVITE: &str = "vmax://join/auto?ticket=local-test";
 
     async fn connect(url: &str, request: Request) -> (Client, Reply) {
         let (mut ws, _) = connect_async(url).await.unwrap();

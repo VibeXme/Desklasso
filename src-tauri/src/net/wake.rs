@@ -172,6 +172,7 @@ pub async fn wake_listen(app: AppHandle, on: bool) -> Result<Option<String>, Str
     }
     let endpoint = super::bind_host().await.map_err(|e| e.to_string())?;
     let key: String = rand::rng().sample_iter(Alphanumeric).take(KEY_LEN).map(char::from).collect();
+    #[allow(clippy::expect_used)]
     let mut link = url::Url::parse("vmax://wake").expect("static URL");
     link.query_pairs_mut()
         .append_pair("ticket", &super::host_ticket(&endpoint))

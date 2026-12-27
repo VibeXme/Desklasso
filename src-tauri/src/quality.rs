@@ -512,9 +512,7 @@ impl FsrShaderConstants {
     }
 
     pub fn to_bytes(self) -> [u8; 32] {
-        *bytemuck::bytes_of(&self)
-            .as_array()
-            .expect("POD size is asserted above")
+        bytemuck::cast(self)
     }
 }
 

@@ -347,7 +347,7 @@ mod tests {
         let mut dst = frame(2, 2, [0, 0, 0, 255]);
         composite(&mut dst, 2, 2, 2, 2, 4, 4, &shape);
         assert_eq!(&dst[(1 * 2 + 1) * 4..][..4], &[9, 9, 9, 255]);
-        assert_eq!(&dst[(0 * 2 + 0) * 4..][..4], &[0, 0, 0, 255]);
+        assert_eq!(&dst[..4], &[0, 0, 0, 255]);
     }
 
     #[test]

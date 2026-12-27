@@ -331,6 +331,7 @@ async fn google_id_token_web(client_id: &str, open: impl FnOnce(&str) -> Result<
     let nonce = random_token(16)?;
     let (reply, link) = tokio::sync::oneshot::channel();
     *AUTH_LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some((state.clone(), reply));
+    #[allow(clippy::expect_used)]
     let mut auth = url::Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("static URL");
     auth.query_pairs_mut()
         .append_pair("client_id", client_id)
@@ -398,6 +399,7 @@ async fn google_id_token_loopback(client_id: &str, secret: &str, open: impl FnOn
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
+    #[allow(clippy::expect_used)]
     let mut auth = url::Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("static URL");
     auth.query_pairs_mut()
         .append_pair("client_id", client_id)
@@ -514,6 +516,7 @@ pub async fn upload(config: &FirebaseConfig, pin: &str, custom_relay_url: Option
 
 /// PATCH URL that writes only `fields`, leaving the rest of the document alone.
 fn masked(doc_url: &str, fields: &[&str]) -> String {
+    #[allow(clippy::expect_used)]
     let mut url = url::Url::parse(doc_url).expect("valid Firestore URL");
     for field in fields {
         url.query_pairs_mut().append_pair("updateMask.fieldPaths", field);

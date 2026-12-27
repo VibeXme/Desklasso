@@ -251,7 +251,7 @@ impl Room {
             voices: Default::default(),
         });
         let router = Router::builder(endpoint).accept(ALPN, Door(Arc::downgrade(&room))).spawn();
-        *room.router.lock().unwrap() = Some(router);
+        *room.router.lock().unwrap_or_else(|e| e.into_inner()) = Some(router);
         room
     }
 
@@ -264,6 +264,7 @@ impl Room {
     }
 
     fn link(&self) -> String {
+        #[allow(clippy::expect_used)]
         let mut url = url::Url::parse("vmax://join/voice").expect("a fixed address");
         url.query_pairs_mut().append_pair("ticket", &host_ticket(&self.endpoint)).append_pair("key", &self.key);
         url.to_string()
@@ -556,7 +557,7 @@ impl Room {
 
     fn set_me(&self, me: Face) {
         let me = me.mine();
-        if let Some(voice) = self.voice.lock().unwrap().as_ref() {
+        if let Some(voice) = self.voice.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             voice.set(me.muted, me.deafened);
         }
         let changed = {
@@ -609,14 +610,14 @@ impl Room {
         }
         #[cfg(test)]
         self.voices.lock().unwrap().push((Instant::now(), Bytes::copy_from_slice(bytes)));
-        if let Some(voice) = self.voice.lock().unwrap().as_ref() {
+        if let Some(voice) = self.voice.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             voice.receive(&stamp(bytes, who));
         }
     }
 
     fn forget(&self, who: u8) {
         self.social.gone(who);
-        if let Some(voice) = self.voice.lock().unwrap().as_ref() {
+        if let Some(voice) = self.voice.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             voice.forget(who);
         }
     }
@@ -630,9 +631,9 @@ impl Room {
             }
         }
         self.social.clear();
-        let voice = self.voice.lock().unwrap().take();
+        let voice = self.voice.lock().unwrap_or_else(|e| e.into_inner()).take();
         let _ = tokio::task::spawn_blocking(move || drop(voice)).await;
-        let router = self.router.lock().unwrap().take();
+        let router = self.router.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(router) = router {
             let _ = router.shutdown().await;
         }
@@ -870,7 +871,7 @@ pub async fn voice_room_join(app: AppHandle, state: Managed<'_, crate::commands:
     .await
     .map_err(|e| e.to_string())?;
     voice.set(muted, deafened);
-    *room.voice.lock().unwrap() = Some(voice);
+    *room.voice.lock().unwrap_or_else(|e| e.into_inner()) = Some(voice);
     let view = room.view();
     *current = Some(room);
     Ok(Joined { room: view, problem })

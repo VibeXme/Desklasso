@@ -394,19 +394,8 @@ pub mod win {
         let quality_first = frame_pacing == FramePacing::Detail;
 
         if mode == EncoderModePreference::Hardware {
-            for choice in encoder_order(&list_gpus(), gpu, capturer.adapter_luid) {
-                let encoder = match &choice {
-                    EncoderChoice::Nvenc => try_nvenc(capturer, &codecs, fps, bitrate_bps, nvenc),
-                    EncoderChoice::Vendor(gpu) => codecs.iter().find_map(|&codec| {
-                        MftVideoEncoder::new(capturer, gpu.as_ref(), fps, bitrate_bps, codec, false, quality_first)
-                            .inspect_err(|e| warn!(?codec, gpu = gpu.as_ref().map(|gpu| gpu.name.as_str()), error = %e, "HW MFT init failed"))
-                            .ok()
-                            .map(|encoder| Box::new(encoder) as Box<dyn WinVideoEncoder>)
-                    }),
-                };
-                if let Some(encoder) = encoder {
-                    return Ok(encoder);
-                }
+            if let Some(encoder) = create_hardware_encoder(capturer, gpu, &codecs, fps, bitrate_bps, frame_pacing, nvenc) {
+                return Ok(encoder);
             }
             warn!("No graphics card could encode; using the CPU");
         }
@@ -421,6 +410,27 @@ pub mod win {
         }
 
         Err("no hardware or software video encoder could initialize".to_string())
+    }
+
+    pub fn create_hardware_encoder(
+        capturer: &DxgiCapturer,
+        gpu: &str,
+        codecs: &[VideoCodec],
+        fps: u16,
+        bitrate_bps: u32,
+        frame_pacing: FramePacing,
+        nvenc: crate::nvenc::NvencSettings,
+    ) -> Option<Box<dyn WinVideoEncoder>> {
+        let quality_first = frame_pacing == FramePacing::Detail;
+        encoder_order(&list_gpus(), gpu, capturer.adapter_luid).iter().find_map(|choice| match choice {
+            EncoderChoice::Nvenc => try_nvenc(capturer, codecs, fps, bitrate_bps, nvenc),
+            EncoderChoice::Vendor(gpu) => codecs.iter().find_map(|&codec| {
+                MftVideoEncoder::new(capturer, gpu.as_ref(), fps, bitrate_bps, codec, false, quality_first)
+                    .inspect_err(|e| warn!(?codec, gpu = gpu.as_ref().map(|gpu| gpu.name.as_str()), error = %e, "HW MFT init failed"))
+                    .ok()
+                    .map(|encoder| Box::new(encoder) as Box<dyn WinVideoEncoder>)
+            }),
+        })
     }
 
     /// The video encoders in this PC's graphics cards, such as "NVENC H.265".

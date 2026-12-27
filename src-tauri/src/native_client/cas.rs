@@ -23,8 +23,8 @@ impl Shaders {
             device.CreatePixelShader(bytecode(&pixel), None, Some(&mut ps))?;
         }
         Ok(Self {
-            vertex: vs.unwrap(),
-            pixel: ps.unwrap(),
+            vertex: made(vs)?,
+            pixel: made(ps)?,
         })
     }
 }
@@ -71,7 +71,7 @@ impl Pass {
                 None,
                 Some(&mut input),
             )?;
-            let input = input.as_ref().unwrap();
+            let input = made(input.as_ref())?;
             device.CreateShaderResourceView(input, None, Some(&mut source))?;
             device.CreateRenderTargetView(backbuffer, None, Some(&mut target))?;
             device.CreateBuffer(
@@ -86,7 +86,7 @@ impl Pass {
             )?;
         }
         Ok(Self {
-            input: input.unwrap(),
+            input: made(input)?,
             source: [source],
             target: [target],
             viewport: [D3D11_VIEWPORT {
@@ -103,7 +103,7 @@ impl Pass {
 
     pub(super) fn draw(&mut self, context: &ID3D11DeviceContext, shaders: &Shaders, strength: u8) {
         unsafe {
-            if self.strength != Some(strength) {
+            if self.strength != Some(strength) && let Some(buffer) = &self.params[0] {
                 let peak = if strength == 0 {
                     0.0_f32
                 } else {
@@ -111,7 +111,7 @@ impl Pass {
                 };
                 let params = [self.size.0 - 1, self.size.1 - 1, peak.to_bits(), 0];
                 context.UpdateSubresource(
-                    self.params[0].as_ref().unwrap(),
+                    buffer,
                     0,
                     None,
                     params.as_ptr().cast(),
@@ -134,6 +134,11 @@ impl Pass {
     }
 }
 
+/// Direct3D reported success, so the object is there; an error beats ending the app if not.
+fn made<T>(object: Option<T>) -> windows_core::Result<T> {
+    object.ok_or_else(|| windows_core::Error::from_hresult(windows::Win32::Foundation::E_POINTER))
+}
+
 fn compile(entry: PCSTR, profile: PCSTR) -> windows_core::Result<ID3DBlob> {
     let mut code = None;
     unsafe {
@@ -151,7 +156,7 @@ fn compile(entry: PCSTR, profile: PCSTR) -> windows_core::Result<ID3DBlob> {
             None,
         )?;
     }
-    Ok(code.unwrap())
+    made(code)
 }
 
 fn bytecode(blob: &ID3DBlob) -> &[u8] {

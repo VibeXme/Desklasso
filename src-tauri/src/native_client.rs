@@ -92,10 +92,10 @@ impl Viewer {
                 let hwnd = HWND(raw as *mut _);
                 let mut tries = 0;
                 loop {
-                    let shown = input.0.lock().unwrap().playback.presented;
+                    let shown = input.0.lock().unwrap_or_else(|e| e.into_inner()).playback.presented;
                     let Err(error) = play(hwnd, &input) else { return };
                     tracing::warn!(%error, tries, "Windows native playback switched to WebCodecs");
-                    let mut pending = input.0.lock().unwrap();
+                    let mut pending = input.0.lock().unwrap_or_else(|e| e.into_inner());
                     let wait = retry_after(&mut tries, pending.playback.presented - shown);
                     pending.playback.failed = true;
                     pending.playback.size = None;
@@ -103,7 +103,7 @@ impl Viewer {
                     pending.frames.clear();
                     let _ = unsafe { PostMessageW(Some(hwnd), WM_APP + 1, WPARAM(0), LPARAM(0)) };
                     let Some(wait) = wait else { return };
-                    let (mut pending, _) = input.1.wait_timeout_while(pending, wait, |pending| !pending.stopped).unwrap();
+                    let (mut pending, _) = input.1.wait_timeout_while(pending, wait, |pending| !pending.stopped).unwrap_or_else(|e| e.into_inner());
                     if pending.stopped {
                         return;
                     }
@@ -123,7 +123,7 @@ impl Viewer {
         unsafe {
             let visible = layout.visible && picture.width > 0 && picture.height > 0;
             {
-                let mut pending = self.pending.0.lock().unwrap();
+                let mut pending = self.pending.0.lock().unwrap_or_else(|e| e.into_inner());
                 pending.visible = visible;
                 pending.sharpness = layout.sharpness.min(100);
                 pending.spread = (!layout.pieces.is_empty()).then(|| Spread {
@@ -238,16 +238,16 @@ impl Viewer {
     }
 
     pub fn playback(&self) -> Playback {
-        self.pending.0.lock().unwrap().playback
+        self.pending.0.lock().unwrap_or_else(|e| e.into_inner()).playback
     }
 
     pub fn problem(&self) -> Option<String> {
-        let pending = self.pending.0.lock().unwrap();
+        let pending = self.pending.0.lock().unwrap_or_else(|e| e.into_inner());
         pending.playback.failed.then(|| pending.problem.clone()).flatten()
     }
 
     pub fn take_keyframe_request(&self) -> bool {
-        std::mem::take(&mut self.pending.0.lock().unwrap().playback.needs_keyframe)
+        std::mem::take(&mut self.pending.0.lock().unwrap_or_else(|e| e.into_inner()).playback.needs_keyframe)
     }
 }
 
@@ -262,7 +262,7 @@ fn retry_after(tries: &mut u32, shown: u64) -> Option<Duration> {
 
 impl Drop for Viewer {
     fn drop(&mut self) {
-        let mut pending = self.pending.0.lock().unwrap();
+        let mut pending = self.pending.0.lock().unwrap_or_else(|e| e.into_inner());
         pending.stopped = true;
         pending.frames.clear();
         self.pending.1.notify_one();
@@ -784,7 +784,7 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
                 // One request per gap (an IDR can take longer than the PLI throttle to arrive);
                 // re-ask every 2 s in case it was lost. Keyframe loss is the network, not the decoder.
                 if !key_requested || stalled_since.elapsed() >= Duration::from_secs(2) {
-                    input.0.lock().unwrap().playback.needs_keyframe = true;
+                    input.0.lock().unwrap_or_else(|e| e.into_inner()).playback.needs_keyframe = true;
                     key_requested = true;
                     decode_stalled = None;
                 }
@@ -807,13 +807,8 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
             }
         }
         let started = Instant::now();
-        let Some(sample) = decoder
-            .as_mut()
-            .unwrap()
-            .1
-            .decode(&frame)
-            .map_err(|e| e.to_string())?
-        else {
+        let Some((_, active)) = decoder.as_mut() else { continue };
+        let Some(sample) = active.decode(&frame).map_err(|e| e.to_string())? else {
             if stalled_since.elapsed() >= Duration::from_secs(2) {
                 restarts += 1;
                 if restarts > MAX_RESTARTS {
@@ -823,7 +818,7 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
                 tracing::info!(restarts, "Restarting the hardware video decoder");
                 decoder = None;
                 decode_stalled = None;
-                input.0.lock().unwrap().playback.needs_keyframe = true;
+                input.0.lock().unwrap_or_else(|e| e.into_inner()).playback.needs_keyframe = true;
             }
             continue;
         };
@@ -831,13 +826,13 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
         let decode_us = started.elapsed().as_micros() as u64;
         crate::capture::record_decode_latency_us(decode_us.min(u64::from(u32::MAX)) as u32);
         if behind {
-            input.0.lock().unwrap().playback.decoded += 1;
+            input.0.lock().unwrap_or_else(|e| e.into_inner()).playback.decoded += 1;
             continue;
         }
         let render_started = Instant::now();
         let displayed = output.present(&sample, format, sharpness, spread)?;
         let render_submit_us = render_started.elapsed().as_micros() as u64;
-        let mut state = input.0.lock().unwrap();
+        let mut state = input.0.lock().unwrap_or_else(|e| e.into_inner());
         state.playback.decoded += 1;
         state.playback.decode_us += decode_us;
         state.playback.render_submit_us += render_submit_us;
@@ -949,7 +944,7 @@ impl Decoder {
             let mut manager = None;
             let mut token = 0;
             MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
-            let manager = manager.unwrap();
+            let manager = manager.ok_or_else(|| windows_core::Error::from_hresult(E_POINTER))?;
             manager.ResetDevice(device, token)?;
             let input = MFT_REGISTER_TYPE_INFO {
                 guidMajorType: MFMediaType_Video,
@@ -1292,7 +1287,9 @@ impl Renderer {
                 converter.set_yuv_input(format.full_range)?;
                 self.converter = Some((format, converter, None));
             }
-            let (_, converter, applied_sharpness) = self.converter.as_mut().unwrap();
+            let Some((_, converter, applied_sharpness)) = self.converter.as_mut() else {
+                return Err("no colour converter".into());
+            };
             if self.cas_pass.is_none() && *applied_sharpness != Some(sharpness) {
                 converter.set_sharpness(sharpness);
                 *applied_sharpness = Some(sharpness);

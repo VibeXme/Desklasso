@@ -444,6 +444,7 @@ struct DnsRecord {
 
 async fn ask_encrypted_dns(client: &reqwest::Client, name: &str) -> Option<Vec<SocketAddr>> {
     let ask = |server: &str, kind: &str| {
+        #[allow(clippy::expect_used)]
         let mut url = url::Url::parse(server).expect("a fixed address");
         url.query_pairs_mut().append_pair("name", name).append_pair("type", kind);
         async move {

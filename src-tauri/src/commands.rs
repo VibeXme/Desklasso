@@ -1100,6 +1100,53 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+const CPU_FALLBACK: &str = "The graphics card could not encode, so Desklasso uses the processor and keeps trying the card.";
+
+/// When to try the graphics card again while the processor encodes in its place. A card that
+/// never can is tried five times, as each try may hold the picture up for a moment.
+#[derive(Default)]
+struct HardwareRetry {
+    since: Option<Instant>,
+    tries: u32,
+    told: bool,
+}
+
+impl HardwareRetry {
+    /// `fallback` while the card is wanted and the processor encodes.
+    fn due(&mut self, fallback: bool, now: Instant) -> bool {
+        if !fallback {
+            *self = Self::default();
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        if self.tries == 5 || now.saturating_duration_since(since) < Duration::from_secs(5 << (2 * self.tries).min(6)) {
+            return false;
+        }
+        self.since = Some(now);
+        self.tries += 1;
+        true
+    }
+
+    /// True once, when the first new try is behind us and the processor still encodes.
+    fn just_fell_back(&mut self) -> bool {
+        self.tries > 0 && !std::mem::replace(&mut self.told, true)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_graphics_card_is_tried_again_less_and_less_often() {
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mut retry = HardwareRetry::default();
+    let tries: Vec<u64> = (0..3600).filter(|&second| retry.due(true, at(second))).collect();
+    assert_eq!(tries, [5, 25, 105, 425, 745]);
+    assert!(retry.just_fell_back() && !retry.just_fell_back(), "said once");
+    // The card came back, so the next failure starts over.
+    assert!(!retry.due(false, at(4000)) && !retry.due(true, at(4001)) && !retry.just_fell_back());
+    assert!(retry.due(true, at(4006)));
+}
+
 fn emit_packet_log(app: &AppHandle, channel: &str, direction: &str, summary: String) {
     let _ = app.emit(
         "vmax://packet-log",
@@ -1427,7 +1474,7 @@ async fn spawn_host_capture_thread(
 ) -> Result<std::thread::JoinHandle<()>, String> {
     use crate::bitrate::CaptureCadence;
     use crate::capture::win::CaptureWorker;
-    use crate::encoder::win::create_encoder;
+    use crate::encoder::win::{create_encoder, create_hardware_encoder};
     use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_NOSOCKET, MFStartup};
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
@@ -1618,6 +1665,7 @@ async fn spawn_host_capture_thread(
             let mut encode_fps_limit = EncodeFpsLimit::default();
             let mut link_fps_limit = LinkFpsLimit::default();
             let mut last_idr: Option<(Instant, Duration)> = None;
+            let mut hardware_retry = HardwareRetry::default();
 
             let mut backlog_skips = 0u32;
             let mut slot_started = Instant::now();
@@ -1995,38 +2043,26 @@ async fn spawn_host_capture_thread(
                     let preference_changed = preferred_codecs != new_prefs;
                     preferred_codecs = new_prefs;
                     if preference_changed && preferred_codecs.first() != Some(&enc.codec()) {
-                        match create_encoder(
-                            cap,
-                            encoder_mode,
-                            &encoder_gpu,
-                            &preferred_codecs,
-                            target_fps,
-                            current_bitrate,
-                            frame_pacing,
-                            nvenc,
-                        ) {
-                            Ok(mut new_enc) => {
-                                new_enc.force_keyframe();
-                                applied_fps = target_fps;
-                                emit_packet_log(
-                                    &app_thread,
-                                    "VIDEO",
-                                    "ENC",
-                                    format!("Switched encoder -> {}", new_enc.pipeline_label()),
-                                );
-                                encoder = Some(new_enc);
-                                continue;
-                            }
-                            Err(err) => {
-                                emit_packet_log(
-                                    &app_thread,
-                                    "VIDEO",
-                                    "WARN",
-                                    format!("Codec switch skipped: {err}"),
-                                );
-                            }
-                        }
+                        // Graphics cards allow few encoders at once, so the old one goes first.
+                        drop(encoder.take());
+                        controls.pending_reconfigure.store(true, Ordering::Release);
+                        continue;
                     }
+                }
+
+                // The card may only have been busy, or waking up, when it turned the encoder down.
+                if hardware_retry.due(encoder_mode == EncoderModePreference::Hardware && !enc.hardware_load_hint(), now)
+                    && let Some(mut hardware) = create_hardware_encoder(cap, &encoder_gpu, &preferred_codecs, target_fps, current_bitrate, frame_pacing, nvenc)
+                {
+                    hardware.force_keyframe();
+                    applied_fps = target_fps;
+                    ema_encode_ms = 0.0;
+                    emit_packet_log(&app_thread, "VIDEO", "ENC", format!("Back on the graphics card: {}", hardware.pipeline_label()));
+                    encoder = Some(hardware);
+                    continue;
+                }
+                if hardware_retry.just_fell_back() {
+                    emit_packet_log(&app_thread, "VIDEO", "FALLBACK", CPU_FALLBACK.into());
                 }
 
                 // NVENC sizes frames and VBV from its frame rate, so a lower pace_fps must reach it too.
@@ -2454,7 +2490,7 @@ pub fn native_video_state(_state: State<'_, AppState>) -> NativeVideoState {
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn native_playback(state: &AppState) -> native_client::Playback {
-    state.native_viewer.lock().unwrap().as_ref()
+    state.native_viewer.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         .map(native_client::Viewer::playback).unwrap_or_default()
 }
 
@@ -2475,7 +2511,7 @@ pub fn native_video_problem(state: State<'_, AppState>) -> Option<String> {
     if !crate::graphics::native_d3d11_allowed() {
         return Some("Viewer graphics isn't set to Direct3D 11, or it doesn't work on this PC".into());
     }
-    state.native_viewer.lock().unwrap().as_ref().and_then(native_client::Viewer::problem)
+    state.native_viewer.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(native_client::Viewer::problem)
 }
 
 #[cfg(target_os = "windows")]
@@ -3100,7 +3136,7 @@ fn register_session<'a>(
                             #[cfg(any(target_os = "windows", target_os = "linux"))]
                             {
                                 let state = ctx.app.state::<AppState>();
-                                let viewer = state.native_viewer.lock().unwrap();
+                                let viewer = state.native_viewer.lock().unwrap_or_else(|e| e.into_inner());
                                 ctx.role == SessionRole::Client && viewer.as_ref().is_some_and(|viewer| {
                                     let accepted = viewer.offer(&frame);
                                     if accepted && viewer.take_keyframe_request() {
@@ -4255,7 +4291,7 @@ async fn stop_active_internal(state: &AppState) {
         let _ = forwarder.await;
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    state.native_viewer.lock().unwrap().take();
+    state.native_viewer.lock().unwrap_or_else(|e| e.into_inner()).take();
     #[cfg(target_os = "android")]
     {
         crate::android_jni::reset_route();
@@ -5218,7 +5254,7 @@ fn viewer_codecs(state: &AppState) -> Vec<VideoCodec> {
     #[allow(unused_mut)]
     let mut codecs = state.client_codecs.lock().map(|codecs| codecs.clone()).unwrap_or_else(|_| vec![VideoCodec::H264]);
     #[cfg(target_os = "linux")]
-    if state.native_viewer.lock().unwrap().as_ref().is_some_and(native_client::Viewer::takes_hevc) {
+    if state.native_viewer.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(native_client::Viewer::takes_hevc) {
         codecs.insert(0, VideoCodec::Hevc);
     }
     codecs
@@ -5575,7 +5611,7 @@ pub async fn layout_native_video(
     window.run_on_main_thread(move || {
         let result: Result<bool, String> = (|| {
             let state = app.state::<AppState>();
-            let mut slot = state.native_viewer.lock().unwrap();
+            let mut slot = state.native_viewer.lock().unwrap_or_else(|e| e.into_inner());
             let mut created = false;
             if layout.visible && slot.is_none() && crate::graphics::native_d3d11_allowed() {
                 #[cfg(target_os = "windows")]

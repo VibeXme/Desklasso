@@ -733,6 +733,7 @@ export function App() {
 
     const unlistenLog = listen<PacketLogEntry>("vmax://packet-log", (event) => {
       setLogs((prev) => [event.payload, ...prev].slice(0, 40));
+      if (event.payload.direction === "FALLBACK") notify(event.payload.summary);
     });
 
     const unlistenRelay = listen<LocalRelayStatus>("vmax://relay-status", (event) => {

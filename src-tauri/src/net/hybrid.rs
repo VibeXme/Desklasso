@@ -46,6 +46,37 @@ const BANDWIDTH_CODE: u32 = 429;
 /// The host ended a viewer's session because something failed; the reason text says what.
 const CLOSED_CODE: u32 = 400;
 
+/// When one guest last got to ask for a keyframe, and how long until it may ask again.
+#[derive(Default)]
+struct KeyframeAsks {
+    last: Option<Instant>,
+    wait: Duration,
+}
+
+impl KeyframeAsks {
+    /// Every keyframe goes to all guests. With `shared` one guest on a weak link must not
+    /// keep the others at five keyframes a second, so its wait doubles while it keeps asking.
+    fn allowed(&mut self, now: Instant, shared: bool) -> bool {
+        let since = self.last.map(|last| now.saturating_duration_since(last));
+        let wait = if shared { self.wait.max(PLI_INTERVAL) } else { PLI_INTERVAL };
+        if since.is_some_and(|since| since < wait) {
+            return false;
+        }
+        let calm = since.is_none_or(|since| since >= 3 * MAX_PLI_INTERVAL);
+        self.wait = if calm { PLI_INTERVAL } else { (wait * 2).min(MAX_PLI_INTERVAL) };
+        self.last = Some(now);
+        true
+    }
+}
+
+/// `None` for a message this version does not know, or cannot read: a newer version may send
+/// more kinds, and one of them must not end the session.
+fn read_control(bytes: &[u8]) -> Option<ControlMessage> {
+    ControlMessage::decode_datagram(bytes)
+        .inspect_err(|error| tracing::debug!(%error, "ignoring an unreadable control message"))
+        .ok()
+}
+
 /// A short, single-line reason that fits in a QUIC close frame.
 fn close_text(error: &anyhow::Error) -> String {
     let text = format!("{error:#}").replace(['\n', '\r'], " ");
@@ -62,6 +93,9 @@ const LONG_SILENCE: Duration = Duration::from_secs(3);
 /// Time between the keyframes a silent viewer gets.
 const UNASKED_KEYFRAME: Duration = Duration::from_millis(500);
 const PLI_INTERVAL: Duration = Duration::from_millis(200);
+/// A guest that asks again and again waits longer each time, up to this.
+const MAX_PLI_INTERVAL: Duration = Duration::from_secs(1);
+const GONE: &str = "This guest already left";
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const BUFFER: usize = 32;
 /// Browser connections at once: seated guests, people waiting and requests for the page.
@@ -371,7 +405,7 @@ struct Slot {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut slots = self.state.0.slots.lock().unwrap();
+        let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
         if slots[self.index].take().is_some_and(|player| player.active) {
             let _ = self
                 .events
@@ -430,7 +464,7 @@ impl HostControl {
     /// Makes the key of a link that lets one person in, with these limits.
     pub(crate) fn one_time_key(&self, limits: Limits, lasts: Duration) -> String {
         let key = random_key();
-        let mut passes = self.0.passes.lock().unwrap();
+        let mut passes = self.0.passes.lock().unwrap_or_else(|e| e.into_inner());
         if passes.len() == 50 {
             passes.remove(0);
         }
@@ -440,7 +474,7 @@ impl HostControl {
 
     /// The limits of the one-time link this viewer came with, or none for any other link.
     fn use_pass(&self, key: &str, viewer: &str) -> Result<Option<Limits>> {
-        let mut passes = self.0.passes.lock().unwrap();
+        let mut passes = self.0.passes.lock().unwrap_or_else(|e| e.into_inner());
         let Some(pass) = passes.iter_mut().find(|pass| pass.key == key) else { return Ok(None) };
         match &pass.holder {
             // Versions before this one don't say who they are, so they can't come back.
@@ -458,7 +492,7 @@ impl HostControl {
     async fn ask_to_join<T>(&self, events: &Events, pin: Option<String>, gone: impl Future<Output = T>) -> Result<()> {
         let (reply, answer) = oneshot::channel();
         {
-            let mut pending = self.0.pending_join.lock().unwrap();
+            let mut pending = self.0.pending_join.lock().unwrap_or_else(|e| e.into_inner());
             ensure!(pending.as_ref().is_none_or(|old| old.is_closed()), "Host is answering another viewer");
             *pending = Some(reply);
         }
@@ -473,7 +507,7 @@ impl HostControl {
 
     /// Ends one guest's stream. The host closes the link itself, so it works on any version.
     pub(crate) fn remove(&self, slot: usize) -> bool {
-        let slots = self.0.slots.lock().unwrap();
+        let slots = self.0.slots.lock().unwrap_or_else(|e| e.into_inner());
         let Some(player) = slots.get(slot).and_then(Option::as_ref) else { return false };
         self.0.ask_everyone.store(true, Ordering::Release);
         player.removed.notify_one();
@@ -489,7 +523,7 @@ impl HostControl {
         let (Some(&channel), Some(&to)) = (bytes.first(), bytes.get(2)) else { return false };
         let voice = channel == ChannelId::Voice as u8;
         let mut sent = false;
-        for (slot, player) in self.0.slots.lock().unwrap().iter().enumerate() {
+        for (slot, player) in self.0.slots.lock().unwrap_or_else(|e| e.into_inner()).iter().enumerate() {
             let slot = slot as u8;
             if let Some(player) = player
                 && player.active
@@ -510,7 +544,7 @@ impl HostControl {
         let bytes = social::stamp(bytes, from);
         if bytes.first() == Some(&(ChannelId::Voice as u8)) {
             let heard = bytes.len() <= social::MAX_PACKET
-                && self.0.slots.lock().unwrap()[slot].as_ref().is_some_and(|player| player.voice);
+                && self.0.slots.lock().unwrap_or_else(|e| e.into_inner())[slot].as_ref().is_some_and(|player| player.voice);
             if heard {
                 self.pass_on(&bytes, from);
                 let _ = events.send(NetworkEvent::Social(bytes));
@@ -519,7 +553,7 @@ impl HostControl {
         }
         let Some((_, to, body)) = social::decode(&bytes) else { return };
         if let social::Body::Message(message) = &body {
-            let mut slots = self.0.slots.lock().unwrap();
+            let mut slots = self.0.slots.lock().unwrap_or_else(|e| e.into_inner());
             let Some(player) = slots[slot].as_mut() else { return };
             match message {
                 SocialMessage::Hello => {
@@ -555,13 +589,13 @@ impl HostControl {
 
     /// Sets how the host shows up in the people list.
     pub(crate) fn set_host_person(&self, update: impl FnOnce(&mut Person)) {
-        update(&mut self.0.me.lock().unwrap());
+        update(&mut self.0.me.lock().unwrap_or_else(|e| e.into_inner()));
         self.broadcast_roster();
     }
 
     fn people(&self) -> Vec<Person> {
-        let me = self.0.me.lock().unwrap().clone();
-        let slots = self.0.slots.lock().unwrap();
+        let me = self.0.me.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let slots = self.0.slots.lock().unwrap_or_else(|e| e.into_inner());
         std::iter::once(me)
             .chain(slots.iter().enumerate().filter_map(|(slot, player)| {
                 let player = player.as_ref().filter(|player| player.active)?;
@@ -578,7 +612,7 @@ impl HostControl {
 
     fn broadcast_roster(&self) {
         let people = self.people();
-        for (slot, player) in self.0.slots.lock().unwrap().iter().enumerate() {
+        for (slot, player) in self.0.slots.lock().unwrap_or_else(|e| e.into_inner()).iter().enumerate() {
             if let Some(player) = player.as_ref().filter(|player| player.active && player.can_chat) {
                 let you = slot as u8;
                 let _ = player.social.try_send(social::message(you, &SocialMessage::Roster { you, people: people.clone() }));
@@ -598,7 +632,7 @@ impl HostControl {
 
     /// Answers the waiting code-only viewer. Returns false when nobody is waiting.
     pub(crate) fn answer_join(&self, allow: bool) -> bool {
-        self.0.pending_join.lock().unwrap().take().is_some_and(|reply| reply.send(allow).is_ok())
+        self.0.pending_join.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|reply| reply.send(allow).is_ok())
     }
 
     pub(crate) fn update_budget(&self, target: u32, upload: u32, fixed: bool, strict: bool) {
@@ -624,7 +658,7 @@ impl HostControl {
             .0
             .slots
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(slot)
             .and_then(Option::as_ref)
         {
@@ -637,7 +671,7 @@ impl HostControl {
             .0
             .slots
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(slot)
             .and_then(Option::as_ref)
         {
@@ -739,7 +773,7 @@ impl Room {
         let (control, control_rx) = mpsc::channel(BUFFER);
         let (social, social_rx) = mpsc::channel(SOCIAL_BUFFER);
         let (rumble, rumble_rx) = watch::channel(crate::haptics::Rumble::default());
-        let mut slots = self.state.0.slots.lock().unwrap();
+        let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
         let index = slots.iter().position(Option::is_none).ok_or(NoSeat::Full)?;
         let hevc = |codecs: &[VideoCodec]| codecs.contains(&VideoCodec::Hevc);
         let codec = if hevc(&codecs)
@@ -837,8 +871,8 @@ impl Room {
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let (removed, limits) = {
-            let mut slots = self.state.0.slots.lock().unwrap();
-            let player = slots[index].as_mut().unwrap();
+            let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(player) = slots[index].as_mut() else { bail!("{GONE}") };
             player.active = true;
             (player.removed.clone(), player.limits)
         };
@@ -850,7 +884,7 @@ impl Room {
                 limits,
             }));
         self.state.send_roster(&self.events);
-        let mut last_pli = None;
+        let mut asks = KeyframeAsks::default();
         let mut last_frame: Option<u32> = None;
         let mut waiting_for_keyframe = true;
         let mut last_seen = Instant::now();
@@ -858,7 +892,9 @@ impl Room {
         // Video held back while seconds of it wait in a router on the way.
         let mut draining = false;
         let mut last_pause: Option<Instant> = None;
-        seed_base_rtt(self.state.0.slots.lock().unwrap()[index].as_mut().unwrap(), link.path().rtt);
+        if let Some(player) = &mut self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner())[index] {
+            seed_base_rtt(player, link.path().rtt);
+        }
         loop {
             tokio::select! {
                 incoming = link.next() => {
@@ -866,12 +902,12 @@ impl Room {
                         Incoming::Keyframe => {
                             waiting_for_keyframe = true;
                             if !draining {
-                                self.request_idr(&mut last_pli);
+                                self.request_idr(&mut asks);
                             }
                         }
                         Incoming::Packet(bytes) => {
                             last_seen = Instant::now();
-                            self.receive(index, &mut link, bytes, &mut last_pli).await?;
+                            self.receive(index, &mut link, bytes, &mut asks).await?;
                         }
                         Incoming::Video(_) | Incoming::VideoReady => {}
                     }
@@ -881,7 +917,7 @@ impl Room {
                     if let Some(frame) = frame {
                         self.state.0.codec.store(frame.codec as u32, Ordering::Relaxed);
                         if let Some(upload) = self.state.strict_upload() {
-                            let slots = self.state.0.slots.lock().unwrap();
+                            let slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
                             let rank = slots[..=index].iter().flatten().filter(|player| player.active).count() as u32;
                             ensure!(rank <= upload / codec_floor(frame.codec), "{}", crate::network::BANDWIDTH_FULL);
                         }
@@ -893,7 +929,7 @@ impl Room {
                         {
                             waiting_for_keyframe = true;
                             if !link.keyframe_in_flight() {
-                                self.request_idr(&mut last_pli);
+                                self.request_idr(&mut asks);
                             }
                         } else {
                             let id = frame.frame_id;
@@ -942,8 +978,8 @@ impl Room {
                     let radio = self.state.0.radio_loss.load(Ordering::Relaxed)
                         && last_pause.is_none_or(|at| now.saturating_duration_since(at) >= FULL_LINK_FOR);
                     let (pause, stamp, radio_loss) = {
-                        let mut slots = self.state.0.slots.lock().unwrap();
-                        let player = slots[index].as_mut().unwrap();
+                        let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(player) = slots[index].as_mut() else { bail!("{GONE}") };
                         let mut path = link.path();
                         path.loss = path.loss.max(player.remote_loss);
                         let waited = player.received_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
@@ -992,9 +1028,9 @@ impl Room {
                     draining = pause;
                     // A viewer that can't be heard can't ask for a keyframe either, and one lost
                     // frame would freeze its picture until it is.
-                    let unasked = silent && last_pli.is_none_or(|at| at.elapsed() >= UNASKED_KEYFRAME);
+                    let unasked = silent && asks.last.is_none_or(|at| at.elapsed() >= UNASKED_KEYFRAME);
                     if (waiting_for_keyframe || unasked) && !draining && !link.keyframe_in_flight() {
-                        self.request_idr(&mut last_pli);
+                        self.request_idr(&mut asks);
                     }
                     link.send(ControlMessage::Ping { client_ts_us: stamp }.encode_datagram()?).await?;
                 }
@@ -1007,11 +1043,11 @@ impl Room {
         slot: usize,
         link: &mut T,
         bytes: Bytes,
-        last_pli: &mut Option<Instant>,
+        asks: &mut KeyframeAsks,
     ) -> Result<()> {
         match bytes.first().and_then(|tag| ChannelId::try_from(*tag).ok()) {
             Some(ChannelId::Input) => {
-                let mut slots = self.state.0.slots.lock().unwrap();
+                let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(player) = &mut slots[slot] {
                     motion::receive(&bytes, &mut player.last_relative_motion, |packet| {
                         let _ = self.events.send(NetworkEvent::PlayerInput { slot, packet });
@@ -1019,7 +1055,7 @@ impl Room {
                 }
             }
             Some(ChannelId::Social | ChannelId::Voice) => self.state.receive_social(slot, &bytes, &self.events),
-            Some(ChannelId::Control) => match ControlMessage::decode_datagram(&bytes)? {
+            Some(ChannelId::Control) => if let Some(message) = read_control(&bytes) { match message {
                 ControlMessage::Ping { client_ts_us } => {
                     link.send(
                         ControlMessage::Pong {
@@ -1031,18 +1067,22 @@ impl Room {
                     .await?;
                 }
                 ControlMessage::Pong { client_ts_us, .. } if client_ts_us != 0 => {
-                    let mut slots = self.state.0.slots.lock().unwrap();
-                    slots[slot].as_mut().unwrap().probes.answer(client_ts_us);
+                    let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(player) = &mut slots[slot] {
+                        player.probes.answer(client_ts_us);
+                    }
                 }
                 ControlMessage::RequestKeyframe { .. } => {
-                    let draining = self.state.0.slots.lock().unwrap()[slot].as_ref().is_some_and(|player| player.drain.draining());
+                    let draining = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner())[slot].as_ref().is_some_and(|player| player.drain.draining());
                     if !draining && !link.keyframe_in_flight() {
-                        self.request_idr(last_pli);
+                        self.request_idr(asks);
                     }
                 }
                 ControlMessage::ClientBitrateLimit { mbps } => {
-                    let mut slots = self.state.0.slots.lock().unwrap();
-                    slots[slot].as_mut().unwrap().limit = Some(mbps.clamp(1, 200) * 1_000_000);
+                    let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(player) = &mut slots[slot] {
+                        player.limit = Some(mbps.clamp(1, 200) * 1_000_000);
+                    }
                 }
                 ControlMessage::ClientCapabilities {
                     preferred_codecs,
@@ -1053,8 +1093,8 @@ impl Room {
                 } => {
                     let mut renamed = false;
                     let wants_screens = {
-                        let mut slots = self.state.0.slots.lock().unwrap();
-                        let player = slots[slot].as_mut().unwrap();
+                        let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(player) = &mut slots[slot] else { bail!("{GONE}") };
                         player.codecs = supported_codecs(preferred_codecs, link.any_codec());
                         if let Some(display) = &mut display {
                             display.hevc_main10 &=
@@ -1088,8 +1128,8 @@ impl Room {
                     if (0.0..=100.0).contains(&loss_pct) =>
                 {
                     link.update_remote_loss(loss_pct);
-                    let mut slots = self.state.0.slots.lock().unwrap();
-                    let player = slots[slot].as_mut().unwrap();
+                    let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(player) = &mut slots[slot] else { bail!("{GONE}") };
                     player.remote_loss = loss_pct;
                     player.average_loss = steady_loss(player.average_loss, loss_pct);
                     // 0 means the viewer does not report it (before 7.0), not that nothing arrived.
@@ -1106,17 +1146,17 @@ impl Room {
                         .send(NetworkEvent::PlayerControl { slot, message });
                 }
                 _ => {}
-            },
+            } },
             _ => {}
         }
         Ok(())
     }
 
-    fn request_idr(&self, last: &mut Option<Instant>) {
-        if last.is_none_or(|stamp| stamp.elapsed() >= PLI_INTERVAL) {
-            let now = Instant::now();
-            *last = Some(now);
-            let mut shared = self.state.0.last_idr.lock().unwrap();
+    fn request_idr(&self, asks: &mut KeyframeAsks) {
+        let now = Instant::now();
+        let shared = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten().filter(|peer| peer.active).count() > 1;
+        if asks.allowed(now, shared) {
+            let mut shared = self.state.0.last_idr.lock().unwrap_or_else(|e| e.into_inner());
             if shared.is_some_and(|stamp| stamp.elapsed() < PLI_INTERVAL) {
                 return;
             }
@@ -1134,7 +1174,7 @@ impl Room {
             .0
             .slots
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .enumerate()
             .filter_map(|(slot, player)| {
@@ -1149,6 +1189,7 @@ impl Room {
             .collect()
     }
 
+    /// The bitrate every guest's link can take: one encoder serves them all.
     fn ceiling(&self, slots: &[Option<Player>; MAX_PLAYERS]) -> u32 {
         let count = slots
             .iter()
@@ -1175,7 +1216,7 @@ impl Room {
     }
 
     fn rate(&self) -> u32 {
-        let slots = self.state.0.slots.lock().unwrap();
+        let slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
         self.state
             .0
             .current_rate
@@ -1281,6 +1322,7 @@ pub(crate) async fn run_host(
     } else {
         super::bind_host().await.map_err(hybrid_error)?
     };
+    #[allow(clippy::unwrap_used)]
     let mut invite = url::Url::parse("vmax://join/auto").unwrap();
     let token = random_key();
     invite
@@ -1317,7 +1359,7 @@ pub(crate) async fn run_host(
         region,
     };
     let router = Router::builder(endpoint).accept(ALPN, room.clone()).spawn();
-    let mut browsers = room.state.0.browsers_rx.lock().unwrap().take();
+    let mut browsers = room.state.0.browsers_rx.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut browser_guests = tokio::task::JoinSet::new();
     let guests = room.audio.clone();
     // On a thread of its own, which ends with the sound: packing takes more stack than a network
@@ -1354,20 +1396,20 @@ pub(crate) async fn run_host(
             }
             Some(_) = browser_guests.join_next() => {}
             Some(message) = controls.recv() => {
-                for player in room.state.0.slots.lock().unwrap().iter().flatten() {
+                for player in room.state.0.slots.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten() {
                     let _ = player.control.try_send(message.clone());
                 }
             }
             _ = tick.tick() => {
                 let now = Instant::now();
-                let is_foreign = room.state.0.slots.lock().unwrap().iter().flatten()
+                let is_foreign = room.state.0.slots.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten()
                     .any(|peer| peer.active && !peer.drain.foreign_delay(now).is_zero());
                 if is_foreign && !was_foreign {
                     abr.forget_brakes();
                 }
                 was_foreign = is_foreign;
                 let (count, path, codecs, mut ceiling, congested, display, link, queue, fixed, loss) = {
-                    let slots = room.state.0.slots.lock().unwrap();
+                    let slots = room.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
                     let count = slots.iter().flatten().filter(|peer| peer.active).count();
                     let path = slots.iter().flatten().filter_map(|peer| peer.path)
                         .max_by_key(|path| path.rtt);
@@ -1459,7 +1501,7 @@ pub(crate) async fn run_host(
                 }
                 if count > 0 && (rate != previous_rate || count > told_viewers) {
                     let update = ControlMessage::BitrateUpdate { target_bitrate_bps: rate, reason: String::new() };
-                    for player in room.state.0.slots.lock().unwrap().iter().flatten().filter(|player| player.active) {
+                    for player in room.state.0.slots.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten().filter(|player| player.active) {
                         let _ = player.control.try_send(update.clone());
                     }
                 }
@@ -1737,7 +1779,7 @@ async fn client_stream<T: StreamTransport>(
                         Some(ChannelId::Haptics) => if let Some(rumble) = crate::haptics::Rumble::decode(&bytes) {
                             let _ = events.send(NetworkEvent::RumbleReceived(rumble));
                         },
-                        Some(ChannelId::Control) => match ControlMessage::decode_datagram(&bytes)? {
+                        Some(ChannelId::Control) => if let Some(message) = read_control(&bytes) { match message {
                             ControlMessage::Ping { client_ts_us } => link.send(ControlMessage::Pong { client_ts_us, peer_ts_us: 0 }.encode_datagram()?).await?,
                             ControlMessage::Pong { client_ts_us, .. } if client_ts_us != 0 => probes.answer(client_ts_us),
                             ControlMessage::Disconnect { reason } => {
@@ -1746,7 +1788,7 @@ async fn client_stream<T: StreamTransport>(
                             }
                             ControlMessage::BitrateUpdate { target_bitrate_bps, .. } => telemetry.lock().await.target_bitrate_bps = target_bitrate_bps,
                             message => { let _ = events.send(NetworkEvent::ControlReceived(message)); }
-                        },
+                        } },
                         Some(ChannelId::Social | ChannelId::Voice) => {
                             let _ = events.send(NetworkEvent::Social(bytes));
                         }
@@ -1876,6 +1918,37 @@ fn bitrate_decision(rate: u32, path: Option<Path>) -> BitrateDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guest_that_keeps_asking_waits_longer_only_when_others_watch() {
+        let start = Instant::now();
+        // Asks every 50 ms for five seconds: how many keyframes come of it.
+        let granted = |shared| {
+            let mut asks = KeyframeAsks::default();
+            (0..100).filter(|step| asks.allowed(start + Duration::from_millis(step * 50), shared)).count()
+        };
+        assert_eq!(granted(false), 25);
+        assert!((6..=8).contains(&granted(true)), "{}", granted(true));
+        // After a calm stretch a loss is answered as fast as the first one.
+        let mut asks = KeyframeAsks::default();
+        for ms in [0, 200, 600, 1400] {
+            assert!(asks.allowed(start + Duration::from_millis(ms), true));
+        }
+        assert!(!asks.allowed(start + Duration::from_millis(2300), true));
+        for ms in [6000, 6200] {
+            assert!(asks.allowed(start + Duration::from_millis(ms), true));
+        }
+    }
+
+    #[test]
+    fn a_control_message_from_a_newer_version_is_skipped() {
+        let known = ControlMessage::ReconnectGamepad.encode_datagram().unwrap();
+        assert!(matches!(read_control(&known), Some(ControlMessage::ReconnectGamepad)));
+        for body in [&b"{\"type\":\"from_the_future\"}"[..], b"\"from_the_future\"", b"{", b"\xff\xfe", b""] {
+            let bytes = [&[ChannelId::Control as u8][..], body].concat();
+            assert!(read_control(&bytes).is_none());
+        }
+    }
 
     #[test]
     fn late_answers_from_a_gap_in_the_link_are_not_a_queue() {

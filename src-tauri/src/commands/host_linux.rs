@@ -867,6 +867,7 @@ struct Encoder {
 
 impl Encoder {
     /// First encoder that really produces a key frame from `sample`, in the viewer's codec order.
+    #[allow(clippy::too_many_arguments)]
     fn start(
         sample: &gst::Sample,
         ceiling: (u32, u32),
@@ -875,6 +876,7 @@ impl Encoder {
         gpu: &str,
         fps: u16,
         bitrate: u32,
+        software: bool,
     ) -> Result<Self, String> {
         let mut reasons = Vec::new();
         let picked = (!gpu.is_empty()).then(|| list_gpus().into_iter().find(|card| card.name == gpu)).flatten();
@@ -886,7 +888,7 @@ impl Encoder {
             .iter()
             .flat_map(|&codec| ENCODERS.iter().filter(move |k| k.codec == codec && k.hardware))
             .filter(|_| mode == EncoderModePreference::Hardware);
-        let software = ENCODERS.iter().filter(|k| !k.hardware && codecs.contains(&k.codec));
+        let software = ENCODERS.iter().filter(|k| software && !k.hardware && codecs.contains(&k.codec));
         for kind in hardware.chain(software) {
             let Some(element) = element_on(kind, picked.as_ref()) else {
                 continue;
@@ -1190,7 +1192,7 @@ fn run(
         );
     };
     let mut bitrate = controls.target_bitrate_bps.load(Ordering::Relaxed);
-    let mut encoder = Encoder::start(&picture, size(), &codecs, mode(), &gpu(), fps, bitrate)?;
+    let mut encoder = Encoder::start(&picture, size(), &codecs, mode(), &gpu(), fps, bitrate, true)?;
     if let Some(ready) = ready.take() {
         let _ = ready.send(Ok(encoder.label()));
     }
@@ -1204,6 +1206,8 @@ fn run(
     let mut link_fps_limit = LinkFpsLimit::default();
     let mut size_guard = EncodeSizeGuard::new(started);
     let mut encoder_lost = false;
+    let mut hardware_retry = HardwareRetry::default();
+    let mut hardware_try: Option<std::thread::JoinHandle<Result<Encoder, String>>> = None;
     let mut telemetry = crate::telemetry::TelemetryCore::new();
     let mut encode_ms = 0.0f32;
     let mut next_due = started;
@@ -1419,9 +1423,11 @@ fn run(
                 broken_hardware.set(true);
                 emit_packet_log(app, "VIDEO", "WARN", format!("{} keeps failing; encoding in software", encoder.label()));
             }
+            // A try in the background was for the old settings.
+            hardware_try = None;
             // Graphics cards allow few encoders at once, so the old one goes first.
             let _ = encoder.pipeline.set_state(gst::State::Null);
-            match Encoder::start(&picture, ceiling, &codecs, mode(), &gpu(), fps, target_bps) {
+            match Encoder::start(&picture, ceiling, &codecs, mode(), &gpu(), fps, target_bps, true) {
                 Ok(started) => encoder = started,
                 Err(error) => {
                     // The graphics card can be busy or waking up; viewers stay connected meanwhile.
@@ -1446,6 +1452,29 @@ fn run(
             let (w, h) = encoder.size;
             let message = format!("{} ({w}x{h} @ {fps} FPS)", encoder.label());
             emit_packet_log(app, "VIDEO", "RECONF", message);
+        }
+        // The card may only have been busy, or waking up, when it turned the encoder down. Trying
+        // one can take seconds here, so it runs beside the encoder in use.
+        if hardware_retry.due(mode() == EncoderModePreference::Hardware && !encoder.kind.hardware, now) && hardware_try.is_none() {
+            let (picture, codecs, mode, gpu) = (picture.clone(), codecs.clone(), mode(), gpu());
+            hardware_try = std::thread::Builder::new()
+                .name("vmax-encoder-try".into())
+                .spawn(move || Encoder::start(&picture, ceiling, &codecs, mode, &gpu, fps, target_bps, false))
+                .ok();
+        }
+        if hardware_try.as_ref().is_some_and(|started| started.is_finished())
+            && let Some(Ok(Ok(started))) = hardware_try.take().map(std::thread::JoinHandle::join)
+        {
+            let _ = encoder.pipeline.set_state(gst::State::Null);
+            encoder = started;
+            encode_ms = 0.0;
+            bitrate = 0;
+            last_idr = None;
+            controls.force_idr.store(true, Ordering::Release);
+            emit_packet_log(app, "VIDEO", "ENC", format!("Back on the graphics card: {}", encoder.label()));
+        }
+        if hardware_try.is_none() && hardware_retry.just_fell_back() {
+            emit_packet_log(app, "VIDEO", "FALLBACK", CPU_FALLBACK.into());
         }
         // The encoder was told `fps`, and gives each picture that share of a second's bits.
         let encoder_bps = bitrate_at(target_bps, fps, pace_fps);
@@ -1605,7 +1634,7 @@ pub(crate) fn benchmark_film(codecs: &[VideoCodec], force: &AtomicBool, end: Ins
         capture.wait(Instant::now() + Duration::from_secs(2))
             .ok_or_else(|| capture.error().unwrap_or_else(|| "the screen gave no picture".into()))
     };
-    let encoder = Encoder::start(&picture()?, SIZE, &codec_order(codecs, "auto"), EncoderModePreference::Hardware, "", FPS, RATE)?;
+    let encoder = Encoder::start(&picture()?, SIZE, &codec_order(codecs, "auto"), EncoderModePreference::Hardware, "", FPS, RATE, true)?;
     let size = (encoder.size.0 as u16, encoder.size.1 as u16);
     let mut shots: Vec<Shot> = Vec::new();
     for id in 1.. {
@@ -1746,7 +1775,7 @@ pub(crate) fn self_test() -> Result<String, String> {
     let first = picture().map_err(|e| format!("{report}{e}"))?;
     let codecs = [VideoCodec::Hevc, VideoCodec::H264];
     let encoder =
-        Encoder::start(&first, (640, 480), &codecs, EncoderModePreference::Hardware, "", 30, 2_000_000)
+        Encoder::start(&first, (640, 480), &codecs, EncoderModePreference::Hardware, "", 30, 2_000_000, true)
             .map_err(|e| format!("{report}{e}"))?;
     // The key frame from the encoder's start stayed there; the live host asks for a new one too.
     encoder.force_keyframe();
@@ -1886,7 +1915,7 @@ mod tests {
         for mode in [EncoderModePreference::Hardware, EncoderModePreference::Software] {
             let codecs = [VideoCodec::Hevc, VideoCodec::H264];
             let encoder =
-                Encoder::start(&sample, (640, 360), &codecs, mode, "", 60, 4_000_000).unwrap();
+                Encoder::start(&sample, (640, 360), &codecs, mode, "", 60, 4_000_000, true).unwrap();
             assert_eq!(encoder.size, (640, 360));
             let (mut units, mut slowest) = (Vec::new(), Duration::ZERO);
             for frame in 1..=120u64 {

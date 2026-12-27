@@ -47,7 +47,7 @@ impl VmaxRelayConn {
             .await?
             .next()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "relay address did not resolve"))?;
-        let bind: SocketAddr = if server_addr.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
+        let bind: SocketAddr = if server_addr.is_ipv4() { ([0, 0, 0, 0], 0).into() } else { ([0u16; 8], 0).into() };
         let sock = Arc::new(UdpSocket::bind(bind).await?);
         sock.connect(server_addr).await?;
         let room = format!("host-{:016x}", rand::random::<u64>());

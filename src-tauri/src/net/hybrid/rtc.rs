@@ -859,25 +859,30 @@ impl ExtensionSerializer for MetaExtension {
     }
 
     fn parse_value(&self, bytes: &[u8], value: &mut ExtensionValues) -> bool {
+        use bytes::Buf;
         let meta = match bytes {
             [1, rest @ ..] if rest.len() == 14 + TELEMETRY_LEN => {
                 let Some(meta) = FrameTelemetry::decode(&rest[14..]) else {
                     return false;
                 };
+                let mut rest = rest;
                 RtpMeta::Video {
-                    frame_id: u32::from_be_bytes(rest[..4].try_into().unwrap()),
-                    timestamp_us: u64::from_be_bytes(rest[4..12].try_into().unwrap()),
-                    codec: rest[12],
-                    is_keyframe: rest[13] != 0,
+                    frame_id: rest.get_u32(),
+                    timestamp_us: rest.get_u64(),
+                    codec: rest.get_u8(),
+                    is_keyframe: rest.get_u8() != 0,
                     meta,
                 }
             }
-            [2, rest @ ..] if rest.len() == 15 => RtpMeta::Audio(AudioPacketHeader {
-                seq: u32::from_be_bytes(rest[..4].try_into().unwrap()),
-                timestamp_us: u64::from_be_bytes(rest[4..12].try_into().unwrap()),
-                codec: rest[12],
-                flags: rest[13],
-                channels: rest[14],
+            [2, rest @ ..] if rest.len() == 15 => RtpMeta::Audio({
+                let mut rest = rest;
+                AudioPacketHeader {
+                    seq: rest.get_u32(),
+                    timestamp_us: rest.get_u64(),
+                    codec: rest.get_u8(),
+                    flags: rest.get_u8(),
+                    channels: rest.get_u8(),
+                }
             }),
             _ => return false,
         };

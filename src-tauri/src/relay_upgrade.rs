@@ -118,7 +118,7 @@ impl RelayUpgrade {
                         {
                             continue;
                         }
-                        let nonce: [u8; 8] = packet[8..16].try_into().expect("fixed nonce length");
+                        let Some(&nonce) = packet[8..].first_chunk::<8>() else { continue };
                         let now = Instant::now();
                         match packet[7] {
                             0 => {

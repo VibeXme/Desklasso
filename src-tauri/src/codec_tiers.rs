@@ -175,9 +175,7 @@ impl ClientCaps {
     }
 
     pub fn to_bytes(&self) -> [u8; 12] {
-        *bytemuck::bytes_of(self)
-            .as_array()
-            .expect("POD size is asserted above")
+        bytemuck::cast(*self)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {

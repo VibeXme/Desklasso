@@ -12,6 +12,7 @@ mod turn_tls;
 /// TLS with the bundled Mozilla roots. reqwest's default verifier asks the OS,
 /// and on Android that needs JNI setup Desklasso never does: the first HTTPS request
 /// aborted the app ("rustls-platform-verifier … android.rs:90").
+#[allow(clippy::expect_used)]
 pub(crate) fn webpki_tls() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
@@ -239,7 +240,7 @@ impl TurnRelay {
 
         timeout(Duration::from_secs(3), async {
             let conn = turn_tls::TlsConn::connect(domain, tls_port).await?;
-            let addr = conn.remote_addr().expect("TLS TURN connection has a peer");
+            let addr = conn.remote_addr().ok_or(io::ErrorKind::NotConnected)?;
             Self::allocate_on(addr.to_string(), username, password, Arc::new(conn)).await
         })
         .await
@@ -385,6 +386,7 @@ impl TurnRelay {
         }
     }
 
+    #[allow(clippy::expect_used)]
     pub(crate) fn conn(&self) -> Arc<dyn Conn + Send + Sync> {
         Arc::clone(self.allocation.as_ref().expect("successful allocation"))
     }

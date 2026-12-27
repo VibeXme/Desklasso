@@ -470,7 +470,7 @@ impl RawLink {
             }
             let shard = video.shards.as_slice()[0].clone();
             let sealed = self.seal_packet(&shard)?;
-            let video = self.video.front_mut().unwrap();
+            let Some(video) = self.video.front_mut() else { break };
             match self.socket.try_send_to(&sealed, self.route) {
                 Ok(_) => self.sent_packets += 1,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -1237,6 +1237,8 @@ fn note_loss(loss: &mut f64, frame: &Assembly) {
     *loss += (100.0 * lost as f64 / frame.data as f64 - *loss) * weight;
 }
 
+// 1 to GROUP data packets and at most MAX_PARITY repair packets are always a valid code.
+#[allow(clippy::unwrap_used)]
 fn coder(data: usize, parity_shards: usize) -> &'static ReedSolomon {
     static CODECS: [OnceLock<[ReedSolomon; GROUP]>; MAX_PARITY] = [const { OnceLock::new() }; MAX_PARITY];
     &CODECS[parity_shards - 1].get_or_init(|| {

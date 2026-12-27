@@ -124,7 +124,7 @@ impl Viewer {
     }
 
     pub fn layout(&self, layout: SurfaceLayout) -> Result<(), String> {
-        *self.layout.lock().unwrap() = Some(layout.clone());
+        *self.layout.lock().unwrap_or_else(|e| e.into_inner()) = Some(layout.clone());
         let shown = self.shown.load(Ordering::Acquire);
         for (index, screen) in self.screens.iter().enumerate() {
             place(&screen.sink, &screen.shared, &layout, index == shown);
@@ -146,12 +146,12 @@ impl Viewer {
     fn offer_to(&self, index: usize, frame: &ReassembledFrame) -> bool {
         let screen = &self.screens[index];
         if self.current.swap(index, Ordering::AcqRel) != index {
-            screen.shared.lock().unwrap().playback.size = None;
+            screen.shared.lock().unwrap_or_else(|e| e.into_inner()).playback.size = None;
         }
         let accepted = screen.offer(frame);
         if self.shown.load(Ordering::Acquire) != index && screen.playback().size.is_some() {
             self.shown.store(index, Ordering::Release);
-            if let Some(layout) = self.layout.lock().unwrap().clone() {
+            if let Some(layout) = self.layout.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                 let screens: Vec<_> = self.screens.iter().map(|s| (s.sink.clone(), s.shared.clone())).collect();
                 glib::idle_add_once(move || {
                     for (at, (sink, shared)) in screens.iter().enumerate() {
@@ -173,7 +173,7 @@ impl Viewer {
     }
 
     pub fn take_keyframe_request(&self) -> bool {
-        std::mem::take(&mut self.current().shared.lock().unwrap().playback.needs_keyframe)
+        std::mem::take(&mut self.current().shared.lock().unwrap_or_else(|e| e.into_inner()).playback.needs_keyframe)
     }
 }
 
@@ -181,7 +181,7 @@ impl Viewer {
 fn place(sink: &gst::Element, shared: &Mutex<Shared>, layout: &SurfaceLayout, front: bool) {
     let widget = sink.property::<gtk::Widget>("widget");
     let picture = &layout.picture;
-    let playback = shared.lock().unwrap().playback;
+    let playback = shared.lock().unwrap_or_else(|e| e.into_inner()).playback;
     if !front || !layout.visible || picture.width <= 0 || picture.height <= 0 || playback.failed || playback.size.is_none() {
         widget.hide();
         return;
@@ -196,12 +196,14 @@ fn place(sink: &gst::Element, shared: &Mutex<Shared>, layout: &SurfaceLayout, fr
     widget.show();
 }
 
+const BROKEN: &str = "Unexpected GStreamer pipeline";
+
 impl Screen {
     fn open(area: &gtk::Fixed, codec: VideoCodec) -> Result<Self, String> {
         let mut last_error = String::from("No GTK video sink: install the GStreamer GTK plugin (Arch: gst-plugin-gtk; Ubuntu/Debian: gstreamer1.0-gtk3)");
         // GL first; the cairo sink still beats WebView decoding when GL is unavailable.
         for sink in ["glupload ! glcolorconvert ! gtkglsink", "videoconvert ! gtksink"] {
-            let factory = sink.rsplit(' ').next().unwrap();
+            let factory = sink.rsplit(' ').next().unwrap_or(sink);
             if gst::ElementFactory::find(factory).is_none() {
                 continue;
             }
@@ -228,9 +230,9 @@ impl Screen {
         ))
         .map_err(|e| e.to_string())?
         .downcast::<gst::Pipeline>()
-        .map_err(|_| "Unexpected GStreamer pipeline".to_string())?;
-        let source = pipeline.by_name("in").unwrap().downcast::<AppSrc>().unwrap();
-        let sink = pipeline.by_name("view").unwrap();
+        .map_err(|_| BROKEN)?;
+        let source = pipeline.by_name("in").and_then(|e| e.downcast::<AppSrc>().ok()).ok_or(BROKEN)?;
+        let sink = pipeline.by_name("view").ok_or(BROKEN)?;
         // A decoder fed pictures before its first keyframe can raise an error and end playback.
         let shared = Arc::new(Mutex::new(Shared { awaiting_keyframe: true, ..Default::default() }));
 
@@ -246,28 +248,28 @@ impl Screen {
         // own thread, keeps them apart on screen, as the Windows viewer does.
         let queue = shared.clone();
         let pace = Mutex::new(Pace::new());
-        source.static_pad("src").unwrap().add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+        source.static_pad("src").ok_or(BROKEN)?.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
             let (frame, next) = {
-                let mut shared = queue.lock().unwrap();
+                let mut shared = queue.lock().unwrap_or_else(|e| e.into_inner());
                 (shared.waiting.pop_front(), shared.waiting.front().map(|&(_, sent_us)| sent_us))
             };
             if let Some((arrival, sent_us)) = frame {
-                let hold = pace.lock().unwrap().hold(Instant::now(), arrival, sent_us, next);
+                let hold = pace.lock().unwrap_or_else(|e| e.into_inner()).hold(Instant::now(), arrival, sent_us, next);
                 std::thread::sleep(hold);
             }
             gst::PadProbeReturn::Ok
         });
         let counter = shared.clone();
         let size = Mutex::new(None);
-        sink.static_pad("sink").unwrap().add_probe(
+        sink.static_pad("sink").ok_or(BROKEN)?.add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM,
             move |_, info| {
-                let mut shared = counter.lock().unwrap();
+                let mut shared = counter.lock().unwrap_or_else(|e| e.into_inner());
                 match &info.data {
                     Some(gst::PadProbeData::Buffer(_)) => {
                         shared.unanswered = None;
                         shared.given = 0;
-                        shared.playback.size = *size.lock().unwrap();
+                        shared.playback.size = *size.lock().unwrap_or_else(|e| e.into_inner());
                         shared.playback.decoded += 1;
                         shared.playback.presented += 1;
                         shared.playback.render_attempts += 1;
@@ -276,7 +278,7 @@ impl Screen {
                         if let gst::EventView::Caps(caps) = event.view()
                             && let Ok(info) = gstreamer_video::VideoInfo::from_caps(caps.caps())
                         {
-                            *size.lock().unwrap() = Some((info.width(), info.height()));
+                            *size.lock().unwrap_or_else(|e| e.into_inner()) = Some((info.width(), info.height()));
                         }
                     }
                     _ => {}
@@ -285,10 +287,10 @@ impl Screen {
             },
         );
         let errors = shared.clone();
-        pipeline.bus().unwrap().set_sync_handler(move |_, message| {
+        pipeline.bus().ok_or(BROKEN)?.set_sync_handler(move |_, message| {
             if let gst::MessageView::Error(error) = message.view() {
                 tracing::warn!(error = %error.error(), debug = ?error.debug(), "Linux native decoder failed");
-                errors.lock().unwrap().playback.failed = true;
+                errors.lock().unwrap_or_else(|e| e.into_inner()).playback.failed = true;
             }
             gst::BusSyncReply::Drop
         });
@@ -309,7 +311,7 @@ impl Screen {
     fn offer(&self, frame: &ReassembledFrame) -> bool {
         // Same backlog rule as the Windows viewer: past this the decoder has stopped keeping up.
         const MAX_BACKLOG: u64 = 40;
-        let mut shared = self.shared.lock().unwrap();
+        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         if shared.playback.failed {
             return false;
         }
@@ -340,13 +342,13 @@ impl Screen {
     }
 
     fn playback(&self) -> Playback {
-        self.shared.lock().unwrap().playback
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).playback
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        self.shared.lock().unwrap().playback.failed = true;
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).playback.failed = true;
         let (pipeline, sink) = (self.pipeline.clone(), self.sink.clone());
         // GTK sinks stop on the UI thread; queue it so a caller holding the viewer lock can't
         // deadlock against a UI thread waiting for that lock.

@@ -379,7 +379,7 @@ pub(super) async fn negotiate(
             Spray::Open(_) => bind_extras(EXTRA_SOCKETS),
             _ => Vec::new(),
         };
-        *seen.lock().unwrap() = Seen::default();
+        *seen.lock().unwrap_or_else(|e| e.into_inner()) = Seen::default();
         tracing::info!(round, ?plan, extra_sockets = extras.len(), "Direct only: no answer yet, guessing ports");
     }
     let window = if plan == Spray::None && !direct_only { DIRECT_PROBE } else { SPRAY_PROBE };
@@ -411,7 +411,7 @@ pub(super) async fn negotiate(
             error = probes => return Err(error),
         };
         if let Some(direct) = decided {
-            winner = seen.lock().unwrap().socket_for(direct.client);
+            winner = seen.lock().unwrap_or_else(|e| e.into_inner()).socket_for(direct.client);
         }
         decided
     };
@@ -433,7 +433,7 @@ pub(super) async fn negotiate(
         let own = if host {
             valid_candidate(local_addr)
         } else {
-            remote.direct.contains(&peer) || seen.lock().unwrap().peers.contains(&peer)
+            remote.direct.contains(&peer) || seen.lock().unwrap_or_else(|e| e.into_inner()).peers.contains(&peer)
         };
         let valid = valid_candidate(peer) && own;
         signaling.send(&valid).await?;
@@ -524,13 +524,10 @@ fn predicted_targets(public: SocketAddr, seen: &[SocketAddr]) -> Vec<SocketAddr>
 }
 
 fn media_key(key: [u8; 32]) -> [u8; 32] {
-    hmac::sign(
-        &hmac::Key::new(hmac::HMAC_SHA256, &key),
-        b"vmax raw media encryption/1",
-    )
-    .as_ref()
-    .try_into()
-    .expect("SHA-256 tag is 32 bytes")
+    let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &key), b"vmax raw media encryption/1");
+    let mut key = [0; 32];
+    key.copy_from_slice(tag.as_ref());
+    key
 }
 
 fn valid_candidate(addr: SocketAddr) -> bool {
@@ -663,7 +660,7 @@ async fn probe(
                 let on = all[index];
                 if buf[0] == 1 {
                     {
-                        let mut seen = seen.lock().unwrap();
+                        let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
                         if !host && seen.peers.len() < 8 && !seen.peers.contains(&from) {
                             seen.peers.push(from);
                         }
@@ -687,7 +684,7 @@ async fn probe(
                     // not the advertised address, and it is the one the peer must send to.
                     let observed = canonical_addr(SocketAddr::new(ip.into(), u16::from_be_bytes(buf[26..28].try_into()?)));
                     if !valid_candidate(observed) { continue; }
-                    seen.lock().unwrap().hit(index, Some(observed));
+                    seen.lock().unwrap_or_else(|e| e.into_inner()).hit(index, Some(observed));
                     if !host { continue; }
                     let found = (Direct { host: observed, client: from }, index);
                     if settles(from.ip(), &cables, both_ipv6) {

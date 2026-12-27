@@ -52,6 +52,7 @@ jobs:
         shell: pwsh
         run: |
           rustup target add x86_64-pc-windows-msvc
+          rustup component add clippy
 
       - name: Fetch and verify required Windows tunnel helper
         shell: pwsh
@@ -63,6 +64,10 @@ jobs:
           $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
           $expected = '2493dbc168923bb3e59e5e7716f71deced92992eea9acd6e9d74f84ac7751343'
           if ($actual -ne $expected) { throw "cloudflared.exe checksum mismatch: $actual" }
+
+      # Fails on errors only, such as an `unwrap` outside tests: a panic closes the whole app.
+      - name: Check Rust code with clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --target x86_64-pc-windows-msvc --locked
 
       - name: Run Rust authentication and transport unit tests
         shell: pwsh
