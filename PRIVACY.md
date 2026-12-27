@@ -27,6 +27,8 @@ The host's screen, computer sound and app state go to the connected viewers. Vie
 
 Viewers can take screenshots and record the stream on their own device, and Desklasso doesn't tell the host. We never receive those files.
 
+In a voice chat, your voice, messages and files go encrypted to the others in it, directly or through a relay. When you share your screen there, everyone in it also gets a small picture of that screen every 12 seconds and the name of the program in front, before they watch. You can turn that off with "Disable stream previews" in the voice settings. We never receive any of it.
+
 Sessions are encrypted with the default connection setting. The optional "Legacy Raw UDP" setting does **not** encrypt the session.
 
 To connect, devices share network details, including IP addresses. **The people you connect with may be able to see your IP address.**
