@@ -1,3 +1,17 @@
+## Desklasso 8.7.0
+
+**Less waiting on the host's PC, and you can see where the delay comes from.** Checked in automatic tests on one Windows PC, not yet between two PCs, on a real Linux PC or on a phone. If something got worse, please report it.
+- Windows hosts: the mouse pointer is drawn into the picture on the graphics card. In our tests that takes 0.04 ms per picture instead of about 0.4 ms, without the pauses of up to 60 ms it had now and then.
+- One guest with a slow connection no longer makes the host leave out pictures for everybody else.
+- If the graphics card's encoder fails, Desklasso tells you that it uses the processor instead, and goes back to the graphics card when it can.
+- Plugging in a controller no longer holds up the mouse and keyboard for a moment.
+- Playing sound asks for no new memory while it runs, which leaves fewer chances for a crackle on a busy PC.
+- "All measurements" in the stream menu and the diagnostics report show each part of the delay (capture, encode, network, smoothing, decode, drawing) and the sum. The capture time only shows when the host is a Windows PC with 8.7.0.
+- Hosting through your own regional relay works again. The relay needs the new version from this release too.
+- Many places that could close the app on something unexpected now handle it.
+
+Invite links did not change, and 8.7.0 still connects with 8.6.0.
+
 ## Desklasso 8.6.0
 
 - Voice chat stays clear when a screen share fills the connection. It used to slow itself down whenever packets got lost, so voices came late and with gaps. In our tests over simulated bad links, voices that came 0.6 to 0.8 seconds late now come 0.1 to 0.3 seconds late, and fewer words are lost on the worst ones.
