@@ -109,7 +109,13 @@ pub(crate) fn in_call() -> bool {
 
 impl Drop for Voice {
     fn drop(&mut self) {
-        CALLS.fetch_sub(1, Ordering::Relaxed);
+        let last = CALLS.fetch_sub(1, Ordering::Relaxed) == 1;
+        #[cfg(target_os = "android")]
+        if last {
+            crate::phone::talking(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = last;
     }
 }
 
@@ -132,6 +138,9 @@ impl Voice {
         speaking: impl Fn(Option<u8>) + Send + Clone + 'static,
         send: impl Fn(Bytes) + Send + 'static,
     ) -> (Self, Option<String>) {
+        // Before the microphone opens, while the app is certainly in front.
+        #[cfg(target_os = "android")]
+        crate::phone::talking(true);
         let (incoming, packets) = sync_channel(64);
         let deafened = Arc::<AtomicBool>::default();
         let muted = Arc::<AtomicBool>::default();

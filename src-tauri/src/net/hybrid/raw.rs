@@ -1,5 +1,6 @@
 use anyhow::{Result, bail, ensure};
 use bytes::{BufMut, Bytes, BytesMut};
+use iroh::endpoint::Connection;
 use reed_solomon_erasure::galois_8::ReedSolomon;
 use ring::aead;
 use rusty_enet::{EventNoRef, Host, HostSettings, MTU_MAX, Packet, PacketReceived, PeerID, Socket};
@@ -18,7 +19,7 @@ use tokio::{
     sync::{Notify, oneshot},
 };
 
-use super::{INPUT_COPIES, Incoming, Path, StreamTransport};
+use super::{INPUT_COPIES, Incoming, Path, StreamTransport, rtc::CARRIER_DATAGRAM_BUFFER};
 use crate::{
     network::{ConnectionPath, OutboundVideoFrame},
     presenter::SMOOTHEST,
@@ -56,6 +57,8 @@ const KEYFRAME_PACING_MARGIN: Duration = Duration::from_millis(350);
 const DELTA_AGE: Duration = Duration::from_millis(60);
 // Nothing after the newest frame has arrived yet, so a silent radio delays it rather than losing it.
 const NEWEST_AGE: Duration = Duration::from_millis(250);
+/// Sound waiting on its own connection: about a sixth of a second.
+const SOUND_WAITING: usize = 8 * 1024;
 const TICK: Duration = Duration::from_millis(3);
 // Batch sub-millisecond packet slots into one wake while bounding the burst.
 const VIDEO_PACING_WINDOW: Duration = Duration::from_millis(2);
@@ -188,6 +191,9 @@ pub(super) struct RawLink {
     enet: Host<EnetSocket>,
     peer: Option<PeerID>,
     cipher: Cipher,
+    /// Sound and voices go over the connection that set this link up, where no video waits
+    /// before them. `None` with a peer before 8.6.
+    sound: Option<Connection>,
     input: VecDeque<Incoming>,
     /// Copies of sent ENet datagrams; ENet drops the ones that were not needed.
     copies: Vec<(Instant, Bytes)>,
@@ -287,6 +293,7 @@ impl RawLink {
             enet,
             peer: None,
             cipher: Cipher::new(send_key, recv_key)?,
+            sound: None,
             input: VecDeque::new(),
             copies: Vec::new(),
             video: VecDeque::new(),
@@ -567,8 +574,19 @@ impl RawLink {
         if !self.resend.is_empty() {
             next = next.min(self.next_video_slot);
         }
+        let sound = async {
+            match &self.sound {
+                Some(sound) => sound.read_datagram().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             biased;
+            Ok(bytes) = sound => {
+                if matches!(bytes.first().map(|tag| ChannelId::try_from(*tag)), Some(Ok(ChannelId::Audio | ChannelId::Voice))) {
+                    self.input.push_back(Incoming::Packet(bytes));
+                }
+            }
             _ = tokio::time::sleep_until(next.into()) => {
                 self.send_due_video()?;
             }
@@ -585,6 +603,21 @@ impl RawLink {
             self.repair().await?;
         }
         Ok(())
+    }
+
+    /// Sends and hears sound and voices on `connection` from now on.
+    pub(super) fn sound_apart(&mut self, connection: Connection) {
+        self.sound = Some(connection);
+    }
+
+    /// False when this packet has to go with the video: the other connection only has a relay,
+    /// which is slower than this link and may not be allowed, or more waits there already.
+    fn send_apart(&self, packet: &Bytes) -> bool {
+        self.sound.as_ref().is_some_and(|sound| {
+            sound.paths().iter().any(|path| path.is_selected() && path.is_ip())
+                && CARRIER_DATAGRAM_BUFFER.saturating_sub(sound.datagram_send_buffer_space()) < SOUND_WAITING
+                && sound.send_datagram(packet.clone()).is_ok()
+        })
     }
 
     /// Uses evenly sized repair groups, once both ends said they understand them.
@@ -976,6 +1009,8 @@ impl StreamTransport for RawLink {
                 matches!(message, Some(ControlMessage::RequestKeyframe { .. }))
             };
             self.flush_enet(urgent).await
+        } else if matches!(tag, ChannelId::Audio | ChannelId::Voice) && self.send_apart(&packet) {
+            Ok(())
         } else {
             self.packet(&packet).await
         }
@@ -1288,6 +1323,36 @@ mod tests {
     use super::*;
     use crate::presenter::screen_sim::{Channel, Link, Rng};
     use crate::protocol::VideoCodec;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sound_goes_apart_from_the_video_and_with_it_when_it_must() -> Result<()> {
+        let bind = || iroh::Endpoint::builder(iroh::endpoint::presets::Minimal).relay_mode(iroh::RelayMode::Disabled).clear_ip_transports().alpns(vec![b"t".to_vec()]).bind_addr("127.0.0.1:0").unwrap().bind();
+        let (a, b) = (bind().await?, bind().await?);
+        let (dialed, accepted) = tokio::join!(b.connect(a.addr(), b"t"), async { a.accept().await.unwrap().await });
+        let (dialed, accepted) = (dialed?, accepted?);
+        let (mut host, mut viewer) = loopback_pair().await?;
+        host.sound_apart(accepted.clone());
+        viewer.sound_apart(dialed.clone());
+        async fn hears(link: &mut RawLink, from: &mut RawLink, packet: &'static [u8]) -> Result<()> {
+            from.send(Bytes::from_static(packet)).await?;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Incoming::Packet(bytes) = link.next().await? && bytes == packet {
+                        return Ok(());
+                    }
+                }
+            }).await?
+        }
+        let sent = |connection: &Connection| connection.stats().frame_tx.datagram;
+        hears(&mut viewer, &mut host, &[ChannelId::Audio as u8, 1]).await?;
+        hears(&mut host, &mut viewer, &[ChannelId::Voice as u8, 2]).await?;
+        assert_eq!((sent(&accepted), sent(&dialed)), (1, 1));
+        // Without that connection the sound goes on, next to the video.
+        dialed.close(0u32.into(), b"");
+        accepted.closed().await;
+        hears(&mut viewer, &mut host, &[ChannelId::Audio as u8, 3]).await?;
+        Ok(())
+    }
 
     async fn loopback_pair() -> Result<(RawLink, RawLink)> {
         RawLink::local_pair().await

@@ -41,7 +41,7 @@ const PENDING_FRAMES: usize = 40;
 // A keyframe's tail drains in well under this; a longer wait means the path is stuck.
 const SEND_QUEUE_LIMIT: Duration = Duration::from_millis(100);
 /// iroh's QUIC holds up to 1 MiB of datagrams before it drops the oldest: 8 s at 1 Mbps.
-const CARRIER_DATAGRAM_BUFFER: usize = 1024 * 1024;
+pub(super) const CARRIER_DATAGRAM_BUFFER: usize = 1024 * 1024;
 /// Video waiting in the carrier is held to this long at the current rate, with a floor that
 /// still lets a keyframe through.
 const CARRIER_QUEUE_LIMIT: Duration = Duration::from_millis(150);

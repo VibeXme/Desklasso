@@ -404,8 +404,8 @@ pub fn record_voice(stop: &AtomicBool, started: impl FnOnce(), mut samples: impl
     const MONO: i32 = 16;
     const PCM_16: i32 = 2;
     const BLOCK: usize = 480; // 10 ms
-    let target = lock(&TARGET).clone().ok_or("The microphone isn't ready yet. Try again.")?;
-    let mut env = target.vm.attach_current_thread().map_err(|error| error.to_string())?;
+    let app = crate::phone::talker().ok_or("The microphone isn't ready yet. Try again.")?;
+    let mut env = app.vm.attach_current_thread().map_err(|error| error.to_string())?;
     let result = (|| -> jni::errors::Result<Result<(), String>> {
         let sizes = [JValue::Int(RATE), JValue::Int(MONO), JValue::Int(PCM_16)];
         let least = env.call_static_method("android/media/AudioRecord", "getMinBufferSize", "(III)I", &sizes)?.i()?;
@@ -459,7 +459,7 @@ pub fn record_voice(stop: &AtomicBool, started: impl FnOnce(), mut samples: impl
 
 /// One of the app's own Kotlin classes, usable from any thread.
 pub struct AppClass {
-    vm: JavaVM,
+    pub vm: JavaVM,
     pub activity: GlobalRef,
     class: GlobalRef,
 }

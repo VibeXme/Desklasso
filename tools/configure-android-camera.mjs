@@ -20,6 +20,8 @@ const permissions = [
   // Sharing a Chromebook's screen (VmaxHost).
   ["uses-permission", "android.permission.FOREGROUND_SERVICE", ""],
   ["uses-permission", "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION", ""],
+  // The microphone in a voice chat while another app is in front (VmaxPhone).
+  ["uses-permission", "android.permission.FOREGROUND_SERVICE_MICROPHONE", ""],
   // A permission for the microphone or camera would otherwise require the hardware.
   ["uses-feature", "android.hardware.microphone", ' android:required="false"'],
   // Chromebooks without a touch screen.
@@ -52,8 +54,9 @@ updatedManifest = updatedManifest.replace(configChanges, (_, current) => {
 if (!updatedManifest.includes("android:supportsPictureInPicture")) {
   updatedManifest = updatedManifest.replace(configChanges, (all) => `android:supportsPictureInPicture="true"\n            ${all}`);
 }
-if (!updatedManifest.includes("VmaxHost$SharingService")) {
-  const service = `        <service android:name=".VmaxHost$SharingService" android:exported="false" android:foregroundServiceType="mediaProjection" />\n`;
+for (const [name, type] of [["VmaxHost$SharingService", "mediaProjection"], ["VmaxPhone$TalkingService", "microphone"]]) {
+  if (updatedManifest.includes(name)) continue;
+  const service = `        <service android:name=".${name}" android:exported="false" android:foregroundServiceType="${type}" />\n`;
   const end = updatedManifest.lastIndexOf("    </application>");
   if (end < 0) throw new Error("Android manifest has no application element");
   updatedManifest = updatedManifest.slice(0, end) + service + updatedManifest.slice(end);

@@ -1268,7 +1268,7 @@ pub(crate) async fn run_host(
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), NetworkError> {
     let endpoint = if config.relay_only {
-        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::N0)
+        let endpoint = super::builder()
             .clear_ip_transports()
             .bind()
             .await

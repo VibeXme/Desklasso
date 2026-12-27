@@ -781,6 +781,8 @@ pub async fn set_voice(
     }
     if joined {
         if state.voice.lock().map_err(|e| e.to_string())?.is_none() {
+            #[cfg(target_os = "android")]
+            crate::phone::ready_to_talk(&app).await;
             let (talk, speaker) = (tx.clone(), app.clone());
             let (voice, error) = tauri::async_runtime::spawn_blocking(move || {
                 Voice::start(

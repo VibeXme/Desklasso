@@ -1,15 +1,24 @@
 package com.vmax.app
 
+import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.Service
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Environment
+import android.os.IBinder
 import android.provider.MediaStore
 import android.util.Rational
 import android.webkit.WebView
@@ -44,6 +53,49 @@ object VmaxPhone {
     fun enterSmallWindow(activity: Activity): Boolean =
         activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
             runCatching { activity.enterPictureInPictureMode(params(true)) }.getOrDefault(false)
+
+    /** Keeps the microphone on in a voice chat while other apps are in front; Android requires it. */
+    class TalkingService : Service() {
+        override fun onBind(intent: Intent?): IBinder? = null
+
+        override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+            try {
+                getSystemService(NotificationManager::class.java).createNotificationChannel(
+                    NotificationChannel("talking", "Voice chat", NotificationManager.IMPORTANCE_LOW),
+                )
+                val note = Notification.Builder(this, "talking")
+                    .setSmallIcon(applicationInfo.icon)
+                    .setContentTitle("You are in a Desklasso voice chat")
+                    .setContentIntent(packageManager.getLaunchIntentForPackage(packageName)?.let {
+                        PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)
+                    })
+                    .setOngoing(true)
+                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    startForeground(2, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                } else {
+                    startForeground(2, note)
+                }
+            } catch (error: Exception) {
+                // The voice chat still works while Desklasso is in front.
+                android.util.Log.w("Desklasso", "The microphone stops behind other apps", error)
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+
+        /** The app's window was closed. */
+        override fun onTaskRemoved(rootIntent: Intent?) = stopSelf()
+    }
+
+    @JvmStatic
+    fun setTalking(activity: Activity, on: Boolean) {
+        val app = activity.applicationContext
+        val service = Intent(app, TalkingService::class.java)
+        // Without the permission Android refuses this kind of service.
+        val allowed = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (on && allowed) app.startService(service) else app.stopService(service)
+    }
 
     private fun clipboard(activity: Activity) =
         activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

@@ -1,3 +1,14 @@
+## Desklasso 8.6.0
+
+- Voice chat stays clear when a screen share fills the connection. It used to slow itself down whenever packets got lost, so voices came late and with gaps. In our tests over simulated bad links, voices that came 0.6 to 0.8 seconds late now come 0.1 to 0.3 seconds late, and fewer words are lost on the worst ones.
+- On a direct connection, a stream's sound and the voice chat inside a stream now travel apart from the video. Everyone needs Desklasso 8.6.0 for it. Through a relay they still travel together.
+- Android: the microphone works in a voice chat when no stream is open. It always failed there before.
+- Android: the microphone stays on while another app is in front. A notification shows that you are in a voice chat.
+
+The Android changes have not been tried on a real phone yet. If your microphone still does not work, please report it.
+
+Video and voices still share one internet connection. Keep the bitrate on Adaptive: Fixed does not lower the video to make room.
+
 ## Desklasso 8.5.0
 
 **A new layout for voice chats, previews of shared screens, right-click menus, and a stream that keeps playing in a corner.** Checked in automatic tests and with two copies of the app on one Windows PC, not yet between two homes, on a real phone or on a real Linux PC.

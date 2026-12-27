@@ -15,7 +15,7 @@ body:
     validations: { required: true }
   - type: input
     id: version
-    attributes: { label: Desklasso version, placeholder: 8.5.0 }
+    attributes: { label: Desklasso version, placeholder: 8.6.0 }
     validations: { required: true }
   - type: dropdown
     id: side

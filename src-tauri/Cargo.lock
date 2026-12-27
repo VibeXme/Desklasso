@@ -4272,6 +4272,7 @@ dependencies = [
  "bytes",
  "derive_more",
  "enum-assoc",
+ "fastbloom",
  "getrandom 0.4.3",
  "identity-hash",
  "lru-slab",
@@ -8018,7 +8019,7 @@ dependencies = [
 
 [[package]]
 name = "vmax"
-version = "8.5.0"
+version = "8.6.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -8048,6 +8049,7 @@ dependencies = [
  "mini-nvcodec",
  "netdev",
  "nnnoiseless",
+ "noq-proto",
  "opus1",
  "png",
  "quinn",

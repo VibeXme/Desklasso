@@ -4,12 +4,13 @@ pub(crate) mod hybrid;
 pub(crate) mod regional;
 pub(crate) mod regional_wire;
 pub(crate) mod host;
+pub(crate) mod steady;
 pub(crate) mod wake;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
-use iroh::{Endpoint, endpoint::presets};
+use iroh::{Endpoint, endpoint::{QuicTransportConfig, presets}};
 use iroh_tickets::{Ticket, endpoint::EndpointTicket};
 
 pub(crate) const STREAM_ALPN: &[u8] = b"vmax/stream/1";
@@ -29,9 +30,15 @@ pub(crate) async fn bind_host() -> Result<Endpoint> {
     Ok(endpoint)
 }
 
+/// The stream's sound and voices go over this connection, see `RawLink::sound`.
+pub(crate) fn builder() -> iroh::endpoint::Builder {
+    let transport = QuicTransportConfig::builder().congestion_controller_factory(Arc::new(steady::Steady)).build();
+    Endpoint::builder(presets::N0).transport_config(transport)
+}
+
 /// Ready to dial at once: the host's ticket carries the host's own relay.
 pub(crate) async fn bind_client() -> Result<Endpoint> {
-    Endpoint::bind(presets::N0)
+    builder().bind()
         .await
         .context("Could not bind the Desklasso Iroh endpoint")
 }

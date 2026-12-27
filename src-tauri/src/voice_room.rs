@@ -166,7 +166,7 @@ pub struct Room {
     closed: AtomicBool,
     tell: Box<dyn Fn(&Arc<Room>, Event) + Send + Sync>,
     #[cfg(test)]
-    voices: std::sync::atomic::AtomicU32,
+    voices: Mutex<Vec<(Instant, Bytes)>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -222,14 +222,18 @@ fn same_key(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
-async fn bind() -> Result<Endpoint> {
-    let transport = QuicTransportConfig::builder()
+fn transport() -> Result<QuicTransportConfig> {
+    Ok(QuicTransportConfig::builder()
         .max_idle_timeout(Some(Duration::from_secs(10).try_into()?))
         .keep_alive_interval(Duration::from_secs(3))
         // Half a second of voice. Older sound is dropped, not sent late.
         .datagram_send_buffer_size(8 * 1024)
-        .build();
-    Endpoint::builder(iroh::endpoint::presets::N0).transport_config(transport).bind().await.context("Could not open a connection for voice chat")
+        .congestion_controller_factory(Arc::new(crate::net::steady::Steady))
+        .build())
+}
+
+async fn bind() -> Result<Endpoint> {
+    Endpoint::builder(iroh::endpoint::presets::N0).transport_config(transport()?).bind().await.context("Could not open a connection for voice chat")
 }
 
 impl Room {
@@ -604,7 +608,7 @@ impl Room {
             return;
         }
         #[cfg(test)]
-        self.voices.fetch_add(1, Ordering::Relaxed);
+        self.voices.lock().unwrap().push((Instant::now(), Bytes::copy_from_slice(bytes)));
         if let Some(voice) = self.voice.lock().unwrap().as_ref() {
             voice.receive(&stamp(bytes, who));
         }
@@ -848,6 +852,8 @@ pub async fn voice_room_join(app: AppHandle, state: Managed<'_, crate::commands:
             (room.tell)(&room, Event::Changed);
         }
     });
+    #[cfg(target_os = "android")]
+    crate::phone::ready_to_talk(&app).await;
     let (talker, speaker) = (Arc::downgrade(&room), app.clone());
     let (voice, problem) = tauri::async_runtime::spawn_blocking(move || {
         Voice::start(
@@ -975,8 +981,12 @@ mod tests {
     type Events = Arc<Mutex<Vec<Event>>>;
 
     async fn open(key: &str, name: &str) -> (Arc<Room>, Events) {
+        open_at(key, name, "127.0.0.1:0").await
+    }
+
+    async fn open_at(key: &str, name: &str, address: &str) -> (Arc<Room>, Events) {
         // Loopback: Windows refuses iroh's replies to this computer's own network address.
-        let endpoint = Endpoint::builder(Minimal).relay_mode(iroh::RelayMode::Disabled).clear_ip_transports().bind_addr("127.0.0.1:0").unwrap().bind().await.unwrap();
+        let endpoint = Endpoint::builder(Minimal).relay_mode(iroh::RelayMode::Disabled).transport_config(transport().unwrap()).clear_ip_transports().bind_addr(address).unwrap().bind().await.unwrap();
         let events = Events::default();
         let kept = Arc::clone(&events);
         let me = Face { name: Some(name.into()), ..Face::default() };
@@ -1013,14 +1023,14 @@ mod tests {
         until("the three did not find each other", || names(&ann) == ["Bob", "Cy"] && names(&bob) == ["Ann", "Cy"] && names(&cy) == ["Ann", "Bob"]).await;
 
         cy.speak(&Bytes::from_static(&[ChannelId::Voice as u8, 0, 0, 0, 1]));
-        until("Cy was not heard by both", || [&ann, &bob].iter().all(|room| room.voices.load(Ordering::Relaxed) == 1)).await;
+        until("Cy was not heard by both", || [&ann, &bob].iter().all(|room| room.voices.lock().unwrap().len() == 1)).await;
         // Someone who listens to nobody gets no sound.
         let me = bob.view().me;
         bob.set_me(Face { deafened: true, ..me });
         until("Bob's state did not arrive", || cy.view().people.iter().any(|person| person.face.deafened)).await;
         cy.speak(&Bytes::from_static(&[ChannelId::Voice as u8, 0, 0, 0, 2]));
-        until("Ann did not hear Cy again", || ann.voices.load(Ordering::Relaxed) == 2).await;
-        assert_eq!(bob.voices.load(Ordering::Relaxed), 1);
+        until("Ann did not hear Cy again", || ann.voices.lock().unwrap().len() == 2).await;
+        assert_eq!(bob.voices.lock().unwrap().len(), 1);
 
         // A connection that breaks is made again, and only one of the two calls counts.
         let broken = ann.state().peers[&cy.endpoint.id()].link.as_ref().unwrap().connection.clone();
@@ -1033,6 +1043,71 @@ mod tests {
         until("Bob is still there", || ann.view().people.len() == 1 && cy.view().people.len() == 1).await;
         ann.leave().await;
         cy.leave().await;
+    }
+
+    /// Passes packets on 100 ms late and loses every tenth, as a link does that a stream fills.
+    /// It joins IPv4 to IPv6, so the two ends can't find a way around it.
+    async fn bad_link(to: std::net::SocketAddr, late: Duration, loss: u32) -> std::net::SocketAddr {
+        let near = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let far = Arc::new(tokio::net::UdpSocket::bind("[::1]:0").await.unwrap());
+        let address = near.local_addr().unwrap();
+        let caller = Arc::new(Mutex::new(to));
+        for (from, onto, out) in [(Arc::clone(&near), Arc::clone(&far), true), (far, near, false)] {
+            let caller = Arc::clone(&caller);
+            tokio::spawn(async move {
+                let (mut bytes, mut seen) = ([0; 2_048], 0u32);
+                loop {
+                    let Ok((len, who)) = from.recv_from(&mut bytes).await else { continue };
+                    if out {
+                        *caller.lock().unwrap() = who;
+                    }
+                    seen += 1;
+                    // The first ones set the connection up.
+                    if seen > 30 && rand::random_ratio(loss, 100) {
+                        continue;
+                    }
+                    let target = if out { to } else { *caller.lock().unwrap() };
+                    let (onto, packet) = (Arc::clone(&onto), bytes[..len].to_vec());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(late).await;
+                        let _ = onto.send_to(&packet, target).await;
+                    });
+                }
+            });
+        }
+        address
+    }
+
+    /// Ten seconds of voice over a bad link: percent heard, and the delay 19 of 20 packets stay under.
+    async fn talk_over(late: Duration, loss: u32) -> (usize, Duration) {
+        let key = "k".repeat(KEY_LEN);
+        let ((ann, _), (bob, _)) = (open_at(&key, "Ann", "[::1]:0").await, open(&key, "Bob").await);
+        let bad = bad_link(ann.endpoint.bound_sockets()[0], late, loss).await;
+        bob.dial(EndpointAddr::new(ann.endpoint.id()).with_ip_addr(bad)).await.unwrap();
+        until("not connected", || names(&ann) == ["Bob"] && names(&bob) == ["Ann"]).await;
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        let mut said = vec![];
+        for number in 0..500u16 {
+            tick.tick().await;
+            said.push(Instant::now());
+            bob.speak(&Bytes::from([&[ChannelId::Voice as u8, 0, 0, 0][..], &number.to_be_bytes(), &[1; 258]].concat()));
+        }
+        tokio::time::sleep(late + Duration::from_millis(700)).await;
+        let mut delays: Vec<Duration> = ann.voices.lock().unwrap().iter().map(|(at, bytes)| *at - said[usize::from(u16::from_be_bytes([bytes[4], bytes[5]]))]).collect();
+        delays.sort();
+        (delays.len() * 100 / said.len(), delays[delays.len() * 95 / 100])
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_that_loses_packets_does_not_hold_voices_back() {
+        let links = [(100, 10), (100, 25), (300, 10)];
+        let runs = links.map(|(late, loss)| (late, loss, tokio::spawn(talk_over(Duration::from_millis(late), loss))));
+        for (late, loss, run) in runs {
+            let (heard, delay) = run.await.unwrap();
+            println!("{late} ms one way, {loss}% lost: {heard}% heard, 95% within {delay:?}");
+            assert!(heard as u32 >= 100 - loss - 8, "{late} ms, {loss}% lost: only {heard}% heard");
+            assert!(delay <= Duration::from_millis(late + 100), "{late} ms, {loss}% lost: heard {delay:?} late");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
