@@ -133,8 +133,8 @@ test("custom CSS colours win over the look, and other rules stay as written", ()
   assert.equal(overrideTokens("a{--vmax-line:#000 !important;}"), "a{--vmax-line:#000 !important;}");
 });
 
-test("a new installation starts with the original dark look, marked as chosen", () => {
+test("a new installation starts with the plain dark look, marked as chosen", () => {
   Object.assign(globalThis, { localStorage: { getItem: () => null } });
   assert.equal(loadAppearance().preset, PRESETS[0].id);
-  assert.equal(PRESETS[0].name, "Frosted Obsidian");
+  assert.equal(PRESETS[0].name, "Plain Gray");
 });

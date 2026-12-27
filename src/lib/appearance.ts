@@ -106,16 +106,16 @@ export const BASE_THEMES: { id: BaseTheme; name: string; light: boolean; colors:
 export const ACCENT_SWATCHES = ["#2ad3e0", "#4c8dff", "#8b7bff", "#ff6fae", "#f2a541", "#5fd38d", "#ff6b5e", "#c79bff", "#c6e04a", "#e6e7ea"];
 
 export const DEFAULT_APPEARANCE: Appearance = {
-  preset: "frosted-obsidian",
-  base: "obsidian",
+  preset: "plain-gray",
+  base: "graphite",
   accentMode: "swatch",
-  accent: "#2ad3e0",
+  accent: "#e6e7ea",
   sampleFrom: "backdrop",
-  blur: 20,
-  opacity: 74,
-  saturation: 140,
-  radius: 12,
-  backdrop: "aurora",
+  blur: 0,
+  opacity: 100,
+  saturation: 100,
+  radius: 8,
+  backdrop: "plain",
   wallpaperDim: 24,
   wallpaperBlur: 0,
   wallpaperFit: "cover",
@@ -132,6 +132,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 };
 
 export const PRESETS: { id: string; name: string; note: string; values: Partial<Appearance> }[] = [
+  { id: "plain-gray", name: "Plain Gray", note: "Dark and quiet, no colours", values: { base: "graphite", accentMode: "swatch", accent: "#e6e7ea", blur: 0, opacity: 100, saturation: 100, radius: 8, backdrop: "plain" } },
   { id: "frosted-obsidian", name: "Frosted Obsidian", note: "Teal on deep glass", values: { base: "obsidian", accentMode: "swatch", accent: "#2ad3e0", blur: 20, opacity: 74, saturation: 140, radius: 12, backdrop: "aurora" } },
   { id: "cobalt-glass", name: "Cobalt Glass", note: "Cool blue, more blur", values: { base: "midnight", accentMode: "swatch", accent: "#4c8dff", blur: 26, opacity: 68, saturation: 150, radius: 14, backdrop: "cobalt" } },
   { id: "amber-dusk", name: "Amber Dusk", note: "Warm and low light", values: { base: "umber", accentMode: "swatch", accent: "#f2a541", blur: 18, opacity: 76, saturation: 130, radius: 12, backdrop: "amber" } },
