@@ -34,12 +34,13 @@ export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: 
   }, [pushToTalk, here]);
 
   const talking = pushToTalk && inVoice && !PHONE;
+  const keys = active || inVoice;
   useEffect(() => {
-    if (!here || PHONE || !(active || talking)) return;
+    if (!here || PHONE || !keys) return;
     const hotkey = listen<OverlayKey>("vmax://overlay-key", ({ payload }) => overlay.current(payload));
     // Where keys are heard everywhere the page must not count them a second time.
     let everywhere = false;
-    void invoke<boolean>("set_app_keys", { talk: talking ? keyboardCodeToAtScancode(talkKey) : null, overlay: active })
+    void invoke<boolean>("set_app_keys", { talk: talking ? keyboardCodeToAtScancode(talkKey) : null, overlay: keys })
       .then((heard) => { everywhere = heard; }).catch(() => {});
     // On Wayland the desktop may hear three of them too. It keeps those keys, so none counts twice.
     const talk = (down: boolean) => void invoke("push_to_talk_down", { down }).catch(() => {});
@@ -52,6 +53,10 @@ export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: 
       const down = event.type === "keydown";
       if (asks && down && !event.repeat && !(talking && event.code === talkKey)) overlay.current(asks);
       if (talking && event.code === talkKey && !event.repeat) talk(down);
+      if (down && event.ctrlKey && event.shiftKey && !event.altKey && event.code === "F9") {
+        event.preventDefault();
+        if (!event.repeat) overlay.current("mute");
+      }
       if (active && down && event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyO") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -71,7 +76,7 @@ export function useStreamTools(active: boolean, inVoice: boolean, pressOverlay: 
       window.removeEventListener("keyup", key, true);
       window.removeEventListener("blur", away);
     };
-  }, [here, active, talking, talkKey]);
+  }, [here, active, keys, talking, talkKey]);
 
   return { clipboard, setClipboard, shareGames, setShareGames, pushToTalk, setPushToTalk, talkKey, setTalkKey };
 }

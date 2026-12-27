@@ -1,50 +1,18 @@
-import { useEffect, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { Download, FileIcon, Gamepad2, Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, Paperclip, PhoneOff, Send, SlidersHorizontal, X } from "lucide-react";
-import { HOST_ID, fileSize, messageParts, personName, startsTurn, transferLabel, type ChatItem } from "../lib/social";
+import { useEffect, useState } from "react";
+import { Gamepad2, Headphones, HeadphoneOff, Mic, MicOff, MonitorUp, PhoneOff, SlidersHorizontal, X } from "lucide-react";
+import { HOST_ID, personName } from "../lib/social";
 import type { Social } from "../lib/useSocial";
 import { Check } from "./TalkKey";
 import { RoomPeople, VoiceButtons, VoiceSettings } from "./VoiceParts";
-import { hasNativePicker, pickFiles } from "../lib/pickFile";
 import { CORNERS, type GameOverlayControl } from "../lib/gameOverlay";
 import type { StreamTools } from "../lib/useStreamTools";
 import type { VoiceRoom } from "../lib/useVoiceRoom";
 import { roomName } from "../lib/voiceRoom";
 import { SoundDevices } from "./SoundDevices";
+import { ChatView } from "./ChatView";
 import { UserAvatar } from "./UserAvatar";
 
 const PHONE = /Android/i.test(navigator.userAgent);
-
-function MessageText({ text }: { text: string }) {
-  return <p>{messageParts(text).map((part, index) => part.link
-    ? <a key={index} href={part.text} onClick={(event) => { event.preventDefault(); void openUrl(part.text).catch(() => {}); }}>{part.text}</a>
-    : part.text)}</p>;
-}
-
-function FileLine({ item, social }: { item: Extract<ChatItem, { kind: "file" }>; social: Social }) {
-  const peers = Object.entries(item.sent);
-  return (
-    <div className="vmax-chat-file">
-      {item.preview ? <img src={item.preview} alt="" /> : <FileIcon size={18} aria-hidden="true" />}
-      <span className="min-w-0 flex-1">
-        <b>{item.file}</b>
-        <small>{fileSize(item.size)}{!item.mine && item.got !== null && ` · ${item.got === "done" ? "Saved in Downloads › Desklasso" : transferLabel(item.got, item.size)}`}</small>
-        {peers.map(([peer, sent]) => (
-          <small key={peer} className="flex items-center gap-1.5">{personName(social.people, Number(peer))} · {transferLabel(sent, item.size)}
-            {typeof sent === "number" && <button type="button" aria-label="Stop sending" onClick={() => void social.cancel(Number(peer), item.id)}><X size={13} /></button>}
-          </small>
-        ))}
-      </span>
-      {!item.mine && item.got === null && <>
-        <button type="button" className="vmax-icon-button" aria-label={`Save ${item.file}`} title="Save" onClick={() => void social.answer(item.from, item.id, true)}><Download size={15} /></button>
-        <button type="button" className="vmax-icon-button" aria-label={`Decline ${item.file}`} title="Decline" onClick={() => void social.answer(item.from, item.id, false)}><X size={15} /></button>
-      </>}
-      {!item.mine && typeof item.got === "number" && (
-        <button type="button" className="vmax-icon-button" aria-label="Stop" title="Stop" onClick={() => void social.cancel(item.from, item.id)}><X size={15} /></button>
-      )}
-    </div>
-  );
-}
 
 function Games({ social, tools }: { social: Social; tools: StreamTools }) {
   const [started, setStarted] = useState<number | null>(null);
@@ -74,23 +42,13 @@ function Games({ social, tools }: { social: Social; tools: StreamTools }) {
 
 /** Voice, chat and files for everyone in the stream. */
 export function SocialPanel({ social, overlay, tools, room, onClose }: { social: Social; overlay: GameOverlayControl; tools: StreamTools; /** Takes the place of the stream's own voice while it is on. */ room: VoiceRoom; onClose?: () => void }) {
-  const [text, setText] = useState("");
   const [open, setOpen] = useState<"options" | "games" | null>(null);
   const options = open === "options";
-  const list = useRef<HTMLUListElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
-  const { voice, setVoice, setVisible, items, people, me } = social;
+  const { voice, setVoice, people, me } = social;
   const others = people.filter((person) => person.voice && person.id !== me);
   // Whoever is in the voice chat already has a line there. The two lists only share names.
   const talking = new Set(room.room?.people.map(roomName));
   const listed = room.room ? people.filter((person) => person.id !== me && !talking.has(personName(people, person.id))) : people;
-  const alone = !people.some((person) => person.id !== me && person.social);
-
-  useEffect(() => {
-    setVisible(true);
-    return () => setVisible(false);
-  }, [setVisible]);
-  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }); }, [items.length]);
 
   return (
     <section className="vmax-social" aria-label="Chat and voice">
@@ -163,41 +121,8 @@ export function SocialPanel({ social, overlay, tools, room, onClose }: { social:
           </li>
         ))}
       </ul>}
-      <ul ref={list} className="vmax-chat" aria-label="Messages" aria-live="polite">
-        {items.length === 0 && <li className="vmax-status">{alone ? "Nobody else is here yet." : "Say hi, or drop or paste a file."}</li>}
-        {items.map((item, index) => (
-          <li key={item.key} data-mine={item.mine} translate="no">
-            {startsTurn(items, index) && (
-              <small className="vmax-chat-who"><UserAvatar name={item.name} avatar={item.avatar} size="sm" /><b>{item.name}</b> <time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></small>
-            )}
-            {item.kind === "text" ? <MessageText text={item.text} /> : <FileLine item={item} social={social} />}
-          </li>
-        ))}
-      </ul>
       {room.error && <p className="vmax-error" role="alert">{room.error}</p>}
-      {social.error && <p className="vmax-error" role="alert">{social.error}</p>}
-      <form onPaste={(event) => {
-        // Windows blocks drops from Explorer while Desklasso runs as administrator; pasting works.
-        const files = [...event.clipboardData.files];
-        if (!files.length || alone) return;
-        event.preventDefault();
-        void social.offer(files);
-      }} onSubmit={(event) => {
-        event.preventDefault();
-        if (text.trim()) void social.say(text).then((sent) => { if (sent) setText(""); });
-      }}>
-        <input ref={picker} type="file" multiple hidden onChange={(event) => {
-          const input = event.target;
-          void social.offer(input.files).finally(() => { input.value = ""; });
-        }} />
-        <button type="button" className="vmax-icon-button" aria-label="Send a file" title="Send a file" disabled={alone} onClick={() => {
-          // Read piece by piece: a shared file can be 1 GB.
-          if (hasNativePicker()) void social.offer(pickFiles("any", true));
-          else picker.current?.click();
-        }}><Paperclip size={16} /></button>
-        <input aria-label="Message" placeholder={alone ? "Nobody to write to yet" : "Message"} value={text} maxLength={1000} disabled={alone} onChange={(event) => setText(event.target.value)} />
-        <button type="submit" className="vmax-icon-button" aria-label="Send" disabled={alone || !text.trim()}><Send size={16} /></button>
-      </form>
+      <ChatView social={social} />
     </section>
   );
 }

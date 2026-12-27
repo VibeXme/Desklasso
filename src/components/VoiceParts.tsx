@@ -132,6 +132,10 @@ export function VoiceSettings({ voice, tools, live }: { voice: VoiceRoom; tools:
         )}
         <Check label="Call sounds" hint="Joining, leaving, muting, sharing and calls." checked={options.tones} onChange={(tones) => { change({ tones }); if (tones) playSound("join"); }} />
       </section>
+      {!PHONE && <section>
+        <h3>What others see</h3>
+        <Check label="Disable stream previews" hint="People in the voice chat then see no picture of your screen until they watch it." checked={!options.previews} onChange={(off) => change({ previews: !off })} />
+      </section>}
     </div>
   );
 }

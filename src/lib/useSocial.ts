@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  EMPTY_SOCIAL, HOST_ID, MAX_FILE_BYTES, addItem, applySocial, personName, setTransfer,
+  EMPTY_SOCIAL, HOST_ID, MAX_FILE_BYTES, addItem, applySocial, personName, react, setTransfer,
   type Game,
   type SocialEvent, type SocialState,
 } from "./social";
 import { asPicture, type FileSource } from "./pickFile";
 import { chatAvatar, chatPreview } from "./avatar";
+import { mentions } from "./markdown";
+import { ROOM_ME, roomName, type RoomPerson } from "./voiceRoom";
 
 const PART_BYTES = 64 * 1024;
 const VOICE_OFF = { joined: false, muted: false, deafened: false };
@@ -28,13 +30,22 @@ export async function askForMicrophone() {
   stream.getTracks().forEach((track) => track.stop());
 }
 
-/** Chat, files and voice with everyone in the current stream. */
-export function useSocial(active: boolean, onNotice: (text: string) => void, myName: string | null, myAvatar: string | null) {
+const newId = () => crypto.getRandomValues(new Uint32Array(1))[0];
+const NOBODY: readonly RoomPerson[] = [];
+
+/**
+ * Chat, files and voice with everyone in the current stream. With `people` it is the text chat of a
+ * voice chat instead, which has no host, no voice of its own and no games.
+ */
+export function useSocial(active: boolean, onNotice: (text: string) => void, myName: string | null, myAvatar: string | null, people?: readonly RoomPerson[], drops = true) {
+  const room = people !== undefined;
   const [state, setState] = useState<SocialState>(EMPTY_SOCIAL);
   const [voice, setVoiceState] = useState(VOICE_OFF);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unread, setUnread] = useState(0);
+  /** Unread messages that name this person. */
+  const [mentioned, setMentioned] = useState(0);
   /** This device asked the host for control and waits for the answer. */
   const [controlAsked, setControlAsked] = useState(false);
   /** How loud each person is here, in percent; missing means 100. */
@@ -64,14 +75,22 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
       for (let offset = 0; offset < file.size; offset += PART_BYTES) {
         const end = Math.min(file.size, offset + PART_BYTES);
         const data = await toBase64(await file.slice(offset, end));
-        await invoke("send_file_part", { to: peer, id, offset, data, last: end === file.size });
+        await invoke("send_file_part", { room, to: peer, id, offset, data, last: end === file.size });
         update((state) => setTransfer(state, peer, id, end === file.size ? "done" : end));
       }
     } catch {
       update((state) => setTransfer(state, peer, id, "stopped"));
-      void invoke("cancel_file", { peer, id }).catch(() => {});
+      void invoke("cancel_file", { room, peer, id }).catch(() => {});
     }
-  }, [update]);
+  }, [update, room]);
+
+  // Everyone in a voice chat has a face already.
+  const here = people ?? NOBODY;
+  useEffect(() => {
+    if (!room || !active) return;
+    const roster = here.map((person) => ({ id: person.id, name: roomName(person), social: person.chat, voice: false, muted: person.muted, profile: { name: roomName(person), avatar: person.avatar } }));
+    update((state) => applySocial(state, { from: ROOM_ME, message: { type: "roster", you: ROOM_ME, people: roster } }, ""));
+  }, [room, active, here, update]);
 
   // Everyone who comes gets my name and picture once, and everyone again when they change.
   const [small, setSmall] = useState<string | null>(null);
@@ -87,28 +106,35 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
     const here = state.people.filter((person) => person.social && person.id !== state.me).map((person) => person.id);
     const before = told.current.people;
     told.current.people = new Set(here);
-    if (!myName && !small) return;
+    if (room || (!myName && !small)) return;
     for (const to of here.filter((id) => !before.has(id))) {
       void invoke("send_profile", { to, name: myName, avatar: small }).catch(() => told.current.people.delete(to));
     }
-  }, [state.people, state.me, myName, small]);
+  }, [room, state.people, state.me, myName, small]);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
-    const social = listen<SocialEvent>("vmax://social", ({ payload }) => {
+    const social = listen<SocialEvent>(room ? "vmax://room-social" : "vmax://social", ({ payload }) => {
+      const before = current.current;
       update((state) => applySocial(state, payload, String(nextKey.current++)));
-      if (!("message" in payload)) return;
+      // Nothing new: it came twice.
+      if (!("message" in payload) || before === current.current) return;
       const { message, from } = payload;
       if (message.type === "control") setControlAsked(false);
       if (message.type === "file_accept") void send(from, message.id);
       if ((message.type === "chat" || message.type === "file_offer") && !visible.current) {
         setUnread((count) => count + 1);
         const text = message.type === "chat" ? message.text : `sent ${message.name}`;
-        notice.current(`${personName(current.current.people, from)}: ${text.length > 120 ? `${text.slice(0, 120)}…` : text}`);
+        const short = text.length > 120 ? `${text.slice(0, 120)}…` : text;
+        const name = personName(current.current.people, from);
+        if (message.type === "chat" && mentions(text, names.current)) setMentioned((count) => count + 1);
+        notice.current(`${name}: ${short}`);
+        if (room) void invoke("notify_if_away", { title: name, body: short }).catch(() => {});
       }
     });
     const timers = new Map<number, number>();
     const talking = listen<number | null>("vmax://speaking", ({ payload }) => {
+      if (room) return;
       const id = payload ?? current.current.me;
       if (id === null) return;
       window.clearTimeout(timers.get(id));
@@ -120,7 +146,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
       void social.then((stop) => stop());
       void talking.then((stop) => stop());
     };
-  }, [send, update]);
+  }, [send, update, room]);
 
   // The stream ended, and with it everything the room shared. Voice never starts again by itself.
   useEffect(() => {
@@ -132,6 +158,7 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
     update(() => EMPTY_SOCIAL);
     setVoiceState(VOICE_OFF);
     setUnread(0);
+    setMentioned(0);
     setControlAsked(false);
     setError(null);
   }, [active, update]);
@@ -153,21 +180,39 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
   names.current = myName;
   const mine = () => ({ key: String(nextKey.current++), from: current.current.me ?? 0, name: names.current ?? "You", avatar: face.current, mine: true, at: Date.now() });
 
-  const say = useCallback((text: string) => attempt(async () => {
-    const sent = await invoke<string>("send_chat", { text });
-    update((state) => addItem(state, { ...mine(), kind: "text", text: sent }));
-  }), [attempt, update]);
+  const say = useCallback((text: string, reply: number | null = null) => attempt(async () => {
+    const id = newId();
+    const sent = await invoke<string>("send_chat", { room, id, text, reply });
+    typed.current = 0;
+    update((state) => addItem(state, { ...mine(), kind: "text", id, reply, text: sent }));
+  }), [attempt, update, room]);
+
+  /** Puts a sign on a message, or takes mine away again. */
+  const sign = useCallback((id: number, emoji: string) => attempt(async () => {
+    const me = current.current.me ?? 0;
+    const on = !current.current.items.find((item) => item.id === id)?.reactions?.[emoji]?.includes(me);
+    await invoke("send_reaction", { room, id, emoji, on });
+    update((state) => react(state, me, id, emoji, on));
+  }), [attempt, update, room]);
+
+  const typed = useRef(0);
+  /** Tells the others that this person writes, at most every 2.5 seconds. */
+  const typing = useCallback(() => {
+    if (Date.now() - typed.current < 2_500) return;
+    typed.current = Date.now();
+    void invoke("send_typing", { room }).catch(() => {});
+  }, [room]);
 
   const offer = useCallback((list: Iterable<FileSource> | null | Promise<FileSource[]>) => attempt(async () => {
     // One bad file must not hold back the others.
     let problem: unknown = null;
     for (const file of (list instanceof Promise ? await list : list) ?? []) {
-      const id = crypto.getRandomValues(new Uint32Array(1))[0];
+      const id = newId();
       try {
         if (file.size > MAX_FILE_BYTES) throw `${file.name} is over 1 GB.`;
         files.current.set(id, file);
         const preview = await asPicture(file).then((picture) => picture && chatPreview(picture)).catch(() => null);
-        await invoke("offer_file", { id, name: file.name, size: file.size, preview });
+        await invoke("offer_file", { room, id, name: file.name, size: file.size, preview });
         update((state) => addItem(state, { ...mine(), kind: "file", id, file: file.name, size: file.size, preview, sent: {}, got: null }));
       } catch (reason) {
         files.current.delete(id);
@@ -176,11 +221,11 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
       }
     }
     if (problem) throw problem;
-  }), [attempt, update]);
+  }), [attempt, update, room]);
 
   /** True while files are dragged over the window. */
   const [dropping, setDropping] = useState(false);
-  const canSend = state.people.some((person) => person.social && person.id !== state.me);
+  const canSend = drops && state.people.some((person) => person.social && person.id !== state.me);
   useEffect(() => {
     let left: number | undefined;
     const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
@@ -232,14 +277,14 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
   const answered = useCallback((slot: number) => update((state) => ({ ...state, wants: state.wants.filter((id) => id !== slot) })), [update]);
 
   const answer = useCallback((from: number, id: number, accept: boolean) => attempt(async () => {
-    await invoke("answer_file", { from, id, accept });
+    await invoke("answer_file", { room, from, id, accept });
     update((state) => setTransfer(state, from, id, accept ? 0 : "stopped"));
-  }), [attempt, update]);
+  }), [attempt, update, room]);
 
   const cancel = useCallback((peer: number, id: number) => attempt(async () => {
-    await invoke("cancel_file", { peer, id });
+    await invoke("cancel_file", { room, peer, id });
     update((state) => setTransfer(state, peer, id, "stopped"));
-  }), [attempt, update]);
+  }), [attempt, update, room]);
 
   const setVoice = useCallback(async (next: typeof VOICE_OFF) => {
     setVoiceBusy(true);
@@ -271,10 +316,12 @@ export function useSocial(active: boolean, onNotice: (text: string) => void, myN
 
   const setVisible = useCallback((shown: boolean) => {
     visible.current = shown;
-    if (shown) setUnread(0);
+    if (!shown) return;
+    setUnread(0);
+    setMentioned(0);
   }, []);
 
-  return { ...state, myAvatar: small, voice, voiceBusy, error, unread, speaking, volumes, setVolume, dropping, controlAsked, askControl, answered, askGames, startGame, say, offer, answer, cancel, setVoice, setVisible };
+  return { ...state, writing: state.typing, typing, sign, myName, mentioned, room, myAvatar: small, voice, voiceBusy, error, unread, speaking, volumes, setVolume, dropping, controlAsked, askControl, answered, askGames, startGame, say, offer, answer, cancel, setVoice, setVisible };
 }
 
 export type Social = ReturnType<typeof useSocial>;

@@ -1,5 +1,5 @@
-/** F6, F7 and F8 as the app's own keys; "open" is Ctrl+Shift+O. */
-export type OverlayKey = "open" | "stats" | "voice" | "all";
+/** F6, F7 and F8 as the app's own keys; "open" is Ctrl+Shift+O and "mute" Ctrl+Shift+F9. */
+export type OverlayKey = "open" | "stats" | "voice" | "all" | "mute";
 export const OVERLAY_KEYS: Readonly<Record<string, OverlayKey>> = { F6: "stats", F7: "voice", F8: "all" };
 
 export interface OverlayState {
@@ -13,7 +13,7 @@ export interface OverlayState {
 }
 
 /** What is shown after a key. One key never shows parts that were off and belong to another. */
-export function afterOverlayKey(key: OverlayKey, was: OverlayState): OverlayState {
+export function afterOverlayKey(key: Exclude<OverlayKey, "mute">, was: OverlayState): OverlayState {
   const viewer = was.bar !== null;
   if (key === "open") return { ...was, on: !was.on || was.hidden, hidden: false };
   if (key === "all") return was.on || viewer ? { ...was, hidden: !was.hidden } : { ...was, on: true, hidden: false };

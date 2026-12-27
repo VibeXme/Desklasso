@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import appConfig from "../../src-tauri/tauri.conf.json";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { CircleUser, Minimize2, Minus, Palette, Settings, Square, X } from "lucide-react";
+import { CircleUser, Minimize2, Minus, Palette, PanelRight, Settings, Square, X } from "lucide-react";
 import type { UserBadge } from "../lib/friends";
 import { UserAvatar } from "./UserAvatar";
 import { VipCrown } from "./VipCrown";
@@ -21,6 +21,8 @@ interface TitleBarProps {
   status: string;
   live: boolean;
   onOpenAppearance: () => void;
+  /** The people and connection panel on the right; null where there is nothing to show. */
+  drawer: { open: boolean; toggle: () => void } | null;
 }
 
 function getTauriWindow() {
@@ -37,7 +39,7 @@ function isMobileRuntime(): boolean {
   return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 }
 
-export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount, updateVersion, onOpenUpdate, status, live, onOpenAppearance }: TitleBarProps) {
+export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount, updateVersion, onOpenUpdate, status, live, onOpenAppearance, drawer }: TitleBarProps) {
   const [version, setVersion] = useState(appConfig.version);
   const [isMaximized, setIsMaximized] = useState(false);
   const mobile = isMobileRuntime();
@@ -121,6 +123,9 @@ export function TitleBar({ settingsOpen, onOpenSettings, account, onOpenAccount,
       <div className="flex items-center gap-1 shrink-0">
         {updateVersion && (
           <button type="button" className="vmax-titlebar-update" onClick={onOpenUpdate}>Update to {updateVersion}</button>
+        )}
+        {drawer && (
+          <button type="button" className="vmax-titlebar-button vmax-titlebar-drawer h-7 w-8 items-center justify-center rounded-md" aria-pressed={drawer.open} aria-label="People and connection" title="People and connection" onClick={drawer.toggle}><PanelRight className="h-3.5 w-3.5" /></button>
         )}
         <button
           type="button"

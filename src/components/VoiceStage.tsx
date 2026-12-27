@@ -1,8 +1,9 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type MouseEvent } from "react";
 import { HeadphoneOff, Headphones, Mic, MicOff, MonitorPlay, MonitorUp, PhoneOff, ScreenShareOff, Settings2, UserPlus, Volume1, Volume2, VolumeX, WifiOff } from "lucide-react";
 import { MAX_ROOM, callTime, linkQuality, personHue, roomName, type RoomPerson } from "../lib/voiceRoom";
 import type { VoiceRoom } from "../lib/useVoiceRoom";
 import type { VoiceStats } from "./VoiceParts";
+import { peekProps } from "./StreamCard";
 import { UserAvatar } from "./UserAvatar";
 
 const QUALITY = ["", "Weak connection", "Fair connection", "Good connection"] as const;
@@ -33,15 +34,15 @@ export function CallTime({ since }: { since: number }) {
 }
 
 /** Everyone in the voice chat, one tile each. */
-export function VoiceStage({ voice, stats, sharing, canWatch, onInvite }: { voice: VoiceRoom; stats: VoiceStats | null; sharing: boolean; canWatch: boolean; onInvite: () => void }) {
+export function VoiceStage({ voice, stats, sharing, canWatch, spotlight, onPerson, onInvite }: { voice: VoiceRoom; stats: VoiceStats | null; sharing: boolean; canWatch: boolean; /** Whoever shares a screen gets the most room. */ spotlight: boolean; onPerson: (event: MouseEvent<HTMLElement>, person: RoomPerson | null) => void; onInvite: () => void }) {
   const [volumeOf, setVolumeOf] = useState<number | null>(null);
   if (!voice.room) return null;
   const { people } = voice.room;
   const hue = (name: string) => ({ "--hue": personHue(name) }) as CSSProperties;
   const myName = voice.name ?? "You";
   return (
-    <ul className="vmax-stage" data-few={people.length < 2} aria-label="People in the voice chat">
-      <li style={hue(myName)} data-speaking={voice.speaking.has(null) && !voice.me.muted}>
+    <ul className="vmax-stage" data-few={people.length < 2} data-spotlight={spotlight && people.some((person) => person.streaming)} aria-label="People in the voice chat">
+      <li style={hue(myName)} onContextMenu={(event) => onPerson(event, null)} data-speaking={voice.speaking.has(null) && !voice.me.muted}>
         <UserAvatar name={myName} avatar={voice.avatar} />
         {sharing && <span className="vmax-stage-live">Sharing</span>}
         <span className="vmax-stage-name"><MicState person={{ connected: true, ...voice.me }} /><b>You</b></span>
@@ -52,12 +53,12 @@ export function VoiceStage({ voice, stats, sharing, canWatch, onInvite }: { voic
         const open = volumeOf === person.id;
         const VolumeIcon = volume === 0 ? VolumeX : volume < 100 ? Volume1 : Volume2;
         return (
-          <li key={person.id} style={hue(name)} data-speaking={voice.speaking.has(person.id)} data-away={!person.connected}>
-            <UserAvatar name={name} avatar={person.avatar} />
+          <li key={person.id} style={hue(name)} data-speaking={voice.speaking.has(person.id)} data-away={!person.connected} data-live={person.streaming} onContextMenu={(event) => onPerson(event, person)}>
+            {voice.previews[person.id]?.picture && person.streaming ? <img className="vmax-stage-preview" src={voice.previews[person.id].picture!} alt="" draggable={false} /> : <UserAvatar name={name} avatar={person.avatar} />}
             {person.streaming && <span className="vmax-stage-live">Live</span>}
             <Signal stats={person.connected ? stats?.people.find((one) => one.id === person.id) : undefined} />
             {person.streaming && !open && (
-              <button type="button" className="vmax-primary vmax-stage-watch" disabled={!canWatch || !person.connected || voice.asked !== null} onClick={() => void voice.watch(person.id)}>
+              <button type="button" className="vmax-primary vmax-stage-watch" {...peekProps(person.id)} disabled={!canWatch || !person.connected || voice.asked !== null} onClick={() => void voice.watch(person.id)}>
                 <MonitorPlay size={15} /> {voice.asked === person.id ? "Asking…" : "Watch"}</button>
             )}
             {open && (

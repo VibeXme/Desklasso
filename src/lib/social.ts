@@ -20,10 +20,10 @@ export interface Profile { name: string | null; avatar: string | null }
 /** Bytes that arrived, or how it ended. */
 export type Transfer = number | "done" | "stopped";
 
-export type ChatItem = { key: string; from: number; name: string; avatar?: string | null; mine: boolean; at: number } & (
-  | { kind: "text"; text: string }
+export type ChatItem = { key: string; from: number; name: string; avatar?: string | null; mine: boolean; at: number; /** What answers and reactions point at; 0 from versions without them. */ id: number; /** Who put which sign on it. */ reactions?: Record<string, number[]> } & (
+  | { kind: "text"; text: string; /** The id of the message this one answers. */ reply?: number | null }
   | {
-    kind: "file"; id: number; file: string; size: number;
+    kind: "file"; file: string; size: number;
     /** A small picture, when the file is one. */
     preview?: string | null;
     /** For my own file: how far each person who took it is. */
@@ -36,7 +36,9 @@ export type ChatItem = { key: string; from: number; name: string; avatar?: strin
 export type SocialEvent =
   | { from: number; message:
     | { type: "roster"; you: number; people: Person[] }
-    | { type: "chat"; text: string }
+    | { type: "chat"; text: string; id?: number; reply?: number | null }
+    | { type: "react"; id: number; emoji: string; on: boolean }
+    | { type: "typing" }
     | ({ type: "profile" } & Profile)
     | { type: "file_offer"; id: number; name: string; size: number; preview?: string | null }
     | { type: "games"; on: boolean; first: boolean; list: Game[] }
@@ -69,9 +71,16 @@ export interface SocialState {
   control: ControlRights | null;
   /** Guests that asked this host for control, the first one first. */
   wants: number[];
+  /** Who writes right now, and since when. */
+  typing: Record<number, number>;
 }
 
-export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [], games: null, playing: null, features: { pen: false, draw: false }, control: null, wants: [] };
+/** The same list as in src-tauri/src/social.rs. */
+export const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉", "🔥", "👀"] as const;
+/** Someone counts as writing until this long after their last sign of it. */
+export const TYPING_MS = 4_000;
+
+export const EMPTY_SOCIAL: SocialState = { me: null, people: [], items: [], games: null, playing: null, features: { pen: false, draw: false }, control: null, wants: [], typing: {} };
 /** Old lines go first. */
 const MAX_ITEMS = 300;
 
@@ -83,6 +92,21 @@ export function personName(people: readonly Person[], id: number): string {
 
 export function addItem(state: SocialState, item: ChatItem): SocialState {
   return { ...state, items: [...state.items, item].slice(-MAX_ITEMS) };
+}
+
+/** Puts a sign on a message, or takes it away. */
+export function react(state: SocialState, from: number, id: number, emoji: string, on: boolean): SocialState {
+  if (!id) return state;
+  return {
+    ...state,
+    items: state.items.map((item) => {
+      if (item.id !== id) return item;
+      const others = (item.reactions?.[emoji] ?? []).filter((who) => who !== from);
+      const { [emoji]: _, ...rest } = item.reactions ?? {};
+      const now = on ? [...others, from] : others;
+      return { ...item, reactions: now.length ? { ...rest, [emoji]: now } : rest };
+    }),
+  };
 }
 
 /** Changes one file's progress: mine towards `peer`, or the one `peer` offered. */
@@ -109,7 +133,7 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
       const here = new Set(message.people.map((person) => person.id));
       const people = message.people.map((person) => {
         const profile = state.people.find((before) => before.id === person.id)?.profile;
-        return profile ? { ...person, profile } : person;
+        return profile && !person.profile ? { ...person, profile } : person;
       });
       let next: SocialState = { ...state, me: message.you, people, wants: state.wants.filter((id) => here.has(id)) };
       // A transfer with someone who left is over.
@@ -125,14 +149,24 @@ export function applySocial(state: SocialState, event: SocialEvent, key: string,
       const profile = { name: message.name, avatar: message.avatar };
       return { ...state, people: state.people.map((person) => person.id === from ? { ...person, profile } : person) };
     }
-    case "chat":
-      return addItem(state, { ...about, kind: "text", text: message.text });
+    case "chat": {
+      const { [from]: _, ...typing } = state.typing;
+      const id = message.id ?? 0;
+      // Sent again after a break in the connection.
+      if (id && state.items.some((item) => item.id === id && item.from === from)) return state;
+      return addItem({ ...state, typing }, { ...about, kind: "text", text: message.text, id, reply: message.reply ?? null });
+    }
+    case "react":
+      return react(state, from, message.id, message.emoji, message.on);
+    case "typing":
+      return { ...state, typing: { ...state.typing, [from]: at } };
     case "file_offer":
+      if (state.items.some((item) => item.kind === "file" && item.id === message.id && item.from === from)) return state;
       return addItem(state, { ...about, kind: "file", id: message.id, file: message.name, size: message.size, preview: message.preview, sent: {}, got: null });
     case "games":
       return { ...state, games: { on: message.on, list: message.first ? message.list : [...state.games?.list ?? [], ...message.list] } };
     case "game_started":
-      return { ...addItem(state, { ...about, kind: "text", text: `started ${message.name}` }), playing: message.name };
+      return { ...addItem(state, { ...about, kind: "text", id: 0, text: `started ${message.name}` }), playing: message.name };
     case "features":
       return { ...state, features: { pen: message.pen === true, draw: message.draw === true } };
     case "control":
@@ -158,11 +192,6 @@ export function startsTurn(items: readonly ChatItem[], index: number): boolean {
   const [before, item] = [items[index - 1], items[index]];
   // The next guest can get the same number, so the name counts too.
   return !before || before.from !== item.from || before.name !== item.name || item.at - before.at > SAME_TURN_MS;
-}
-
-/** Splits a message into text and web links. */
-export function messageParts(text: string): { text: string; link: boolean }[] {
-  return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/i).map((part, index) => ({ text: part, link: index % 2 === 1 })).filter((part) => part.text);
 }
 
 export function fileSize(bytes: number): string {

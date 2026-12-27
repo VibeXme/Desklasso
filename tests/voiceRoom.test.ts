@@ -6,7 +6,7 @@ import { EMPTY_SOCIAL, applySocial, onlyWatches } from "../src/lib/social.ts";
 import { callTime, isRoomLink, linkQuality, mySound, personHue, readVoiceOptions, roomNews, roomSound, sameRoom, type RoomPerson } from "../src/lib/voiceRoom.ts";
 
 const person = (id: number, name: string | null, more: Partial<RoomPerson> = {}): RoomPerson =>
-  ({ id, name, connected: name !== null, avatar: null, muted: false, deafened: false, streaming: false, ...more });
+  ({ id, name, connected: name !== null, avatar: null, muted: false, deafened: false, streaming: false, chat: true, ...more });
 
 test("a voice chat link survives being shared, and is no stream invite", () => {
   const link = "vmax://join/voice?ticket=endpointabc&key=k1";
@@ -36,7 +36,7 @@ test("a call shows its length, each person's colour and how good the connection 
 });
 
 test("every change in a call has its own sound, and deafened means quiet", () => {
-  const person = (id: number, more = {}) => ({ id, connected: true, name: `P${id}`, avatar: null, muted: false, deafened: false, streaming: false, ...more });
+  const person = (id: number, more = {}) => ({ id, connected: true, name: `P${id}`, avatar: null, muted: false, deafened: false, streaming: false, chat: true, ...more });
   const room = (...people: ReturnType<typeof person>[]) => ({ link: "x", me: { muted: false, deafened: false }, people });
   assert.equal(roomSound(null, null, false), null);
   assert.equal(roomSound(null, room(), true), "join");
@@ -54,7 +54,7 @@ test("every change in a call has its own sound, and deafened means quiet", () =>
 });
 
 test("saved voice options are put back in range", () => {
-  assert.deepEqual(readVoiceOptions(null), { echo: true, noise: true, gain: true, threshold: null, kbps: 96, duckOn: true, duck: 70, tones: true });
+  assert.deepEqual(readVoiceOptions(null), { echo: true, noise: true, gain: true, threshold: null, kbps: 96, duckOn: true, duck: 70, tones: true, previews: true });
   const odd = readVoiceOptions({ echo: false, threshold: 5, kbps: 9999, duck: 100, duckOn: false });
   assert.deepEqual([odd.echo, odd.threshold, odd.kbps, odd.duck, odd.duckOn], [false, null, 96, 70, false]);
 });

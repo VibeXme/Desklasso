@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { EMPTY_SOCIAL, HOST_ID, addItem, applySocial, messageParts, personName, setTransfer, startsTurn, transferLabel, type Person } from "../src/lib/social.ts";
+import { EMPTY_SOCIAL, HOST_ID, addItem, applySocial, personName, setTransfer, startsTurn, transferLabel, type Person } from "../src/lib/social.ts";
 
 const person = (id: number, name: string | null = null): Person => ({ id, name, social: true, voice: false, muted: false });
 const roster = (...people: Person[]) => ({ from: HOST_ID, message: { type: "roster" as const, you: 0, people } });
@@ -52,17 +52,25 @@ test("my file tracks each person apart", () => {
   assert.deepEqual(item.kind === "file" && item.sent, { 1: 4, 2: "stopped" });
 });
 
-test("only web links in a message can be clicked, without the full stop after them", () => {
-  assert.deepEqual(messageParts("see https://a.example/x?y=1. ok"), [
-    { text: "see ", link: false }, { text: "https://a.example/x?y=1", link: true }, { text: ". ok", link: false },
-  ]);
-  assert.deepEqual(messageParts("javascript:alert(1) file:///c:/x"), [{ text: "javascript:alert(1) file:///c:/x", link: false }]);
-});
-
 test("a name is shown again after a pause or when someone else writes", () => {
-  const say = (from: number, at: number) => ({ key: String(at), from, name: "x", mine: false, at, kind: "text" as const, text: "hi" });
+  const say = (from: number, at: number) => ({ key: String(at), from, name: "x", mine: false, at, kind: "text" as const, id: 0, text: "hi" });
   const items = [say(0, 0), say(0, 1_000), say(1, 2_000), say(1, 400_000)];
   assert.deepEqual(items.map((_, index) => startsTurn(items, index)), [true, false, true, true]);
   // Somebody else in the same seat.
   assert.equal(startsTurn([say(0, 0), { ...say(0, 1_000), name: "y" }], 1), true);
+});
+
+test("a message sent twice shows once, and reactions and answers find it", () => {
+  const chat = (id: number, more = {}) => ({ from: 1, message: { type: "chat" as const, text: "hi", id, ...more } });
+  let state = applySocial(applySocial(EMPTY_SOCIAL, { from: 1, message: { type: "typing" } }, "0", 5), chat(7), "1");
+  assert.deepEqual(state.typing, {});
+  assert.equal(applySocial(state, chat(7), "2"), state);
+  // Someone else may have the same number, and old versions have none.
+  assert.equal(applySocial(state, { ...chat(7), from: 2 }, "3").items.length, 2);
+  assert.equal(applySocial(applySocial(state, chat(0), "4"), chat(0), "5").items.length, 3);
+  const sign = (from: number, on: boolean) => ({ from, message: { type: "react" as const, id: 7, emoji: "🔥", on } });
+  for (const step of [sign(1, true), sign(2, true), sign(2, true)]) state = applySocial(state, step, "6");
+  assert.deepEqual(state.items[0].reactions, { "🔥": [1, 2] });
+  for (const step of [sign(1, false), sign(2, false)]) state = applySocial(state, step, "7");
+  assert.deepEqual(state.items[0].reactions, {});
 });

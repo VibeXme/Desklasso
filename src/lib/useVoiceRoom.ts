@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { askForMicrophone } from "./useSocial";
 import { useSaved } from "./saved";
 import { playSound } from "./callSounds";
+import type { Preview } from "./streamPreview";
 import { mySound, readVoiceOptions, roomName, roomNews, roomSound, type RoomView, type VoiceOptions } from "./voiceRoom";
 
 const HERE = "__TAURI_INTERNALS__" in window;
@@ -41,6 +42,8 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
   /** Who is talking; null is this device. */
   const [speaking, setSpeaking] = useState<ReadonlySet<number | null>>(new Set());
   const [volumes, setVolumes] = useState<Record<number, number>>({});
+  /** The last look at each stream that others share here. */
+  const [previews, setPreviews] = useState<Record<number, Preview>>({});
   const [asked, setAsked] = useState<number | null>(null);
   const [saved, setSaved] = useSaved<unknown>("vmax.voice", null);
   const options = readVoiceOptions(saved);
@@ -50,7 +53,7 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
   const key = JSON.stringify(options);
   useEffect(() => {
     if (!HERE) return;
-    const { threshold, duckOn, duck, tones: _, ...rest } = readVoiceOptions(JSON.parse(key));
+    const { threshold, duckOn, duck, tones: _, previews: _previews, ...rest } = readVoiceOptions(JSON.parse(key));
     void invoke("set_voice_options", { options: { ...rest, threshold_db: threshold, duck: duckOn ? duck : 0 } }).catch(() => {});
   }, [key]);
 
@@ -65,6 +68,7 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
     if (next) return;
     setMine(false);
     setVolumes({});
+    setPreviews({});
     setSpeaking(new Set());
     setAsked(null);
   }, []);
@@ -85,6 +89,9 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
         timers.set(id, window.setTimeout(() => setSpeaking((all) => new Set([...all].filter((other) => other !== id))), SPEAKING_MS));
         setSpeaking((all) => all.has(id) ? all : new Set([...all, id]));
       }),
+      listen<[number, Preview]>("vmax://voice-room-preview", ({ payload: [id, preview] }) => {
+        setPreviews(({ [id]: _, ...rest }) => preview.width > 0 ? { ...rest, [id]: preview } : rest);
+      }),
       listen<string | null>("vmax://voice-room-watch", ({ payload: link }) => {
         const { asked, room, onNotice, onWatch } = now.current;
         const person = room?.people.find((person) => person.id === asked);
@@ -99,6 +106,12 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
       listening.forEach((one) => void one.then((stop) => stop()));
     };
   }, [show]);
+
+  // A picture of a stream that ended is no preview any more.
+  useEffect(() => {
+    const live = new Set(room?.people.filter((person) => person.streaming).map((person) => String(person.id)));
+    setPreviews((all) => Object.keys(all).every((id) => live.has(id)) ? all : Object.fromEntries(Object.entries(all).filter(([id]) => live.has(id))));
+  }, [room]);
 
   const setMe = (next: typeof me) => {
     const sound = mySound(me, next);
@@ -170,7 +183,7 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
     return () => window.clearTimeout(timer);
   }, [asked]);
 
-  return { room, since, busy, error, me, setMe, mine, name, avatar, speaking, volumes, setVolume, asked, join, leave, watch, options, change };
+  return { room, since, busy, error, me, setMe, mine, name, avatar, speaking, previews, volumes, setVolume, asked, join, leave, watch, options, change };
 }
 
 export type VoiceRoom = ReturnType<typeof useVoiceRoom>;

@@ -75,7 +75,7 @@ export function useGameOverlay(active: boolean, host: boolean, social: Social, r
     setOptions(next);
     try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(next)); } catch { /* It still works until Desklasso closes. */ }
   };
-  const press = (key: OverlayKey) => {
+  const press = (key: Exclude<OverlayKey, "mute">) => {
     const was = { on, hidden, stats: options.stats, voices: options.voices, bar: host ? null : bar.shown };
     const next = afterOverlayKey(key, was);
     setHidden(next.hidden);

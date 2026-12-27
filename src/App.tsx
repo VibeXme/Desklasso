@@ -1,24 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowRight,
+  AudioLines,
+  Bell,
   ChevronDown,
+  Copy,
   Globe,
+  Hash,
+  HeadphoneOff,
+  Headphones,
+  Image,
+  Keyboard,
   Link2,
   Megaphone,
   Monitor,
   MonitorPlay,
   Mic,
+  MicOff,
+  MonitorUp,
   Palette,
+  PanelRight,
+  PhoneCall,
+  PhoneOff,
+  Plus,
   ScanLine,
   Radio,
   RefreshCw,
+  ScreenShareOff,
+  Search,
+  Settings,
   Share2,
   Shield,
+  Square,
   SlidersHorizontal,
+  Volume2,
   Wifi,
   Users,
   X,
@@ -29,7 +48,7 @@ import { ExtraDisplay, type DisplayDriver } from "./components/ExtraDisplay";
 import { HostingDashboard } from "./components/HostingDashboard";
 import { HostSetup } from "./components/HostSetup";
 import { ConnectionCheck } from "./components/ConnectionCheck";
-import { CopyReportButton } from "./components/DiagnosticsButtons";
+import { CopyReportButton, appReport } from "./components/DiagnosticsButtons";
 import { AccountPanel } from "./components/AccountPanel";
 import { INSTALL_NOTE, UpdateButton, UpdatePanel, type AppUpdate } from "./components/UpdatePanel";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
@@ -43,7 +62,18 @@ import { FriendsPage } from "./components/FriendsPage";
 import { AdminConsole } from "./components/AdminConsole";
 import { StreamPreview } from "./components/StreamPreview";
 import { VoicePage } from "./components/VoicePage";
-import { VoiceBar, VoiceSettings } from "./components/VoiceParts";
+import { VoiceBar, VoiceSettings, useVoiceStats } from "./components/VoiceParts";
+import { ContextMenu, openMenu, type MenuEntry } from "./components/ContextMenu";
+import { MiniBar, useMiniPlayer } from "./components/MiniPlayer";
+import { QuickSwitcher } from "./components/QuickSwitcher";
+import { RoomDrawer, type GuestRole } from "./components/RoomDrawer";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { SideBar } from "./components/SideBar";
+import { StreamCard } from "./components/StreamCard";
+import { codecFromPipeline } from "./lib/diagnostics";
+import { useSharePreview } from "./lib/streamPreview";
+import type { Place } from "./lib/switcher";
+import type { OverlayKey } from "./lib/overlayKeys";
 import { measureRefreshHz, recommendPreset, type EncoderGpu, type Recommendation } from "./config/recommend";
 import { loadLocalAvatar, saveLocalAvatar } from "./lib/avatar";
 import { installWindowsPicker } from "./lib/pickFile";
@@ -69,8 +99,8 @@ import { useStreamTools } from "./lib/useStreamTools";
 import { useSaved } from "./lib/saved";
 import { ring } from "./lib/callSounds";
 import { useVoiceRoom } from "./lib/useVoiceRoom";
-import { isRoomLink, sameRoom } from "./lib/voiceRoom";
-import { readInvite } from "./lib/inviteLink";
+import { isRoomLink, roomName, sameRoom, type RoomPerson } from "./lib/voiceRoom";
+import { readInvite, webInvite } from "./lib/inviteLink";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { MAX_STREAM_BITRATE_MBPS, STREAM_FRAMERATES, parseConfig, useVmaXConfig } from "./config/defaults";
 import type {
@@ -86,6 +116,7 @@ import type {
   SyncStatus,
   VmaXConfig,
 } from "./types";
+import { connectionPathLabel } from "./types";
 
 const EMPTY_TELEMETRY: NetworkTelemetry = {
   role: null,
@@ -197,6 +228,9 @@ function storedPalette(): string[] | null {
   }
 }
 
+/** A stable empty list, so nothing runs again while there is no voice chat. */
+const NOBODY: RoomPerson[] = [];
+
 export function App() {
   const isAndroid = /Android/i.test(navigator.userAgent);
   const canHost = /Windows|Linux x86_64/i.test(navigator.userAgent) && !isAndroid;
@@ -269,6 +303,26 @@ export function App() {
   }, [hapticsEnabled, hapticsIntensity]);
 
   const [view, setView] = useState<AppView>("lobby");
+  /** The stream plays in the corner, and the rest of Desklasso is there as usual. */
+  const [miniWanted, setMini] = useState(false);
+  const mini = miniWanted && view === "streaming";
+  const miniPlayer = useMiniPlayer();
+  /** The usual pages are on screen. */
+  const shellShown = view !== "streaming" || mini;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [dialog, setDialog] = useState<"switcher" | "shortcuts" | null>(null);
+  /** Something of Desklasso has the mouse and keyboard, so the stream does not. */
+  const held = mini || menuOpen || dialog !== null;
+  const [streamVolume, setStreamVolume] = useState(100);
+  const [streamSilent, setStreamSilent] = useState(false);
+  useEffect(() => { if (hasTauriRuntime()) void invoke("set_stream_volume", { percent: streamSilent ? 0 : streamVolume }).catch(() => {}); }, [streamVolume, streamSilent]);
+  useEffect(() => {
+    if (view === "streaming") return;
+    setMini(false);
+    setStreamSilent(false);
+  }, [view]);
+  const [voiceTab, setVoiceTab] = useState<"stage" | "chat">("stage");
+  const [drawerOpen, setDrawerOpen] = useSaved("vmax.drawer", true);
 
   // Appearance Studio: CSS variables only, so nothing re-renders the stream.
   const [appearance, setAppearanceState] = useState<Appearance>(loadAppearance);
@@ -475,9 +529,9 @@ export function App() {
   /** How many monitors the stream wants to cover, and where they are once it does. */
   const [spanWanted, setSpanWanted] = useState(0);
   const [monitors, setMonitors] = useState<Edges[]>([]);
-  const span = canChangeStreamWindow && view === "streaming" && isConnected ? spanWanted : 0;
+  const span = canChangeStreamWindow && view === "streaming" && !mini && isConnected ? spanWanted : 0;
   const spanned = useRef(false);
-  const wantsFullscreen = canChangeStreamWindow && view === "streaming" && isConnected && windowPreference.fullscreen && span === 0;
+  const wantsFullscreen = canChangeStreamWindow && view === "streaming" && !mini && isConnected && windowPreference.fullscreen && span === 0;
 
   useEffect(() => {
     if (isAndroid && hasTauriRuntime()) {
@@ -1039,16 +1093,18 @@ export function App() {
     email: account?.email ?? null,
     canHost,
     computer: myComputer,
-    visible: (page === "friends" || page === "voice") && view === "lobby",
+    visible: (page === "friends" || page === "voice") && (view === "lobby" || mini),
     guests: telemetry.role === "host" ? telemetry.guests : undefined,
     voice: sharedVoice,
   });
   const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
   // The account's picture wins, also when it was removed on another device.
   const myAvatar = friendsState.profile?.avatar === undefined ? localAvatar : friendsState.profile.avatar;
-  const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, myAvatar);
+  /** Files dropped on the window go to the voice chat, not to the stream. */
+  const [dropsToRoom, setDropsToRoom] = useState(false);
+  const social = useSocial(telemetry.phase === "connected", notify, friendsState.profile?.name ?? null, myAvatar, undefined, !dropsToRoom);
   // The host drops the controller of a guest that only watches; this saves sending it.
-  const inputPaused = settingsOpen || (telemetry.role === "client" && social.control?.controller === false);
+  const inputPaused = settingsOpen || held || (telemetry.role === "client" && social.control?.controller === false);
   useEffect(() => {
     if (hasTauriRuntime()) void invoke("set_stream_input_paused", { paused: inputPaused }).catch(() => {});
   }, [inputPaused]);
@@ -1065,6 +1121,15 @@ export function App() {
     onNotice: notify,
     beforeJoin: async () => { if (social.voice.joined) await social.setVoice({ joined: false, muted: false, deafened: false }); },
     onWatch: (link) => void watchStream(link),
+  });
+  const roomChat = useSocial(!!voice.room, notify, voiceName, social.myAvatar, voice.room?.people ?? NOBODY, dropsToRoom);
+  const roomDrops = !!voice.room && (telemetry.phase !== "connected" || (page === "voice" && shellShown));
+  useEffect(() => setDropsToRoom(roomDrops), [roomDrops]);
+  const voiceStats = useVoiceStats(!!voice.room && shellShown);
+  useSharePreview(!!voice.room && voice.options.previews && !isAndroid && sharedInVoice && hostingNow, {
+    fps: Math.max(0, Math.round(hardware.fps)),
+    viewers: activePlayers,
+    access: hostOnlyNow || watchFirst ? "viewer" : guestControllerOnly ? "gamepad" : "controller",
   });
   async function watchStream(link: string) {
     if (isSessionActive || busy) {
@@ -1114,7 +1179,13 @@ export function App() {
   }
   const gameOverlay = useGameOverlay(telemetry.phase === "connected" && canHost, telemetry.role === "host", social, voice, telemetry.rtt_ms, hardware.fps,
     { shown: config.customization.statsOverlay, show: (statsOverlay) => updateCustomization({ statsOverlay }) }, setUiError);
-  const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined || !!voice.room, gameOverlay.press);
+  const pressKey = (key: OverlayKey) => {
+    if (key !== "mute") {
+      if (telemetry.phase === "connected") gameOverlay.press(key);
+    } else if (voice.room) voice.setMe({ ...voice.me, muted: !voice.me.muted });
+    else if (social.voice.joined) void social.setVoice({ ...social.voice, muted: !social.voice.muted });
+  };
+  const tools = useStreamTools(telemetry.phase === "connected", social.voice.joined || !!voice.room, pressKey);
   // A picture chosen before the profile had loaded, or that never reached the account, is sent now.
   const pendingAvatar = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -1502,6 +1573,140 @@ export function App() {
     return () => ring(null);
   }, [ringing]);
 
+  const connectedRole = isConnected ? telemetry.role : null;
+  const sharing = canShare ? { on: hostingNow && sharedInVoice, busy: busy || hostStarting, start: shareInVoice, stop: () => void handleStop() } : null;
+  const goTo = (next: Page) => {
+    setSettingsOpen(false);
+    if (next === "sessions") openSessions();
+    else setPage(next);
+    if (next === "home" || next === "friends") setMode("join");
+  };
+  const bigPicture = () => { setSettingsOpen(false); setMini(false); };
+  const showVoice = (tab: "stage" | "chat") => { setVoiceTab(tab); goTo("voice"); };
+  const canWatch = !busy && !isSessionActive;
+  const copyLink = (link: string) => void navigator.clipboard.writeText(webInvite(link)).then(() => notify("Link copied."), () => setUiError("Could not copy the link."));
+  const refreshAll = () => {
+    void friendsState.refresh(true);
+    void refreshAccountDevices();
+    void runDiscoveryScan();
+  };
+  const muteItem: MenuEntry = { label: voice.me.muted ? "Unmute" : "Mute", icon: voice.me.muted ? <MicOff size={16} /> : <Mic size={16} />, keys: "Ctrl+Shift+F9", run: () => voice.setMe({ ...voice.me, muted: !voice.me.muted }) };
+  const deafenItem: MenuEntry = { label: voice.me.deafened ? "Hear others" : "Deafen", icon: voice.me.deafened ? <HeadphoneOff size={16} /> : <Headphones size={16} />, run: () => voice.setMe({ ...voice.me, deafened: !voice.me.deafened }) };
+  const shareItem: MenuEntry[] = sharing && voice.room ? [{ label: sharing.on ? "Stop sharing" : "Share screen", icon: sharing.on ? <ScreenShareOff size={16} /> : <MonitorUp size={16} />, disabled: sharing.busy, run: sharing.on ? sharing.stop : sharing.start }] : [];
+  const leaveItem: MenuEntry = { label: "Leave voice", icon: <PhoneOff size={16} />, danger: true, disabled: voice.busy, run: () => void voice.leave() };
+  const voiceItems: MenuEntry[] = voice.room
+    ? [muteItem, deafenItem, ...shareItem, { label: "Copy the voice chat’s link", icon: <Copy size={16} />, run: () => copyLink(voice.room!.link) }, { label: "Open the chat", icon: <Hash size={16} />, run: () => showVoice("chat") }, leaveItem]
+    : [{ label: "Start a voice chat", icon: <Mic size={16} />, disabled: voice.busy, run: () => { showVoice("stage"); void voice.join(); } }];
+  const hostItems: MenuEntry[] = !canShare ? [] : hostingNow
+    ? [...hostInvite ? [{ label: "Copy the stream’s invite", icon: <Copy size={16} />, run: () => copyLink(hostInvite) }] : [], { label: "Stop hosting", icon: <Square size={16} />, danger: true, run: () => void handleStop() }]
+    : [{ label: "Host this device", icon: <Radio size={16} />, disabled: busy || isSessionActive, run: () => { openSessions(); void handleStartHost(); } }];
+  const appMenu = (): MenuEntry[] => [
+    { label: "Refresh", icon: <RefreshCw size={16} />, run: refreshAll },
+    { label: "Quick switcher", icon: <Search size={16} />, keys: "Ctrl+K", run: () => setDialog("switcher") },
+    "line", ...voiceItems, ...hostItems, "line",
+    { label: "More options", icon: <SlidersHorizontal size={16} />, items: [
+      { label: "Show people and connection", icon: <PanelRight size={16} />, checked: drawerOpen, run: () => setDrawerOpen(!drawerOpen) },
+      { label: "Call sounds", icon: <Bell size={16} />, checked: voice.options.tones, run: () => voice.change({ tones: !voice.options.tones }) },
+      ...canHost ? [{ label: "Disable stream previews", icon: <Image size={16} />, checked: !voice.options.previews, run: () => voice.change({ previews: !voice.options.previews }) }] : [],
+      { label: "Appearance", icon: <Palette size={16} />, run: () => goTo("appearance") },
+    ] },
+    { label: "Advanced", icon: <Wifi size={16} />, items: [
+      { label: "Video settings", run: () => openSettings("video") },
+      { label: "Network settings", run: () => openSettings("network") },
+      { label: "Relays", run: () => openSettings("relay") },
+      { label: "Copy diagnostics", run: () => void appReport().then((report) => navigator.clipboard.writeText(report)).then(() => notify("Diagnostics copied."), (error) => setUiError(String(error))) },
+      // A stream would lose its picture.
+      { label: "Reload this window", disabled: isSessionActive || busy, run: () => window.location.reload() },
+    ] },
+    { label: "Shortcut keys", icon: <Keyboard size={16} />, keys: "Ctrl+/", run: () => setDialog("shortcuts") },
+    { label: "Settings", icon: <Settings size={16} />, run: () => openSettings() },
+  ];
+  const personMenu = (event: ReactMouseEvent<HTMLElement>, person: RoomPerson | null) => person
+    ? openMenu(event, [
+      ...person.streaming ? [{ label: "Watch stream", icon: <MonitorPlay size={16} />, disabled: !canWatch || !person.connected || voice.asked !== null, run: () => void voice.watch(person.id) }] : [],
+      { label: "Volume", icon: <Volume2 size={16} />, slider: { value: voice.volumes[person.id] ?? 100, max: 200, change: (percent) => voice.setVolume(person.id, percent) } },
+      { label: "Open the chat", icon: <Hash size={16} />, run: () => showVoice("chat") },
+    ], roomName(person))
+    : openMenu(event, [
+      muteItem, deafenItem, ...shareItem, "line",
+      { label: "Voice settings", icon: <AudioLines size={16} />, run: () => openSettings("audio") },
+      ...voice.room ? [leaveItem] : [],
+    ], voice.name ?? "You");
+  const joinable = (friend: Friend) => friend.voice && !sameRoom(friend.voice, voice.room?.link) ? friend.voice : null;
+  const friendItems = (friend: Friend): MenuEntry[] => {
+    const link = joinable(friend);
+    return [
+      ...link ? [{ label: "Join their voice chat", icon: <Mic size={16} />, disabled: voice.busy, run: () => { showVoice("stage"); void voice.join(link); } }] : [],
+      ...friend.online && friend.canVoice ? [{ label: "Call", icon: <PhoneCall size={16} />, disabled: voice.busy, run: () => void callFriend(friend) }] : [],
+      ...friend.computers.flatMap((computer) => computer.invite && computer.state !== "offline" ? [{ label: `Connect to ${computer.name}`, icon: <Monitor size={16} />, disabled: !canWatch, run: () => void connectToFriend(computer.invite!).catch((error) => setUiError(String(error))) }] : []),
+      { label: "Open Friends", icon: <Users size={16} />, run: () => goTo("friends") },
+    ];
+  };
+  const places = (): Place[] => {
+    const here: [Page, string][] = [["home", "Connect"], ...canShare ? [["sessions", "Host"] as [Page, string]] : [], ["friends", "Friends"], ["preview", "Stream preview"], ["appearance", "Appearance"]];
+    const items = (entries: MenuEntry[], kind: string): Place[] => entries.flatMap((entry) => entry === "line" || entry.disabled ? [] : entry.items ? items(entry.items, entry.label)
+      : entry.run ? [{ id: `${kind}-${entry.label}`.replace(/\W+/g, "-"), label: entry.label, kind, run: entry.run }] : []);
+    return [
+      ...here.map(([id, label]) => ({ id: `page-${id}`, label, kind: "Page", run: () => goTo(id) })),
+      { id: "page-stage", label: "Voice chat", kind: "Page", run: () => showVoice("stage") },
+      ...voice.room ? [{ id: "page-chat", label: "Chat", kind: "Voice chat", run: () => showVoice("chat") }] : [],
+      ...canWatch ? voice.room?.people.filter((person) => person.streaming && person.connected).map((person) => ({ id: `watch-${person.id}`, label: `Watch ${roomName(person)}`, kind: "Live", run: () => void voice.watch(person.id) })) ?? [] : [],
+      ...friendsState.friends.filter((friend) => friend.status === "accepted").flatMap((friend) => items(friendItems(friend).slice(0, -1), friend.name).map((place) => ({ ...place, id: `friend-${friend.uid}-${place.id}`, label: `${friend.name}: ${place.label}`, kind: "Friend" }))),
+      ...canWatch ? otherDevices.filter(deviceReady).map((device) => ({ id: `device-${device.id}`, label: device.name, kind: "My device", run: () => void connectToDevice(device) })) : [],
+      ...mini ? [{ id: "stream-big", label: "Back to the stream", kind: "Stream", run: bigPicture }] : [],
+      ...items(appMenu().filter((entry) => entry === "line" || entry.label !== "Quick switcher"), "Action"),
+    ];
+  };
+  // The whole window answers the right button, except where something inside already did.
+  const windowKeys = useRef({ menu: (_: MouseEvent) => {}, key: (_: KeyboardEvent) => {} });
+  windowKeys.current = {
+    menu: (event) => {
+      if (event.defaultPrevented) return;
+      if (shellShown) openMenu(event, appMenu());
+      else event.preventDefault();
+    },
+    key: (event) => {
+      if (!shellShown || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      const next = event.key.toLowerCase() === "k" ? "switcher" : event.key === "/" ? "shortcuts" : null;
+      if (!next) return;
+      event.preventDefault();
+      setDialog(dialog === next ? null : next);
+    },
+  };
+  useEffect(() => {
+    const menu = (event: MouseEvent) => windowKeys.current.menu(event);
+    const key = (event: KeyboardEvent) => windowKeys.current.key(event);
+    window.addEventListener("contextmenu", menu);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("contextmenu", menu);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, []);
+
+  /** The host's own side enforces what this chooses. */
+  async function chooseRole(slot: number, role: GuestRole) {
+    if (role === "voice_only") await invoke("remove_guest", { slot });
+    else await giveControl(slot, role === "controller");
+  }
+  const guestsHere = connectedRole === "host" ? (telemetry.guests ?? []).map((guest) => {
+    const may = friendsState.slotPermissions[guest.slot] ?? guest.limits;
+    const controls = !hostOnlyNow && !chromebook && (may ? may.keyboard || may.mouse || may.controller : !watchFirst);
+    return { ...guest, role: controls ? "controller" as const : "viewer" as const };
+  }) : [];
+  const streamNumbers: [string, string][] = !connectedRole ? [] : [
+    ["Ping", livePingMs > 0 ? `${Math.round(livePingMs)} ms` : "—"],
+    ["Bitrate", telemetry.media_bitrate_mbps ? `${telemetry.media_bitrate_mbps.toFixed(1)} Mbps` : "—"],
+    ["Codec", codecFromPipeline(hardware.pipelineLabel) || "—"],
+    ["Path", connectionPathLabel(telemetry.connection_path, telemetry.relayed)],
+    ["Lost", `${(telemetry.peer_packet_loss_pct ?? telemetry.packet_loss_pct).toFixed(1)}%`],
+  ];
+  const showsDrawer = !!voice.room || !!connectedRole;
+  const reached = voiceStats?.people.flatMap((person) => person.rtt_ms === null ? [] : [person.rtt_ms]) ?? [];
+  const dockStatus = connectedRole ? { text: livePingMs > 0 ? `Streaming · ${Math.round(livePingMs)} ms` : "Streaming", good: true }
+    : voice.room ? { text: reached.length ? `Voice · ${Math.round(Math.max(...reached))} ms` : "Voice connected", good: true }
+    : { text: hostingNow ? "Hosting" : "Not connected", good: hostingNow };
+
   const titleBar = (
     <TitleBar
       settingsOpen={settingsOpen}
@@ -1519,9 +1724,10 @@ export function App() {
       status={sessionStatus}
       live={isSessionActive}
       onOpenAppearance={() => {
-        if (view === "streaming") openSettings("customization");
+        if (!shellShown) openSettings("customization");
         else setPage("appearance");
       }}
+      drawer={shellShown && showsDrawer ? { open: drawerOpen, toggle: () => setDrawerOpen(!drawerOpen) } : null}
     />
   );
 
@@ -1535,7 +1741,7 @@ export function App() {
           if (nowSignedIn) void refreshAccount();
         }} />
       )}
-      {social.dropping && <div className="vmax-drop-hint" data-native-video-overlay role="status">Drop to offer it to everyone here</div>}
+      {(social.dropping || roomChat.dropping) && <div className="vmax-drop-hint" data-native-video-overlay role="status">Drop to offer it to everyone here</div>}
       {uiError && (
         <div role="alert" data-native-video-overlay data-stream-controls className="vmax-toast">
           <span>{uiError}</span>
@@ -1642,9 +1848,14 @@ export function App() {
         </aside>
       )}
       </div>}
-      {view === "streaming" ? (
-        <div className="vmax-stream-page flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-black">
-          {canChangeStreamWindow && !streamFullscreen && monitors.length === 0 && (
+      <ContextMenu onOpen={setMenuOpen} />
+      <StreamCard voice={voice} canWatch={canWatch} />
+      {dialog === "switcher" && <QuickSwitcher places={places()} onClose={() => setDialog(null)} />}
+      {dialog === "shortcuts" && <ShortcutsDialog tools={tools} onClose={() => setDialog(null)} />}
+      {view === "streaming" && (
+        <div className={mini ? "vmax-stream-page vmax-mini flex flex-col overflow-hidden bg-black" : "vmax-stream-page flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-black"}
+          style={mini ? miniPlayer.style : undefined} onDoubleClick={mini ? (event) => { if (event.target instanceof HTMLCanvasElement) bigPicture(); } : undefined}>
+          {!mini && canChangeStreamWindow && !streamFullscreen && monitors.length === 0 && (
             <div data-stream-controls>
               {titleBar}
             </div>
@@ -1673,6 +1884,12 @@ export function App() {
             controllerOpacity={config.customization.controllerOpacity}
             controllerSize={config.customization.controllerSize}
             settingsOpen={settingsOpen}
+            mini={mini}
+            onMini={setMini}
+            held={held}
+            volume={streamSilent ? 0 : streamVolume}
+            onVolume={(percent) => { setStreamVolume(percent); setStreamSilent(false); }}
+            onShortcuts={() => setDialog("shortcuts")}
             fullscreen={canChangeStreamWindow ? streamFullscreen : undefined}
             onToggleFullscreen={() => setWindowPreference({ fullscreen: !streamFullscreen })}
             monitors={monitors}
@@ -1685,24 +1902,35 @@ export function App() {
             gameOverlay={gameOverlay} tools={tools} voice={voice}
             onNotice={notify}
           />
+          {mini && <MiniBar player={miniPlayer} name="Watching" silent={streamSilent} onSilent={() => setStreamSilent(!streamSilent)} onOpen={bigPicture} onLeave={() => void handleStop()} />}
         </div>
-      ) : (
+      )}
+      {shellShown && (
         <div className="vmax-shell">
           {titleBar}
-          <div className="vmax-workspace">
+          <div className="vmax-workspace" data-drawer={showsDrawer && drawerOpen}>
           <nav className="vmax-nav" aria-label="Main navigation">
             <button type="button" aria-pressed={page === "home"} onClick={() => { setPage("home"); setMode("join"); }}><Link2 size={20} />Connect</button>
             {canShare && <button type="button" aria-pressed={page === "sessions"} onClick={openSessions}><Radio size={20} />Host{view === "hosting" && <span className="vmax-live-dot" data-live="true" aria-label="live" />}</button>}
             <button type="button" aria-pressed={page === "friends"} onClick={() => { setPage("friends"); setMode("join"); }}><Users size={20} />Friends
               {friendsState.friends.some((friend) => friend.status === "incoming") && <span className="vmax-nav-badge" aria-label="new requests">{friendsState.friends.filter((friend) => friend.status === "incoming").length}</span>}</button>
-            <button type="button" aria-pressed={page === "voice"} onClick={() => setPage("voice")}><Mic size={20} />Voice</button>
+            <button type="button" aria-pressed={page === "voice"} onClick={() => setPage("voice")}><Mic size={20} />Voice
+              {roomChat.unread > 0 && <span className="vmax-nav-badge" data-quiet={roomChat.mentioned === 0} aria-label={roomChat.mentioned > 0 ? "messages name you" : "new messages"}>{roomChat.mentioned || roomChat.unread}</span>}</button>
             <button type="button" aria-pressed={page === "preview"} onClick={() => setPage("preview")}><MonitorPlay size={20} /><span>Stream <span className="vmax-nav-long">Preview</span></span></button>
             <button type="button" aria-pressed={page === "appearance"} onClick={() => setPage("appearance")}><Palette size={20} />Appearance</button>
             {signedIn && friendsState.isAdmin && (
               <button type="button" aria-pressed={page === "admin"} onClick={() => setPage("admin")}><Shield size={20} />Admin</button>
             )}
             <VoiceBar voice={voice} onOpen={() => setPage("voice")} />
+            <button type="button" className="vmax-rail-more" aria-haspopup="menu" aria-label="Join or start something" title="Join or start something" onClick={(event) => openMenu(event, [
+              { label: "Join with a link", icon: <Link2 size={16} />, run: () => { goTo("home"); window.setTimeout(() => document.getElementById("vmax-invite")?.focus()); } },
+              ...voice.room ? [] : voiceItems, ...hostItems,
+              { label: "Quick switcher", icon: <Search size={16} />, keys: "Ctrl+K", run: () => setDialog("switcher") },
+            ])}><Plus size={20} /></button>
           </nav>
+          <SideBar voice={voice} friends={friendsState.friends} tab={page === "voice" ? voiceTab : null} onTab={showVoice} unread={roomChat.unread} mentioned={roomChat.mentioned}
+            onPerson={personMenu} onFriend={(event, friend) => openMenu(event, friendItems(friend), friend.name)} watchers={hostingNow ? activePlayers : null} onHosting={openSessions}
+            sharing={sharing} status={dockStatus} onSettings={() => openSettings()} />
           {view === "hosting" && page === "sessions" ? (
               <HostingDashboard
                 telemetry={telemetry}
@@ -1797,10 +2025,9 @@ export function App() {
                 </section>
               )}
               {page === "voice" && (
-                <VoicePage voice={voice} tools={tools} profile={friendsState.profile} friends={friendsState.friends}
+                <VoicePage voice={voice} stats={voiceStats} chat={roomChat} tab={voice.room ? voiceTab : "stage"} onTab={setVoiceTab} onPerson={personMenu} tools={tools} profile={friendsState.profile} friends={friendsState.friends}
                   guestName={guestName} onGuestName={setGuestName} open={voiceOpen} onOpen={setVoiceOpen}
-                  sharing={canShare ? { on: hostingNow && sharedInVoice, busy: busy || hostStarting, start: shareInVoice, stop: () => void handleStop() } : null}
-                  canWatch={!busy && !isSessionActive} onScan={() => setQrOpen(true)} onCall={callFriend} calling={outgoing !== null} />
+                  sharing={sharing} canWatch={canWatch} onScan={() => setQrOpen(true)} onCall={callFriend} calling={outgoing !== null} />
               )}
               {page === "friends" && (
                 <>
@@ -2106,6 +2333,8 @@ export function App() {
             </section>
           </main>
           )}
+          {showsDrawer && drawerOpen && <RoomDrawer voice={voice} stats={voiceStats} onPerson={personMenu} guests={guestsHere} stream={streamNumbers}
+            onRole={(slot, role) => void chooseRole(slot, role).catch((error) => setUiError(String(error)))} />}
           </div>
         </div>
       )}

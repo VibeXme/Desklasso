@@ -1,21 +1,30 @@
-import { useEffect, useState } from "react";
-import { AudioLines, ChevronDown, Copy, Mic, PhoneCall, ScanLine } from "lucide-react";
+import { useEffect, useState, type MouseEvent } from "react";
+import { AudioLines, ChevronDown, Copy, Hash, LayoutGrid, Maximize, Mic, PhoneCall, ScanLine, Volume2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import type { Friend, Profile } from "../lib/friends";
 import { readInvite, webInvite } from "../lib/inviteLink";
-import { MAX_ROOM, isRoomLink, roomName, sameRoom } from "../lib/voiceRoom";
+import { MAX_ROOM, isRoomLink, roomName, sameRoom, type RoomPerson } from "../lib/voiceRoom";
+import { useSaved } from "../lib/saved";
+import type { Social } from "../lib/useSocial";
 import type { StreamTools } from "../lib/useStreamTools";
 import type { VoiceRoom } from "../lib/useVoiceRoom";
+import { ChatView } from "./ChatView";
 import { SoundDevices } from "./SoundDevices";
 import { Check } from "./TalkKey";
 import { UserAvatar } from "./UserAvatar";
-import { VoiceDetails, VoiceSettings, useVoiceStats } from "./VoiceParts";
+import { VoiceDetails, VoiceSettings, type VoiceStats } from "./VoiceParts";
 import { CallTime, VoiceDock, VoiceStage } from "./VoiceStage";
 
 const PHONE = /Android/i.test(navigator.userAgent);
 
 interface VoicePageProps {
   voice: VoiceRoom;
+  stats: VoiceStats | null;
+  /** The text chat of the voice chat. */
+  chat: Social;
+  tab: "stage" | "chat";
+  onTab: (tab: "stage" | "chat") => void;
+  onPerson: (event: MouseEvent<HTMLElement>, person: RoomPerson | null) => void;
   tools: StreamTools;
   profile: Profile | null;
   friends: Friend[];
@@ -35,14 +44,14 @@ interface VoicePageProps {
   calling: boolean;
 }
 
-export function VoicePage({ voice, tools, profile, friends, guestName, onGuestName, open, onOpen, sharing, canWatch, onScan, onCall, calling }: VoicePageProps) {
+export function VoicePage({ voice, stats, chat, tab, onTab, onPerson, tools, profile, friends, guestName, onGuestName, open, onOpen, sharing, canWatch, onScan, onCall, calling }: VoicePageProps) {
   const { room, busy } = voice;
   const [link, setLink] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [called, setCalled] = useState<string | null>(null);
   useEffect(() => { setNote(null); }, [room === null]);
   const [settings, setSettings] = useState(false);
-  const stats = useVoiceStats(room !== null);
+  const [spotlight, setSpotlight] = useSaved("vmax.spotlight", false);
   const settingsPanel = (
     <div className="vmax-glass-card vmax-voice-panel">
       {!PHONE && <section><h3>Devices</h3><SoundDevices /></section>}
@@ -75,12 +84,21 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
           <h1>Voice chat</h1>
           {room ? <p>{room.people.length + 1} of {MAX_ROOM} people · <CallTime since={voice.since} /></p>
             : <p>Talk any time, with or without a stream. Up to {MAX_ROOM} people, connected directly to each other.</p>}</div>
+        {room && <div className="vmax-chip-row">
+          {tab === "stage" && room.people.some((person) => person.streaming) && (
+            <button type="button" className="vmax-icon-button" aria-pressed={spotlight} aria-label="Make the shared screen big" title={spotlight ? "Same size for everyone" : "Make the shared screen big"} onClick={() => setSpotlight(!spotlight)}>{spotlight ? <LayoutGrid size={16} /> : <Maximize size={16} />}</button>
+          )}
+          <div className="vmax-switch vmax-switch-small" role="group" aria-label="What to show">
+            <button type="button" aria-pressed={tab === "stage"} onClick={() => onTab("stage")}><Volume2 size={15} /> Stage</button>
+            <button type="button" aria-pressed={tab === "chat"} onClick={() => onTab("chat")}><Hash size={15} /> Chat{chat.unread > 0 && ` (${chat.unread})`}</button>
+          </div>
+        </div>}
       </header>
       {voice.error && <p className="vmax-error" role="alert">{voice.error}</p>}
       {note && <p className="vmax-status" role="status">{note}</p>}
 
-      {room ? <>
-        <VoiceStage voice={voice} stats={stats} sharing={!!sharing?.on} canWatch={canWatch} onInvite={copy} />
+      {room && tab === "chat" ? <section className="vmax-social vmax-room-chat" aria-label="Chat"><ChatView social={chat} /></section> : room ? <>
+        <VoiceStage voice={voice} stats={stats} sharing={!!sharing?.on} canWatch={canWatch} spotlight={spotlight} onPerson={onPerson} onInvite={copy} />
         <VoiceDock voice={voice} sharing={sharing} settings={settings} onSettings={() => setSettings(!settings)} />
         {settings && settingsPanel}
         <section className="vmax-glass-card vmax-invite" aria-label="Invite to the voice chat">
@@ -113,7 +131,7 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
         </section>
       )}
 
-      {talking.length > 0 && (
+      {tab === "stage" && talking.length > 0 && (
         <section className="vmax-glass-card" aria-label="Friends in voice">
           <h2 className="vmax-section-label">Friends in voice</h2>
           <div className="vmax-list">{talking.map((friend) => (
@@ -125,7 +143,7 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
           ))}</div>
         </section>
       )}
-      {room && profile && reachable.length > 0 && (
+      {tab === "stage" && room && profile && reachable.length > 0 && (
         <section className="vmax-glass-card" aria-label="Call a friend">
           <h2 className="vmax-section-label">Call a friend</h2>
           <div className="vmax-list">{reachable.map((friend) => (
@@ -145,8 +163,8 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
           {settingsPanel}
         </details>
       )}
-      {room && room.people.length > 0 && (
-        <details className="vmax-disclosure">
+      {tab === "stage" && room && room.people.length > 0 && (
+        <details className="vmax-disclosure vmax-narrow-only">
           <summary>Connection<ChevronDown size={15} /></summary>
           <VoiceDetails stats={stats} nameOf={(id) => { const person = room.people.find((person) => person.id === id); return person ? roomName(person) : `Guest ${id + 1}`; }} />
         </details>

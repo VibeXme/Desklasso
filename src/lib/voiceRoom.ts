@@ -10,7 +10,12 @@ export interface RoomPerson {
   deafened: boolean;
   /** Shares a screen the others may watch. */
   streaming: boolean;
+  /** Their Desklasso has text chat here; versions before 8.5 do not. */
+  chat: boolean;
 }
+
+/** This device in the chat of a voice chat, where the others have numbers below 250. */
+export const ROOM_ME = 250;
 
 export interface RoomView {
   link: string;
@@ -97,11 +102,13 @@ export interface VoiceOptions {
   duck: number;
   /** Short sounds for coming, leaving, muting, sharing and calls. */
   tones: boolean;
+  /** Others in the voice chat see a small picture of a shared screen before they watch it. */
+  previews: boolean;
 }
 
 export const VOICE_KBPS = [32, 64, 96, 128] as const;
 export const VOICE_QUALITY: Record<(typeof VOICE_KBPS)[number], string> = { 32: "Low data", 64: "Standard", 96: "High", 128: "Studio" };
-const FIRST: VoiceOptions = { echo: true, noise: true, gain: true, threshold: null, kbps: 96, duckOn: true, duck: 70, tones: true };
+const FIRST: VoiceOptions = { echo: true, noise: true, gain: true, threshold: null, kbps: 96, duckOn: true, duck: 70, tones: true, previews: true };
 
 /** Saved options, with anything odd put back to normal. */
 export function readVoiceOptions(saved: unknown): VoiceOptions {
@@ -116,5 +123,6 @@ export function readVoiceOptions(saved: unknown): VoiceOptions {
     duckOn: value.duckOn !== false,
     duck: within(value.duck, 50, 85) ?? FIRST.duck,
     tones: value.tones !== false,
+    previews: value.previews !== false,
   };
 }

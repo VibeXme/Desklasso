@@ -19,6 +19,7 @@ import {
   Circle,
   ChevronDown,
   Crosshair,
+  Ellipsis,
   Gamepad2,
   Gauge,
   Command,
@@ -29,16 +30,20 @@ import {
   LogOut,
   Maximize,
   MessageCircle,
+  Mic,
+  MicOff,
   Monitor,
   Minimize,
   MousePointer2,
   MousePointerClick,
   Pencil,
   PictureInPicture2,
+  RefreshCw,
   RotateCw,
   Settings,
   SlidersHorizontal,
   Square,
+  Volume2,
 } from "lucide-react";
 import { ALL_SCREENS, isAllScreens, nextScreen, parseHostScreens, screenLabel, type HostScreens } from "../lib/hostScreens";
 import { onePerMonitor, pointIn, unturn, unturnMotion, type Edges, type Piece } from "../lib/picture";
@@ -67,6 +72,7 @@ import { useStreamHealth } from "../lib/useStreamHealth";
 import { sessionReport } from "../lib/streamHealth";
 import { measureRefreshHz } from "../lib/displayRefresh";
 import { MAX_STREAM_BITRATE_MBPS } from "../config/defaults";
+import { openMenu, type MenuEntry } from "./ContextMenu";
 import { TouchGamepad } from "./TouchGamepad";
 import { VmaXLogo } from "./VmaXLogo";
 import { ControllerEditor } from "./ControllerEditor";
@@ -117,6 +123,15 @@ interface StreamViewerProps {
   controllerOpacity: number;
   controllerSize: number;
   settingsOpen: boolean;
+  /** The picture plays in the corner while other pages of Desklasso are open. */
+  mini: boolean;
+  onMini: (mini: boolean) => void;
+  /** The mouse and keyboard belong to something else in Desklasso right now, like a menu. */
+  held: boolean;
+  /** The stream's loudness here, in percent. */
+  volume: number;
+  onVolume: (percent: number) => void;
+  onShortcuts: () => void;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
   /** Monitors the window covers, in the window's own pixels. Empty while it covers one at most. */
@@ -424,6 +439,12 @@ export function StreamViewer({
   controllerOpacity,
   controllerSize,
   settingsOpen,
+  mini,
+  onMini,
+  held,
+  volume,
+  onVolume,
+  onShortcuts,
   fullscreen,
   onToggleFullscreen,
   monitors = NO_MONITORS,
@@ -673,7 +694,7 @@ export function StreamViewer({
   const [upright, setUpright] = useState(false);
   /** One host screen on each monitor, once the host shows all of them. */
   const [perMonitor, setPerMonitor] = useState(false);
-  const spanning = perMonitor && connected && nativeVideo && isAllScreens(hostScreens);
+  const spanning = perMonitor && !mini && connected && nativeVideo && isAllScreens(hostScreens);
   const spanCount = spanning ? hostScreens?.displays.length ?? 0 : 0;
   useEffect(() => {
     onSpan?.(spanCount);
@@ -704,13 +725,15 @@ export function StreamViewer({
   } | null>(null);
 
   /** Something of Desklasso covers the stream. */
-  const covered = settingsOpen || editingController;
-  const settingsOpenRef = useRef(covered);
-  settingsOpenRef.current = covered;
+  const covered = !mini && (settingsOpen || editingController);
+  const away = covered || held;
+  const settingsOpenRef = useRef(away);
+  settingsOpenRef.current = away;
   // The host decides and enforces this; here it only keeps the mouse and keyboard free.
   const { control } = social;
   const watching = onlyWatches(control);
-  const inputBlocked = covered || (control !== null && !control.keyboard && !control.mouse);
+  const noControl = control !== null && !control.keyboard && !control.mouse;
+  const inputBlocked = away || noControl;
   const { askControl, controlAsked } = social;
   const controlBefore = useRef(control);
   useEffect(() => {
@@ -2070,8 +2093,12 @@ export function StreamViewer({
     pushPointerPosition(canvas, event.clientX, event.clientY);
   };
 
+  /** While the host gets the mouse, its right button opens our own menu only with Ctrl+Shift. */
+  const asksForMenu = (event: { button: number; ctrlKey: boolean; shiftKey: boolean }) => event.button === 2 && event.ctrlKey && event.shiftKey;
+
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     setOverlayVisible(false);
+    if (asksForMenu(event)) return;
     if (pen.take(event)) return;
     if (event.pointerType === "touch") {
       // On a Windows touch-screen PC a tap, like a click, sends Alt+Tab and Win to the host.
@@ -2128,7 +2155,7 @@ export function StreamViewer({
       sourceCapabilities?: { firesTouchEvents?: boolean };
     };
     if (nativeEvent.sourceCapabilities?.firesTouchEvents) return;
-    if (!connected || inputBlocked || event.button < 0 || event.button > 4) return;
+    if (!connected || inputBlocked || event.button < 0 || event.button > 4 || asksForMenu(event)) return;
     event.preventDefault();
     pressedMouse.current.add(event.button);
     sendMouseButton(event.button, true);
@@ -2192,10 +2219,6 @@ export function StreamViewer({
       await captureShortcuts();
     }
   };
-
-  const handleContextMenu = useCallback((event: ReactMouseEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-  }, []);
 
   /** Changes the settings of the game in use. */
   function keepForGame(change: Partial<GameProfile>, name = game) {
@@ -2274,6 +2297,10 @@ export function StreamViewer({
     void invoke("set_stream_upright", { active: !upright }).catch((error) => onNotice(String(error)));
   }
 
+  // Native video on Linux is under the page, where another page would cover it. Android has its own small window.
+  const canShrink = connected && !androidClient && !(linuxClient && nativeVideo);
+  useEffect(() => { if (mini && linuxClient && nativeVideo) onMini(false); }, [mini, linuxClient, nativeVideo, onMini]);
+
   const actions: Action[] = [
     { label: "Take a screenshot", short: "Screenshot", icon: <Camera size={18} className="shrink-0" />, disabled: savingPicture || !hasFirstFrame, run: () => void saveScreenshot() },
     { label: recording ? "Stop recording" : "Record the stream", short: recording ? "Stop recording" : "Record", pressed: recording, icon: recording ? <Square size={17} /> : <Circle size={18} />, run: () => void toggleRecording() },
@@ -2289,6 +2316,11 @@ export function StreamViewer({
     // The Linux player has no way to turn its picture.
     ...linuxClient && nativeVideo ? [] : [{ label: androidClient ? "Turn the phone" : "Rotate the picture", short: turn ? `Rotated ${turn * 90}°` : "Rotate",
       pressed: androidClient ? upright : turn > 0, disabled: spanning, icon: <RotateCw size={18} />, run: rotate }],
+    ...canShrink ? [{ label: "Mini-player: the picture stays in the corner while you use Desklasso", short: "Mini-player", icon: <PictureInPicture2 size={18} />, run: () => {
+      closeOverlay();
+      if (document.pointerLockElement) document.exitPointerLock();
+      onMini(true);
+    } }] : [],
     ...androidClient ? [{ label: "Small window", short: "Small window", icon: <PictureInPicture2 size={18} />, run: () => {
       closeOverlay();
       void invoke("enter_small_window").catch((error) => onNotice(String(error)));
@@ -2493,6 +2525,53 @@ export function StreamViewer({
     ...hostScreens && screensOpen ? [{ label: "Show the host's next screen", short: "Next screen", icon: <Monitor size={19} />, run: () => void chooseScreen(nextScreen(hostScreens)) }] : [],
   ];
 
+  const openPanel = (tab: PanelTab) => {
+    setPanelTab(tab);
+    setOverlayVisible(true);
+  };
+  const streamMenu = (): MenuEntry[] => [
+    { label: "Refresh the picture", icon: <RefreshCw size={16} />, disabled: !connected, run: () => void invoke("request_keyframe", { reason: "asked by the viewer", lastGoodFrameId: null }).then(() => onNotice("Asked the host for a fresh picture."), () => {}) },
+    { label: "Stream volume", icon: <Volume2 size={16} />, slider: { value: volume, max: 200, change: onVolume } },
+    ...voice.room ? [{ label: voice.me.muted ? "Unmute" : "Mute", icon: voice.me.muted ? <MicOff size={16} /> : <Mic size={16} />, keys: "Ctrl+Shift+F9", run: () => voice.setMe({ ...voice.me, muted: !voice.me.muted }) }] : [],
+    ...voice.room || social.me !== null ? [{ label: "Chat and voice", icon: <MessageCircle size={16} />, checked: socialOpen, run: () => setSocialOpen(!socialOpen) }] : [],
+    "line",
+    ...actions.map(({ short, icon, pressed, disabled, run }) => ({ label: short, icon, checked: pressed, disabled, run })),
+    "line",
+    ...hostScreens && screensOpen ? [{ label: "Screen", icon: <Monitor size={16} />, items: [
+      ...hostScreens.displays.map((screen) => ({ label: screenLabel(hostScreens.displays, screen), checked: hostScreens.current === screen.id, run: () => void chooseScreen(screen.id) })),
+      ...hostScreens.can_combine ? [{ label: "All screens", checked: isAllScreens(hostScreens), run: () => void chooseScreen(ALL_SCREENS) }] : [],
+    ] }] : [],
+    { label: "Quality", icon: <Gauge size={16} />, items: [
+      { label: "Frame rate", items: FPS_PICKS.map((fps) => ({ label: fps ? `${fps} FPS` : "Max", checked: fpsLimit === fps, run: () => { keepForGame({ fps }); setFpsLimit(fps); } })) },
+      { label: "Bitrate cap", items: BITRATE_PICKS.map((mbps) => ({ label: mbps >= MAX_STREAM_BITRATE_MBPS ? "Host’s limit" : `${mbps} Mbps`, checked: bitrateLimit === mbps, run: () => void chooseBitrate(mbps) })) },
+    ] },
+    { label: "Advanced", icon: <SlidersHorizontal size={16} />, items: [
+      ...panelTabs.map((tab) => ({ label: tab.label, run: () => openPanel(tab.id) })),
+      "line",
+      { label: "Lock mouse", checked: pointerLocked, disabled: noControl, run: () => void handleTogglePointerLock() },
+      ...shortcutCaptureClient ? [{ label: "Send system shortcuts to host", checked: keyboardCapture, disabled: noControl, run: () => void toggleKeyboardCapture() }] : [],
+      { label: "Stall recovery", checked: recoverStalls, run: () => setRecoverStalls(!recoverStalls) },
+      { label: "Reconnect controller", disabled: gamepadPort === null, run: () => void invoke("reconnect_stream_gamepad").catch((error) => onNotice(String(error))) },
+    ] },
+    ...watching ? [{ label: controlAsked ? "Asked the host" : "Request control", icon: <MousePointerClick size={16} />, disabled: controlAsked, run: () => void askControl() }] : [],
+    "line",
+    { label: "Shortcut keys", icon: <Keyboard size={16} />, run: onShortcuts },
+    { label: "Settings", icon: <Settings size={16} />, run: onOpenSettings },
+    { label: "Disconnect", icon: <LogOut size={16} />, danger: true, run: onDisconnect },
+  ];
+  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    // Something inside has its own use for the right button.
+    if (event.defaultPrevented) return;
+    const onPicture = event.target === canvasRef.current;
+    // A long touch is a right click for the host.
+    if (onPicture && ((event.nativeEvent as PointerEvent).pointerType === "touch" || !(noControl || held || !connected || (event.ctrlKey && event.shiftKey)))) {
+      event.preventDefault();
+      return;
+    }
+    if (document.pointerLockElement) document.exitPointerLock();
+    openMenu(event, streamMenu());
+  };
+
   // Over several monitors, the controls stay on the main one.
   const main = spanning && monitors.length > 1 ? monitors[0] : null;
   const mainMonitor = main ? {
@@ -2507,7 +2586,7 @@ export function StreamViewer({
   } as const;
 
   return (
-    <div style={mainMonitor} className="vmax-stream relative w-full min-w-0 min-h-0 flex-1 overflow-hidden bg-black flex flex-col select-none">
+    <div style={mainMonitor} onContextMenu={handleContextMenu} className="vmax-stream relative w-full min-w-0 min-h-0 flex-1 overflow-hidden bg-black flex flex-col select-none">
       <div className="relative flex-1 min-w-0 min-h-0 [container-type:size]">
         <canvas
           id="stream-canvas"
@@ -2531,7 +2610,6 @@ export function StreamViewer({
             if (event.pointerType === "touch") desktopTouch.end(event, true);
           }}
           onWheel={handleCanvasWheel}
-          onContextMenu={handleContextMenu}
           aria-label="Remote stream video canvas"
           className={`w-full h-full max-w-full max-h-full ${pictureFit === "stretch" ? "object-fill" : "object-contain"} block touch-none outline-none ${nativeVideo ? "opacity-0" : ""} ${hideCursor ? "cursor-none" : "cursor-default"}`}
         />
@@ -2951,7 +3029,7 @@ export function StreamViewer({
             </section>
             </>}
 
-            {panelTab === "controls" && inputBlocked && !covered && (
+            {panelTab === "controls" && noControl && (
               <section className="stream-panel-section"><p className="vmax-status">{watching ? "You can only watch until the host gives you control." : "The host lets you use a controller, not the keyboard and mouse."}</p></section>
             )}
             {panelTab === "controls" && !watching && touchFirst && (
@@ -3079,6 +3157,7 @@ export function StreamViewer({
             </div>
             <div className="stream-panel-foot">
               <button type="button" className="vmax-icon-button" aria-label="Open settings" title="Settings" onClick={onOpenSettings}><Settings size={16} /></button>
+              <button type="button" className="vmax-icon-button" aria-haspopup="menu" aria-label="More options" title="More options" onClick={(event) => openMenu(event, streamMenu())}><Ellipsis size={16} /></button>
               <button type="button" className="vmax-secondary vmax-danger-button" data-danger aria-label="Disconnect" onClick={onDisconnect}><LogOut size={15} /> Disconnect</button>
             </div>
           </div>
