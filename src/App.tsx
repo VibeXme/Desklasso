@@ -1241,6 +1241,20 @@ export function App() {
     const unlisten = listen("vmax://wake-request", () => onWakeRequest.current());
     return () => { void unlisten.then((stop) => stop()).catch(() => {}); };
   }, []);
+  // The tray icon's menu.
+  const onTrayToggle = useRef<() => void>(() => {});
+  onTrayToggle.current = () => {
+    if (busy) return;
+    if (hostingNow || hostStarting) void handleStop();
+    else if (isSessionActive) setUiError("Leave the stream you are watching before hosting.");
+    else void handleStartHost();
+  };
+  useEffect(() => {
+    if (!hasTauriRuntime()) return;
+    const toggle = listen("vmax://toggle-host", () => onTrayToggle.current());
+    const failed = listen<string>("vmax://tray-error", ({ payload }) => setUiError(payload));
+    return () => { for (const unlisten of [toggle, failed]) void unlisten.then((stop) => stop()).catch(() => {}); };
+  }, []);
   // The guest left: stop hosting after a grace period that covers a quick reconnect.
   useEffect(() => {
     const session = wakeSession.current;

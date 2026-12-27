@@ -765,10 +765,6 @@ struct StoredIdentity {
     private_key: Vec<u8>,
 }
 
-pub(crate) fn identity_fingerprint(path: PathBuf) -> Result<String, NetworkError> {
-    Ok(load_identity(Some(path))?.fingerprint_hex)
-}
-
 fn load_identity(path: Option<PathBuf>) -> Result<EphemeralIdentity, NetworkError> {
     let Some(path) = path else {
         return generate_ephemeral_identity();

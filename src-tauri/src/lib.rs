@@ -37,7 +37,6 @@ pub mod haptics;
 pub mod identity;
 pub mod input;
 pub mod internet;
-pub mod invite;
 pub mod jitter_buffer;
 pub mod nat_mobility;
 
@@ -570,7 +569,6 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             open_link(&handle, url.as_str());
         }
     }
-    presence::start(handle);
     // Not under `tauri dev`, which would start the development copy with the system.
     #[cfg(desktop)]
     if !cfg!(debug_assertions) {
@@ -606,28 +604,30 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 "toggle_host" => {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(error) = presence::tray_toggle(app.clone()).await {
+                        // Starting shows the window, where a failed start is explained.
+                        let hosting = commands::get_network_snapshot(app.state()).await.is_ok_and(|now| {
+                            now.role == Some(network::SessionRole::Host)
+                                && !matches!(now.phase, network::ConnectionPhase::Idle | network::ConnectionPhase::Disconnected | network::ConnectionPhase::Failed)
+                        });
+                        if !hosting {
                             show(&app);
-                            let _ = app.emit("vmax://cloud-error", error);
                         }
-                        let _ = app.emit("vmax://cloud-updated", ());
+                        // The settings to host with are the window's, so it does the work.
+                        let _ = app.emit("vmax://toggle-host", ());
                     });
                 }
                 "copy_invite" => {
                     use tauri_plugin_clipboard_manager::ClipboardExt;
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        let result =
-                            presence::create_invite_token(app.clone())
-                                .await
-                                .and_then(|link| {
-                                    // The same web form as webInvite in src/lib/inviteLink.ts.
-                                    let link = link.replacen("vmax://join/", "https://vibexme.github.io/Desklasso/join.html#", 1);
-                                    app.clipboard().write_text(link).map_err(|e| e.to_string())
-                                });
+                        let result = commands::live_invite(app.state()).await.and_then(|link| {
+                            // The same web form as webInvite in src/lib/inviteLink.ts.
+                            let link = link.replacen("vmax://join/", "https://vibexme.github.io/Desklasso/join.html#", 1);
+                            app.clipboard().write_text(link).map_err(|e| e.to_string())
+                        });
                         if let Err(error) = result {
                             show(&app);
-                            let _ = app.emit("vmax://cloud-error", error);
+                            let _ = app.emit("vmax://tray-error", error);
                         }
                     });
                 }
@@ -773,7 +773,7 @@ pub fn run() {
 
     // Both the `ring` and `aws-lc-rs` rustls features are enabled transitively,
     // so rustls cannot choose a provider itself. Install `ring` once before any
-    // TLS/reqwest client is built (including `PresenceState::default()` below).
+    // TLS/reqwest client is built.
     signaling::ensure_rustls_provider();
 
     // Install crash logging for both Rust panics AND native Windows exceptions (access violations, etc.)
@@ -851,18 +851,6 @@ pub fn run() {
             commands::account_load_settings,
             presence::identity_summary,
             presence::take_deep_link,
-            presence::cloud_project_url,
-            presence::cloud_configure,
-            presence::cloud_sign_in,
-            presence::cloud_sign_out,
-            presence::cloud_profile,
-            presence::cloud_snapshot,
-            presence::cloud_friend,
-            presence::cloud_search,
-            presence::cloud_host_available,
-            presence::create_invite_token,
-            presence::cloud_connect,
-            presence::cloud_decide,
             autostart_enabled,
             set_autostart,
             run_as_admin_enabled,
