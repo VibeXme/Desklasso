@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc='Desklasso: free remote desktop and game streaming: host or view a PC from Linux, Windows or Android'
 arch=('x86_64')
 url='https://vibexme.github.io/Desklasso/'
-license=('LicenseRef-Desklasso')
+license=('GPL-3.0-only')
 # Its names up to 8.1.
 provides=('desklasso' 'vmax')
 conflicts=('desklasso' 'vmax' 'vmax-bin')
@@ -27,5 +27,4 @@ sha256sums=('SKIP')
 package() {
   bsdtar -xf data.tar.gz -C "$pkgdir"
   # The updater only knows apt and dnf; pacman users update by rebuilding this package.
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/licenses/$pkgname/LICENSE" <<< 'Free to use, not open source: https://github.com/VibeXme/Desklasso/blob/main/LICENSE.md'
 }

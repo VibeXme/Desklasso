@@ -6,7 +6,7 @@ Desklasso works with **no setup at all**: install, press Host, send the invite, 
 |---|---|---|---|
 | 1. Free relay account | Host only | Recommended for long distances | Free, no card |
 | 2. Account sync (sign in) | Anyone | Optional | Free |
-| 3. Google sign-in | Developer, once | Optional | Free |
+| 3. Accounts for your own build | Developers | Optional | Free |
 | 4. Self-hosted relay | Host only | Optional | Free VPS |
 | 5. Cloudflare TURN | Host only | Optional | Needs a card on file |
 
@@ -37,38 +37,43 @@ Desklasso tries these in order and uses the first one that answers. One hour of 
 
 ## 2. Account sync (keeps relay keys on all your PCs)
 
-**One-time setup on each PC (until this is built into a release):**
-1. Open https://console.firebase.google.com → project **vmax-sync** → ⚙ Project settings → General.
-2. Copy **Web API Key**.
-3. Open `%LOCALAPPDATA%\com.vmax.app\firebase.config.json` in Notepad. Replace `PASTE_WEB_API_KEY_HERE` with the key and save.
-4. Restart Desklasso.
+The official app has accounts built in.
 
-**Use it:**
-1. Open Settings → Account.
+1. Open Settings → Account and **Create account**, **Sign in** or **Sign in with Google**.
 2. Type a **Sync PIN** of 6 or more characters. Pick one you'll remember: it can't be recovered.
-3. **Create account**, or **Sign in**, or **Sign in with Google** (once part 3 is done).
-4. On the first PC, add your relay keys (part 1), then press **Upload**.
-5. On every other PC, type the same PIN and sign in. Your relay keys come over automatically.
+3. On the first PC, add your relay keys (part 1), then press **Upload**.
+4. On every other PC, sign in and type the same PIN. Your relay keys come over automatically.
 
 Firebase only ever stores your keys encrypted with your PIN.
 
 ---
 
-## 3. Google sign-in (already done for project vmax-sync)
+## 3. Accounts for your own build
 
-Already set up:
-- Desktop OAuth client **VmaX desktop** created; its Client ID is already in your local `firebase.config.json`.
-- Audience is External and In production, so any Google account can sign in.
-- The client ID is safelisted in Firebase → Google provider.
+### Accounts on your own Firebase project
 
-Left for you, once:
-1. Paste the client's **Client secret** into `googleClientSecret` in `%LOCALAPPDATA%\com.vmax.app\firebase.config.json`. Google says this secret is not confidential for desktop apps.
-   - If you closed the dialog without copying it, open https://console.cloud.google.com/auth/clients?project=vmax-sync → VmaX desktop → **Add secret**.
-2. Restart Desklasso.
+A build from source has no accounts until you connect a Firebase project of your own. The free plan is enough.
 
-To recreate it in another project: Google Cloud → Google Auth Platform → Clients → Create client → **Desktop app**. Then safelist the Client ID in Firebase → Authentication → Sign-in method → Google.
+1. In the [Firebase console](https://console.firebase.google.com), create a project. Under **Authentication → Sign-in method**, turn on **Email/Password**.
+2. Create a **Firestore** database. Publish the rules before anyone signs in: `cd firebase && npx firebase-tools@13 deploy --only firestore:rules --project YOUR_PROJECT_ID`.
+3. In **Project settings → General**, copy the **Web API key** and the **Project ID**.
+4. Give them to the app in one of two ways:
+   - **For your own PC:** copy `firebase.config.example.json` to `%LOCALAPPDATA%\com.vmax.app\firebase.config.json` (Linux: `~/.local/share/com.vmax.app/`), fill it in and restart Desklasso.
+   - **For a build you share:** copy `.env.example` to `.env` and fill in the `VMAX_FIREBASE_*` lines. Then load it before you build:
 
-**For a public release:** put the same values in the build environment instead (`VMAX_FIREBASE_API_KEY`, `VMAX_FIREBASE_PROJECT_ID`, `VMAX_GOOGLE_CLIENT_ID`, `VMAX_GOOGLE_CLIENT_SECRET`; see `.env.example`). Never commit them. Every user then gets sign-in with no file to edit.
+```powershell
+Get-Content .env | Where-Object { $_ -match '^(VMAX_\w+)=(.+)$' } | ForEach-Object { Set-Item "env:$($Matches[1])" $Matches[2] }
+```
+
+### Google sign-in
+
+The simplest way is a desktop client:
+
+1. Google Cloud → Google Auth Platform → Clients → Create client → **Desktop app**.
+2. Put its ID and secret in `VMAX_GOOGLE_CLIENT_ID` and `VMAX_GOOGLE_CLIENT_SECRET`, or in `firebase.config.json`.
+3. In Firebase → Authentication → Sign-in method → **Google**, add the client ID to the safelist.
+
+Android can't use a desktop client. It needs Firebase's web client (`VMAX_GOOGLE_WEB_CLIENT_ID`) and, for now, only works with the official app's own return page.
 
 ---
 

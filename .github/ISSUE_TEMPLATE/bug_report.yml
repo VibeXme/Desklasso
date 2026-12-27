@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in Desklasso doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problem?** Don't post it here. Follow [SECURITY.md](https://github.com/VibeXme/Desklasso/blob/main/SECURITY.md).
+        Never paste an invite link, a relay key or a password.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: Include the steps that lead to it.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Desklasso version, placeholder: 8.3.1 }
+    validations: { required: true }
+  - type: dropdown
+    id: side
+    attributes:
+      label: Where does it happen?
+      options: [Host, Viewer, Both, Not sure]
+    validations: { required: true }
+  - type: input
+    id: os
+    attributes: { label: Operating system on both sides, placeholder: "Host: Windows 11 24H2. Viewer: Android 15" }
+    validations: { required: true }
+  - type: input
+    id: gpu
+    attributes: { label: Graphics card and driver version, placeholder: "NVIDIA RTX 3050, 581.42" }
+    validations: { required: true }
+  - type: input
+    id: network
+    attributes: { label: Network, placeholder: "Same Wi-Fi / internet, Direct or Relay in the overlay" }
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics
+      description: Press **Copy diagnostics** in Desklasso and paste it here. It removes names, addresses and invites, but read it before you post it.
+      render: text

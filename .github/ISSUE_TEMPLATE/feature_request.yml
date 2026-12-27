@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest something Desklasso should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      placeholder: The situation in which Desklasso falls short.
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations: { required: true }
+  - type: input
+    id: devices
+    attributes:
+      label: Which devices would you use it on?

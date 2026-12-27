@@ -11,7 +11,7 @@ Buy a **code-signing certificate** from a CA such as DigiCert, Sectigo, SSL.com 
 - **Organization Validation (OV)** shows your verified name as the publisher. It works with Secure Boot and UAC. SmartScreen ("Windows protected your PC") trust builds up over downloads.
 - **Extended Validation (EV)** also shows your name and usually gets SmartScreen trust immediately.
 - Since June 2023, CA/Browser Forum rules require the private key to live in FIPS 140-2 Level 2 (or Common Criteria) hardware or a cloud HSM. Most CAs now sell a hardware token or a cloud signing service. Pick one that lets you export a `.pfx` (password-protected) **or** exposes a signing tool that `signtool.exe` can call.
-- Desklasso is source-available but not open source, so free open-source signing programs do not apply. SignPath Foundation, for example, requires an [OSI-approved licence for every component](https://signpath.org/terms). Changing the licence is a decision for the owner; a paid SignPath account works with the licence as it is.
+- Desklasso is open source (GPL-3.0), so it can apply to free signing programs for open source, such as SignPath Foundation. It requires an [OSI-approved licence for every component](https://signpath.org/terms), so check the bundled parts first.
 - Shop around and confirm identity requirements (business registration, phone/video verification) with the CA before paying.
 
 Signing fixes **"Unknown publisher"**. SmartScreen's separate "Windows protected your PC" prompt depends on reputation; an EV certificate or steady download volume clears it faster.

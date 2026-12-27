@@ -97,4 +97,4 @@ See [PRIVACY.md](PRIVACY.md) for what each of them receives.
 
 ## Reporting a problem
 
-Please don't open a public issue for a security problem. Write to the address in [PRIVACY.md](PRIVACY.md).
+Please don't open a public issue for a security problem. [SECURITY.md](SECURITY.md) says how to report it privately.

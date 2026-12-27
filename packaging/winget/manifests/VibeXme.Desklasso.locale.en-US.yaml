@@ -8,8 +8,8 @@ PublisherSupportUrl: https://github.com/VibeXme/Desklasso/issues
 PrivacyUrl: https://github.com/VibeXme/Desklasso/blob/main/PRIVACY.md
 PackageName: Desklasso
 PackageUrl: https://vibexme.github.io/Desklasso/
-License: Proprietary (free to use)
-LicenseUrl: https://github.com/VibeXme/Desklasso/blob/main/LICENSE.md
+License: GPL-3.0-only
+LicenseUrl: https://github.com/VibeXme/Desklasso/blob/main/LICENSE
 Copyright: Copyright (c) 2026 VibeXme
 ShortDescription: Free remote desktop and PC game streaming, directly between two devices.
 Moniker: desklasso
