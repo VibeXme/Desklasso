@@ -23,6 +23,7 @@ export const SCANCODES = {
 
 const INPUT = 3;
 const CONTROL = 4;
+const SOCIAL = 8;
 const HEAD = 18;
 
 let seq = 0;
@@ -117,11 +118,27 @@ export function control(message) {
   return bytes;
 }
 
-/** What the host sent: a control message, a rumble, or null for things a browser has no use for. */
+export const HOST = 0xfe;
+export const EVERYONE = 0xff;
+
+/** A message of the room (see social.rs): chat, who is here, asking for control. The host fills in who sent it. */
+export function social(to, message) {
+  const json = new TextEncoder().encode(JSON.stringify(message));
+  const bytes = new Uint8Array(4 + json.length);
+  bytes.set([SOCIAL, 0, to, 0]);
+  bytes.set(json, 4);
+  return bytes;
+}
+
+/** What the host sent: a control message, a rumble, a message of the room, or null for things a browser has no use for. */
 export function read(buffer) {
   const bytes = new Uint8Array(buffer);
   if (bytes[0] === CONTROL) return JSON.parse(new TextDecoder().decode(bytes.subarray(1)));
   if (bytes[0] === 6 && bytes.length === 4) return { type: "rumble", large: bytes[1] / 255, small: bytes[2] / 255 };
+  // Kept in its own field, so another guest's message can never pass for one of the host's.
+  if (bytes[0] === SOCIAL && bytes[3] === 0 && bytes.length > 4) {
+    return { type: "social", from: bytes[1], message: JSON.parse(new TextDecoder().decode(bytes.subarray(4))) };
+  }
   return null;
 }
 

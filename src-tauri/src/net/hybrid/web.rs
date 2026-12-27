@@ -431,6 +431,19 @@ mod tests {
                     if inputs < 200 { println!("slot {slot}: {:?}", packet.event); }
                 }
                 Some(NetworkEvent::PlayerPresence(presence)) => println!("{presence:?} {:?}", room.guests()),
+                // As the app does for guests that watch first, and with a yes to the question.
+                Some(NetworkEvent::Social(bytes)) => {
+                    use crate::social::{Body, EVERYONE, SocialMessage, decode, message};
+                    let Some((from, _, Body::Message(said))) = decode(&bytes) else { continue };
+                    println!("{from}: {said:?}");
+                    let answer = match said {
+                        SocialMessage::Roster { .. } => message(0, &SocialMessage::Control { keyboard: false, mouse: false, controller: false }),
+                        SocialMessage::AskControl => message(from, &SocialMessage::Control { keyboard: false, mouse: true, controller: true }),
+                        SocialMessage::Chat { text } => message(EVERYONE, &SocialMessage::Chat { text: format!("You said {text}") }),
+                        _ => continue,
+                    };
+                    room.state.send_social(&answer);
+                }
                 Some(NetworkEvent::JoinRequest { pin }) => { println!("asked with {pin:?}"); room.state.answer_join(true); }
                 None => break,
                 _ => {}

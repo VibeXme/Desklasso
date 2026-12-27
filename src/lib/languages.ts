@@ -106,6 +106,7 @@ export const TEXTS: Record<string, readonly [string, string, string, string, str
   "The link joins at once. The code asks you first.": ["El enlace entra al momento. El código te pregunta antes.", "O link entra na hora. O código pergunta a você antes.", "Le lien entre aussitôt. Le code vous demande d’abord.", "Der Link tritt sofort bei. Der Code fragt dich zuerst.", "लिंक से तुरंत जुड़ते हैं। कोड पहले आपसे पूछता है।"],
   "Copy invite link": ["Copiar enlace de invitación", "Copiar link de convite", "Copier le lien d’invitation", "Einladungslink kopieren", "न्योते का लिंक कॉपी करें"],
   "Code copied": ["Código copiado", "Código copiado", "Code copié", "Code kopiert", "कोड कॉपी हो गया"],
+  "One-time link, or join in a browser": ["Enlace de un solo uso, o entrar desde el navegador", "Link de uso único, ou entrar pelo navegador", "Lien à usage unique, ou rejoindre dans un navigateur", "Einmal-Link oder im Browser beitreten", "एक बार का लिंक, या ब्राउज़र में जुड़ें"],
   "One-time link": ["Enlace de un solo uso", "Link de uso único", "Lien à usage unique", "Einmal-Link", "एक बार का लिंक"],
   "They can only watch.": ["Solo puede mirar.", "Só pode assistir.", "Il peut seulement regarder.", "Nur Zusehen ist möglich.", "वे सिर्फ़ देख सकते हैं।"],
   "Expires after": ["Caduca en", "Expira em", "Expire après", "Läuft ab nach", "इसके बाद खत्म"],

@@ -5,23 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark">
-<title>Desklasso</title>
+<title>Join in your browser | Desklasso</title>
+<meta property="og:title" content="You're invited to a Desklasso stream">
+<meta property="og:description" content="Watch and play in your browser. Nothing to install.">
 <style>
 * { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; overflow: hidden; background: #000; color: #eee; font: 14px/1.5 system-ui, sans-serif; overscroll-behavior: none; }
+html, body { height: 100%; overflow: hidden; background: #000; color: #eee; font: 15px/1.5 system-ui, sans-serif; overscroll-behavior: none; }
 [hidden] { display: none !important; }
 button, input { font: inherit; color: inherit; background: #111; border: 1px solid #555; border-radius: 4px; padding: 8px 14px; }
 button { cursor: pointer; }
 button:hover { background: #222; }
+button:disabled { opacity: .55; cursor: default; }
 button[aria-pressed=true] { background: #eee; color: #000; }
 :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-#start { height: 100%; display: grid; place-content: center; padding: 24px; }
-#start form { display: grid; gap: 14px; width: min(20rem, 85vw); }
-#start h1 { font-size: 18px; font-weight: 600; }
+#start { height: 100%; overflow: auto; display: grid; place-content: safe center; padding: 24px; background: #0b161b; }
+#start form { display: grid; gap: 14px; width: min(22rem, 85vw); }
+#start h1 { font-size: 26px; line-height: 1.2; font-weight: 700; }
+#start .brand { color: #19dceb; font-weight: 600; }
 #start label { display: grid; gap: 4px; color: #aaa; }
 #start input { color: #fff; width: 100%; font-size: 16px; }
-#start button { background: #eee; color: #000; }
-#start button:disabled { opacity: .5; cursor: default; }
+#start button { min-height: 46px; background: #19dceb; border-color: #19dceb; color: #04191d; font-weight: 600; }
 #note { min-height: 3em; color: #bbb; overflow-wrap: anywhere; }
 #pin { font: 600 28px/1 ui-monospace, Consolas, monospace; letter-spacing: .15em; }
 #stage { position: fixed; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -29,15 +32,28 @@ button[aria-pressed=true] { background: #eee; color: #000; }
 #handle { position: fixed; top: env(safe-area-inset-top); left: 50%; translate: -50% 0; width: 56px; height: 26px; padding: 0; border-top: 0; border-radius: 0 0 6px 6px; background: #111c; opacity: .45; line-height: 1; }
 #hud { position: fixed; top: calc(32px + env(safe-area-inset-top)); left: 50%; translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; width: max-content; max-width: 96vw; padding: 6px; background: #000d; border: 1px solid #444; border-radius: 6px; font-size: 13px; }
 #hud button { padding: 6px 10px; }
-#stats { align-self: center; padding: 0 6px; font: 12px ui-monospace, Consolas, monospace; color: #ccc; text-align: center; }
+#stats { border: 0; background: none; padding: 0 6px; font: 12px ui-monospace, Consolas, monospace; color: #ccc; text-align: center; }
+#rights { flex-basis: 100%; text-align: center; color: #ccc; }
+#hint { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); translate: -50% 0; width: max-content; max-width: min(30rem, 92vw); padding: 10px 14px; background: #000d; border: 1px solid #444; border-radius: 8px; text-align: center; overflow-wrap: anywhere; pointer-events: none; }
+#chat { position: fixed; right: 8px; bottom: calc(12px + env(safe-area-inset-bottom)); display: grid; gap: 8px; width: min(20rem, calc(100vw - 16px)); padding: 10px; background: #000e; border: 1px solid #444; border-radius: 8px; }
+#lines { height: min(38vh, 16rem); overflow-y: auto; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; touch-action: pan-y; }
+#lines b { color: #19dceb; }
+#chat form { display: flex; gap: 6px; }
+#line { flex: 1; min-width: 0; font-size: 16px; }
 #typing { position: fixed; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
-#pad { position: fixed; inset: 0; pointer-events: none; }
+#pad { --middle: 16px; position: fixed; inset: 0; pointer-events: none; }
 #pad > * { position: absolute; pointer-events: auto; touch-action: none; background: #2226; border-color: #aaa8; opacity: .8; }
 #pad .on { background: #eee; color: #000; }
 #pad button { width: 52px; height: 52px; padding: 0; border-radius: 50%; }
 #pad .wide { width: 64px; height: 38px; border-radius: 6px; }
 #pad .stick { width: 124px; height: 124px; border: 1px solid #aaa8; border-radius: 50%; }
 #pad .stick i { position: absolute; left: 37px; top: 37px; width: 50px; height: 50px; border-radius: 50%; background: #ccc8; }
+/* The keyboard on the screen covers the lower half, and the bar on top wins when both are open. */
+@media (pointer: coarse) { #chat { top: calc(32px + env(safe-area-inset-top)); bottom: auto; } }
+#handle, #hud { z-index: 1; }
+/* Upright, the sticks leave no room between them, and a hint would cover them. */
+@media (max-width: 440px) { #pad { --middle: 318px; } }
+@media (pointer: coarse) { #hint { top: 30%; bottom: auto; } }
 /* A phone on its side. */
 @media (max-height: 440px) { #pad { zoom: .84; } }
 </style>
@@ -45,8 +61,9 @@ button[aria-pressed=true] { background: #eee; color: #000; }
 <body>
 <main id="start">
   <form id="join">
-    <h1>Desklasso</h1>
-    <p>You will see the host's screen. What you click, type and play goes to their computer.</p>
+    <p class="brand">Desklasso</p>
+    <h1>Join in your browser</h1>
+    <p>You'll see the screen of the person who sent you this link. They decide whether you can use a controller, mouse or keyboard. Only join people you know.</p>
     <label>Your name<input id="name" maxlength="40" autocomplete="nickname"></label>
     <button id="go">Join</button>
     <div role="status"><p id="pin" hidden></p><p id="note"></p></div>
@@ -57,16 +74,24 @@ button[aria-pressed=true] { background: #eee; color: #000; }
   <audio id="audio" autoplay></audio>
   <div id="pad" hidden></div>
   <input id="typing" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type on the host" tabindex="-1">
+  <div id="hint" role="status" hidden></div>
+  <section id="chat" aria-label="Chat" hidden>
+    <div id="lines" role="log" tabindex="0" aria-label="Messages"></div>
+    <form id="say"><input id="line" maxlength="1000" autocomplete="off" aria-label="Message" placeholder="Message everyone"><button>Send</button></form>
+  </section>
   <button id="handle" aria-label="Show or hide the controls" aria-expanded="false">&#8943;</button>
   <div id="hud" hidden>
-    <span id="stats" role="status">-</span>
+    <button id="stats" aria-pressed="false" aria-label="Connection details">-</button>
+    <button id="ask" hidden>Ask for control</button>
     <button id="lock" aria-pressed="false">Lock mouse</button>
     <button id="touch" aria-pressed="true">Touch mouse</button>
     <button id="gamepad" aria-pressed="false">Touch gamepad</button>
     <button id="keys">Keyboard</button>
+    <button id="talk" aria-pressed="false" hidden>Chat</button>
     <button id="mute" aria-pressed="false">Mute</button>
     <button id="full">Fullscreen</button>
     <button id="leave">Leave</button>
+    <span id="rights" hidden></span>
   </div>
 </div>
 <script type="module" src="viewer.js"></script>

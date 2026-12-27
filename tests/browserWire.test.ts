@@ -48,3 +48,11 @@ test("control messages and rumble are read", () => {
   assert.deepEqual(wire.read(new Uint8Array([6, 255, 0, 0]).buffer), { type: "rumble", large: 1, small: 0 });
   assert.equal(wire.read(new Uint8Array([8, 1]).buffer), null);
 });
+
+test("room messages have the app's layout, and a guest can't pass for the host", () => {
+  const sent = wire.social(wire.HOST, { type: "ask_control" });
+  assert.deepEqual([...sent.slice(0, 4)], [8, 0, 0xfe, 0]);
+  const passedOn = wire.social(wire.EVERYONE, { type: "disconnect", reason: "bye" });
+  passedOn[1] = 2;
+  assert.deepEqual(wire.read(passedOn.buffer), { type: "social", from: 2, message: { type: "disconnect", reason: "bye" } });
+});

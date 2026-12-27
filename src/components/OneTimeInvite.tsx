@@ -43,7 +43,7 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
 
   return (
     <details className="vmax-disclosure vmax-one-time">
-      <summary>One-time link<ChevronDown size={15} /></summary>
+      <summary>One-time link, or join in a browser<ChevronDown size={15} /></summary>
       <div className="vmax-form">
         <div className="vmax-chip-row" role="group" aria-label="Where the link opens">
           {([[false, "Desklasso app"], [true, "Browser (no install)"]] as const).map(([value, label]) => (
@@ -51,7 +51,7 @@ export function OneTimeInvite({ start }: { start: GuestPermissions }) {
               onClick={() => { setLink(null); setNote(""); setBrowser(value); }}>{label}</button>
           ))}
         </div>
-        {browser && <p className="vmax-status">Works on iPhone, iPad and Mac too. While they watch, everyone gets H.264. Picture and input go directly to them; only the page itself comes through Cloudflare.</p>}
+        {browser && <p className="vmax-status">Works on iPhone, iPad and Mac too. They can chat and ask you for control. While they watch, everyone gets H.264. Picture and input go directly to them; only the page itself comes through Cloudflare.</p>}
         <div className="vmax-chip-row" role="group" aria-label="What this guest can use">
           {DEVICES.map(([device, label]) => (
             <button key={device} type="button" className="vmax-secondary" aria-pressed={limits[device]}

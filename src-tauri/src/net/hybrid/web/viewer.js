@@ -5,8 +5,15 @@ const $ = (id) => document.getElementById(id);
 const video = $("video"), audio = $("audio"), stage = $("stage"), hud = $("hud");
 const touchFirst = matchMedia("(pointer: coarse)").matches;
 const secret = location.hash.slice(1);
-// The link works for one person. This is how the host knows the same one comes back.
-const viewer = sessionStorage.viewer ??= crypto.randomUUID();
+/** Private windows and strict settings can refuse storage. The page works without it. */
+const memory = {
+  get(name) { try { return localStorage.getItem(name); } catch { return null; } },
+  set(name, value) { try { localStorage.setItem(name, value); } catch { /* Asked again next time. */ } },
+};
+// The link works for one person. This is how the host knows the same one comes back, also when
+// they closed the tab and opened the link again.
+const viewer = memory.get("viewer") ?? crypto.randomUUID();
+memory.set("viewer", viewer);
 const HIDE_AFTER = 3000;
 const TRIES = 5;
 // The host sends something five times a second.
@@ -38,7 +45,8 @@ function say(text, pin = "") {
 function showStart(text) {
   stage.hidden = true;
   $("start").hidden = false;
-  $("go").disabled = false;
+  $("go").disabled = !secret;
+  $("go").textContent = text ? "Join again" : "Join";
   say(text);
 }
 
@@ -56,14 +64,14 @@ function gathered(pc) {
 function askHost(sdp) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(`wss://${location.host}/join`.replace("wss:", location.protocol === "https:" ? "wss:" : "ws:"));
-    socket.onopen = () => socket.send(JSON.stringify({ key: secret, viewer, sdp }));
+    socket.onopen = () => { say("Reached the host. Joining…"); socket.send(JSON.stringify({ key: secret, viewer, sdp })); };
     socket.onmessage = ({ data }) => {
       const reply = JSON.parse(data);
       if (reply.wait) say("Waiting for the host to let you in. They see this number:", reply.wait);
       if (reply.no) reject(Object.assign(new Error(reply.no), { final: true }));
       if (reply.answer) resolve(reply.answer);
     };
-    socket.onclose = () => reject(new Error("The host is not reachable. The link stops working when hosting ends."));
+    socket.onclose = () => reject(new Error("The host can't be reached. The link stops working when they stop hosting, so ask them for a new one."));
   });
 }
 
@@ -94,10 +102,11 @@ async function connect() {
   say("Connecting…");
   await pc.setRemoteDescription({ type: "answer", sdp });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("No direct way to the host from this network. Try another network, or the Desklasso app, which can use a relay.")), 15000);
+    const timer = setTimeout(() => reject(new Error("This network blocks the direct connection. Try another one, such as mobile data instead of Wi-Fi, or use the Desklasso app, which has more ways to connect.")), 15000);
     ordered.onopen = () => { clearTimeout(timer); resolve(); };
   });
   press(wire.control({ type: "client_capabilities", preferred_codecs: ["h264"], sound: 1, name: `${$("name").value.trim() || "Guest"} (browser)` }));
+  press(wire.social(wire.HOST, { type: "hello" }));
   heard = performance.now();
   ordered.onclose = () => { if (peer === pc) void lost(); };
 }
@@ -107,6 +116,7 @@ function receive(message) {
   if (!message) return;
   if (message.type === "ping") press(wire.control({ type: "pong", client_ts_us: message.client_ts_us, peer_ts_us: 0 }));
   else if (message.type === "rumble") rumble(message);
+  else if (message.type === "social") room(message.from, message.message);
   else if (message.type === "disconnect") leave(message.reason || "The host ended the session.");
   // The game hid the pointer, so it wants movement, not a position. A click then locks the mouse.
   else if (message.type === "cursor_position") hostHidesPointer = !message.visible;
@@ -116,7 +126,11 @@ async function join() {
   $("go").disabled = true;
   say("Connecting…");
   try {
-    if (!window.RTCPeerConnection) throw new Error("This browser has no WebRTC.");
+    if (!window.RTCPeerConnection) throw Object.assign(new Error("This browser can't show streams. Open the link in Chrome, Edge, Firefox or Safari."), { final: true });
+    const plays = window.RTCRtpReceiver?.getCapabilities?.("video")?.codecs;
+    if (plays && !plays.some((codec) => codec.mimeType.toLowerCase() === "video/h264")) {
+      throw Object.assign(new Error("This browser can't play H.264 video. Open the link in Chrome, Edge or Safari."), { final: true });
+    }
     await connect();
   } catch (error) {
     leave(error.message);
@@ -126,6 +140,12 @@ async function join() {
   $("start").hidden = true;
   stage.hidden = false;
   showHud();
+  void stayAwake();
+  if (!hinted) {
+    hinted = true;
+    hint(touchFirst ? "One finger moves the mouse and a tap clicks. Two fingers scroll, a two-finger tap right-clicks. More is under ⋯ at the top."
+      : "Click the picture to use the mouse and keyboard. Controllers work once you press a button. More is under ⋯ at the top.", 9000);
+  }
   void video.play().catch(() => {});
   void audio.play().catch(() => {});
   clearInterval(statsTimer);
@@ -138,6 +158,8 @@ async function lost() {
   peer?.close();
   peer = null;
   while (tries < TRIES) {
+    // A phone that was locked goes on when its owner is back, instead of using up its tries.
+    while (document.hidden) await new Promise((done) => document.addEventListener("visibilitychange", done, { once: true }));
     tries += 1;
     $("start").hidden = false;
     stage.hidden = true;
@@ -146,15 +168,29 @@ async function lost() {
       return;
     } catch (error) {
       if (error.final) return;
+      if (tries === TRIES) break;
+      $("go").disabled = true;
       say(`Connection lost. Trying again (${tries}/${TRIES})…`);
-      await wait(1500);
+      await wait(1500 * tries);
     }
   }
   tries = 0;
 }
 
+/** Phones dim and lock while nobody touches them, even with a stream on. */
+let awake = null;
+async function stayAwake() {
+  if (stage.hidden || document.hidden || (awake && !awake.released)) return;
+  awake = await navigator.wakeLock?.request("screen").catch(() => null) ?? null;
+}
+document.addEventListener("visibilitychange", () => void stayAwake());
+
 function leave(text) {
   releaseAll();
+  void awake?.release();
+  awake = null;
+  showChat(false);
+  control = null;
   clearInterval(statsTimer);
   const pc = peer;
   peer = null;
@@ -182,16 +218,109 @@ async function showStats() {
   const per = (sum, count) => since(count) > 0 ? (1000 * since(sum)) / since(count) : null;
   const ms = (value) => value === null || value === undefined ? "-" : `${value.toFixed(0)} ms`;
   const packets = since("packetsReceived"), lost = Math.max(0, since("packetsLost"));
-  $("stats").textContent = [
+  const rtt = pair?.currentRoundTripTime === undefined ? null : pair.currentRoundTripTime * 1000;
+  const loss = packets + lost ? (100 * lost) / (packets + lost) : 0;
+  if (!pressed("stats")) {
+    const quality = loss > 3 || rtt > 120 ? "Weak connection" : loss > 0.5 || rtt > 60 ? "Fair connection" : "Good connection";
+    $("stats").textContent = rtt === null ? quality : `${quality}, ${ms(rtt)}`;
+  } else $("stats").textContent = [
     "H.264", path, `${now.framesPerSecond ?? 0} FPS`,
-    `RTT ${ms(pair?.currentRoundTripTime === undefined ? null : pair.currentRoundTripTime * 1000)}`,
+    `RTT ${ms(rtt)}`,
     `buffer ${ms(per("jitterBufferDelay", "jitterBufferEmittedCount"))}`,
     `decode ${ms(per("totalDecodeTime", "framesDecoded"))}`,
-    `loss ${(packets + lost ? (100 * lost) / (packets + lost) : 0).toFixed(1)}%`,
+    `loss ${loss.toFixed(1)}%`,
     `${((since("bytesReceived") * 8) / 1e6).toFixed(1)} Mbps`,
   ].join(" | ");
   previous = now;
 }
+
+// ---------- The room: what this guest may use, and chat ----------
+
+const DEVICES = ["controller", "mouse", "keyboard"];
+/** What the host lets this guest use. Null until it says so, and for hosts that never do. */
+let control = null;
+let people = [], hinted = false, hintTimer = 0;
+
+function hint(text, forMs = 5000) {
+  $("hint").textContent = text;
+  $("hint").hidden = false;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { $("hint").hidden = true; }, forMs);
+}
+
+function room(from, message) {
+  if (message.type === "roster") {
+    people = message.people;
+    $("talk").hidden = false;
+  } else if (message.type === "chat") addLine(from === wire.HOST ? "Host" : people.find((person) => person.id === from)?.name || "Guest", message.text);
+  else if (message.type === "control" && from === wire.HOST) mayUse(message);
+  // Said at once, so the sender does not wait for a page that can't take files.
+  else if (message.type === "file_offer") press(wire.social(from, { type: "file_cancel", id: message.id }));
+}
+
+function mayUse(next) {
+  const before = control;
+  control = next;
+  const allowed = DEVICES.filter((device) => control[device]);
+  const text = allowed.length ? `You can use: ${allowed.join(", ")}` : "You can only watch";
+  $("rights").textContent = text;
+  $("rights").hidden = false;
+  if (before && DEVICES.some((device) => before[device] !== control[device])) hint(text);
+  else if ($("ask").disabled && !allowed.length) hint("The host didn't give you control");
+  else if (!before && allowed.length < DEVICES.length) hint(`${text}.${allowed.length ? "" : " Press Ask for control at the top if you want to play."}`, 9000);
+  $("ask").disabled = false;
+  $("ask").textContent = "Ask for control";
+  showButtons();
+  // Someone on a phone who may only use a controller needs one to touch.
+  if (touchFirst && control.controller && !control.mouse && !before?.controller && !realPad()) showPad(true);
+  if (!control.controller) showPad(false);
+}
+
+function showButtons() {
+  const may = (device) => control?.[device] !== false;
+  $("lock").hidden = touchFirst || !may("mouse");
+  $("touch").hidden = !touchFirst || !may("mouse");
+  $("keys").hidden = !touchFirst || !may("keyboard");
+  $("gamepad").hidden = !may("controller");
+  $("ask").hidden = DEVICES.some(may);
+}
+
+$("ask").onclick = () => {
+  press(wire.social(wire.HOST, { type: "ask_control" }));
+  $("ask").disabled = true;
+  $("ask").textContent = "Asked the host…";
+  // The host may not see it, so asking again has to be possible.
+  setTimeout(() => { $("ask").disabled = false; $("ask").textContent = "Ask for control"; }, 30000);
+};
+
+function addLine(name, text) {
+  const line = document.createElement("p"), who = document.createElement("b"), lines = $("lines");
+  who.textContent = `${name}: `;
+  line.append(who, text);
+  lines.append(line);
+  while (lines.childElementCount > 200) lines.firstChild.remove();
+  lines.scrollTop = lines.scrollHeight;
+  if ($("chat").hidden) {
+    $("talk").textContent = "Chat (new)";
+    hint(`${name}: ${text}`, 7000);
+  }
+}
+
+function showChat(show) {
+  $("chat").hidden = !show;
+  setPressed("talk", show);
+  if (show) { releaseAll(); $("talk").textContent = "Chat"; $("line").focus(); }
+}
+$("talk").onclick = () => showChat($("chat").hidden);
+$("chat").addEventListener("keydown", (event) => { if (event.key === "Escape") { showChat(false); video.focus(); } });
+$("say").onsubmit = (event) => {
+  event.preventDefault();
+  const text = $("line").value.trim();
+  if (!text || !open(ordered)) return;
+  press(wire.social(wire.EVERYONE, { type: "chat", text }));
+  addLine("You", text);
+  $("line").value = "";
+};
 
 // ---------- Controls on top ----------
 
@@ -216,14 +345,16 @@ $("full").onclick = async () => {
   await navigator.keyboard?.lock?.().catch(() => {});
   video.focus();
 };
-$("touch").hidden = $("keys").hidden = !touchFirst;
-$("lock").hidden = touchFirst;
+$("stats").onclick = () => { setPressed("stats", !pressed("stats")); void showStats(); };
+showButtons();
 $("touch").onclick = () => setPressed("touch", !pressed("touch"));
-$("gamepad").onclick = () => {
-  setPressed("gamepad", !pressed("gamepad"));
-  $("pad").hidden = !pressed("gamepad");
-  touchPad = pressed("gamepad") ? structuredClone(wire.NEUTRAL) : null;
-};
+function showPad(show) {
+  if (show === pressed("gamepad")) return;
+  setPressed("gamepad", show);
+  $("pad").hidden = !show;
+  touchPad = show ? structuredClone(wire.NEUTRAL) : null;
+}
+$("gamepad").onclick = () => showPad(!pressed("gamepad"));
 $("keys").onclick = () => $("typing").focus();
 
 // ---------- Keyboard ----------
@@ -240,7 +371,7 @@ function releaseAll() {
 const modifiers = (event) => (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0);
 
 function onKey(event) {
-  if (stage.hidden || hud.contains(event.target) || event.target === $("handle") || event.target === $("typing")) return;
+  if (stage.hidden || hud.contains(event.target) || $("chat").contains(event.target) || event.target === $("handle") || event.target === $("typing")) return;
   const code = wire.SCANCODES[event.code];
   if (code === undefined) return;
   event.preventDefault();
@@ -438,8 +569,8 @@ function buildPad() {
   button("LB", "Left shoulder", left(20, 318), bit(4), true);
   button("RT", "Right trigger", right(20, 362), trigger(1), true);
   button("RB", "Right shoulder", right(20, 318), bit(5), true);
-  button("Back", "Back", "left:calc(50% - 72px);bottom:16px", bit(8), true);
-  button("Start", "Start", "left:calc(50% + 8px);bottom:16px", bit(9), true);
+  button("Back", "Back", "left:calc(50% - 72px);bottom:var(--middle)", bit(8), true);
+  button("Start", "Start", "left:calc(50% + 8px);bottom:var(--middle)", bit(9), true);
   const stick = (first, styles) => {
     const element = document.createElement("div"), knob = document.createElement("i");
     element.className = "stick";
@@ -473,10 +604,18 @@ buildPad();
 
 // ---------- Start ----------
 
-$("name").value = localStorage.name ?? "";
+$("name").value = memory.get("name") ?? "";
+// The sound may have to wait for a tap, for example after the page came back by itself.
+addEventListener("pointerdown", () => { if (peer && audio.paused) void audio.play().catch(() => {}); });
+if (!secret) {
+  $("go").disabled = true;
+  say("Part of the link is missing. Ask for it again and open the whole link.");
+} else if (/FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent)) {
+  say("You opened this inside another app. If anything doesn't work, open the link in Chrome or Safari instead, before you join.");
+}
 $("join").onsubmit = (event) => {
   event.preventDefault();
-  localStorage.name = $("name").value.trim();
+  memory.set("name", $("name").value.trim());
   tries = 0;
   // Started by a tap, so the browser lets the sound play.
   void audio.play().catch(() => {});
