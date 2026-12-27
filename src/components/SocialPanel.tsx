@@ -9,6 +9,7 @@ import { hasNativePicker, pickFiles } from "../lib/pickFile";
 import { CORNERS, type GameOverlayControl } from "../lib/gameOverlay";
 import type { StreamTools } from "../lib/useStreamTools";
 import type { VoiceRoom } from "../lib/useVoiceRoom";
+import { roomName } from "../lib/voiceRoom";
 import { SoundDevices } from "./SoundDevices";
 import { UserAvatar } from "./UserAvatar";
 
@@ -80,6 +81,9 @@ export function SocialPanel({ social, overlay, tools, room, onClose }: { social:
   const picker = useRef<HTMLInputElement>(null);
   const { voice, setVoice, setVisible, items, people, me } = social;
   const others = people.filter((person) => person.voice && person.id !== me);
+  // Whoever is in the voice chat already has a line there. The two lists only share names.
+  const talking = new Set(room.room?.people.map(roomName));
+  const listed = room.room ? people.filter((person) => person.id !== me && !talking.has(personName(people, person.id))) : people;
   const alone = !people.some((person) => person.id !== me && person.social);
 
   useEffect(() => {
@@ -91,18 +95,8 @@ export function SocialPanel({ social, overlay, tools, room, onClose }: { social:
   return (
     <section className="vmax-social" aria-label="Chat and voice">
       <header>
-        <div className="vmax-chip-row">
-          {room.room ? <VoiceButtons voice={room} /> : voice.joined ? <>
-            <button type="button" className="vmax-icon-button" aria-pressed={voice.muted} aria-label={voice.muted ? "Unmute" : "Mute"} title={voice.muted ? "Unmute" : "Mute"}
-              onClick={() => void setVoice({ ...voice, muted: !voice.muted })}>{voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}</button>
-            <button type="button" className="vmax-icon-button" aria-pressed={voice.deafened} aria-label={voice.deafened ? "Hear others" : "Deafen"} title={voice.deafened ? "Hear others" : "Deafen"}
-              onClick={() => void setVoice({ ...voice, deafened: !voice.deafened })}>{voice.deafened ? <HeadphoneOff size={16} /> : <Headphones size={16} />}</button>
-            <button type="button" className="vmax-icon-button vmax-danger-button" aria-label="Leave voice" title="Leave voice" disabled={social.voiceBusy}
-              onClick={() => void setVoice({ joined: false, muted: false, deafened: false })}><PhoneOff size={16} /></button>
-          </> : (
-            <button type="button" className="vmax-secondary" disabled={social.voiceBusy} title="Headphones stop echo"
-              onClick={() => void setVoice({ joined: true, muted: false, deafened: false })}><Mic size={15} /> Join voice</button>
-          )}
+        <h2>{room.room || voice.joined ? "Voice and chat" : "Chat"}</h2>
+        <div className="vmax-social-tools">
           <button type="button" className="vmax-icon-button" aria-label="Voice and sharing options" title="Voice and sharing options" aria-expanded={options} aria-pressed={options}
             onClick={() => setOpen(options ? null : "options")}><SlidersHorizontal size={16} /></button>
           <button type="button" className="vmax-icon-button" aria-label="Games" title="Games on the host" aria-expanded={open === "games"} aria-pressed={open === "games"}
@@ -111,8 +105,8 @@ export function SocialPanel({ social, overlay, tools, room, onClose }: { social:
             <button type="button" className="vmax-icon-button" aria-label="Game overlay" title="Game overlay: voices, messages and ping over your game (Ctrl+Shift+O, or F8 to hide everything)" aria-pressed={overlay.on}
               onClick={overlay.toggle}><MonitorUp size={16} /></button>
           )}
+          {onClose && <button type="button" className="vmax-icon-button" aria-label="Close chat" title="Close" onClick={onClose}><X size={16} /></button>}
         </div>
-        {onClose && <button type="button" className="vmax-icon-button" aria-label="Close chat" onClick={onClose}><X size={16} /></button>}
       </header>
       {open === "games" && <Games social={social} tools={tools} />}
       {options && (
@@ -145,9 +139,22 @@ export function SocialPanel({ social, overlay, tools, room, onClose }: { social:
           ))}
         </div>
       )}
-      {room.room && <RoomPeople voice={room} canWatch={false} />}
-      <ul className="vmax-people" aria-label="People" translate="no">
-        {people.map((person) => (
+      <RoomPeople voice={room} />
+      <div className="vmax-voice-controls" role="group" aria-label="Voice">
+        {room.room ? <VoiceButtons voice={room} /> : voice.joined ? <>
+          <button type="button" className="vmax-icon-button" aria-pressed={voice.muted} aria-label={voice.muted ? "Unmute" : "Mute"} title={voice.muted ? "Unmute" : "Mute"}
+            onClick={() => void setVoice({ ...voice, muted: !voice.muted })}>{voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}</button>
+          <button type="button" className="vmax-icon-button" aria-pressed={voice.deafened} aria-label={voice.deafened ? "Hear others" : "Deafen"} title={voice.deafened ? "Hear others" : "Deafen"}
+            onClick={() => void setVoice({ ...voice, deafened: !voice.deafened })}>{voice.deafened ? <HeadphoneOff size={16} /> : <Headphones size={16} />}</button>
+          <button type="button" className="vmax-icon-button vmax-danger-button" aria-label="Leave voice" title="Leave voice" disabled={social.voiceBusy}
+            onClick={() => void setVoice({ joined: false, muted: false, deafened: false })}><PhoneOff size={16} /></button>
+        </> : (
+          <button type="button" className="vmax-secondary" disabled={social.voiceBusy} title="Headphones stop echo"
+            onClick={() => void setVoice({ joined: true, muted: false, deafened: false })}><Mic size={15} /> Join voice</button>
+        )}
+      </div>
+      {listed.length > 0 && <ul className="vmax-people" aria-label="People" translate="no">
+        {listed.map((person) => (
           <li key={person.id} data-voice={person.voice} data-speaking={social.speaking.has(person.id)}
             title={person.social ? undefined : "Needs a newer Desklasso to chat"}>
             <UserAvatar name={personName(people, person.id)} avatar={person.id === me ? social.myAvatar : person.profile?.avatar} size="sm" />
@@ -155,7 +162,7 @@ export function SocialPanel({ social, overlay, tools, room, onClose }: { social:
             {person.id === me ? "You" : personName(people, person.id)}{person.id === HOST_ID && person.id !== me && " (host)"}
           </li>
         ))}
-      </ul>
+      </ul>}
       <ul ref={list} className="vmax-chat" aria-label="Messages" aria-live="polite">
         {items.length === 0 && <li className="vmax-status">{alone ? "Nobody else is here yet." : "Say hi, or drop or paste a file."}</li>}
         {items.map((item, index) => (
@@ -188,7 +195,7 @@ export function SocialPanel({ social, overlay, tools, room, onClose }: { social:
           if (hasNativePicker()) void social.offer(pickFiles("any", true));
           else picker.current?.click();
         }}><Paperclip size={16} /></button>
-        <input aria-label="Message" placeholder="Message" value={text} maxLength={1000} disabled={alone} onChange={(event) => setText(event.target.value)} />
+        <input aria-label="Message" placeholder={alone ? "Nobody to write to yet" : "Message"} value={text} maxLength={1000} disabled={alone} onChange={(event) => setText(event.target.value)} />
         <button type="submit" className="vmax-icon-button" aria-label="Send" disabled={alone || !text.trim()}><Send size={16} /></button>
       </form>
     </section>

@@ -763,16 +763,29 @@ fn start_listening(speaker: bool, audio_tx: mpsc::Sender<AudioPacket>) -> Result
     }
 }
 
-/// Plays one short sound, made for the speaker's rate, and returns when it is over.
-pub fn play_once(make: impl FnOnce(u32) -> Vec<f32>) -> Result<(), String> {
-    fn open<T: cpal::SizedSample + cpal::FromSample<f32>>(device: &cpal::Device, config: StreamConfig, sound: Vec<f32>) -> Result<Stream, cpal::Error> {
+/// Plays a sound made for the speaker's rate, and returns when it is over. With `wanted` it starts
+/// again and again, and fades out as soon as that says no.
+pub fn play_sound(make: impl FnOnce(u32) -> Vec<f32>, wanted: Option<&dyn Fn() -> bool>) -> Result<(), String> {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use std::time::Duration;
+    const FADE: Duration = Duration::from_millis(40);
+    fn open<T: cpal::SizedSample + cpal::FromSample<f32>>(device: &cpal::Device, config: StreamConfig, sound: Vec<f32>, ending: Option<Arc<AtomicBool>>) -> Result<Stream, cpal::Error> {
         let channels = usize::from(config.channels).max(1);
-        let mut sound = sound.into_iter();
+        let step = 1.0 / (FADE.as_secs_f32() * config.sample_rate as f32);
+        let (mut at, mut volume) = (0, 1.0f32);
         device.build_output_stream(
             config,
             move |out: &mut [T], _| {
+                let fading = ending.as_ref().is_some_and(|ending| ending.load(Ordering::Acquire));
                 for frame in out.chunks_mut(channels) {
-                    frame.fill(T::from_sample(sound.next().unwrap_or(0.0)));
+                    if ending.is_some() && at == sound.len() {
+                        at = 0;
+                    }
+                    if fading {
+                        volume = (volume - step).max(0.0);
+                    }
+                    frame.fill(T::from_sample(volume * sound.get(at).copied().unwrap_or(0.0)));
+                    at += 1;
                 }
             },
             |error| debug!(%error, "short sound stopped"),
@@ -782,20 +795,30 @@ pub fn play_once(make: impl FnOnce(u32) -> Vec<f32>) -> Result<(), String> {
     let device = chosen_output().ok_or("no audio output device found")?;
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     let sound = make(config.sample_rate());
-    let length = std::time::Duration::from_secs_f64(sound.len() as f64 / f64::from(config.sample_rate()));
+    let length = Duration::from_secs_f64(sound.len() as f64 / f64::from(config.sample_rate()));
     let format = config.sample_format();
     let config: StreamConfig = config.into();
+    let ending = wanted.map(|_| Arc::new(AtomicBool::new(false)));
+    let end = ending.clone();
     let stream = match format {
-        SampleFormat::F32 => open::<f32>(&device, config, sound),
-        SampleFormat::I16 => open::<i16>(&device, config, sound),
-        SampleFormat::U16 => open::<u16>(&device, config, sound),
-        SampleFormat::I32 => open::<i32>(&device, config, sound),
+        SampleFormat::F32 => open::<f32>(&device, config, sound, end),
+        SampleFormat::I16 => open::<i16>(&device, config, sound, end),
+        SampleFormat::U16 => open::<u16>(&device, config, sound, end),
+        SampleFormat::I32 => open::<i32>(&device, config, sound, end),
         other => return Err(format!("unsupported playback sample format: {other:?}")),
     }
     .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
+    if let (Some(wanted), Some(ending)) = (wanted, ending) {
+        while wanted() {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        ending.store(true, Ordering::Release);
+        std::thread::sleep(FADE + Duration::from_millis(120));
+        return Ok(());
+    }
     // The speaker is a moment behind.
-    std::thread::sleep(length + std::time::Duration::from_millis(250));
+    std::thread::sleep(length + Duration::from_millis(250));
     Ok(())
 }
 

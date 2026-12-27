@@ -932,6 +932,13 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 
 .vmax-social { display: flex; flex-direction: column; gap: 8px; min-height: 0; height: 100%; color: var(--vmax-text); font-size: 13px; }
 .vmax-social header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vmax-social header h2 { min-width: 0; font-size: 14px; font-weight: 650; }
+.vmax-social-tools { display: flex; flex: none; gap: 4px; }
+.vmax-social-tools .vmax-icon-button { width: 32px; height: 32px; }
+.vmax-voice-controls { display: flex; flex: none; gap: 6px; }
+.vmax-voice-controls > button { flex: 1; min-height: 36px; justify-content: center; }
+.vmax-voice-controls > .vmax-danger-button, .vmax-voice-controls > .vmax-danger-button:hover:not(:disabled) { border-color: #d83b3b; background: #d83b3b; color: #fff; }
+.vmax-chat > .vmax-status { max-width: none; margin: auto; padding: 0 12px; text-align: center; }
 .vmax-people { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .vmax-people li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border: 1px solid var(--vmax-line); border-radius: 9999px; color: var(--vmax-muted); font-size: 12px; overflow-wrap: anywhere; }
 .vmax-people li[data-voice="true"] { color: var(--vmax-text); }
@@ -1036,7 +1043,13 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-room > li[data-away="true"] { opacity: .6; }
 .vmax-room .vmax-avatar, .vmax-voice-faces .vmax-avatar { transition: box-shadow .12s; }
 .vmax-room > li[data-speaking="true"] .vmax-avatar, .vmax-voice-faces > [data-speaking="true"] .vmax-avatar { box-shadow: 0 0 0 2px var(--vmax-base), 0 0 0 4px var(--vmax-ok); }
-.vmax-social .vmax-room { flex: none; max-height: 12rem; overflow-y: auto; }
+.vmax-social .vmax-room { flex: none; grid-template-columns: minmax(0, 1fr); gap: 0; max-height: min(15rem, 40%); padding: 2px 0; overflow-y: auto; border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius); background: var(--vmax-card); }
+.vmax-social .vmax-room > li { gap: 2px 10px; padding: 5px 10px; border: 0; background: none; }
+.vmax-social .vmax-room > li > .vmax-guest-text { flex: 1 1 0; }
+.vmax-social .vmax-room > li > .vmax-guest-text > b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vmax-social .vmax-room > li > .vmax-icon-button { width: 30px; height: 30px; }
+.vmax-social .vmax-room > li > .vmax-slider { flex: 1 1 100%; max-width: none; }
+.vmax-live-tag { padding: 1px 6px; border-radius: 4px; background: #d83b3b; color: #fff; font-size: 11px; font-weight: 700; }
 .vmax-voice-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 22px 32px; }
 /* The name of a headset is long. */
 .vmax-voice-panel .vmax-sound-devices select { width: 100%; max-width: none; }

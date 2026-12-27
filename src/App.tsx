@@ -67,7 +67,7 @@ import { useSocial } from "./lib/useSocial";
 import { useGameOverlay } from "./lib/gameOverlay";
 import { useStreamTools } from "./lib/useStreamTools";
 import { useSaved } from "./lib/saved";
-import { playSound } from "./lib/callSounds";
+import { ring } from "./lib/callSounds";
 import { useVoiceRoom } from "./lib/useVoiceRoom";
 import { isRoomLink, sameRoom } from "./lib/voiceRoom";
 import { readInvite } from "./lib/inviteLink";
@@ -1173,12 +1173,28 @@ export function App() {
     withInvite((invite) => void friendInvite(friend.uid, invite).then((link) => inviteFriend(me, friend.uid, link)).then(() => notify(`${friend.name} is invited to this PC`),
       (error) => setUiError(`Could not invite ${friend.name}: ${String(error)}`)));
   }
+  /** The friend this device calls, and how many were in the voice chat before. */
+  const [outgoing, setOutgoing] = useState<{ name: string; before: number } | null>(null);
+  const inVoice = voice.room ? voice.room.people.filter((person) => person.name).length : null;
+  useEffect(() => {
+    // They came, or this device left.
+    if (outgoing && (inVoice === null || inVoice > outgoing.before)) setOutgoing(null);
+  }, [outgoing, inVoice]);
+  useEffect(() => {
+    if (!outgoing) return;
+    const timer = window.setTimeout(() => { setOutgoing(null); notify(`${outgoing.name} did not answer`); }, 30_000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outgoing]);
   async function callFriend(friend: Friend) {
     const me = friendsState.profile;
     const room = voice.room ?? await voice.join();
     setPage("voice");
     if (!me || !room) return;
-    await inviteFriend(me, friend.uid, room.link).then(() => notify(`Calling ${friend.name}`), (error) => setUiError(`Could not call ${friend.name}: ${String(error)}`));
+    await inviteFriend(me, friend.uid, room.link).then(() => {
+      notify(`Calling ${friend.name}`);
+      setOutgoing({ name: friend.name, before: room.people.filter((person) => person.name).length });
+    }, (error) => setUiError(`Could not call ${friend.name}: ${String(error)}`));
   }
   function allowKnock(request: Knock, start?: () => void) {
     const me = friendsState.profile;
@@ -1477,14 +1493,13 @@ export function App() {
     setRequestsTold(requests.map((friend) => friend.uid));
   }, [requestKey]);
 
-  // Rings until someone answers, for half a minute at most.
-  const ringing = voice.options.tones && calls.length > 0 ? `${calls[calls.length - 1].friendUid}:${calls[calls.length - 1].at}` : null;
+  // Rings until someone answers. A call that comes in is more urgent than one that goes out.
+  const ringing = !voice.options.tones ? null
+    : calls.length > 0 ? `incoming ${calls[calls.length - 1].friendUid}:${calls[calls.length - 1].at}` : outgoing ? "outgoing" : null;
   useEffect(() => {
     if (ringing === null) return;
-    let rings = 1;
-    playSound("call");
-    const timer = window.setInterval(() => { if (rings++ < 10) playSound("call"); else window.clearInterval(timer); }, 3_000);
-    return () => window.clearInterval(timer);
+    ring(ringing === "outgoing" ? "outgoing" : "incoming");
+    return () => ring(null);
   }, [ringing]);
 
   const titleBar = (
@@ -1785,7 +1800,7 @@ export function App() {
                 <VoicePage voice={voice} tools={tools} profile={friendsState.profile} friends={friendsState.friends}
                   guestName={guestName} onGuestName={setGuestName} open={voiceOpen} onOpen={setVoiceOpen}
                   sharing={canShare ? { on: hostingNow && sharedInVoice, busy: busy || hostStarting, start: shareInVoice, stop: () => void handleStop() } : null}
-                  canWatch={!busy && !isSessionActive} onScan={() => setQrOpen(true)} />
+                  canWatch={!busy && !isSessionActive} onScan={() => setQrOpen(true)} onCall={callFriend} calling={outgoing !== null} />
               )}
               {page === "friends" && (
                 <>

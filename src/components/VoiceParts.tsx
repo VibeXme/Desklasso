@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { HeadphoneOff, Headphones, Mic, MicOff, MonitorPlay, PhoneOff, WifiOff } from "lucide-react";
+import { HeadphoneOff, Headphones, Mic, MicOff, PhoneOff, Volume2, WifiOff } from "lucide-react";
 import { VOICE_KBPS, VOICE_QUALITY, personHue, roomName, type RoomPerson } from "../lib/voiceRoom";
 import type { VoiceRoom } from "../lib/useVoiceRoom";
 import type { StreamTools } from "../lib/useStreamTools";
@@ -48,27 +48,27 @@ function PersonState({ person }: { person: Pick<RoomPerson, "connected" | "muted
   return <small><Mic size={12} aria-hidden="true" /> In voice</small>;
 }
 
-/** Everyone in the voice chat, with their loudness here and their stream. */
-export function RoomPeople({ voice, canWatch }: { voice: VoiceRoom; canWatch: boolean }) {
+/** Everyone in the voice chat, one line each, with their loudness here behind a button. */
+export function RoomPeople({ voice }: { voice: VoiceRoom }) {
+  const [tuning, setTuning] = useState<number | null>(null);
   if (!voice.room) return null;
   return (
     <ul className="vmax-room" aria-label="People in the voice chat">
       <li style={{ "--hue": personHue(voice.name ?? "You") } as CSSProperties} data-speaking={voice.speaking.has(null)}>
-        <UserAvatar name={voice.name ?? "You"} avatar={voice.avatar} />
+        <UserAvatar name={voice.name ?? "You"} avatar={voice.avatar} size="sm" />
         <span className="vmax-guest-text"><b>You</b><PersonState person={{ connected: true, ...voice.me }} /></span>
       </li>
       {voice.room.people.map((person) => {
         const volume = voice.volumes[person.id] ?? 100;
         return (
           <li key={person.id} style={{ "--hue": personHue(roomName(person)) } as CSSProperties} data-speaking={voice.speaking.has(person.id)} data-away={!person.connected}>
-            <UserAvatar name={roomName(person)} avatar={person.avatar} />
+            <UserAvatar name={roomName(person)} avatar={person.avatar} size="sm" />
             <span className="vmax-guest-text"><b translate="no">{roomName(person)}</b><PersonState person={person} /></span>
-            {person.streaming && (
-              <button type="button" className="vmax-primary" disabled={!canWatch || !person.connected || voice.asked !== null} onClick={() => void voice.watch(person.id)}>
-                <MonitorPlay size={15} /> {voice.asked === person.id ? "Asking…" : "Watch"}</button>
-            )}
-            <label className="vmax-slider"><span>Volume<b>{volume}%</b></span>
-              <input type="range" min={0} max={200} step={5} value={volume} aria-label={`Volume of ${roomName(person)}`} onChange={(event) => voice.setVolume(person.id, Number(event.target.value))} /></label>
+            {person.streaming && <span className="vmax-live-tag">Live</span>}
+            <button type="button" className="vmax-icon-button" aria-label={`Volume of ${roomName(person)}`} title={`Volume: ${volume}%`} aria-expanded={tuning === person.id} aria-pressed={volume !== 100}
+              onClick={() => setTuning(tuning === person.id ? null : person.id)}><Volume2 size={15} /></button>
+            {tuning === person.id && <label className="vmax-slider"><span>Volume<b>{volume}%</b></span>
+              <input type="range" min={0} max={200} step={5} value={volume} aria-label={`Volume of ${roomName(person)}`} onChange={(event) => voice.setVolume(person.id, Number(event.target.value))} /></label>}
           </li>
         );
       })}

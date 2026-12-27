@@ -937,6 +937,7 @@ pub fn run() {
             social::set_person_volume,
             social::sound_devices,
             call_sounds::play_call_sound,
+            call_sounds::ring_call,
             social::set_sound_devices,
             commands::set_guest_slot_permissions,
             commands::set_guest_control,

@@ -66,7 +66,7 @@ export function roomNews(before: readonly RoomPerson[], after: readonly RoomPers
   ];
 }
 
-export type CallSound = "join" | "leave" | "mute" | "unmute" | "deafen" | "undeafen" | "live" | "live-off" | "call";
+export type CallSound = "join" | "leave" | "mute" | "unmute" | "deafen" | "undeafen" | "live" | "live-off";
 
 /** What a change in the voice chat sounds like. Coming in and leaving oneself is heard deafened too. */
 export function roomSound(before: RoomView | null, after: RoomView | null, deafened: boolean): CallSound | null {

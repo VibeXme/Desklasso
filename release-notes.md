@@ -8,6 +8,8 @@
 - The browser page says in plain words how good the connection is, and what to do when a browser or network can't join. The detailed numbers are one click away.
 - On an upright phone, Back and Start no longer hide under the sticks.
 - Friends join over the Auto connection with a link made for them alone, which carries the mouse, keyboard and controller limits you chose. Before, friends got the full invite link, which has no limits of its own. Older connection types still send the full link.
+- Calls: a new ringtone that is easier to hear and stops the moment you answer. Whoever calls now hears it ringing too, and is told when nobody answers.
+- The voice and chat panel beside a stream is tidier: one line for each person, their volume behind a button, large mute, deafen and leave buttons, and nobody is listed twice.
 - The tray menu's "Copy Quick Invite Link" and "Toggle Hosting" work.
 - Desklasso is now open source under the GPL-3.0. Code for an old sign-in service that nothing used is gone.
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AudioLines, ChevronDown, Copy, Mic, PhoneCall, ScanLine } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { inviteFriend, type Friend, type Profile } from "../lib/friends";
+import type { Friend, Profile } from "../lib/friends";
 import { readInvite, webInvite } from "../lib/inviteLink";
 import { MAX_ROOM, isRoomLink, roomName, sameRoom } from "../lib/voiceRoom";
 import type { StreamTools } from "../lib/useStreamTools";
@@ -30,14 +30,17 @@ interface VoicePageProps {
   /** No other stream is running here. */
   canWatch: boolean;
   onScan: () => void;
+  onCall: (friend: Friend) => Promise<void>;
+  /** A call rings right now. */
+  calling: boolean;
 }
 
-export function VoicePage({ voice, tools, profile, friends, guestName, onGuestName, open, onOpen, sharing, canWatch, onScan }: VoicePageProps) {
+export function VoicePage({ voice, tools, profile, friends, guestName, onGuestName, open, onOpen, sharing, canWatch, onScan, onCall, calling }: VoicePageProps) {
   const { room, busy } = voice;
   const [link, setLink] = useState("");
   const [note, setNote] = useState<string | null>(null);
-  const [called, setCalled] = useState<Record<string, true>>({});
-  useEffect(() => { setNote(null); setCalled({}); }, [room === null]);
+  const [called, setCalled] = useState<string | null>(null);
+  useEffect(() => { setNote(null); }, [room === null]);
   const [settings, setSettings] = useState(false);
   const stats = useVoiceStats(room !== null);
   const settingsPanel = (
@@ -129,13 +132,8 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
             <div className="vmax-computer" key={friend.uid}>
               <UserAvatar name={friend.name} avatar={friend.avatar} />
               <div><strong translate="no">{friend.name}</strong><small>Online</small></div>
-              <button type="button" className="vmax-secondary" disabled={called[friend.uid]} onClick={() => {
-                setCalled((all) => ({ ...all, [friend.uid]: true }));
-                void inviteFriend(profile, friend.uid, room.link).catch((reason) => {
-                  setNote(`Could not call ${friend.name}: ${reason instanceof Error ? reason.message : String(reason)}`);
-                  setCalled(({ [friend.uid]: _, ...rest }) => rest);
-                });
-              }}><PhoneCall size={15} /> {called[friend.uid] ? "Called" : "Call"}</button>
+              <button type="button" className="vmax-secondary" disabled={calling} onClick={() => { setCalled(friend.uid); void onCall(friend); }}>
+                <PhoneCall size={15} /> {calling && called === friend.uid ? "Calling…" : "Call"}</button>
             </div>
           ))}</div>
         </section>
