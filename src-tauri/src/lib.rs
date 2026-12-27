@@ -80,6 +80,7 @@ pub mod voice_room;
 pub mod vmax_relay_wire;
 pub mod signaling;
 pub mod social;
+mod stream_preview;
 pub mod stun;
 pub mod telemetry;
 pub mod transport;
@@ -592,8 +593,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             None::<&str>,
         )?;
         let toggle = MenuItem::with_id(app, "toggle_host", "Toggle Hosting", true, None::<&str>)?;
+        let mute = MenuItem::with_id(app, "mute", "Mute or Unmute Microphone", true, Some("Ctrl+Shift+F9"))?;
         let quit = MenuItem::with_id(app, "quit", "Quit Desklasso", true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&open, &copy, &toggle, &quit])?;
+        let menu = Menu::with_items(app, &[&open, &copy, &toggle, &mute, &quit])?;
         let mut tray = TrayIconBuilder::new()
             .tooltip("Desklasso")
             .menu(&menu)
@@ -601,6 +603,10 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             .on_menu_event(|app, event| match event.id.as_ref() {
                 "show" => show(app),
                 "quit" => app.exit(0),
+                // The page knows which voice chat is on.
+                "mute" => {
+                    let _ = app.emit("vmax://overlay-key", "mute");
+                }
                 "toggle_host" => {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
@@ -918,6 +924,7 @@ pub fn run() {
             voice::set_push_to_talk,
             voice::push_to_talk_down,
             voice::set_app_keys,
+            audio::set_stream_volume,
             voice_dsp::set_voice_options,
             voice_dsp::voice_level,
             voice_room::voice_room,
@@ -926,8 +933,12 @@ pub fn run() {
             voice_room::voice_room_me,
             voice_room::voice_room_volume,
             voice_room::voice_room_watch,
+            voice_room::voice_room_preview,
+            stream_preview::look_at_stream,
             voice_room::voice_stats,
             social::send_chat,
+            social::send_reaction,
+            social::send_typing,
             social::send_profile,
             social::offer_file,
             social::answer_file,

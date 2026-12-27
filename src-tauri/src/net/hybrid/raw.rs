@@ -2229,10 +2229,10 @@ mod tests {
         }
 
         // Said to everyone, with a false name: the host and the other guest hear guest 0.
-        let chat = SocialMessage::Chat { text: "hello".into() };
+        let chat = SocialMessage::Chat { text: "hello".into(), id: 1, reply: None };
         guests[0].1.send(message(EVERYONE, &chat)).await?;
         let said = |event: &NetworkEvent| matches!(event, NetworkEvent::Social(bytes)
-            if matches!(decode(bytes), Some((0, EVERYONE, Body::Message(SocialMessage::Chat { text }))) if text == "hello"));
+            if matches!(decode(bytes), Some((0, EVERYONE, Body::Message(SocialMessage::Chat { text, .. }))) if text == "hello"));
         next(&mut host_seen, "chat at the host", said).await;
         next(&mut guests[1].2, "chat at the other guest", said).await;
 

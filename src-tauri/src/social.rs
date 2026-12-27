@@ -36,11 +36,16 @@ const BYTES_PER_SEC: u64 = 512 * 1024;
 const IN_FLIGHT: u64 = 2 * PART_LEN as u64;
 const MAX_FILE: u64 = 1024 * 1024 * 1024;
 const MAX_CHAT: usize = 1_000;
+/// Voice chats came with this version, so nobody there cuts a longer text.
+const MAX_ROOM_CHAT: usize = 1_800;
+/// The same list as in src/lib/social.ts.
+const REACTIONS: [&str; 8] = ["👍", "❤️", "😂", "😮", "😢", "🎉", "🔥", "👀"];
 const MAX_AVATAR: usize = 6_000;
 /// Unanswered offers kept from one person.
 const MAX_OFFERS: usize = 8;
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const EVENT: &str = "vmax://social";
+const ROOM_EVENT: &str = "vmax://room-social";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
@@ -61,7 +66,19 @@ pub enum SocialMessage {
     Voice { joined: bool, muted: bool },
     /// From the host only.
     Roster { you: u8, people: Vec<Person> },
-    Chat { text: String },
+    Chat {
+        text: String,
+        /// What answers and reactions point at. 0 from versions without them.
+        #[serde(default)]
+        id: u32,
+        /// The message this one answers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply: Option<u32>,
+    },
+    /// The sender puts a small sign on a message, or takes it away.
+    React { id: u32, emoji: String, on: bool },
+    /// The sender is writing right now.
+    Typing,
     /// How the sender looks in the chat. Versions before 7.8.3 ignore it.
     Profile { name: Option<String>, avatar: Option<String> },
     FileOffer {
@@ -98,6 +115,14 @@ pub enum SocialMessage {
 }
 
 impl SocialMessage {
+    /// Nobody is the host of a voice chat, so nobody there may say what only a host may.
+    fn fits_a_room(&self) -> bool {
+        matches!(
+            self,
+            Self::Chat { .. } | Self::React { .. } | Self::Typing | Self::FileOffer { .. } | Self::FileAccept { .. } | Self::FileAck { .. } | Self::FileCancel { .. }
+        )
+    }
+
     pub fn features() -> Self {
         Self::Features { pen: cfg!(any(target_os = "windows", target_os = "linux")), draw: crate::drawing::possible() }
     }
@@ -174,6 +199,8 @@ type Progress = watch::Sender<Option<u64>>;
 
 #[derive(Default)]
 pub struct Social {
+    /// Of a voice chat, where nobody is the host and there is only text and files.
+    room: bool,
     incoming: Mutex<HashMap<(u8, u32), Incoming>>,
     outgoing: Mutex<HashMap<(u8, u32), Progress>>,
     next_send: tokio::sync::Mutex<Option<Instant>>,
@@ -198,11 +225,34 @@ enum What<'a> {
     Progress { id: u32, received: u64, path: Option<&'a str> },
 }
 
-fn emit(app: &AppHandle, from: u8, what: What<'_>) {
-    let _ = app.emit(EVENT, Event { from, what });
+fn emit(app: &AppHandle, event: &str, from: u8, what: What<'_>) {
+    let _ = app.emit(event, Event { from, what });
 }
 
 impl Social {
+    pub fn for_room() -> Self {
+        Self { room: true, ..Self::default() }
+    }
+
+    fn max_chat(&self) -> usize {
+        if self.room { MAX_ROOM_CHAT } else { MAX_CHAT }
+    }
+
+    fn event(&self) -> &'static str {
+        if self.room { ROOM_EVENT } else { EVENT }
+    }
+
+    /// Someone left: their transfers end.
+    pub fn gone(&self, who: u8) {
+        self.incoming.lock().unwrap_or_else(|e| e.into_inner()).retain(|key, _| key.0 != who);
+        self.outgoing.lock().unwrap_or_else(|e| e.into_inner()).retain(|key, progress| {
+            if key.0 == who {
+                progress.send_replace(None);
+            }
+            key.0 != who
+        });
+    }
+
     /// Ends every transfer, with the session.
     pub fn clear(&self) {
         self.me.store(0, Ordering::Relaxed);
@@ -249,7 +299,7 @@ impl Social {
                 Some(id) if shared => {
                     if let Ok(Ok(name)) = tauri::async_runtime::spawn_blocking(move || crate::games::start(id)).await {
                         let started = SocialMessage::GameStarted { name };
-                        emit(&app, from, What::Message { message: &started });
+                        emit(&app, EVENT, from, What::Message { message: &started });
                         answers.push(started);
                     }
                 }
@@ -273,10 +323,15 @@ impl Social {
         let (from, _, body) = decode(bytes)?;
         match body {
             Body::Message(mut message) => {
+                if self.room && !message.fits_a_room() {
+                    return None;
+                }
                 match &mut message {
-                    SocialMessage::Chat { text } => {
-                        *text = clean_chat(text)?;
+                    SocialMessage::Chat { text, .. } => {
+                        *text = clean_chat(text, self.max_chat())?;
                     }
+                    SocialMessage::React { emoji, .. } if !REACTIONS.contains(&emoji.as_str()) => return None,
+                    SocialMessage::React { .. } | SocialMessage::Typing => {}
                     SocialMessage::Profile { name, avatar } => {
                         *name = name.as_deref().and_then(crate::protocol::guest_name);
                         *avatar = avatar.take().filter(|avatar| is_small_avatar(avatar));
@@ -285,6 +340,10 @@ impl Social {
                         *preview = preview.take().filter(|preview| is_small_avatar(preview));
                         *name = safe_file_name(name);
                         let mut incoming = self.incoming.lock().ok()?;
+                        // Sent again to someone whose connection broke, who already has it.
+                        if self.room && incoming.contains_key(&(from, *id)) {
+                            return None;
+                        }
                         let waiting = incoming.iter().filter(|(key, file)| key.0 == from && file.file.is_none()).count();
                         if *size > MAX_FILE || waiting >= MAX_OFFERS || incoming.contains_key(&(from, *id)) {
                             return Some(self::message(from, &SocialMessage::FileCancel { id: *id }));
@@ -344,7 +403,7 @@ impl Social {
                     }
                     SocialMessage::Voice { .. } | SocialMessage::FileAccept { .. } => {}
                 }
-                emit(app, from, What::Message { message: &message });
+                emit(app, self.event(), from, What::Message { message: &message });
                 None
             }
             Body::Chunk { id, offset, data } => {
@@ -357,14 +416,14 @@ impl Social {
                         if done.is_some() {
                             incoming.remove(&(from, id));
                         }
-                        emit(app, from, What::Progress { id, received, path: done.as_deref().and_then(Path::to_str) });
+                        emit(app, self.event(), from, What::Progress { id, received, path: done.as_deref().and_then(Path::to_str) });
                         Some(self::message(from, &SocialMessage::FileAck { id, received }))
                     }
                     Err(error) => {
                         tracing::warn!(%error, "a shared file was stopped");
                         incoming.remove(&(from, id));
                         let cancel = SocialMessage::FileCancel { id };
-                        emit(app, from, What::Message { message: &cancel });
+                        emit(app, self.event(), from, What::Message { message: &cancel });
                         Some(self::message(from, &cancel))
                     }
                 }
@@ -514,15 +573,20 @@ fn mark_from_internet(path: &Path) {
 
 /// A picture small enough for one packet, and nothing but a picture.
 pub(crate) fn is_small_avatar(avatar: &str) -> bool {
-    avatar.len() <= MAX_AVATAR
-        && avatar.strip_prefix("data:image/jpeg;base64,").is_some_and(|data| {
+    is_jpeg(avatar, MAX_AVATAR)
+}
+
+/// A picture the page can show, of at most `max` characters, and nothing else.
+pub(crate) fn is_jpeg(url: &str, max: usize) -> bool {
+    url.len() <= max
+        && url.strip_prefix("data:image/jpeg;base64,").is_some_and(|data| {
             !data.is_empty() && data.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
         })
 }
 
 /// What a chat line may hold; `None` when nothing is left.
-pub fn clean_chat(text: &str) -> Option<String> {
-    let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).take(MAX_CHAT).collect();
+fn clean_chat(text: &str, max: usize) -> Option<String> {
+    let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).take(max).collect();
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
 }
@@ -570,12 +634,52 @@ fn sent(ok: bool) -> Result<(), String> {
     if ok { Ok(()) } else { Err("Nobody could receive that yet.".into()) }
 }
 
+/// Where chat goes: the stream, or the voice chat beside it.
+enum Way {
+    Stream(SessionTx),
+    Room(std::sync::Arc<crate::voice_room::Room>),
+}
+
+impl Way {
+    async fn find(state: &AppState, room: bool) -> Result<Self, String> {
+        if room { Ok(Self::Room(crate::voice_room::room(state).await?)) } else { Ok(Self::Stream(session(state).await?)) }
+    }
+
+    fn send(&self, to: u8, bytes: Bytes) -> bool {
+        match self {
+            Self::Stream(tx) => tx.send_social(bytes),
+            Self::Room(room) => room.send_packet(to, &bytes),
+        }
+    }
+
+    fn tell(&self, to: u8, what: &SocialMessage) -> Result<(), String> {
+        sent(self.send(to, message(to, what)))
+    }
+
+    fn social<'a>(&'a self, state: &'a AppState) -> &'a Social {
+        match self {
+            Self::Stream(_) => &state.social,
+            Self::Room(room) => &room.social,
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn send_chat(state: State<'_, AppState>, text: String) -> Result<String, String> {
-    let text = clean_chat(&text).ok_or("Type a message first.")?;
-    let tx = session(&state).await?;
-    sent(tx.send_social(message(EVERYONE, &SocialMessage::Chat { text: text.clone() })))?;
+pub async fn send_chat(state: State<'_, AppState>, room: bool, id: u32, text: String, reply: Option<u32>) -> Result<String, String> {
+    let way = Way::find(&state, room).await?;
+    let text = clean_chat(&text, way.social(&state).max_chat()).ok_or("Type a message first.")?;
+    way.tell(EVERYONE, &SocialMessage::Chat { text: text.clone(), id, reply })?;
     Ok(text)
+}
+
+#[tauri::command]
+pub async fn send_reaction(state: State<'_, AppState>, room: bool, id: u32, emoji: String, on: bool) -> Result<(), String> {
+    Way::find(&state, room).await?.tell(EVERYONE, &SocialMessage::React { id, emoji, on })
+}
+
+#[tauri::command]
+pub async fn send_typing(state: State<'_, AppState>, room: bool) -> Result<(), String> {
+    Way::find(&state, room).await?.tell(EVERYONE, &SocialMessage::Typing)
 }
 
 /// Shows this user's name and picture to one person, or to everyone in the room.
@@ -588,15 +692,15 @@ pub async fn send_profile(state: State<'_, AppState>, to: Option<u8>, name: Opti
 
 /// Offers a file to everyone in the room. Nothing is sent until someone takes it.
 #[tauri::command]
-pub async fn offer_file(state: State<'_, AppState>, id: u32, name: String, size: u64, preview: Option<String>) -> Result<(), String> {
+pub async fn offer_file(state: State<'_, AppState>, room: bool, id: u32, name: String, size: u64, preview: Option<String>) -> Result<(), String> {
     if size == 0 {
         return Err("That file is empty.".into());
     }
     if size > MAX_FILE {
         return Err("Files can be up to 1 GB.".into());
     }
-    let tx = session(&state).await?;
-    sent(tx.send_social(message(EVERYONE, &SocialMessage::FileOffer { id, name: safe_file_name(&name), size, preview: preview.filter(|preview| is_small_avatar(preview)) })))
+    let preview = preview.filter(|preview| is_small_avatar(preview));
+    Way::find(&state, room).await?.tell(EVERYONE, &SocialMessage::FileOffer { id, name: safe_file_name(&name), size, preview })
 }
 
 /// Asks the host for its games; they arrive as a message.
@@ -626,36 +730,38 @@ pub async fn send_drawing(state: State<'_, AppState>, line: u32, points: Vec<[u1
 }
 
 #[tauri::command]
-pub async fn answer_file(app: AppHandle, state: State<'_, AppState>, from: u8, id: u32, accept: bool) -> Result<(), String> {
-    let tx = session(&state).await?;
+pub async fn answer_file(app: AppHandle, state: State<'_, AppState>, room: bool, from: u8, id: u32, accept: bool) -> Result<(), String> {
+    let way = Way::find(&state, room).await?;
     let answer = if accept {
-        state.social.accept(&app, from, id)?;
+        way.social(&state).accept(&app, from, id)?;
         SocialMessage::FileAccept { id }
     } else {
-        state.social.forget(from, id);
+        way.social(&state).forget(from, id);
         SocialMessage::FileCancel { id }
     };
-    sent(tx.send_social(message(from, &answer)))
+    way.tell(from, &answer)
 }
 
 #[tauri::command]
 pub async fn send_file_part(
     state: State<'_, AppState>,
+    room: bool,
     to: u8,
     id: u32,
     offset: u64,
     data: String,
     last: bool,
 ) -> Result<(), String> {
-    let tx = session(&state).await?;
-    state.social.send_part(to, id, offset, &data, last, |bytes| tx.send_social(bytes)).await
+    let way = Way::find(&state, room).await?;
+    way.social(&state).send_part(to, id, offset, &data, last, |bytes| way.send(to, bytes)).await
 }
 
 /// Stops one transfer, in either direction.
 #[tauri::command]
-pub async fn cancel_file(state: State<'_, AppState>, peer: u8, id: u32) -> Result<(), String> {
-    state.social.forget(peer, id);
-    session(&state).await?.send_social(message(peer, &SocialMessage::FileCancel { id }));
+pub async fn cancel_file(state: State<'_, AppState>, room: bool, peer: u8, id: u32) -> Result<(), String> {
+    let way = Way::find(&state, room).await?;
+    way.social(&state).forget(peer, id);
+    let _ = way.tell(peer, &SocialMessage::FileCancel { id });
     Ok(())
 }
 
@@ -739,7 +845,7 @@ mod tests {
 
     #[test]
     fn packets_round_trip_and_the_host_names_the_sender() {
-        let chat = SocialMessage::Chat { text: "hi".into() };
+        let chat = SocialMessage::Chat { text: "hi".into(), id: 7, reply: Some(3) };
         let sent = stamp(&message(EVERYONE, &chat), 2);
         let Some((2, EVERYONE, Body::Message(got))) = decode(&sent) else { panic!("not decoded") };
         assert_eq!(got, chat);
@@ -749,7 +855,23 @@ mod tests {
         assert!(decode(&[8, 0]).is_none());
         assert!(decode(&[8, 0, 0, CHUNK, 1]).is_none());
         // Something a later version sends must not be an error.
-        let Some((_, _, Body::Message(SocialMessage::Unknown))) = decode(b"\x08\x00\xff\x00{\"type\":\"reaction\"}") else { panic!("not decoded") };
+        let Some((_, _, Body::Message(SocialMessage::Unknown))) = decode(b"\x08\x00\xff\x00{\"type\":\"later\"}") else { panic!("not decoded") };
+    }
+
+    #[test]
+    fn the_longest_message_fits_and_a_room_has_no_host() {
+        // The worst case: every letter takes four bytes, or is escaped.
+        for letter in ["😀", "\""] {
+            let text = clean_chat(&letter.repeat(9_000), MAX_ROOM_CHAT).unwrap();
+            assert!(message(EVERYONE, &SocialMessage::Chat { text, id: u32::MAX, reply: Some(u32::MAX) }).len() <= MAX_PACKET);
+        }
+        // Older versions send only the text.
+        let Some((_, _, Body::Message(old))) = decode(b"\x08\x00\xff\x00{\"type\":\"chat\",\"text\":\"hi\"}") else { panic!("not decoded") };
+        assert_eq!(old, SocialMessage::Chat { text: "hi".into(), id: 0, reply: None });
+        assert!(old.fits_a_room());
+        assert!(!SocialMessage::Control { keyboard: true, mouse: true, controller: true }.fits_a_room());
+        assert!(!SocialMessage::Roster { you: 0, people: vec![] }.fits_a_room());
+        assert!(!SocialMessage::Clipboard { id: 0, part: 0, of: 1, picture: false, text: String::new() }.fits_a_room());
     }
 
     #[test]
@@ -801,9 +923,9 @@ mod tests {
             assert_eq!(safe_file_name(given), kept, "{given:?}");
         }
         assert!(safe_file_name(&format!("{}.png", "x".repeat(400))).ends_with(".png"));
-        assert_eq!(clean_chat(" \u{7} \n"), None);
-        assert_eq!(clean_chat(&"x".repeat(9_000)).map(|text| text.len()), Some(MAX_CHAT));
-        let widest = SocialMessage::Chat { text: "\u{1f600}".repeat(MAX_CHAT) };
+        assert_eq!(clean_chat(" \u{7} \n", MAX_CHAT), None);
+        assert_eq!(clean_chat(&"x".repeat(9_000), MAX_CHAT).map(|text| text.len()), Some(MAX_CHAT));
+        let widest = SocialMessage::Chat { text: "\u{1f600}".repeat(MAX_CHAT), id: 1, reply: None };
         assert!(message(EVERYONE, &widest).len() <= MAX_PACKET);
     }
 

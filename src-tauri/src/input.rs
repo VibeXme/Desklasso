@@ -858,8 +858,8 @@ mod win32 {
 }
 
 /// What an overlay key asks for: Ctrl+Shift+O the overlay itself, F6 its performance line, F7 its
-/// voices, F8 everything. Ctrl+Shift+Backspace takes control back from every guest. `held` has a bit
-/// for each Ctrl, Shift and Alt, O, the three keys and Backspace.
+/// voices, F8 everything. Ctrl+Shift+Backspace takes control back from every guest, Ctrl+Shift+F9
+/// mutes the microphone. `held` has a bit for each Ctrl, Shift and Alt, and for each of these keys.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn overlay_key(held: &std::sync::atomic::AtomicU16, scan: u32, pressed: bool) -> Option<&'static str> {
     use std::sync::atomic::Ordering;
@@ -875,10 +875,11 @@ fn overlay_key(held: &std::sync::atomic::AtomicU16, scan: u32, pressed: bool) ->
         0x41 => (256, Some("voice")),
         0x42 => (512, Some("all")),
         0x0e => (1024, Some(TAKE_BACK)),
+        0x43 => (2048, Some("mute")),
         _ => return None,
     };
     let before = if pressed { held.fetch_or(bit, Ordering::Relaxed) } else { held.fetch_and(!bit, Ordering::Relaxed) };
-    let combined = if bit == 64 || bit == 1024 { before & 3 != 0 && before & 12 != 0 } else { before & 63 == 0 };
+    let combined = if bit == 64 || bit >= 1024 { before & 3 != 0 && before & 12 != 0 } else { before & 63 == 0 };
     asks.filter(|_| pressed && before & bit == 0 && combined)
 }
 
@@ -917,7 +918,10 @@ fn overlay_keys_count_once_per_press() {
     overlay_key(&held, 0x18, false);
     assert_eq!(overlay_key(&held, 0x18, true), Some("open"));
     assert_eq!(overlay_key(&held, 0x0e, true), Some(TAKE_BACK));
+    assert_eq!(overlay_key(&held, 0x43, true), Some("mute"));
+    overlay_key(&held, 0x43, false);
     overlay_key(&held, 0x0e, false);
     overlay_key(&held, 0x36, false);
     assert_eq!(overlay_key(&held, 0x0e, true), None, "Ctrl+Backspace deletes a word");
+    assert_eq!(overlay_key(&held, 0x43, true), None, "F9 alone belongs to the game");
 }

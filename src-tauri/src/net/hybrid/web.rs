@@ -439,7 +439,7 @@ mod tests {
                     let answer = match said {
                         SocialMessage::Roster { .. } => message(0, &SocialMessage::Control { keyboard: false, mouse: false, controller: false }),
                         SocialMessage::AskControl => message(from, &SocialMessage::Control { keyboard: false, mouse: true, controller: true }),
-                        SocialMessage::Chat { text } => message(EVERYONE, &SocialMessage::Chat { text: format!("You said {text}") }),
+                        SocialMessage::Chat { text, .. } => message(EVERYONE, &SocialMessage::Chat { text: format!("You said {text}"), id: 1, reply: None }),
                         _ => continue,
                     };
                     room.state.send_social(&answer);

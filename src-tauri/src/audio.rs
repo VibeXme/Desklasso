@@ -831,6 +831,15 @@ pub struct Arrivals {
 }
 
 /// Plays the stream's sound, which steps back while someone talks.
+/// How loud the watched stream is here, 1 being as sent. It outlives a change of speakers.
+static STREAM_VOLUME: AtomicU32 = AtomicU32::new(1f32.to_bits());
+
+/// The loudness of the watched stream, 0 to 200%.
+#[tauri::command]
+pub fn set_stream_volume(percent: u16) {
+    STREAM_VOLUME.store((f32::from(percent.min(200)) / 100.0).to_bits(), Ordering::Relaxed);
+}
+
 pub fn start_client_audio_playback() -> Result<AudioPlaybackHandle, String> {
     start_playback(true, Arc::default())
 }
@@ -889,7 +898,8 @@ fn start_playback(steps_back: bool, arrivals: Arc<Arrivals>) -> Result<AudioPlay
                                 while let Ok((packet, at)) = arrived.try_recv() {
                                     playout.push(packet, at);
                                 }
-                                playout.render(out, f32::from_bits(volume_worker.load(Ordering::Relaxed)));
+                                let stream = if steps_back { f32::from_bits(STREAM_VOLUME.load(Ordering::Relaxed)) } else { 1.0 };
+                                playout.render(out, stream * f32::from_bits(volume_worker.load(Ordering::Relaxed)));
                             },
                             err_cb,
                             None,

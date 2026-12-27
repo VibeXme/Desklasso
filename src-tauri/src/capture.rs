@@ -311,6 +311,21 @@ pub mod win {
     use crate::commands::ALL_SCREENS;
     pub(crate) use display_mode::DisplayMode;
     use super::{fit_resolution, is_constant_fps};
+
+    /// One small picture of a part of the desktop as RGBA, with its width and height. It is taken
+    /// beside the stream's own capture and leaves nothing behind.
+    pub(crate) fn small_picture(bounds: RECT, max_width: u32, max_height: u32) -> Result<(u32, u32, Vec<u8>), String> {
+        let (width, height) = ((bounds.right - bounds.left).max(64) as u32, (bounds.bottom - bounds.top).max(64) as u32);
+        let (width, height) = fit_resolution(width, height, max_width, max_height);
+        let mut grab = gdi::ScreenGrab::new(bounds, width, height)?;
+        grab.grab(false)?;
+        let mut pixels = grab.take();
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+        }
+        Ok((width, height, pixels))
+    }
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Direct3D::{

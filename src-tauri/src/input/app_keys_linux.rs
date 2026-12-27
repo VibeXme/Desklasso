@@ -4,7 +4,7 @@
 //! never open the host's microphone. Nothing is swallowed and no other key is remembered.
 //!
 //! Wayland keeps keys from apps in the background. There the desktop's global shortcuts portal listens
-//! for three of them, asks the user once, and lets them choose other keys in the desktop's settings.
+//! for four of them, asks the user once, and lets them choose other keys in the desktop's settings.
 //! F6 to F8 are left out: the desktop would keep them from every game and from a host being played on.
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
@@ -54,9 +54,10 @@ pub fn set(app: &tauri::AppHandle, talk: Option<u32>, overlay: bool) -> Result<b
 
 const TALK_ID: &str = "push-to-talk";
 /// Name, what the desktop's settings call it, the key it starts with, and what `app_key` does for it.
-const SHORTCUTS: [(&str, &str, &str, &str); 3] = [
+const SHORTCUTS: [(&str, &str, &str, &str); 4] = [
     (TALK_ID, "Push to talk", "CTRL+ALT+v", ""),
     ("overlay", "Show or hide the overlay", "CTRL+SHIFT+o", "open"),
+    ("mute", "Mute or unmute the microphone", "CTRL+SHIFT+F9", "mute"),
     ("take-back", "Take control back from guests", "CTRL+SHIFT+BackSpace", super::TAKE_BACK),
 ];
 /// A key press this soon after one typed for a guest may be the guest's.
@@ -194,7 +195,7 @@ fn run(conn: &RustConnection, turn: u32, overlay: &dyn Fn(&'static str)) -> Resu
             100 => 0xe038,
             code => code,
         };
-        if !(for_talk || matches!(scan, 0x1d | 0xe01d | 0x2a | 0x36 | 0x38 | 0xe038 | 0x18 | 0x0e | 0x40..=0x42)) || from_a_guest(conn, key.sourceid) {
+        if !(for_talk || matches!(scan, 0x1d | 0xe01d | 0x2a | 0x36 | 0x38 | 0xe038 | 0x18 | 0x0e | 0x40..=0x43)) || from_a_guest(conn, key.sourceid) {
             continue;
         }
         if for_talk {

@@ -120,6 +120,11 @@ impl ScreenGrab {
         Ok(changed)
     }
 
+    /// Hands over the last picture, as BGRA.
+    pub(crate) fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.last)
+    }
+
     unsafe fn draw_pointer(&self, src_w: i32, src_h: i32) {
         let mut cursor = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
         if unsafe { GetCursorInfo(&mut cursor) }.is_err() || cursor.flags.0 & CURSOR_SHOWING.0 == 0 || cursor.hCursor.is_invalid() {

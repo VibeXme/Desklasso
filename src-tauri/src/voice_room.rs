@@ -7,7 +7,8 @@
 use crate::{
     net::{host::Limits, host_ticket, hybrid::{is_invite, setup}, parse_host_ticket},
     protocol::{ChannelId, guest_name},
-    social::{is_small_avatar, stamp},
+    social::{Body, EVERYONE, MAX_PACKET, Social, SocialMessage, decode, is_small_avatar, stamp},
+    stream_preview::Preview,
     voice::{Heard, Voice},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -34,6 +35,10 @@ const ALPN: &[u8] = b"desklasso/voice/1";
 /// Each voice is sent to everyone else, so a room stays small.
 const MAX_PEOPLE: usize = 8;
 const KEY_LEN: usize = 32;
+/// Chat packets waiting for one person.
+const PACKETS: usize = 128;
+/// Messages kept for someone who comes back.
+const KEEP_SAID: usize = 40;
 const LEFT: u32 = 0;
 const DUPLICATE: u32 = 1;
 const SETUP: Duration = Duration::from_secs(10);
@@ -44,6 +49,8 @@ const GIVE_UP: Duration = Duration::from_secs(60);
 const MAX_VOICE: usize = 1_200;
 /// One person may ask to watch this often.
 const ASK_EVERY: Duration = Duration::from_secs(2);
+/// Previews are sent every 12 seconds; faster ones are not worth the work.
+const PREVIEW_EVERY: Duration = Duration::from_secs(4);
 /// How long an asked-for link to a stream is still welcome.
 const ASK_LASTS: Duration = Duration::from_secs(20);
 
@@ -57,9 +64,16 @@ pub struct Face {
     deafened: bool,
     /// Shares a screen that people in the room may watch.
     streaming: bool,
+    /// Their Desklasso has text chat here.
+    chat: bool,
 }
 
 impl Face {
+    /// This device's own, whatever its page says about it.
+    fn mine(self) -> Self {
+        Self { chat: true, ..self }.checked()
+    }
+
     fn checked(self) -> Self {
         Self { name: self.name.as_deref().and_then(guest_name), avatar: self.avatar.filter(|avatar| is_small_avatar(avatar)), ..self }
     }
@@ -89,6 +103,8 @@ enum Message {
     AskWatch,
     /// The answer: a link that only lets them watch, or none.
     Watch { link: Option<String> },
+    /// A small picture of the sender's stream; an empty one takes it back.
+    Preview { preview: Preview },
     #[serde(other)]
     Unknown,
 }
@@ -100,11 +116,17 @@ pub enum Event {
     AskWatch(u8),
     /// The stream this device asked for.
     Watch(Option<String>),
+    /// What this person shares right now, before anyone watches it.
+    Preview(u8, Preview),
+    /// Something for the chat, stamped with its sender.
+    Packet(Bytes),
 }
 
 struct Link {
     connection: Connection,
     messages: mpsc::Sender<Message>,
+    /// Chat and files, on a stream of their own so a large file never holds up a request.
+    packets: mpsc::Sender<Bytes>,
     dialed_by: EndpointId,
 }
 
@@ -117,10 +139,17 @@ struct Peer {
     lost: Instant,
     /// When they last asked to watch.
     asked: Option<Instant>,
+    previewed: Option<Instant>,
+    /// Was connected before, so a new connection continues an old one.
+    met: bool,
 }
 
 struct State {
     me: Face,
+    /// The last preview of this device's stream, for whoever comes in later.
+    preview: Option<Preview>,
+    /// This device's last messages, for someone whose connection broke while they were sent.
+    said: std::collections::VecDeque<(Instant, Bytes)>,
     peers: HashMap<EndpointId, Peer>,
     next: u8,
     /// Whose stream this device asked for, and when.
@@ -133,6 +162,7 @@ pub struct Room {
     key: String,
     state: Mutex<State>,
     voice: Mutex<Option<Voice>>,
+    pub(crate) social: Social,
     closed: AtomicBool,
     tell: Box<dyn Fn(&Arc<Room>, Event) + Send + Sync>,
     #[cfg(test)]
@@ -208,8 +238,9 @@ impl Room {
             endpoint: endpoint.clone(),
             router: Mutex::default(),
             key,
-            state: Mutex::new(State { me: me.checked(), peers: HashMap::new(), next: 0, asked: None }),
+            state: Mutex::new(State { me: me.mine(), preview: None, said: Default::default(), peers: HashMap::new(), next: 0, asked: None }),
             voice: Mutex::default(),
+            social: Social::for_room(),
             closed: AtomicBool::new(false),
             tell: Box::new(tell),
             #[cfg(test)]
@@ -353,6 +384,7 @@ impl Room {
     fn connected(self: &Arc<Self>, connection: Connection, address: EndpointAddr, face: Face, send: SendStream, recv: RecvStream, dialed_by: EndpointId) {
         let id = address.id;
         let (messages, outbox) = mpsc::channel(32);
+        let (packets, chat) = mpsc::channel(PACKETS);
         {
             let mut state = self.state();
             // Checked under the lock: leaving closes every connection it finds there.
@@ -360,7 +392,8 @@ impl Room {
                 return connection.close(LEFT.into(), b"left");
             }
             state.expect(address.clone());
-            let me = state.me.clone();
+            let (me, preview) = (state.me.clone(), state.preview.clone());
+            let said: Vec<Bytes> = state.said.iter().filter(|(at, _)| at.elapsed() < GIVE_UP).map(|(_, bytes)| bytes.clone()).collect();
             let Some(peer) = state.peers.get_mut(&id) else { return };
             if let Some(old) = &peer.link
                 && old.connection.close_reason().is_none()
@@ -375,9 +408,20 @@ impl Room {
             peer.face = face.checked();
             // It may have changed while the connection was made.
             let _ = messages.try_send(Message::Face { me });
-            peer.link = Some(Link { connection: connection.clone(), messages, dialed_by });
+            if let Some(preview) = preview {
+                let _ = messages.try_send(Message::Preview { preview });
+            }
+            // Whoever got one of these already knows it by its number.
+            if std::mem::replace(&mut peer.met, true) {
+                for bytes in said {
+                    let _ = packets.try_send(bytes);
+                }
+            }
+            peer.link = Some(Link { connection: connection.clone(), messages, packets, dialed_by });
         }
         tokio::spawn(write_messages(send, outbox));
+        tokio::spawn(write_packets(connection.clone(), chat));
+        tokio::spawn(read_packets(Arc::downgrade(self), id, connection.clone()));
         tokio::spawn(read_messages(Arc::downgrade(self), id, recv));
         tokio::spawn(hear(Arc::downgrade(self), id, connection));
         (self.tell)(self, Event::Changed);
@@ -454,6 +498,17 @@ impl Room {
                     state.asked = None;
                     Event::Watch(link.filter(|link| is_invite(link)))
                 }
+                Message::Preview { preview } => {
+                    let preview = preview.checked();
+                    let early = peer.previewed.is_some_and(|at| at.elapsed() < PREVIEW_EVERY);
+                    if !preview.is_empty() && (!peer.face.streaming || early) {
+                        return;
+                    }
+                    if !preview.is_empty() {
+                        peer.previewed = Some(Instant::now());
+                    }
+                    Event::Preview(peer.who, preview)
+                }
                 Message::Unknown => return,
             }
         };
@@ -466,6 +521,29 @@ impl Room {
         link.is_some_and(|link| link.messages.try_send(message).is_ok())
     }
 
+    /// Sends a chat packet to one person or, as a message, to everyone. False when nobody took it.
+    pub(crate) fn send_packet(&self, to: u8, bytes: &Bytes) -> bool {
+        let mut state = self.state();
+        let taken = state
+            .peers
+            .values()
+            .filter(|peer| to == EVERYONE || peer.who == to)
+            .filter(|peer| peer.link.as_ref().is_some_and(|link| link.packets.try_send(bytes.clone()).is_ok()))
+            .count();
+        if to != EVERYONE {
+            return taken > 0;
+        }
+        if matches!(decode(bytes), Some((_, _, Body::Message(SocialMessage::Typing)))) {
+            return taken > 0;
+        }
+        let waiting = state.peers.values().any(|peer| peer.link.is_none() && peer.met);
+        if state.said.len() == KEEP_SAID {
+            state.said.pop_front();
+        }
+        state.said.push_back((Instant::now(), bytes.clone()));
+        taken > 0 || waiting
+    }
+
     fn send_all(&self, message: &Message) {
         for link in self.state().peers.values().filter_map(|peer| peer.link.as_ref()) {
             let _ = link.messages.try_send(message.clone());
@@ -473,7 +551,7 @@ impl Room {
     }
 
     fn set_me(&self, me: Face) {
-        let me = me.checked();
+        let me = me.mine();
         if let Some(voice) = self.voice.lock().unwrap().as_ref() {
             voice.set(me.muted, me.deafened);
         }
@@ -481,11 +559,28 @@ impl Room {
             let mut state = self.state();
             let changed = state.me != me;
             state.me = me.clone();
+            if !me.streaming {
+                state.preview = None;
+            }
             changed
         };
         if changed {
             self.send_all(&Message::Face { me });
         }
+    }
+
+    /// Shows the others a picture of this device's stream, or takes it back.
+    fn show_preview(&self, preview: Option<Preview>) {
+        let preview = {
+            let mut state = self.state();
+            let preview = preview.filter(|_| state.me.streaming).map(Preview::checked);
+            if preview.is_none() && state.preview.is_none() {
+                return;
+            }
+            state.preview = preview.clone();
+            preview.unwrap_or_default()
+        };
+        self.send_all(&Message::Preview { preview });
     }
 
     fn ask_watch(&self, who: u8) -> bool {
@@ -516,6 +611,7 @@ impl Room {
     }
 
     fn forget(&self, who: u8) {
+        self.social.gone(who);
         if let Some(voice) = self.voice.lock().unwrap().as_ref() {
             voice.forget(who);
         }
@@ -529,6 +625,7 @@ impl Room {
                 link.connection.close(LEFT.into(), b"left");
             }
         }
+        self.social.clear();
         let voice = self.voice.lock().unwrap().take();
         let _ = tokio::task::spawn_blocking(move || drop(voice)).await;
         let router = self.router.lock().unwrap().take();
@@ -550,7 +647,7 @@ impl State {
         }
         let who = self.next;
         self.next = (self.next + 1) % 250;
-        self.peers.insert(address.id, Peer { who, address, face: Face::default(), link: None, lost: Instant::now(), asked: None });
+        self.peers.insert(address.id, Peer { who, address, face: Face::default(), link: None, lost: Instant::now(), asked: None, previewed: None, met: false });
         true
     }
 }
@@ -567,6 +664,37 @@ async fn read_messages(room: Weak<Room>, id: EndpointId, mut recv: RecvStream) {
     while let Ok(message) = setup::read_within(&mut recv, Duration::MAX).await {
         let Some(room) = room.upgrade() else { return };
         room.received(id, message);
+    }
+}
+
+/// Opened with the first packet, so a version without chat never sees a stream it does not know.
+async fn write_packets(connection: Connection, mut outbox: mpsc::Receiver<Bytes>) {
+    let Some(mut next) = outbox.recv().await else { return };
+    let Ok(mut send) = connection.open_uni().await else { return };
+    loop {
+        if send.write_all(&(next.len() as u32).to_be_bytes()).await.is_err() || send.write_all(&next).await.is_err() {
+            return;
+        }
+        match outbox.recv().await {
+            Some(bytes) => next = bytes,
+            None => return,
+        }
+    }
+}
+
+async fn read_packets(room: Weak<Room>, id: EndpointId, connection: Connection) {
+    let Ok(mut recv) = connection.accept_uni().await else { return };
+    let mut header = [0; 4];
+    while recv.read_exact(&mut header).await.is_ok() {
+        let len = u32::from_be_bytes(header) as usize;
+        let mut bytes = vec![0; len.min(MAX_PACKET)];
+        if len > MAX_PACKET || recv.read_exact(&mut bytes).await.is_err() {
+            return;
+        }
+        let Some(room) = room.upgrade() else { return };
+        let Some(who) = room.state().peers.get(&id).map(|peer| peer.who) else { return };
+        // Nobody can write in someone else's name.
+        (room.tell)(&room, Event::Packet(stamp(&bytes, who)));
     }
 }
 
@@ -648,6 +776,16 @@ fn on_event(app: &AppHandle, room: &Arc<Room>, event: Event) {
         }
         Event::Watch(link) => {
             let _ = app.emit("vmax://voice-room-watch", link);
+        }
+        Event::Packet(bytes) => {
+            if let Some(answer) = room.social.receive(app, &bytes)
+                && let Some(to) = bytes.get(1)
+            {
+                room.send_packet(*to, &answer);
+            }
+        }
+        Event::Preview(who, preview) => {
+            let _ = app.emit("vmax://voice-room-preview", (who, preview));
         }
         Event::AskWatch(who) => {
             let (app, room) = (app.clone(), Arc::clone(room));
@@ -741,7 +879,7 @@ pub async fn voice_room_leave(app: AppHandle, state: Managed<'_, crate::commands
     Ok(())
 }
 
-async fn room(state: &crate::commands::AppState) -> Result<Arc<Room>, String> {
+pub(crate) async fn room(state: &crate::commands::AppState) -> Result<Arc<Room>, String> {
     state.room.0.lock().await.clone().ok_or_else(|| NO_ROOM.into())
 }
 
@@ -763,6 +901,13 @@ pub async fn voice_room_volume(state: Managed<'_, crate::commands::AppState>, wh
     if let Some(voice) = room(&state).await?.voice.lock().map_err(|e| e.to_string())?.as_ref() {
         voice.set_volume(who, percent);
     }
+    Ok(())
+}
+
+/// Shows the others a picture of this device's stream, or nothing any more.
+#[tauri::command]
+pub async fn voice_room_preview(state: Managed<'_, crate::commands::AppState>, preview: Option<Preview>) -> Result<(), String> {
+    room(&state).await?.show_preview(preview);
     Ok(())
 }
 
@@ -925,6 +1070,64 @@ mod tests {
         until("Ann was not asked", || asked.lock().unwrap().iter().any(|event| matches!(event, Event::AskWatch(_)))).await;
         ann.send_to(id_of(&ann, "Bob"), Message::Watch { link: Some(link.clone()) });
         until("the link did not arrive", || watched(&got) == [Some(link.clone())]).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn chat_names_its_sender_and_reaches_someone_who_comes_back() {
+        use crate::social::message;
+        let key = "k".repeat(KEY_LEN);
+        let ((ann, _), (bob, got)) = (open(&key, "Ann").await, open(&key, "Bob").await);
+        assert!(!ann.send_packet(EVERYONE, &message(EVERYONE, &SocialMessage::Typing)), "nobody is there");
+        bob.dial(ann.endpoint.addr()).await.unwrap();
+        until("not connected", || names(&ann) == ["Bob"] && names(&bob) == ["Ann"]).await;
+        assert!(ann.view().people[0].face.chat);
+        let say = |text: &str| message(EVERYONE, &SocialMessage::Chat { text: text.into(), id: 1, reply: None });
+        let heard = |events: &Events| {
+            let events = events.lock().unwrap();
+            let packets = events.iter().filter_map(|event| if let Event::Packet(bytes) = event { decode(bytes) } else { None });
+            packets.filter_map(|(from, _, body)| if let Body::Message(SocialMessage::Chat { text, .. }) = body { Some((from, text)) } else { None }).collect::<Vec<_>>()
+        };
+        let from = id_of(&bob, "Ann");
+        // Under a false name.
+        assert!(ann.send_packet(EVERYONE, &stamp(&say("hi"), 77)));
+        until("no message", || heard(&got) == [(from, "hi".into())]).await;
+
+        let broken = ann.state().peers[&bob.endpoint.id()].link.as_ref().unwrap().connection.clone();
+        broken.close(9u32.into(), b"network change");
+        until("Bob still looks connected", || names(&ann).is_empty()).await;
+        assert!(ann.send_packet(EVERYONE, &say("still there?")));
+        until("the message was lost", || heard(&got).last() == Some(&(from, "still there?".into()))).await;
+        ann.leave().await;
+        bob.leave().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_preview_is_shown_only_while_its_stream_runs() {
+        let key = "k".repeat(KEY_LEN);
+        let ((ann, _), (bob, got)) = (open(&key, "Ann").await, open(&key, "Bob").await);
+        bob.dial(ann.endpoint.addr()).await.unwrap();
+        until("not connected", || names(&ann) == ["Bob"] && names(&bob) == ["Ann"]).await;
+        let seen = |events: &Events| events.lock().unwrap().iter().filter_map(|event| if let Event::Preview(_, preview) = event { Some(preview.clone()) } else { None }).collect::<Vec<_>>();
+        // As large as one may be, to prove that it fits a message.
+        let preview = Preview::sample();
+
+        ann.show_preview(Some(preview.clone()));
+        ann.send_all(&Message::Preview { preview: preview.clone() });
+        let me = ann.view().me;
+        ann.set_me(Face { streaming: true, ..me.clone() });
+        until("Bob does not see the stream", || bob.view().people.iter().any(|person| person.face.streaming)).await;
+        assert!(seen(&got).is_empty(), "a picture came without a stream");
+
+        ann.show_preview(Some(preview.clone()));
+        until("no preview", || seen(&got) == [preview.clone()]).await;
+        // Whoever comes later sees it too.
+        let (cy, late) = open(&key, "Cy").await;
+        cy.dial(ann.endpoint.addr()).await.unwrap();
+        until("Cy has no preview", || seen(&late) == [preview.clone()]).await;
+        ann.show_preview(None);
+        until("the preview is still there", || seen(&got).last().is_some_and(Preview::is_empty)).await;
+        ann.set_me(me);
+        assert!(ann.state().preview.is_none());
     }
 
     #[test]
