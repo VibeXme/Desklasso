@@ -1,3 +1,16 @@
+## Desklasso 8.4.0
+
+**Joining from a browser is much easier, friends keep to the limits you set, and Desklasso is open source.** Checked in automatic tests and with Chrome's engine on one Windows PC, not yet on a real iPhone, in Firefox or Safari, or between two homes.
+- Browser guests see what they may use: controller, mouse, keyboard, or only watching. If they can only watch, they can ask you for control, and you say yes or no.
+- Browser guests can read and write in the chat.
+- Someone who closed the tab can open the same link again. Before, it said the link was already used.
+- Phones stay awake while they watch, and a phone that was locked connects again when you come back to it.
+- The browser page says in plain words how good the connection is, and what to do when a browser or network can't join. The detailed numbers are one click away.
+- On an upright phone, Back and Start no longer hide under the sticks.
+- Friends join over the Auto connection with a link made for them alone, which carries the mouse, keyboard and controller limits you chose. Before, friends got the full invite link, which has no limits of its own. Older connection types still send the full link.
+- The tray menu's "Copy Quick Invite Link" and "Toggle Hosting" work.
+- Desklasso is now open source under the GPL-3.0. Code for an old sign-in service that nothing used is gone.
+
 ## Desklasso 8.3.1
 
 **Voice chat any time, with or without a stream, one-click invites for friends, and notifications while Desklasso is in the background.** Checked in automatic tests and on one Windows PC, not yet between two homes or on a real phone.
