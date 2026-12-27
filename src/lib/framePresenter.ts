@@ -41,6 +41,8 @@ export interface PresentWindow {
   jitterMs: number;
   /** Frames decoded but replaced before a refresh could show them. */
   superseded: number;
+  /** Average time drawing one frame took, null when none was drawn. */
+  renderMs: number | null;
   /** Interval samples in the window. */
   samples: number;
 }
@@ -78,6 +80,8 @@ export class FramePresenter {
   private intervals: number[] = [];
   private lastPresentAt = 0;
   private supersededFrames = 0;
+  private drawMs = 0;
+  private draws = 0;
 
   constructor(
     private readonly canvas: CanvasSource,
@@ -127,10 +131,13 @@ export class FramePresenter {
       intervalMs,
       jitterMs,
       superseded: this.supersededFrames,
+      renderMs: this.draws > 0 ? this.drawMs / this.draws : null,
       samples,
     };
     this.intervals = [];
     this.supersededFrames = 0;
+    this.drawMs = 0;
+    this.draws = 0;
     return window;
   }
 
@@ -180,6 +187,8 @@ export class FramePresenter {
           if (this.intervals.length > INTERVAL_WINDOW) this.intervals.shift();
         }
         this.lastPresentAt = now;
+        this.drawMs += performance.now() - now;
+        this.draws++;
         this.callbacks.onDrawn?.();
       }
     } finally {

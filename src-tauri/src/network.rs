@@ -396,6 +396,9 @@ pub struct NetworkTelemetry {
     #[serde(default)]
     pub video_packets_rx: u64,
     pub video_frames_dropped: u64,
+    /// How often this viewer asked for a whole new picture.
+    #[serde(default)]
+    pub keyframe_requests: u64,
     pub fec_recovered_shards: u64,
     #[serde(default)]
     pub udp_receive_ring_drops: u64,
@@ -437,6 +440,7 @@ impl Default for NetworkTelemetry {
             video_frames_rx: 0,
             video_packets_rx: 0,
             video_frames_dropped: 0,
+            keyframe_requests: 0,
             fec_recovered_shards: 0,
             udp_receive_ring_drops: 0,
             udp_missing_data_packets: 0,

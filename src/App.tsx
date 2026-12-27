@@ -1701,6 +1701,7 @@ export function App() {
     ["Codec", codecFromPipeline(hardware.pipelineLabel) || "—"],
     ["Path", connectionPathLabel(telemetry.connection_path, telemetry.relayed)],
     ["Lost", `${(telemetry.peer_packet_loss_pct ?? telemetry.packet_loss_pct).toFixed(1)}%`],
+    ...(hardware.skippedFps ? [["Left out", `${hardware.skippedFps} / s`] as [string, string]] : []),
   ];
   const showsDrawer = !!voice.room || !!connectedRole;
   const reached = voiceStats?.people.flatMap((person) => person.rtt_ms === null ? [] : [person.rtt_ms]) ?? [];
@@ -1873,6 +1874,7 @@ export function App() {
             videoPacketsReceived={telemetry.video_packets_rx ?? 0}
             videoFramesReceived={telemetry.video_frames_rx}
             droppedFrames={telemetry.video_frames_dropped}
+            keyframeRequests={telemetry.keyframe_requests ?? 0}
             fecRecoveredShards={telemetry.fec_recovered_shards}
             udpReceiveRingDrops={telemetry.udp_receive_ring_drops ?? 0}
             udpMissingDataPackets={telemetry.udp_missing_data_packets ?? 0}

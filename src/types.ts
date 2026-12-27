@@ -74,6 +74,8 @@ export interface NetworkTelemetry {
   video_frames_rx: number;
   video_packets_rx?: number;
   video_frames_dropped: number;
+  /** How often this viewer asked for a whole new picture. */
+  keyframe_requests?: number;
   fec_recovered_shards: number;
   udp_receive_ring_drops?: number;
   udp_missing_data_packets?: number;
@@ -125,6 +127,8 @@ export interface PacketLogEntry {
 }
 
 export interface HardwareTelemetry {
+  /** Pictures the host left out each second because the network was full. */
+  skippedFps?: number;
   nvencLoadPct: number;
   vramUsedGb: number;
   vramTotalGb: number;
@@ -136,6 +140,10 @@ export interface HardwareTelemetry {
 }
 
 export interface ParsecTelemetryPayload {
+  /** These three are 0 when not measured. */
+  captureMs: number;
+  smoothingMs: number;
+  renderMs: number;
   decodeMs: number;
   encodeMs: number;
   networkMs: number;

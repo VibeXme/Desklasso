@@ -64,7 +64,7 @@ import {
 } from "../types";
 import { FramePresenter } from "../lib/framePresenter";
 import { DecoderHealth } from "../lib/decodeHealth";
-import { buildDiagnosticsReport, codecFromPipeline } from "../lib/diagnostics";
+import { buildDiagnosticsReport, codecFromPipeline, totalDelay } from "../lib/diagnostics";
 import { DiagnosticsButtons } from "./DiagnosticsButtons";
 import { PANEL_TABS, StatsStrip, type PanelTab } from "./StatsStrip";
 import type { StreamHealth } from "../lib/streamHealth";
@@ -110,6 +110,8 @@ interface StreamViewerProps {
   packetLossPct?: number;
   videoPacketsReceived: number;
   droppedFrames: number;
+  /** Asked for since the stream started. */
+  keyframeRequests: number;
   fecRecoveredShards: number;
   udpReceiveRingDrops: number;
   udpMissingDataPackets: number;
@@ -425,6 +427,7 @@ export function StreamViewer({
   packetLossPct,
   videoPacketsReceived,
   droppedFrames,
+  keyframeRequests,
   fecRecoveredShards,
   videoFramesReceived,
   udpReceiveRingDrops,
@@ -491,6 +494,9 @@ export function StreamViewer({
   }, [pingMs]);
   const droppedFramesRef = useRef(droppedFrames);
   droppedFramesRef.current = droppedFrames;
+  const keyframeRequestsRef = useRef(keyframeRequests);
+  keyframeRequestsRef.current = keyframeRequests;
+  const [keyframesPerMinute, setKeyframesPerMinute] = useState(0);
   useEffect(() => {
     if (!hasTauriRuntime() || !connected) return;
     const capture = listen<number>("vmax://host-capture-fps", ({ payload }) => setCaptureFps(payload));
@@ -501,6 +507,7 @@ export function StreamViewer({
     });
     let previous = droppedFramesRef.current;
     let sampledAt = performance.now();
+    const asked = [keyframeRequestsRef.current];
     const timer = window.setInterval(() => {
       const now = performance.now();
       const current = droppedFramesRef.current;
@@ -509,6 +516,9 @@ export function StreamViewer({
       if (decoderDrops !== null && previousDecoderDrops !== null) {
         setDecoderDropsPerSecond(Math.round(Math.max(0, decoderDrops - previousDecoderDrops) * samplesPerSecond));
       }
+      asked.push(keyframeRequestsRef.current);
+      if (asked.length > 61) asked.shift();
+      setKeyframesPerMinute(Math.max(0, asked[asked.length - 1] - asked[0]));
       previousDecoderDrops = decoderDrops;
       previous = current;
       sampledAt = now;
@@ -722,6 +732,7 @@ export function StreamViewer({
     intervalMs: number;
     jitterMs: number;
     superseded: number;
+    renderMs: number | null;
   } | null>(null);
 
   /** Something of Desklasso covers the stream. */
@@ -1426,6 +1437,7 @@ export function StreamViewer({
           intervalMs: presentWindow.intervalMs,
           jitterMs: presentWindow.jitterMs,
           superseded: presentWindow.superseded,
+          renderMs: presentWindow.renderMs,
         });
       }
       const net = watchdogNetwork.current;
@@ -2393,6 +2405,11 @@ export function StreamViewer({
         },
         decodeMs: displayDecodeMs,
         encodeMs: displayEncodeMs,
+        captureMs: displayCaptureMs,
+        smoothingMs: displaySmoothingMs,
+        renderMs: displayRenderMs,
+        totalMs: displayPipelineMs,
+        keyframesPerMinute,
         presentIntervalMs: playback?.intervalMs ?? null,
         presentJitterMs: playback?.jitterMs ?? null,
         supersededFrames: playback?.superseded ?? null,
@@ -2432,12 +2449,15 @@ export function StreamViewer({
       : pingMs > 0
         ? pingMs / 2.0
         : null;
-  // The network term is estimated from RTT. This sum excludes capture wait
-  // and display scanout, so it is a pipeline estimate rather than glass latency.
-  const displayPipelineMs =
-    displayEncodeMs !== null && displayDecodeMs !== null && displayNetworkMs !== null
-      ? displayEncodeMs + displayDecodeMs + displayNetworkMs
-      : null;
+  const measured = (value?: number | null) => (value ? value : null);
+  const displayCaptureMs = measured(parsecTelemetry?.captureMs);
+  const displaySmoothingMs = nativeVideo ? measured(parsecTelemetry?.smoothingMs) : null;
+  const displayRenderMs = measured(nativeVideo ? parsecTelemetry?.renderMs : playback?.renderMs);
+  const displayPipelineMs = totalDelay(
+    [displayEncodeMs, displayNetworkMs, displayDecodeMs],
+    [displayCaptureMs, displaySmoothingMs, displayRenderMs],
+  );
+  const delayTitle = "From reading the host's screen to drawing the picture here, added up. The network part is half the ping. The wait for the monitor itself is not in it, and parts shown as — under All measurements are not counted.";
   const displayBitrateMbps =
     networkBitrateMbps ?? parsecTelemetry?.bitrateMbps ?? playback?.videoMbps ?? 0;
   const displayWidth = streamSize?.w ?? dims.width;
@@ -2843,13 +2863,13 @@ export function StreamViewer({
                 <dl className="stream-tiles">
                   {row("FPS", displayFps ?? "—", "Frames drawn per second")}
                   {row("Ping", pingMs > 0 ? ms(pingMs, 0) : "—", "Time to the host and back")}
-                  {row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
+                  {row("Delay", ms(displayPipelineMs, 0), delayTitle)}
                   {row("Loss", packetLossPct !== undefined ? `${packetLossPct.toFixed(1)}%` : "—", "Packets lost on the way, including the ones Desklasso repaired")}
                 </dl>
               )}
               <dl className="stream-details">
                 {row("Picture", parsecFormatString)}
-                {!gaming && showTelemetryPill && row("Delay", ms(displayPipelineMs, 0), "Encode + estimated one-way network + decode. Excludes capture wait and display scanout.")}
+                {!gaming && showTelemetryPill && row("Delay", ms(displayPipelineMs, 0), delayTitle)}
                 {row("Connection", pathLabel, pathWhy)}
                 {row("Bitrate", `${displayBitrateMbps.toFixed(1)} Mbps`)}
                 {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}
@@ -2882,14 +2902,19 @@ export function StreamViewer({
               <details className="vmax-disclosure">
                 <summary>All measurements <ChevronDown size={15} /></summary>
                 <dl className="stream-details pb-2">
+                  {row("Capture (host)", ms(displayCaptureMs, 2), "Reading the screen and waiting for the encoder. Only newer Windows hosts tell.")}
                   {row("Encode (host)", ms(displayEncodeMs, 2))}
                   {row("Network, one way", ms(displayNetworkMs, 2), "Estimated from the ping")}
+                  {row("Smoothing", ms(displaySmoothingMs, 2), "Pictures wait this long so that an uneven network doesn't show")}
                   {row("Decode", ms(displayDecodeMs, 2))}
+                  {row("Drawing", ms(displayRenderMs, 2))}
+                  {row("All together", ms(displayPipelineMs, 1), delayTitle)}
                   {row("Host capture FPS", connected ? captureFps ?? "—" : "—")}
                   {row(nativeVideo ? "Native output FPS" : "Decode FPS", nativeVideo ? nativeFps : playback?.decodeFps ?? "—")}
                   {row("Receive drops / s", connected ? dropsPerSecond : "—")}
                   {row("Viewer drops / s", connected && decoderDropsPerSecond !== null
                     ? decoderDropsPerSecond + (nativeVideo ? 0 : playback?.discardedFps ?? 0) : "—")}
+                  {row("Whole pictures asked for, last minute", connected ? keyframesPerMinute : "—")}
                   {row("Repaired packets (FEC)", connected ? fecRecoveredShards : "—")}
                   {(connectionPath === "lan_raw_udp" || connectionPath === "direct_raw_udp") && <>
                     {row("UDP ring drops", udpReceiveRingDrops)}

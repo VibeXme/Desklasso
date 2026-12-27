@@ -507,30 +507,16 @@ impl HeldRemoteInputs {
 
     pub fn release_keyboard(&mut self) {
         for scan_code in self.keys.drain() {
-            inject_native(
-                &InputEvent::Key {
-                    scan_code,
-                    pressed: false,
-                    modifiers: 0,
-                },
-                None,
-            );
+            let_go(InputEvent::Key { scan_code, pressed: false, modifiers: 0 });
         }
     }
 
     pub fn release_mouse(&mut self) {
         if self.pen.take().is_some() {
-            let away = InputEvent::Pen { x_norm: 0.0, y_norm: 0.0, pressure: 0, tilt_x: 0, tilt_y: 0, state: 0 };
-            inject_native(&away, None);
+            let_go(InputEvent::Pen { x_norm: 0.0, y_norm: 0.0, pressure: 0, tilt_x: 0, tilt_y: 0, state: 0 });
         }
         for button in self.buttons.drain() {
-            inject_native(
-                &InputEvent::MouseButton {
-                    button,
-                    pressed: false,
-                },
-                None,
-            );
+            let_go(InputEvent::MouseButton { button, pressed: false });
         }
     }
 
@@ -646,6 +632,36 @@ impl HeldRemoteInputs {
         }
         inject_native(event, bounds)
     }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn let_go(event: InputEvent) {
+    #[cfg(test)]
+    LET_GO.with_borrow_mut(|all| all.push(event));
+    #[cfg(not(test))]
+    inject_native(&event, None);
+}
+
+#[cfg(test)]
+thread_local!(static LET_GO: std::cell::RefCell<Vec<InputEvent>> = const { std::cell::RefCell::new(Vec::new()) });
+
+/// The host puts a fresh one in a guest's place when it leaves, however it left.
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+#[test]
+fn a_guest_that_disappears_lets_go_of_everything_it_held() {
+    let mut seats = [HeldRemoteInputs::default(), HeldRemoteInputs::default()];
+    seats[0].keys.extend([17, 42]);
+    seats[0].buttons.extend([0, 1]);
+    seats[0].pen = Some(crate::protocol::PEN_CONTACT);
+    seats[1].keys.insert(30);
+    seats[0] = HeldRemoteInputs::default();
+    let gone = LET_GO.with_borrow_mut(std::mem::take);
+    let count = |wanted: fn(&InputEvent) -> bool| gone.iter().filter(|event| wanted(event)).count();
+    assert_eq!(count(|event| matches!(event, InputEvent::Key { scan_code: 17 | 42, pressed: false, .. })), 2);
+    assert_eq!(count(|event| matches!(event, InputEvent::MouseButton { button: 0 | 1, pressed: false })), 2);
+    assert_eq!(count(|event| matches!(event, InputEvent::Pen { state: 0, .. })), 1);
+    assert_eq!(gone.len(), 5, "the other guest keeps its key");
+    assert!(!seats[0].holding() && seats[1].holding());
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]

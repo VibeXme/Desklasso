@@ -543,6 +543,12 @@ pub struct PacketLogEntry {
     pub summary: String,
 }
 
+/// What each of `count` pictures took, from two readings of a running total.
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+fn average_ms(now_us: u64, before_us: u64, count: u64) -> f32 {
+    now_us.saturating_sub(before_us) as f32 / 1000.0 / count.max(1) as f32
+}
+
 /// How often the interface hears new numbers. Each time it draws itself again.
 const STATS_EVERY: Duration = Duration::from_millis(300);
 
@@ -550,6 +556,10 @@ const STATS_EVERY: Duration = Duration::from_millis(300);
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsecTelemetryPayload {
+    /// These three are 0 when not measured.
+    pub capture_ms: f32,
+    pub smoothing_ms: f32,
+    pub render_ms: f32,
     pub decode_ms: f32,
     pub encode_ms: f32,
     pub network_ms: f32,
@@ -1670,6 +1680,7 @@ async fn spawn_host_capture_thread(
             let mut hardware_retry = HardwareRetry::default();
 
             let mut backlog_skips = 0u32;
+            let mut told_skips = 0u32;
             let mut slot_started = Instant::now();
             // When the next picture may be encoded; a running schedule, so the average rate is exact.
             let mut next_due = Instant::now();
@@ -2094,6 +2105,7 @@ async fn spawn_host_capture_thread(
                         let _ = app_thread.emit(
                             "vmax://hardware-telemetry",
                             HardwareTelemetryPayload {
+                                skipped_fps: 0,
                                 nvenc_load_pct: 0.0,
                                 vram_used_gb: 0.4,
                                 vram_total_gb: cap.vram_total_gb,
@@ -2116,6 +2128,7 @@ async fn spawn_host_capture_thread(
                 // the encoder's reference chain and avoids another IDR.
                 if controls.send_backlog.saturated() {
                     backlog_skips += 1;
+                    told_skips += 1;
                     (capture_waiting_since, encoder_waiting_since) = (None, None);
                     pacing.set_fps(pace_fps);
                     pacing.wait_next_frame();
@@ -2223,6 +2236,7 @@ async fn spawn_host_capture_thread(
                         }
                     }
                     let enc_started = Instant::now();
+                    let captured = cap.take_captured();
                     let ts_us = start_time.elapsed().as_micros() as u64;
                     match enc.encode(cap, ts_us) {
                         Ok(Some(au)) => {
@@ -2254,8 +2268,9 @@ async fn spawn_host_capture_thread(
                                     meta.chroma_and_range |= crate::telemetry::FLAG_444;
                                 }
                                 meta.host_encode_us = au.host_encode_us;
+                                // A repeated picture has no capture time of its own.
                                 meta.capture_to_send_us =
-                                    enc_started.elapsed().as_micros() as u32;
+                                    captured.map_or(au.host_encode_us, |at| at.elapsed().as_micros() as u32);
                                 meta
                             };
                             sent_bits.add(au.payload.len(), Instant::now());
@@ -2342,6 +2357,7 @@ async fn spawn_host_capture_thread(
                     let _ = app_thread.emit(
                         "vmax://hardware-telemetry",
                         HardwareTelemetryPayload {
+                            skipped_fps: (std::mem::take(&mut told_skips) as f32 / elapsed_s).round() as u32,
                             nvenc_load_pct: (gpu_pct * 10.0).round() / 10.0,
                             vram_used_gb: if hw_hint { 1.1 } else { 0.4 },
                             vram_total_gb: cap.vram_total_gb,
@@ -2356,6 +2372,9 @@ async fn spawn_host_capture_thread(
                     let _ = app_thread.emit(
                         "vmax://parsec-telemetry",
                         ParsecTelemetryPayload {
+                            capture_ms: 0.0,
+                            smoothing_ms: 0.0,
+                            render_ms: 0.0,
                             decode_ms: round_2dp(latest_decode_latency_ms()),
                             encode_ms: round_2dp(ema_encode_ms),
                             network_ms: round_2dp(crate::capture::latest_network_latency_ms()),
@@ -2599,11 +2618,13 @@ fn register_session<'a>(
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut native_sample = (Instant::now(), 0u64, last_native_playback, 0u64);
             #[cfg(any(target_os = "windows", target_os = "linux"))]
-            let mut last_presented = 0;
+            let mut last_shown = last_native_playback;
             #[cfg(target_os = "android")]
             let mut native_video_route: Option<bool> = None;
             #[cfg(target_os = "android")]
             let mut last_native_render_count = crate::android_jni::rendered_frames();
+            #[cfg(target_os = "android")]
+            let mut last_timing = crate::android_jni::playback_timing();
             // Seconds in a row the hardware decoder got frames but showed none. One such
             // second is normal while it waits for a keyframe after a lost frame.
             #[cfg(target_os = "android")]
@@ -2819,18 +2840,6 @@ fn register_session<'a>(
                                 tick.range,
                                 tick.audio,
                             );
-                            if due {
-                                let _ = ctx.app.emit(
-                                    "vmax://parsec-telemetry",
-                                    ParsecTelemetryPayload {
-                                        decode_ms: tick.decode_ms,
-                                        encode_ms: tick.encode_ms,
-                                        network_ms: tick.network_ms,
-                                        bitrate_mbps: tick.bitrate_mbps,
-                                        pipeline_label: label.clone(),
-                                    },
-                                );
-                            }
                             let bridge_drops = ctx.video_channel.lock().ok()
                                 .and_then(|delivery| delivery.as_ref().map(|delivery| delivery.superseded))
                                 .unwrap_or(0);
@@ -2846,6 +2855,8 @@ fn register_session<'a>(
                             let elapsed = last_client_telemetry.elapsed().as_secs_f32().max(0.001);
                             #[allow(unused_mut)]
                             let mut displayed_frames = client_fps_frames;
+                            #[allow(unused_mut)]
+                            let (mut render_ms, mut smoothing_ms) = (0.0, 0.0);
                             #[cfg(any(target_os = "windows", target_os = "linux"))]
                             {
                                 let playback = native_playback(&ctx.app.state::<AppState>());
@@ -2863,7 +2874,7 @@ fn register_session<'a>(
                                     send_viewer_codecs(&ctx.app.state::<AppState>(), &session_tx);
                                 }
                                 if native.active {
-                                    displayed_frames = playback.presented.saturating_sub(last_presented) as u32;
+                                    displayed_frames = playback.presented.saturating_sub(last_shown.presented) as u32;
                                     let seconds = native_sample.0.elapsed().as_secs_f64();
                                     if seconds >= 1.0 {
                                         let decoded = playback.decoded.saturating_sub(native_sample.2.decoded);
@@ -2883,7 +2894,10 @@ fn register_session<'a>(
                                 }
                                 last_native_playback = playback;
                                 if due {
-                                    last_presented = playback.presented;
+                                    let pictures = playback.render_attempts.saturating_sub(last_shown.render_attempts);
+                                    render_ms = average_ms(playback.render_submit_us, last_shown.render_submit_us, pictures);
+                                    smoothing_ms = average_ms(playback.wait_us, last_shown.wait_us, pictures);
+                                    last_shown = playback;
                                 }
                             }
                             #[cfg(target_os = "android")]
@@ -2942,9 +2956,24 @@ fn register_session<'a>(
                                 }
                                 if due {
                                     last_native_render_count = count;
+                                    render_ms = average_ms(timing.render_us, last_timing.render_us, timing.render_samples.saturating_sub(last_timing.render_samples));
+                                    last_timing = timing;
                                 }
                             }
                             if due {
+                                let _ = ctx.app.emit(
+                                    "vmax://parsec-telemetry",
+                                    ParsecTelemetryPayload {
+                                        capture_ms: round_2dp(tick.capture_ms),
+                                        smoothing_ms: round_2dp(smoothing_ms),
+                                        render_ms: round_2dp(render_ms),
+                                        decode_ms: tick.decode_ms,
+                                        encode_ms: tick.encode_ms,
+                                        network_ms: tick.network_ms,
+                                        bitrate_mbps: tick.bitrate_mbps,
+                                        pipeline_label: label.clone(),
+                                    },
+                                );
                                 let _ = ctx.app.emit(
                                     "vmax://hardware-telemetry",
                                     HardwareTelemetryPayload {

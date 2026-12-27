@@ -1483,6 +1483,91 @@ mod tests {
         Ok(())
     }
 
+    /// Everything that reads what the other side sent, with 60,000 packets that are not what they should be:
+    /// cut short, too long, and with changed bytes. In tests an overflow counts as a crash too.
+    #[tokio::test]
+    async fn broken_packets_never_crash_what_reads_them() -> Result<()> {
+        use crate::protocol::{AudioPacket, AudioPacketHeader, InputEvent, VideoReassembler};
+        let mut rng = Rng(0x5EED_0F_BAD);
+        let mut random = move |below: usize| (rng.unit() * below as f64) as usize;
+        let frame = |id: u32, is_keyframe| OutboundVideoFrame {
+            meta: FrameTelemetry::full_range_hardware(1, 2560, 1440),
+            codec: VideoCodec::Hevc,
+            frame_id: id,
+            timestamp_us: u64::from(id) * 16_667,
+            captured_at: Instant::now(),
+            fps: 60,
+            is_keyframe,
+            payload: Bytes::from(vec![7; 9_000]),
+        };
+        let input = InputPacket { seq: 9, client_ts_us: 5, event: InputEvent::MouseMoveRel { dx: 3, dy: -4 } };
+        let audio = AudioPacketHeader { codec: 0, flags: 0, channels: 2, seq: 4, timestamp_us: 77 };
+        let mut good: Vec<Bytes> = vec![
+            input.encode(),
+            super::super::motion::History::default().encode(input),
+            AudioPacket { header: audio, payload: Bytes::from(vec![3; 200]) }.encode(),
+            ControlMessage::Ping { client_ts_us: 5 }.encode_datagram()?,
+            crate::haptics::Rumble::default().encode(),
+            VideoNack { frame_id: 3, chunks: vec![1, 2, 9] }.encode_datagram(),
+            crate::social::message(crate::social::EVERYONE, &crate::social::SocialMessage::Chat { text: "hi".into(), id: 1, reply: None }),
+        ];
+        good.extend(crate::protocol::packetize_video_frame(3, 50_000, true, &frame(3, true).payload, 1200, 8)?);
+        for (id, repair) in [(3, Repair::Light), (4, Repair::Lossy), (5, Repair::Deep)] {
+            good.extend(shards_in(frame(id, id == 3), repair, id == 5)?);
+        }
+
+        let (host, viewer) = (UdpSocket::bind("127.0.0.1:0").await?, UdpSocket::bind("127.0.0.1:0").await?);
+        let (host_addr, viewer_addr) = (host.local_addr()?, viewer.local_addr()?);
+        let (_host, mut link) = tokio::try_join!(
+            RawLink::new(host, viewer_addr, [1; 32], [2; 32], true),
+            RawLink::new(viewer, host_addr, [2; 32], [1; 32], false),
+        )?;
+        let mut old = VideoReassembler::new(Duration::from_millis(20));
+        old.enable_retransmit();
+        let (mut sound, mut motion) = (super::super::sound::Unpacker::default(), super::super::motion::Received::default());
+        let mut playout = crate::audio::playout_for_test();
+        let start = std::time::Instant::now();
+        for turn in 0..60_000 {
+            let mut bytes = good[random(good.len())].to_vec();
+            for _ in 0..random(4) {
+                let at = random(bytes.len().min(if turn % 2 == 0 { 24 } else { usize::MAX }));
+                bytes[at] = [0, 1, 0x7F, 0x80, 0xFF, random(256) as u8][random(6)];
+            }
+            match random(12) {
+                0 => bytes.truncate(random(bytes.len())),
+                1 => bytes.extend(std::iter::repeat_n(0xFF, random(40))),
+                _ => {}
+            }
+            let _ = InputPacket::decode(&bytes);
+            let _ = ControlMessage::decode_datagram(&bytes);
+            let _ = crate::haptics::Rumble::decode(&bytes);
+            let _ = FrameTelemetry::decode(&bytes);
+            let _ = crate::social::decode(&bytes);
+            super::super::motion::receive(&bytes, &mut motion, |_| {});
+            let _ = old.push_datagram(&bytes);
+            if let Some(nack) = VideoNack::decode_datagram(&bytes) {
+                link.queue_resend(&nack);
+            }
+            if let Ok(packet) = AudioPacket::decode(&bytes) {
+                for packet in sound.unpack(packet) {
+                    playout(packet, turn);
+                }
+            }
+            link.collect(&bytes)?;
+            link.input.clear();
+            if turn % 50 == 0 {
+                link.balanced_groups = turn % 100 == 0;
+                link.host_resends = Some(turn % 200 == 0);
+            }
+            assert!(link.assembly.len() <= 2 * MAX_HELD_FRAMES, "{} pictures held", link.assembly.len());
+            if start.elapsed() > Duration::from_secs(20) {
+                println!("stopped after {turn} packets");
+                break;
+            }
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn delta_recovers_one_missing_packet_per_group() -> Result<()> {
         let payload = Bytes::from(vec![0x55; BODY * 32 - FRAME_INFO]);

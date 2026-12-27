@@ -1742,6 +1742,7 @@ async fn client_stream<T: StreamTransport>(
     let mut waiting = true;
     // A keyframe request was already repeated during this wait.
     let mut repeated = false;
+    let mut asked = 0;
     let mut frames = 0;
     let mut dropped = 0;
     let mut packets = 0;
@@ -1861,6 +1862,7 @@ async fn client_stream<T: StreamTransport>(
             _ = tokio::time::sleep_until((last_pli + retry).into()), if waiting => {
                 last_pli = Instant::now();
                 repeated = true;
+                asked += 1;
                 link.send(ControlMessage::RequestKeyframe {
                     last_good_frame_id: None,
                     reason: "viewer lost a reference".into(),
@@ -1895,6 +1897,7 @@ async fn client_stream<T: StreamTransport>(
                 snapshot.video_packets_rx = packets;
                 snapshot.video_frames_rx = frames;
                 snapshot.video_frames_dropped = dropped;
+                snapshot.keyframe_requests = asked;
                 snapshot.fec_recovered_shards = recovered;
                 snapshot.udp_receive_ring_drops += ring_drops;
                 snapshot.udp_missing_data_packets += missing_packets;
@@ -1962,6 +1965,90 @@ mod tests {
         for ms in [6000, 6200] {
             assert!(asks.allowed(start + Duration::from_millis(ms), true));
         }
+    }
+
+    /// A guest whose link takes everything at once, or nothing at all.
+    struct Fake { stuck: bool, got: mpsc::UnboundedSender<u32>, dies: Arc<tokio::sync::Notify> }
+
+    impl StreamTransport for Fake {
+        fn path(&self) -> Path {
+            Path { kind: ConnectionPath::DirectRawUdp, address: None, rtt: Duration::from_millis(20), loss: 0.0, estimate: None }
+        }
+        fn can_accept_video(&self) -> bool {
+            !self.stuck
+        }
+        async fn video(&mut self, frame: OutboundVideoFrame, _rate: u32) -> Result<bool> {
+            self.got.send(frame.frame_id)?;
+            Ok(true)
+        }
+        async fn send(&mut self, _packet: Bytes) -> Result<()> {
+            Ok(())
+        }
+        async fn send_in_order(&mut self, _packet: Bytes) -> Result<()> {
+            Ok(())
+        }
+        async fn next(&mut self) -> Result<Incoming> {
+            self.dies.notified().await;
+            bail!("the network is gone")
+        }
+        fn take_video_packets(&mut self) -> u64 { 0 }
+        fn take_video_bytes(&mut self) -> u64 { 0 }
+        fn take_sent_packets(&mut self) -> u64 { 0 }
+    }
+
+    #[tokio::test]
+    async fn a_stuck_guest_costs_the_others_nothing_and_a_lost_one_is_reported() -> Result<()> {
+        let config = config(false);
+        let state = HostControl::new(&config);
+        let (events, mut seen) = mpsc::unbounded_channel();
+        let (frames, frames_rx) = watch::channel(None);
+        let room = Arc::new(Room { token: "".into(), state: state.clone(), config, frames: frames_rx, audio: broadcast::channel(8).0, events: events.clone(), region: None });
+        let mut guests = vec![];
+        for (index, stuck) in [(0, true), (1, false)] {
+            let (got, pictures) = mpsc::unbounded_channel();
+            let dies = Arc::new(tokio::sync::Notify::new());
+            let (control, control_rx) = mpsc::channel(8);
+            let (social, social_rx) = mpsc::channel(8);
+            let (rumble, rumble_rx) = watch::channel(Default::default());
+            state.0.slots.lock().unwrap()[index] = Some(Player::new(iroh::SecretKey::generate().public(), control, social, rumble, vec![VideoCodec::Hevc]));
+            let slot = Slot { state: state.clone(), index, events: events.clone(), _permit: Arc::clone(&state.0.permits).acquire_owned().await? };
+            let (room, link) = (Arc::clone(&room), Fake { stuck, got, dies: dies.clone() });
+            tokio::spawn(async move { room.stream(link, slot, control_rx, social_rx, rumble_rx).await });
+            guests.push((pictures, dies));
+        }
+        let wait = Duration::from_secs(5);
+        for joined in 0..2 {
+            tokio::time::timeout(wait, async {
+                while !matches!(seen.recv().await, Some(NetworkEvent::PlayerPresence(guest)) if guest.joined) {}
+            }).await.with_context(|| format!("guest {joined} never joined"))?;
+        }
+        for id in 1..=200 {
+            frames.send(Some(OutboundVideoFrame {
+                meta: crate::telemetry::FrameTelemetry::full_range_hardware(1, 1920, 1080),
+                codec: VideoCodec::Hevc,
+                frame_id: id,
+                timestamp_us: u64::from(id) * 16_667,
+                captured_at: Instant::now(),
+                fps: 60,
+                is_keyframe: id == 1,
+                payload: Bytes::from_static(&[1; 64]),
+            }))?;
+            assert_eq!(tokio::time::timeout(wait, guests[1].0.recv()).await.with_context(|| format!("picture {id} never came"))?, Some(id));
+        }
+        assert!(guests[0].0.try_recv().is_err() && !state.backlog().saturated());
+
+        // The good one drops out. The host hears of it, which lets go of its keys, and with only
+        // the stuck one left the encoder may rest.
+        guests[1].1.notify_one();
+        let left = tokio::time::timeout(wait, async {
+            loop {
+                if let Some(NetworkEvent::PlayerPresence(guest)) = seen.recv().await && !guest.joined {
+                    return guest.slot;
+                }
+            }
+        }).await?;
+        assert!(left == 1 && state.backlog().saturated());
+        Ok(())
     }
 
     #[test]

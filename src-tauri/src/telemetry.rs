@@ -12,7 +12,7 @@
 //! 6    2    width            u16
 //! 8    2    height           u16
 //! 10   2    reserved         u16   (must be 0)
-//! 12   4    capture_to_send_us u32 (capture timestamp -> datagram submit)
+//! 12   4    capture_to_send_us u32 (capture started -> encoded; the same as host_encode_us when unknown)
 //! ```
 //!
 //! `frame_id` (u64) already lives in the fixed header and keys every sample.
@@ -221,6 +221,8 @@ impl BitrateCounter {
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetryTick {
+    /// Reading the screen and waiting for the encoder; 0 when the host doesn't say.
+    pub capture_ms: f32,
     pub decode_ms: f32,
     pub encode_ms: f32,
     pub network_ms: f32,
@@ -237,6 +239,7 @@ pub struct TelemetryTick {
 /// Aggregates the EMA-smoothed values. One instance per client session.
 #[derive(Debug)]
 pub struct TelemetryCore {
+    capture: Ema,
     encode: Ema,
     decode: Ema,
     network: Ema,
@@ -254,6 +257,7 @@ impl TelemetryCore {
             // 30-frame EMA at alpha 0.15: the displayed value settles in about
             // 30 samples and stops jittering at the 4 Hz emit rate.
             encode: Ema::new(EMA_ALPHA),
+            capture: Ema::new(EMA_ALPHA),
             decode: Ema::new(EMA_ALPHA),
             network: Ema::new(EMA_ALPHA),
             bitrate: BitrateCounter::new(Duration::from_secs(1)),
@@ -270,6 +274,9 @@ impl TelemetryCore {
     pub fn on_frame_meta(&mut self, meta: FrameTelemetry) {
         if meta.host_encode_us > 0 {
             self.encode.push(meta.host_encode_us as f32 / 1000.0);
+        }
+        if meta.capture_to_send_us > meta.host_encode_us {
+            self.capture.push((meta.capture_to_send_us - meta.host_encode_us) as f32 / 1000.0);
         }
         self.last_frame = Some(meta);
     }
@@ -288,6 +295,7 @@ impl TelemetryCore {
         let hardware = last.map(|m| m.is_hardware()).unwrap_or(true);
         let (width, height) = last.map(|m| (m.width, m.height)).unwrap_or((0, 0));
         TelemetryTick {
+            capture_ms: self.capture.value().unwrap_or(0.0),
             decode_ms: self.decode.value().unwrap_or(0.0),
             encode_ms: self.encode.value().unwrap_or(0.0),
             network_ms: self.network.value().unwrap_or(0.0),

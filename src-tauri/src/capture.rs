@@ -84,6 +84,8 @@ pub fn is_constant_fps() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HardwareTelemetryPayload {
+    /// Pictures the host left out each second because the network was full.
+    pub skipped_fps: u32,
     pub nvenc_load_pct: f32,
     pub vram_used_gb: f32,
     pub vram_total_gb: f32,
@@ -97,6 +99,7 @@ pub struct HardwareTelemetryPayload {
 impl Default for HardwareTelemetryPayload {
     fn default() -> Self {
         Self {
+            skipped_fps: 0,
             nvenc_load_pct: 0.0,
             vram_used_gb: 0.0,
             vram_total_gb: 0.0,

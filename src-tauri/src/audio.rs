@@ -1091,6 +1091,18 @@ impl HostAudioProcessor {
     }
 }
 
+/// Takes packets and plays them now and then, for tests elsewhere.
+#[cfg(test)]
+pub(crate) fn playout_for_test() -> impl FnMut(AudioPacket, u32) {
+    let (mut playout, mut block) = (playout::Playout::new(48_000, 2), [0f32; 960]);
+    move |packet, turn| {
+        playout.push(packet, std::time::Instant::now());
+        if turn % 8 == 0 {
+            playout.render(&mut block, 1.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

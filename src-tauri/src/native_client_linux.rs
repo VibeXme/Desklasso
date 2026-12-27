@@ -32,6 +32,8 @@ pub struct Playback {
     pub decode_us: u64,
     pub render_submit_us: u64,
     pub render_attempts: u64,
+    /// Not measured: GStreamer keeps the queue.
+    pub wait_us: u64,
     pub failed: bool,
     pub needs_keyframe: bool,
 }

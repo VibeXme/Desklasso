@@ -1208,6 +1208,8 @@ fn run(
     let mut encoder_lost = false;
     let mut hardware_retry = HardwareRetry::default();
     let mut hardware_try: Option<std::thread::JoinHandle<Result<Encoder, String>>> = None;
+    // Pictures left out because the network was full, since the interface was last told.
+    let mut skipped = 0u32;
     let mut sent_bits = crate::telemetry::BitrateCounter::new(Duration::from_secs(1));
     let mut encode_ms = 0.0f32;
     let mut next_due = started;
@@ -1317,6 +1319,7 @@ fn run(
             }
         }
         if tick.elapsed() >= STATS_EVERY {
+            let skipped_fps = (std::mem::take(&mut skipped) as f32 / tick.elapsed().as_secs_f32()).round() as u32;
             let fps_now =
                 (std::mem::take(&mut shown) as f32 / tick.elapsed().as_secs_f32()).round() as u32;
             tick = Instant::now();
@@ -1326,6 +1329,7 @@ fn run(
                 "vmax://hardware-telemetry",
                 HardwareTelemetryPayload {
                     cpu_load_pct: sample_cpu_load_pct(&mut cpu),
+                    skipped_fps,
                     encode_latency_ms: round_2dp(encode_ms),
                     decode_latency_ms: round_2dp(decode_ms),
                     fps: fps_now,
@@ -1339,6 +1343,9 @@ fn run(
                 let _ = app.emit(
                     "vmax://parsec-telemetry",
                     ParsecTelemetryPayload {
+                        capture_ms: 0.0,
+                        smoothing_ms: 0.0,
+                        render_ms: 0.0,
                         decode_ms: round_2dp(decode_ms),
                         encode_ms: round_2dp(encode_ms),
                         network_ms: round_2dp(network_ms),
@@ -1483,6 +1490,7 @@ fn run(
         // When the network cannot take another picture, skip before encoding: that keeps the
         // encoder's reference chain intact.
         let saturated = controls.send_backlog.saturated();
+        skipped += u32::from(saturated && fresh);
         // These encoders have no partial repair, so every recovery request becomes a key frame.
         let idr = (controls.force_idr.load(Ordering::Acquire)
             || controls.force_intra_refresh.load(Ordering::Acquire) > 0)

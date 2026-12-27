@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildAppReport, buildDiagnosticsReport, buildHostReport, codecFromPipeline } from "../src/lib/diagnostics.ts";
+import { buildAppReport, buildDiagnosticsReport, buildHostReport, codecFromPipeline, totalDelay } from "../src/lib/diagnostics.ts";
 
 test("the codec line follows the host's encoder when the page never sees frames", () => {
   assert.equal(codecFromPipeline("Hardware H.264 1920x1080 4:2:0 Full Range (Opus Audio)"), "H.264");
@@ -8,6 +8,13 @@ test("the codec line follows the host's encoder when the page never sees frames"
   assert.equal(codecFromPipeline("Software AV1 1280x720"), "AV1");
   assert.equal(codecFromPipeline("Waiting for Windows display"), null);
   assert.equal(codecFromPipeline(null), null);
+});
+
+test("the whole delay counts what is known, and stays unknown without the parts every stream has", () => {
+  assert.equal(totalDelay([4, 10, 3], [2, null, 1]), 20);
+  assert.equal(totalDelay([4, 10, 3], [null, null, null]), 17);
+  assert.equal(totalDelay([4, null, 3], [2, 5, 1]), null);
+  assert.match(buildDiagnosticsReport({ captureMs: 1.5, totalMs: 20, keyframesPerMinute: 3 }), /capture +1\.50 ms[^]*total +20\.00 ms[^]*keyframes +3 asked/);
 });
 
 test("the report names the network and where frames went, and shows unknown as a dash", () => {

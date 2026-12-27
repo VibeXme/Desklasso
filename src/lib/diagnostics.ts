@@ -20,6 +20,12 @@ export function codecFromPipeline(label?: string | null): string | null {
   return match[1].toUpperCase() === "HEVC" ? "H.265" : match[1].toUpperCase();
 }
 
+/** The delay from screen to screen, or null while a part every stream has is still unknown. */
+export function totalDelay(needed: (number | null)[], extra: (number | null)[]): number | null {
+  if (needed.includes(null)) return null;
+  return [...needed, ...extra].reduce<number>((sum, part) => sum + (part ?? 0), 0);
+}
+
 export interface StreamDiagnostics {
   /** Host pipeline label, including which low-latency requests the encoder accepted. */
   pipelineLabel?: string | null;
@@ -46,6 +52,13 @@ export interface StreamDiagnostics {
   drops?: Record<string, number | null | undefined>;
   decodeMs?: number | null;
   encodeMs?: number | null;
+  captureMs?: number | null;
+  smoothingMs?: number | null;
+  renderMs?: number | null;
+  /** All of these and the one-way network time added up. */
+  totalMs?: number | null;
+  /** Whole new pictures this viewer asked for in the last minute. */
+  keyframesPerMinute?: number | null;
   presentIntervalMs?: number | null;
   presentJitterMs?: number | null;
   supersededFrames?: number | null;
@@ -176,6 +189,11 @@ export function buildDiagnosticsReport(
     snapshot.nativeProblem ? line("why", snapshot.nativeProblem) : null,
     line("decode", ms(snapshot.decodeMs)),
     line("encode", ms(snapshot.encodeMs)),
+    line("capture", ms(snapshot.captureMs)),
+    line("smoothing", ms(snapshot.smoothingMs)),
+    line("render", ms(snapshot.renderMs)),
+    line("total", ms(snapshot.totalMs)),
+    line("keyframes", typeof snapshot.keyframesPerMinute === "number" ? `${snapshot.keyframesPerMinute} asked for in the last minute` : UNKNOWN),
     line("present", `${present}${superseded}`),
     line("display", display),
     line("sharpness", typeof snapshot.sharpness === "number" ? String(snapshot.sharpness) : UNKNOWN),

@@ -18,6 +18,8 @@ struct Mailbox {
     position: (i32, i32),
     visible: bool,
     error: Option<String>,
+    /// When reading the newest picture began.
+    captured: Option<Instant>,
     capture_count: u32,
     capture_time: Duration,
 }
@@ -30,6 +32,7 @@ pub struct CaptureWorker {
     mailbox: Arc<(Mutex<Mailbox>, Condvar)>,
     // The work texture holds a drawn pointer and must be restored before reuse.
     pointer_drawn: bool,
+    captured: Option<Instant>,
     sharpness: Arc<AtomicU8>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -79,6 +82,7 @@ impl CaptureWorker {
             snapshot,
             mailbox: Default::default(),
             pointer_drawn: false,
+            captured: None,
             sharpness: Arc::new(AtomicU8::new(35)),
             stop: Default::default(),
             thread: None,
@@ -163,6 +167,7 @@ impl CaptureWorker {
                                     last_published = Some(now);
                                     if !source.static_screen {
                                         slot.texture_changed = true;
+                                        slot.captured = Some(started);
                                         unsafe {
                                             source.context.CopyResource(&target, source.texture());
                                         }
@@ -203,6 +208,11 @@ impl CaptureWorker {
         )
     }
 
+    /// When the picture `latest_frame` handed over was taken; `None` for a repeated one.
+    pub fn take_captured(&mut self) -> Option<Instant> {
+        self.captured.take()
+    }
+
     /// Block until the capture thread publishes a frame, a discontinuity or an
     /// error, or until `deadline`. True when something arrived; then call
     /// [`Self::latest_frame`] at once instead of waiting for the pacing grid.
@@ -236,6 +246,7 @@ impl CaptureWorker {
                     .CopyResource(self.view.texture(), &self.snapshot);
             }
         }
+        self.captured = slot.captured.take();
         self.view.has_valid_frame = true;
         self.view.static_screen = slot.static_screen;
         self.view.pointer_shape = slot.pointer.clone();

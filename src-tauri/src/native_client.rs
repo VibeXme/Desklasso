@@ -48,6 +48,8 @@ pub struct Playback {
     pub decode_us: u64,
     pub render_submit_us: u64,
     pub render_attempts: u64,
+    /// Between a picture's arrival and its decoding: the queue, and what evens out the network.
+    pub wait_us: u64,
     pub failed: bool,
     pub needs_keyframe: bool,
 }
@@ -756,6 +758,9 @@ fn play(hwnd: HWND, input: &(Mutex<Pending>, Condvar)) -> Result<(), String> {
             behind = cadence.drop_late(lag, interval_us, newer_due);
             interval_us = frame_interval(interval_us, previous_sent, item.0.timestamp_us);
             previous_sent = Some(item.0.timestamp_us);
+            if !behind {
+                guard.playback.wait_us += item.1.elapsed().as_micros() as u64;
+            }
             (item, guard.sharpness, guard.spread.clone())
         };
         playout.observe(arrival, frame.timestamp_us);
