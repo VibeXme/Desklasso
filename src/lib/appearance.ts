@@ -223,7 +223,9 @@ export function parseAppearance(raw: unknown): Appearance {
 
 export function loadAppearance(): Appearance {
   try {
-    return parseAppearance(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
+    const saved = localStorage.getItem(STORAGE_KEY);
+    // The first start: the original dark look, also marked as chosen in the studio.
+    return saved ? parseAppearance(JSON.parse(saved)) : DEFAULT_APPEARANCE;
   } catch {
     return DEFAULT_APPEARANCE;
   }

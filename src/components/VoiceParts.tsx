@@ -5,6 +5,7 @@ import { VOICE_KBPS, VOICE_QUALITY, personHue, roomName, type RoomPerson } from 
 import type { VoiceRoom } from "../lib/useVoiceRoom";
 import type { StreamTools } from "../lib/useStreamTools";
 import { UserAvatar } from "./UserAvatar";
+import { playSound } from "../lib/callSounds";
 import { Check, TalkKey } from "./TalkKey";
 import { CallTime } from "./VoiceStage";
 
@@ -129,7 +130,7 @@ export function VoiceSettings({ voice, tools, live }: { voice: VoiceRoom; tools:
           <label className="vmax-slider"><span>Lower it by<b>{options.duck}%</b></span>
             <input type="range" min={50} max={85} step={5} value={options.duck} onChange={(event) => change({ duck: Number(event.target.value) })} /></label>
         )}
-        <Check label="Tone when someone joins or leaves" checked={options.tones} onChange={(tones) => change({ tones })} />
+        <Check label="Call sounds" hint="Joining, leaving, muting, sharing and calls." checked={options.tones} onChange={(tones) => { change({ tones }); if (tones) playSound("join"); }} />
       </section>
     </div>
   );

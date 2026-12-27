@@ -66,6 +66,25 @@ export function roomNews(before: readonly RoomPerson[], after: readonly RoomPers
   ];
 }
 
+export type CallSound = "join" | "leave" | "mute" | "unmute" | "deafen" | "undeafen" | "live" | "live-off" | "call";
+
+/** What a change in the voice chat sounds like. Coming in and leaving oneself is heard deafened too. */
+export function roomSound(before: RoomView | null, after: RoomView | null, deafened: boolean): CallSound | null {
+  if (!before || !after) return before === after ? null : after ? "join" : "leave";
+  if (deafened) return null;
+  // Nobody has a name before the first connection.
+  const here = (room: RoomView) => room.people.filter((person) => person.name).length;
+  const live = (room: RoomView) => room.people.filter((person) => person.streaming).length;
+  if (here(after) !== here(before)) return here(after) > here(before) ? "join" : "leave";
+  return live(after) === live(before) ? null : live(after) > live(before) ? "live" : "live-off";
+}
+
+/** What one's own buttons sound like. */
+export function mySound(before: RoomView["me"], after: RoomView["me"]): CallSound | null {
+  if (before.deafened !== after.deafened) return after.deafened ? "deafen" : "undeafen";
+  return before.muted === after.muted ? null : after.muted ? "mute" : "unmute";
+}
+
 export interface VoiceOptions {
   echo: boolean;
   noise: boolean;
@@ -76,7 +95,7 @@ export interface VoiceOptions {
   duckOn: boolean;
   /** How much quieter the stream gets while someone talks, in percent. */
   duck: number;
-  /** A short tone when someone comes or leaves. */
+  /** Short sounds for coming, leaving, muting, sharing and calls. */
   tones: boolean;
 }
 

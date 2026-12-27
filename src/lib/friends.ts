@@ -518,9 +518,9 @@ export async function publishComputer(me: Profile, friends: Friend[], computer: 
 export interface Knock {
   friendUid: string;
   name: string;
-  /** "connect": let me in now. "host": please start hosting so I can join. "voice": come to my voice chat. */
-  kind: "connect" | "host" | "voice";
-  /** For "voice": the way in. */
+  /** "connect": let me in now. "host": please start hosting so I can join. "voice": come to my voice chat. "invite": come to my PC. */
+  kind: "connect" | "host" | "voice" | "invite";
+  /** For "voice" and "invite": the way in. */
   link?: string;
   deviceId: string;
   at: number;
@@ -532,8 +532,11 @@ export async function knock(me: Profile, friend: Friend, kind: Knock["kind"], de
   await setDoc(`knocks/${friend.uid}_${me.uid}`, { host: friend.uid, friend: me.uid, name: me.name, kind, deviceId, at: now() });
 }
 
-/** Calls a friend to a voice chat. Only for friends with `canVoice`. */
-export async function inviteToVoice(me: Profile, friendUid: string, link: string) {
+/**
+ * Asks a friend to come: to a voice chat or to this PC, whichever the link opens. Only for friends with
+ * `canVoice`. Both go out as "voice", because older versions take any other word for a wish to connect.
+ */
+export async function inviteFriend(me: Profile, friendUid: string, link: string) {
   await setDoc(`knocks/${friendUid}_${me.uid}`, { host: friendUid, friend: me.uid, name: me.name, kind: "voice", link, deviceId: "", at: now() });
 }
 
@@ -541,17 +544,23 @@ export async function cancelKnock(me: Profile, friendUid: string) {
   await deleteDoc(`knocks/${friendUid}_${me.uid}`);
 }
 
+/** Where a friend's link leads, or null when it is not one of Desklasso's. */
+export function readCome(link: unknown): { kind: "voice" | "invite"; link: string } | null {
+  if (voiceLink(link)) return { kind: "voice", link: link as string };
+  return typeof link === "string" && link.length < 2_000 && /^vmax:\/\/join\/[^\s<>"]+$/i.test(link) ? { kind: "invite", link } : null;
+}
+
 export async function loadKnocks(me: Profile): Promise<Knock[]> {
   const rows = await query("knocks", "host", "EQUAL", me.uid);
   return rows.flatMap(({ data }) => {
     const at = typeof data.at === "number" ? data.at : 0;
     if (now() - at > KNOCK_SECONDS || typeof data.friend !== "string") return [];
-    const link = data.kind === "voice" ? voiceLink(data.link) : null;
-    if (data.kind === "voice" && !link) return [];
+    const come = data.kind === "voice" ? readCome(data.link) : null;
+    if (data.kind === "voice" && !come) return [];
     return [{
       friendUid: data.friend,
       name: cleanName(String(data.name ?? "")) || "A friend",
-      ...link ? { kind: "voice", link } : { kind: data.kind === "host" ? "host" : "connect" },
+      ...come ?? { kind: data.kind === "host" ? "host" as const : "connect" as const },
       deviceId: String(data.deviceId ?? ""),
       at,
     } satisfies Knock];

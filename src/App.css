@@ -237,6 +237,7 @@ html.vmax-native-video .vmax-stream {
 
 .vmax-chip-row, .vmax-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .vmax-inline { justify-content: space-between; font-size: 13px; }
+.vmax-viewer-mode { justify-content: flex-start; gap: 14px; }
 .vmax-host-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
 /* ---------- Forms ---------- */
@@ -295,12 +296,21 @@ html.vmax-native-video .vmax-stream {
 .vmax-row > button { flex: none; white-space: nowrap; }
 .vmax-row > span { min-width: 0; }
 .vmax-row > span > strong { display: block; color: var(--vmax-text); font-size: 13.5px; font-weight: 500; }
-.vmax-row > span > small { display: block; margin-top: 2px; color: var(--vmax-muted); font-size: 12px; }
+.vmax-row > span > small { display: block; margin-top: 2px; color: var(--vmax-muted); font-size: 12px; font-weight: 400; }
 .vmax-row select, .vmax-row .vmax-field-row { width: min(320px, 55%); }
 .vmax-row .vmax-field-row select { width: 100%; }
 label.vmax-row { cursor: pointer; }
 label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
-.vmax-row input[type="checkbox"] { width: 16px; height: 16px; flex: none; }
+/* On and off look the same on every page. */
+:is(.vmax-row, .vmax-row-tight, .vmax-friend-perms, .vmax-check) input[type="checkbox"] { appearance: none; position: relative; flex: none; width: 36px; height: 20px; margin: 0; border-radius: 9999px; background: var(--vmax-control-border); cursor: pointer; transition: background .12s; }
+:is(.vmax-row, .vmax-row-tight, .vmax-friend-perms, .vmax-check) input[type="checkbox"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--vmax-text); transition: translate .12s; }
+:is(.vmax-row, .vmax-row-tight, .vmax-friend-perms, .vmax-check) input[type="checkbox"]:checked { background: var(--vmax-accent); }
+:is(.vmax-row, .vmax-row-tight, .vmax-friend-perms, .vmax-check) input[type="checkbox"]:checked::after { translate: 16px 0; background: var(--vmax-accent-text); }
+:is(.vmax-row, .vmax-row-tight, .vmax-friend-perms, .vmax-check) input[type="checkbox"]:disabled { cursor: default; }
+@media (forced-colors: active) {
+  :is(.vmax-row, .vmax-row-tight, .vmax-friend-perms, .vmax-check) input[type="checkbox"] { appearance: auto; width: 18px; }
+  :is(.vmax-row, .vmax-row-tight, .vmax-friend-perms, .vmax-check) input[type="checkbox"]::after { content: none; }
+}
 
 /* Saved and nearby computers */
 .vmax-list { display: grid; gap: 0; border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius-lg); background: var(--vmax-surface); overflow: hidden; }
@@ -728,7 +738,6 @@ html.vmax-streaming .vmax-live-dot[data-live="true"]::after { animation: none; }
 .vmax-row-tight { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-width: 0; }
 .vmax-row-tight > span { min-width: 0; }
 .vmax-row-tight > span > strong { display: block; font-size: 13.5px; font-weight: 550; }
-.vmax-row-tight input[type="checkbox"] { width: 16px; height: 16px; flex: none; }
 label.vmax-row-tight { cursor: pointer; }
 .vmax-join-button { justify-self: start; min-width: 160px; }
 
@@ -883,12 +892,13 @@ html[data-overlay-side="right"] .vmax-preview-hud { justify-items: end; }
 .vmax-device-row > span { min-width: 0; }
 .vmax-friend-list { display: grid; }
 .vmax-friend-computers { display: grid; gap: 6px; }
+.vmax-friend-actions { margin-left: 48px; }
 .vmax-friend > .vmax-status { margin-left: 48px; font-size: 12px; }
 .vmax-device-row small { display: block; color: var(--vmax-muted); font-size: 12px; }
 .vmax-friend-perms { display: grid; gap: 8px; margin: 0 0 0 48px; padding: 12px; min-width: 0; border: 1px dashed var(--vmax-glass-edge); border-radius: var(--vmax-radius); }
+.vmax-friend-perms > button { justify-self: start; }
 .vmax-friend-perms legend { padding: 0 4px; color: var(--vmax-muted); font-size: 12px; font-weight: 600; }
 .vmax-friend-perms label, .vmax-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--vmax-text); font-size: 13px; cursor: pointer; }
-.vmax-friend-perms input, .vmax-check input { width: 16px; height: 16px; flex: none; }
 .vmax-careful { color: var(--vmax-warm) !important; }
 .vmax-friend-perms:disabled { opacity: .6; }
 
@@ -969,7 +979,7 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-stage[data-few="true"] > li { min-height: 240px; }
 .vmax-stage > li[data-speaking="true"] { border-color: var(--vmax-ok); box-shadow: 0 0 0 1px var(--vmax-ok); }
 .vmax-stage .vmax-avatar { width: 84px; height: 84px; font-size: 32px; transition: box-shadow .15s; }
-:is(.vmax-stage, .vmax-room, .vmax-voice-faces) .vmax-avatar { background: oklch(.62 .13 var(--hue, 200)); color: #fff; }
+:is(.vmax-stage, .vmax-room, .vmax-voice-faces, .vmax-friend) .vmax-avatar { background: oklch(.62 .13 var(--hue, 200)); color: #fff; }
 .vmax-stage > li[data-speaking="true"] .vmax-avatar { box-shadow: 0 0 0 3px var(--vmax-card), 0 0 0 6px var(--vmax-ok); animation: vmax-talk 1.1s ease-in-out infinite; }
 @keyframes vmax-talk { 50% { box-shadow: 0 0 0 3px var(--vmax-card), 0 0 0 6px var(--vmax-ok), 0 0 0 13px color-mix(in srgb, var(--vmax-ok), transparent 78%); } }
 @media (prefers-reduced-motion: reduce) { .vmax-stage > li[data-speaking="true"] .vmax-avatar { animation: none; } }
@@ -1027,18 +1037,21 @@ html.vmax-streaming .vmax-tiles > div { background: var(--vmax-surface); }
 .vmax-room .vmax-avatar, .vmax-voice-faces .vmax-avatar { transition: box-shadow .12s; }
 .vmax-room > li[data-speaking="true"] .vmax-avatar, .vmax-voice-faces > [data-speaking="true"] .vmax-avatar { box-shadow: 0 0 0 2px var(--vmax-base), 0 0 0 4px var(--vmax-ok); }
 .vmax-social .vmax-room { flex: none; max-height: 12rem; overflow-y: auto; }
-.vmax-voice-settings, .vmax-voice-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 22px 32px; }
+.vmax-voice-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 22px 32px; }
+/* The name of a headset is long. */
+.vmax-voice-panel .vmax-sound-devices select { width: 100%; max-width: none; }
+/* Two even columns, filled from the top. The space below a group belongs to it, so the edges stay equal. */
+.vmax-voice-panel, .vmax-disclosure > .vmax-voice-panel { display: block; columns: 2 270px; column-gap: 40px; padding: 22px 22px 0; }
 .vmax-voice-panel > .vmax-voice-settings { display: contents; }
+.vmax-voice-panel section { break-inside: avoid; padding-bottom: 24px; }
+.vmax-voice-panel h3 { padding-bottom: 2px; }
+.vmax-disclosure[open]:has(> .vmax-voice-panel) { padding-bottom: 16px; }
 :is(.vmax-voice-settings, .vmax-voice-panel) > section { display: grid; align-content: start; gap: 10px; min-width: 0; }
 :is(.vmax-voice-settings, .vmax-voice-panel) h3 { color: var(--vmax-muted); font-size: 12px; font-weight: 650; }
 .vmax-voice-settings .vmax-switch { justify-self: stretch; }
 .vmax-voice-settings .vmax-switch button { padding-inline: 4px; font-size: 12.5px; }
 /* A switch, with the word it belongs to on the left. */
 .vmax-voice-settings .vmax-check { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: 14px; }
-.vmax-voice-settings .vmax-check input { appearance: none; position: relative; width: 36px; height: 20px; border-radius: 9999px; background: var(--vmax-control-border); cursor: pointer; transition: background .12s; }
-.vmax-voice-settings .vmax-check input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--vmax-text); transition: translate .12s; }
-.vmax-voice-settings .vmax-check input:checked { background: var(--vmax-accent); }
-.vmax-voice-settings .vmax-check input:checked::after { translate: 16px 0; background: var(--vmax-accent-text); }
 .vmax-check small { display: block; color: var(--vmax-muted); font-weight: 400; }
 .vmax-voice-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; padding: 8px; border: 1px solid var(--vmax-line); border-radius: var(--vmax-radius); background: var(--vmax-card); }
 .vmax-voice-bar .vmax-voice-bar-open { flex: 1 1 100%; min-width: 0; min-height: 32px; padding: 0 4px; color: var(--vmax-text); font-size: 12.5px; }
@@ -1329,7 +1342,7 @@ html[data-base="ink"] .vmax-chat > li[data-mine="true"] :is(p, .vmax-chat-file):
   .vmax-nav button > .vmax-live-dot { position: absolute; top: 8px; right: calc(50% - 18px); margin: 0; }
   .vmax-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vmax-icon-button { width: 40px; height: 40px; }
-  .vmax-device-row, .vmax-friend-perms, .vmax-friend > .vmax-status { margin-left: 0; }
+  .vmax-device-row, .vmax-friend-perms, .vmax-friend-actions, .vmax-friend > .vmax-status { margin-left: 0; }
   .vmax-join-button { justify-self: stretch; }
 }
 @media (max-width: 520px) {

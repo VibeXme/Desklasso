@@ -18,6 +18,7 @@ pub mod cursor;
 pub mod encoder;
 pub mod encoder_quality;
 pub mod encoder_recovery;
+mod call_sounds;
 mod clipboard;
 mod file_picker;
 mod games;
@@ -947,6 +948,7 @@ pub fn run() {
             social::set_voice,
             social::set_person_volume,
             social::sound_devices,
+            call_sounds::play_call_sound,
             social::set_sound_devices,
             commands::set_guest_slot_permissions,
             commands::set_guest_control,
