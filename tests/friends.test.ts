@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanName, fromFields, newFriendCode, normalizeFriendCode, pairId, parseAnnouncement, parseBadge, parseBlocked, parseProfile, parseRole, sameGuestName, toFields } from "../src/lib/friends.ts";
+import { cleanName, friendLimits, fromFields, newFriendCode, normalizeFriendCode, pairId, parseAnnouncement, parseBadge, parseBlocked, parseProfile, parseRole, sameGuestName, toFields } from "../src/lib/friends.ts";
 
 test("friend IDs accept a name#ID, any case and spacing, and refuse look-alike characters", () => {
   assert.equal(normalizeFriendCode("Riya#k7q2mx"), "K7Q2MX");
@@ -67,4 +67,12 @@ test("only an explicit owner role is the owner, and a block without a reason sti
   assert.equal(parseBlocked(null), null);
   assert.equal(parseBlocked({ reason: " spam " }), "spam");
   assert.equal(parseBlocked({}), "");
+});
+
+test("a friend's link never allows more than this PC allows its guests", () => {
+  const all = { keyboard: true, mouse: true, controller: true, autoJoin: true };
+  assert.deepEqual(friendLimits(all, false, false), { keyboard: true, mouse: true, controller: true });
+  assert.deepEqual(friendLimits(all, false, true), { keyboard: false, mouse: false, controller: true });
+  assert.deepEqual(friendLimits(all, true, false), { keyboard: false, mouse: false, controller: false });
+  assert.deepEqual(friendLimits({ ...all, mouse: false }, false, false), { keyboard: true, mouse: false, controller: true });
 });

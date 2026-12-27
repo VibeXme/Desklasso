@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.vibexme.Desklasso</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>LicenseRef-proprietary=https://github.com/VibeXme/Desklasso/blob/main/LICENSE.md</project_license>
+  <project_license>GPL-3.0-only</project_license>
   <name>Desklasso</name>
   <summary>Remote desktop and game streaming</summary>
   <developer id="io.github.vibexme"><name>VibeXme</name></developer>

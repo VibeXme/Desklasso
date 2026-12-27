@@ -54,3 +54,22 @@ graphify-out
 # Local secrets: never commit
 .env
 firebase.config.json
+.env.*
+!.env.example
+google-services.json
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Local AI, sync and emulator files
+.claude/
+CLAUDE.local.md
+.tmp.driveupload/
+powershell-session-*.md
+.firebase/
+.firebaserc
+firebase-debug.log*
+firestore-debug.log*
+*.bak
+*.orig

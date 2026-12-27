@@ -476,8 +476,6 @@ export interface MyComputer {
   platform: string;
   hosting: boolean;
   players: number;
-  /** Live invite while hosting, wake link while idle with Always available, else null. */
-  invite: string | null;
 }
 
 /** `voice` is the link of a voice chat friends may join. Empty still says that this app has voice chats. */
@@ -490,8 +488,8 @@ function voiceLink(value: unknown): string | null {
 }
 
 /**
- * Shows this computer to every accepted friend. Friends who may connect without approval also
- * get its invite; the rest see the computer and ask first.
+ * Shows this computer to every accepted friend. No link goes here: everyone asks, and this PC answers
+ * a friend who needs no approval by itself, with a link that carries what that friend may use.
  */
 export async function publishComputer(me: Profile, friends: Friend[], computer: MyComputer | null) {
   await Promise.all(friends.filter((friend) => friend.status === "accepted").map((friend) => {
@@ -503,7 +501,7 @@ export async function publishComputer(me: Profile, friends: Friend[], computer: 
       hosting: computer.hosting,
       players: computer.players,
       updated: now(),
-      invite: friend.permissions.autoJoin ? computer.invite : null,
+      invite: null, // Replaces the full link that versions before this one shared.
     };
     return setDoc(`shares/${me.uid}_${friend.uid}`, {
       host: me.uid,
@@ -575,6 +573,15 @@ export async function grantKnock(me: Profile, knockToAnswer: Knock, invite: stri
     grant: { invite, deviceId: knockToAnswer.deviceId, until: now() + KNOCK_SECONDS },
   }, { mask: ["host", "friend", "grant"] });
   await deleteDoc(`knocks/${me.uid}_${knockToAnswer.friendUid}`).catch(() => undefined);
+}
+
+/** What a friend's link allows: their own permissions, inside what this PC allows any guest now. */
+export function friendLimits(permissions: FriendPermissions, watchFirst: boolean, controllerOnly: boolean) {
+  return {
+    keyboard: permissions.keyboard && !watchFirst && !controllerOnly,
+    mouse: permissions.mouse && !watchFirst && !controllerOnly,
+    controller: permissions.controller && !watchFirst,
+  };
 }
 
 export async function declineKnock(me: Profile, friendUid: string) {

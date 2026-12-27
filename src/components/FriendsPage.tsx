@@ -313,7 +313,7 @@ export function FriendsPage(props: FriendsPageProps) {
                         ) : (
                           <button type="button" className="vmax-primary" disabled={!canConnect || computer.state === "offline" || !!waiting}
                             onClick={() => void connect(friend, computer)}>
-                            {computer.invite ? "Connect" : "Ask to connect"} <ArrowRight size={15} />
+                            {computer.invite || friend.theirPermissions?.autoJoin ? "Connect" : "Ask to connect"} <ArrowRight size={15} />
                           </button>
                         )}
                       </div>

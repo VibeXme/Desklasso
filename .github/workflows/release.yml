@@ -11,13 +11,14 @@ permissions:
   actions: read
 
 # Account sync built into release apps so anyone can sign in with email.
-# A Firebase web API key is public by design (Firestore rules guard the data).
+# A Firebase web API key is public by design (Firestore rules guard the data), but it names the live
+# project, so it comes from the repository's Actions variables. Forks use their own project.
 # Google sign-in on desktop builds can also use the VMAX_GOOGLE_* desktop-client secrets.
 env:
-  VMAX_FIREBASE_API_KEY: ${{ secrets.VMAX_FIREBASE_API_KEY || 'AIzaSyCCN3XREWbn98SRz3IifxLq6qPxwyU7U_E' }}
-  VMAX_FIREBASE_PROJECT_ID: ${{ secrets.VMAX_FIREBASE_PROJECT_ID || 'vmax-sync' }}
+  VMAX_FIREBASE_API_KEY: ${{ vars.VMAX_FIREBASE_API_KEY || secrets.VMAX_FIREBASE_API_KEY }}
+  VMAX_FIREBASE_PROJECT_ID: ${{ vars.VMAX_FIREBASE_PROJECT_ID || secrets.VMAX_FIREBASE_PROJECT_ID }}
   # Firebase's web OAuth client (public, no secret): Google sign-in on Android and in every build.
-  VMAX_GOOGLE_WEB_CLIENT_ID: ${{ secrets.VMAX_GOOGLE_WEB_CLIENT_ID || '636506838733-d9cd4vbgm9tjrh8qh2jdmo658i3lm0mu.apps.googleusercontent.com' }}
+  VMAX_GOOGLE_WEB_CLIENT_ID: ${{ vars.VMAX_GOOGLE_WEB_CLIENT_ID || secrets.VMAX_GOOGLE_WEB_CLIENT_ID }}
   VMAX_GOOGLE_CLIENT_ID: ${{ secrets.VMAX_GOOGLE_CLIENT_ID }}
   VMAX_GOOGLE_CLIENT_SECRET: ${{ secrets.VMAX_GOOGLE_CLIENT_SECRET }}
 
@@ -29,6 +30,13 @@ jobs:
   relay-tests:
     runs-on: ubuntu-latest
     steps:
+      # Without them the app builds fine but says accounts are turned off.
+      - name: Check the account settings
+        if: github.repository == 'VibeXme/Desklasso'
+        run: |
+          for name in VMAX_FIREBASE_API_KEY VMAX_FIREBASE_PROJECT_ID VMAX_GOOGLE_WEB_CLIENT_ID; do
+            [ -n "${!name}" ] || { echo "::error::Add $name under Settings > Secrets and variables > Actions > Variables"; exit 1; }
+          done
       - uses: actions/checkout@v4
       - run: cargo test --manifest-path relay-server/Cargo.toml --locked
       - name: Build Linux x86-64 signaling relay

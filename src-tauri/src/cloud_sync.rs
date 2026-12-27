@@ -273,7 +273,11 @@ async fn id_token(config: &FirebaseConfig) -> Result<(String, String), String> {
 }
 
 /// Public page (gh-pages branch) Google returns to; it forwards the result to `vmax://auth`.
-pub const GOOGLE_RETURN_PAGE: &str = "https://vibexme.github.io/VmaX/auth/";
+/// Builds with their own Google web client need their own page.
+pub const GOOGLE_RETURN_PAGE: &str = match option_env!("VMAX_GOOGLE_RETURN_PAGE") {
+    Some(page) if !page.is_empty() => page,
+    _ => "https://vibexme.github.io/VmaX/auth/",
+};
 
 fn non_empty(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|v| !v.trim().is_empty())
@@ -324,6 +328,7 @@ async fn google_id_token_web(client_id: &str, open: impl FnOnce(&str) -> Result<
     // The return page opens `desklasso://auth` for a state with this mark, and `vmax://auth`
     // for versions before 8.2, whose states never hold a dot.
     let state = format!("dl.{}", random_token(16)?);
+    let nonce = random_token(16)?;
     let (reply, link) = tokio::sync::oneshot::channel();
     *AUTH_LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some((state.clone(), reply));
     let mut auth = url::Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("static URL");
@@ -332,7 +337,7 @@ async fn google_id_token_web(client_id: &str, open: impl FnOnce(&str) -> Result<
         .append_pair("redirect_uri", GOOGLE_RETURN_PAGE)
         .append_pair("response_type", "id_token")
         .append_pair("scope", "openid email")
-        .append_pair("nonce", &random_token(16)?)
+        .append_pair("nonce", &nonce)
         .append_pair("prompt", "select_account")
         .append_pair("state", &state);
     open(auth.as_str())?;
@@ -341,7 +346,21 @@ async fn google_id_token_web(client_id: &str, open: impl FnOnce(&str) -> Result<
         .map_err(|_| "Google sign-in timed out.".to_string())?
         .map_err(|_| "Google sign-in was restarted.".to_string())?;
     let param = |name: &str| link.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
-    param("id_token").filter(|t| !t.is_empty()).ok_or_else(|| "Google sign-in was cancelled.".to_string())
+    let token = param("id_token").filter(|t| !t.is_empty()).ok_or("Google sign-in was cancelled.")?;
+    if !has_nonce(&token, &nonce) {
+        return Err("Google's answer belongs to another sign-in. Try again.".into());
+    }
+    Ok(token)
+}
+
+/// Whether Google made this ID token for the sign-in with `nonce`. Firebase checks its signature.
+fn has_nonce(token: &str, nonce: &str) -> bool {
+    token
+        .split('.')
+        .nth(1)
+        .and_then(|claims| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims).ok())
+        .and_then(|claims| serde_json::from_slice::<Value>(&claims).ok())
+        .is_some_and(|claims| claims["nonce"] == nonce)
 }
 
 /// Google sign-in through the system browser: the desktop loopback flow (RFC 8252)
@@ -915,6 +934,15 @@ mod tests {
         std::fs::write(dir.join("firebase.config.json"), r#"{"apiKey":"k","projectId":"bad/../x"}"#).unwrap();
         assert!(FirebaseConfig::load(Some(&dir)).is_none() || option_env!("VMAX_FIREBASE_PROJECT_ID").is_some());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_id_token_of_another_sign_in_is_refused() {
+        let token = |claims: Value| format!("e30.{}.sig", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string()));
+        assert!(has_nonce(&token(json!({"nonce": "mine"})), "mine"));
+        assert!(!has_nonce(&token(json!({"nonce": "other"})), "mine"));
+        assert!(!has_nonce(&token(json!({})), "mine"));
+        assert!(!has_nonce("junk", "mine"));
     }
 
     #[test]

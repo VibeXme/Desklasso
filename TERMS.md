@@ -1,6 +1,6 @@
 # Desklasso Terms of Use
 
-Last updated: 14 December 2026
+Last updated: 27 December 2026
 
 These terms are an agreement between you and VibeXme ("we", "us") about Desklasso: the apps, the website and the optional account service. By using Desklasso, you accept them. If you don't agree, don't use Desklasso.
 
@@ -69,7 +69,7 @@ These terms are governed by the laws of India, and disputes go to the courts of 
 
 ## Other terms
 
-The [Desklasso Licence](LICENSE.md) covers how you may use the software, and the [Privacy Policy](PRIVACY.md) covers your information. If part of these terms can't be enforced, the rest still applies.
+The software is licensed under the [GNU General Public License, version 3](LICENSE). Nothing in these terms limits the rights it gives you to use, change and share the software; where the two differ about the software, that licence applies. The [Privacy Policy](PRIVACY.md) covers your information. If part of these terms can't be enforced, the rest still applies.
 
 We may update these terms. We will post the new version with a new date and announce important changes in the release notes. If you keep using Desklasso after a change takes effect, you accept the new terms.
 

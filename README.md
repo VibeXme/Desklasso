@@ -260,7 +260,7 @@ Still stuck? Press **Copy diagnostics** in the stream panel and [report a proble
 <details>
 <summary><b>Is Desklasso free?</b></summary>
 
-Yes. Desklasso is free to download and use, with no ads and no account needed. It's free but not open source: you can read the source here, but the [Licence](LICENSE.md) doesn't let you publish changed copies.
+Yes. Desklasso is free to download and use, with no ads and no account needed. It's also open source under the [GPL-3.0](LICENSE).
 
 </details>
 
@@ -315,11 +315,59 @@ With the default settings they need one of these: your invite link or your own D
 
 ## For developers
 
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the checks and pull requests. Report security problems as [SECURITY.md](SECURITY.md) says, not in an issue.
+
+### How it is built
+
+Desklasso is a [Tauri 2](https://tauri.app) app. The interface is React and TypeScript; everything that captures, encodes, sends and injects is Rust.
+
+- **Host:** captures the screen (Desktop Duplication on Windows, PipeWire or X11 on Linux), encodes it on the graphics card and sends it to up to four guests. It alone decides what each guest may do.
+- **Viewer:** decodes with a built-in player on Windows, Linux and Android, or in a browser over WebRTC, and sends input back.
+- **Connection:** an encrypted QUIC handshake (iroh), then the best direct path, or a relay if none opens.
+- **Accounts (optional):** Firebase Authentication and Firestore, guarded by [firebase/firestore.rules](firebase/firestore.rules). Streams never pass through them.
+- **Relay (optional):** [relay-server](relay-server), a separate program you can host.
+
+[Security and protocol](SECURITY_AND_PROTOCOL.md) goes deeper.
+
+### Build from source
+
+**Both systems:** [Rust](https://rustup.rs) stable and Node.js 22.
+
+**Windows 10 or 11** also needs the Visual Studio 2022 Build Tools with **Desktop development with C++** and a Windows SDK. NSIS is only needed for the installer.
+
+```powershell
+git clone https://github.com/VibeXme/Desklasso.git
+cd Desklasso
+npm ci
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_vmax_release.ps1 -SkipAndroid
+```
+
+The script also downloads the tunnel helper the app needs and checks its hash. Run it once before `npm run tauri dev`.
+
+**Linux** (these are the packages for Ubuntu 22.04 or later):
+
+```sh
+sudo apt install libunwind-dev
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+  libasound2-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev cmake file rpm \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good \
+  gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+git clone https://github.com/VibeXme/Desklasso.git
+cd Desklasso
+npm ci
+src-tauri/linux/fetch-cloudflared.sh
+npm run tauri -- build --bundles deb
+```
+
+The package lands in `src-tauri/target/release/bundle/deb/`.
+
+**Accounts and relays:** the app streams without any of them. To turn on sign-in and friends in your build, connect [your own Firebase project](SETUP.md#accounts-on-your-own-firebase-project). [.env.example](.env.example) lists every setting.
+
 <details>
 <summary><b>Run it and test it</b></summary>
 
-```powershell
-npm install
+```sh
+npm ci
 npm run tauri dev
 ```
 
@@ -343,7 +391,7 @@ cargo test --lib
 Requirements:
 
 - Rust stable, `x86_64-pc-windows-msvc` target
-- Node.js 20+
+- Node.js 22
 - Visual Studio 2022 Build Tools with the **Desktop development with C++** workload
 - Windows 10/11 SDK
 - NSIS (only for the installer)
@@ -473,4 +521,10 @@ and bandwidth depend on your hosting provider.
 
 ## License
 
-Desklasso is free to use but not open source. See the [Licence](LICENSE.md), [Terms of Use](TERMS.md) and [Privacy Policy](PRIVACY.md).
+Copyright © 2026 VibeXme and contributors.
+
+Desklasso is free software under the [GNU General Public License, version 3](LICENSE) (`GPL-3.0-only`). You may use, study, change and share it. If you share a changed version, share its source under the same licence. It comes without any warranty.
+
+Parts made by others keep their own licences, such as `cloudflared` (Apache 2.0) and the ViGEmBus driver, whose licence texts are in [src-tauri/resources](src-tauri/resources). The licence covers the code, not the Desklasso name and logo: please give a changed version its own name.
+
+The [Terms of Use](TERMS.md) and [Privacy Policy](PRIVACY.md) cover the official apps, website and account service.

@@ -59,7 +59,7 @@ import {
   saveWallpaper,
   type Appearance,
 } from "./lib/appearance";
-import { declineKnock, grantKnock, inviteFriend, type Friend, type Knock, type MyComputer } from "./lib/friends";
+import { DEFAULT_FRIEND_PERMISSIONS, declineKnock, friendLimits, grantKnock, inviteFriend, type Friend, type Knock, type MyComputer } from "./lib/friends";
 import { updateProfileAvatar } from "./lib/friends";
 import { useFriends, type SlotPermissions } from "./lib/useFriends";
 import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
@@ -1032,9 +1032,7 @@ export function App() {
     platform: /Windows/i.test(navigator.userAgent) ? "windows" : "linux",
     hosting: hostingNow,
     players: hostingNow ? activePlayers : 0,
-    // Friends don't need to know this PC's network card.
-    invite: hostInvite ?? wakeLink?.replace(/&mac=[^&]*/, "") ?? null,
-  } : null, [canHost, thisComputerName, hostingNow, activePlayers, hostInvite, wakeLink]);
+  } : null, [canHost, thisComputerName, hostingNow, activePlayers]);
   const [sharedVoice, setSharedVoice] = useState<string | null>(null);
   const friendsState = useFriends({
     signedIn,
@@ -1043,7 +1041,6 @@ export function App() {
     computer: myComputer,
     visible: (page === "friends" || page === "voice") && view === "lobby",
     guests: telemetry.role === "host" ? telemetry.guests : undefined,
-    watchFirst,
     voice: sharedVoice,
   });
   const [localAvatar, setLocalAvatar] = useState<string | null>(() => loadLocalAvatar());
@@ -1092,7 +1089,10 @@ export function App() {
   const voiceForFriends = voice.mine && voiceOpen ? voice.room?.link ?? null : null;
   useEffect(() => setSharedVoice(voiceForFriends), [voiceForFriends]);
   const calls = friendsState.knocks.filter((request) => request.kind === "invite" || (request.kind === "voice" && !sameRoom(request.link, voice.room?.link)));
-  const knocks = canHost ? friendsState.knocks.filter((request) => request.kind === "connect" || request.kind === "host") : [];
+  // Starting to host takes longer than the next look at the knocks, which still finds an answered one.
+  const answeredKnocks = useRef(new Set<string>());
+  const knockId = (request: Knock) => `${request.friendUid} ${request.at}`;
+  const knocks = canHost ? friendsState.knocks.filter((request) => (request.kind === "connect" || request.kind === "host") && !answeredKnocks.current.has(knockId(request))) : [];
   function answerCall(request: Knock, join: boolean) {
     friendsState.setKnocks((previous) => previous.filter((item) => item.friendUid !== request.friendUid));
     if (friendsState.profile) void declineKnock(friendsState.profile, request.friendUid).catch(() => {});
@@ -1150,15 +1150,27 @@ export function App() {
   }, [page, signedIn, friendsState.isAdmin]);
   /** Waits for the invite of a stream that is just starting. */
   const onceHosting = useRef<{ since: number; send: (invite: string) => void }[]>([]);
-  function withInvite(send: (invite: string) => void) {
+  function withInvite(send: (invite: string) => void, start: () => void = () => void handleStartHost()) {
     if (hostInvite) return send(hostInvite);
     onceHosting.current.push({ since: Date.now(), send });
-    if (!hostingNow) void handleStartHost();
+    if (!hostingNow) start();
+  }
+  /**
+   * A link for one friend, once, with what that friend may use. The app of a guest can say any name,
+   * so the limits have to come with the link.
+   * shortcut: only Auto hosting has such links; the older connections send their one full link.
+   */
+  async function friendInvite(friendUid: string, invite: string) {
+    if (!invite.startsWith("vmax://join/auto?")) return invite;
+    const friend = friendsState.friends.find((item) => item.uid === friendUid);
+    // Nobody sits at a PC that started by itself, so watching first would last forever there.
+    const limits = friendLimits(friend?.permissions ?? DEFAULT_FRIEND_PERMISSIONS, watchFirst && !wakeSession.current, guestControllerOnly);
+    return invoke<string>("one_time_invite", { minutes: 2, limits });
   }
   function inviteToPc(friend: Friend) {
     const me = friendsState.profile;
     if (!me) return;
-    withInvite((invite) => void inviteFriend(me, friend.uid, invite).then(() => notify(`${friend.name} is invited to this PC`),
+    withInvite((invite) => void friendInvite(friend.uid, invite).then((link) => inviteFriend(me, friend.uid, link)).then(() => notify(`${friend.name} is invited to this PC`),
       (error) => setUiError(`Could not invite ${friend.name}: ${String(error)}`)));
   }
   async function callFriend(friend: Friend) {
@@ -1168,12 +1180,23 @@ export function App() {
     if (!me || !room) return;
     await inviteFriend(me, friend.uid, room.link).then(() => notify(`Calling ${friend.name}`), (error) => setUiError(`Could not call ${friend.name}: ${String(error)}`));
   }
-  function allowKnock(request: Knock) {
+  function allowKnock(request: Knock, start?: () => void) {
     const me = friendsState.profile;
     if (!me) return;
+    answeredKnocks.current.add(knockId(request));
     friendsState.setKnocks((previous) => previous.filter((item) => item.friendUid !== request.friendUid));
-    withInvite((invite) => void grantKnock(me, request, invite).catch((error) => setUiError(`Could not let ${request.name} in: ${String(error)}`)));
+    withInvite((invite) => void friendInvite(request.friendUid, invite).then((link) => grantKnock(me, request, link))
+      .catch((error) => setUiError(`Could not let ${request.name} in: ${String(error)}`)), start);
   }
+  // Friends who need no approval are answered at once, as long as their link can carry their limits.
+  const needsNoAnswer = (request: Knock) => config.network.protocol === "auto"
+    && (hostInvite ? hostInvite.startsWith("vmax://join/auto?") : !!wakeLink && !busy && !isSessionActive)
+    && friendsState.friends.some((friend) => friend.uid === request.friendUid && friend.status === "accepted" && friend.permissions.autoJoin);
+  useEffect(() => {
+    // Starting for them works like a wake request: hosting ends when they leave.
+    knocks.filter(needsNoAnswer).forEach((request) => allowKnock(request, () => onWakeRequest.current()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [friendsState.knocks, friendsState.friends, hostInvite, wakeLink, busy, isSessionActive]);
   useEffect(() => {
     if (!hostInvite) return;
     // A start that failed must not send its invites with a much later one.
@@ -1687,7 +1710,6 @@ export function App() {
                 screenSlots={screenSlots}
                 onScreenSlot={allowScreens}
                 onRemoveGuest={async (slot) => { await invoke("remove_guest", { slot }); }}
-                friendSlots={friendsState.friendSlots}
                 friends={friendsState.friends}
                 resolutionLabel={config.video.resolution === "native" ? "Native" : config.video.resolution}
                 onStopHosting={() => { void handleStop(); }}

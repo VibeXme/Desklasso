@@ -13,6 +13,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Account and relay settings for this build; see .env.example. Values already set win.
+$envFile = Join-Path $PSScriptRoot '.env'
+if (Test-Path $envFile) {
+    foreach ($line in Get-Content $envFile) {
+        if ($line -match '^\s*(VMAX_\w+)\s*=\s*(.+?)\s*$' -and -not [Environment]::GetEnvironmentVariable($Matches[1])) {
+            [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2])
+        }
+    }
+}
 $toolsDir = Join-Path $env:LOCALAPPDATA 'VmaXBuildTools'
 $errors = [System.Collections.Generic.List[string]]::new()
 $script:WindowsBuildSucceeded = $false

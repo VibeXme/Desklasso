@@ -26,7 +26,7 @@ Test packets that look for a direct path carry an HMAC-SHA256 made with the same
 ## Who is checked, and how
 
 - **The guest checks the host.** The invite carries the host's public key, and the handshake fails with any other key. The host makes a new key each time hosting starts.
-- **The host checks the guest by what the guest holds:** the room key, a one-time link, or a person's yes. A guest's own key is new each time, so the host does not recognise a person by it.
+- **The host checks the guest by what the guest holds:** the room key, a one-time link, or a person's yes. A guest's own key is new each time, so the host does not recognise a person by it. Names prove nothing either: a friend is let in with a one-time link that carries that friend's limits. The older connections have no such links, so friends get the full link there.
 - **In legacy QUIC mode both sides pin certificates.** Each side's certificate must match the fingerprint it was given beforehand. A guest with only a code gets that fingerprint from the lookup server, so there the server has to be trusted.
 - **Matching numbers.** When someone joins with only a code, both screens show six digits that each side works out from their own encrypted connection. If someone sits in between, the numbers differ. Compare them before you allow anyone.
   - *Limit:* someone who runs the code lookup and has a lot of computing power could force a match. A full link has no such gap.
@@ -97,4 +97,4 @@ See [PRIVACY.md](PRIVACY.md) for what each of them receives.
 
 ## Reporting a problem
 
-Please don't open a public issue for a security problem. Write to the address in [PRIVACY.md](PRIVACY.md).
+Please don't open a public issue for a security problem. [SECURITY.md](SECURITY.md) says how to report it privately.

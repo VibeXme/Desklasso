@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import type { GuestTelemetry } from "../types";
 import {
   FriendsError,
@@ -13,7 +12,6 @@ import {
   loadKnocks,
   publishComputer,
   publishPresence,
-  sameGuestName,
   type AdminRole,
   type Friend,
   type GlobalAnnouncement,
@@ -36,10 +34,8 @@ interface Options {
   computer: MyComputer | null;
   /** Load more often while the Friends page is open. */
   visible: boolean;
-  /** Guests on this PC while hosting, to give friends their own permissions. */
+  /** Guests on this PC while hosting. */
   guests: GuestTelemetry[] | undefined;
-  /** Guests only watch until the host allows more, friends too. */
-  watchFirst: boolean;
   /** The voice chat friends may join. */
   voice: string | null;
 }
@@ -55,7 +51,7 @@ export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) ===
 const sameProfile = (a: Profile, b: Profile) =>
   a.name === b.name && a.code === b.code && a.avatar === b.avatar && same(a.badge ?? null, b.badge ?? null);
 
-export function useFriends({ signedIn, email, canHost, computer, visible, guests, watchFirst, voice }: Options) {
+export function useFriends({ signedIn, email, canHost, computer, visible, guests, voice }: Options) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [knocks, setKnocks] = useState<Knock[]>([]);
@@ -150,8 +146,8 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
   }, [profile, hosting, voice]);
 
   // This PC on each friend's list. Re-sent when something friends see changes, and as a heartbeat.
-  const shareKey = computer ? JSON.stringify([computer.name, computer.hosting, computer.players, computer.invite,
-    friends.filter((friend) => friend.status === "accepted").map((friend) => [friend.uid, friend.permissions.autoJoin])]) : "";
+  const shareKey = computer ? JSON.stringify([computer.name, computer.hosting, computer.players,
+    friends.filter((friend) => friend.status === "accepted").map((friend) => friend.uid)]) : "";
   useEffect(() => {
     if (!profile || !computer || !canHost) return;
     const send = () => void publishComputer(profile, friendsRef.current, computer).catch(() => {});
@@ -170,36 +166,15 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     return () => window.clearInterval(timer);
   }, [profile, canHost]);
 
-  // Each friend who joins gets the permissions set for them (Parsec's per-friend permissions).
-  const applied = useRef(new Map<number, string>());
+  // What the host changed for a guest. A new guest's own limits come with its link, never with its name.
   const [slotPermissions, setSlotPermissions] = useState<Record<number, SlotPermissions>>({});
-  const [friendSlots, setFriendSlots] = useState<Record<number, string>>({});
   useEffect(() => {
-    const names: Record<number, string> = {};
-    const seen = new Set<number>();
-    for (const guest of guests ?? []) {
-      seen.add(guest.slot);
-      const friend = friendsRef.current.find((item) => item.status === "accepted" && sameGuestName(guest.name, item.name));
-      if (!friend) continue;
-      names[guest.slot] = friend.name;
-      // A name proves nothing: whoever came with a one-time link keeps that link's limits.
-      if (guest.limits || watchFirst) continue;
-      const key = `${friend.uid}:${JSON.stringify(friend.permissions)}`;
-      if (applied.current.get(guest.slot) === key) continue;
-      applied.current.set(guest.slot, key);
-      const { keyboard, mouse, controller } = friend.permissions;
-      const slot = guest.slot;
-      void invoke("set_guest_slot_permissions", { slot, keyboard, mouse, controller })
-        .then(() => setSlotPermissions((current) => ({ ...current, [slot]: { keyboard, mouse, controller } })))
-        .catch(() => applied.current.delete(slot));
-    }
-    for (const slot of [...applied.current.keys()]) if (!seen.has(slot)) applied.current.delete(slot);
-    setFriendSlots((current) => JSON.stringify(current) === JSON.stringify(names) ? current : names);
+    const seen = new Set(guests?.map((guest) => guest.slot));
     setSlotPermissions((current) => {
       const kept = Object.fromEntries(Object.entries(current).filter(([slot]) => seen.has(Number(slot))));
       return Object.keys(kept).length === Object.keys(current).length ? current : kept;
     });
-  }, [guests, friends, watchFirst]);
+  }, [guests]);
 
   return {
     profile,
@@ -218,6 +193,5 @@ export function useFriends({ signedIn, email, canHost, computer, visible, guests
     refresh,
     slotPermissions,
     setSlotPermissions,
-    friendSlots,
   };
 }

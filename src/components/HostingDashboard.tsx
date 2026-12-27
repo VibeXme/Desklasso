@@ -61,7 +61,6 @@ interface HostingDashboardProps {
   onScreenSlot: (slot: number, allowed: boolean) => Promise<void>;
   onRemoveGuest: (slot: number) => Promise<void>;
   /** Guests recognised as friends, by slot. */
-  friendSlots: Record<number, string>;
   friends?: Friend[];
   resolutionLabel: string;
 }
@@ -92,7 +91,7 @@ const INPUTS = [
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, watchFirst, onControl, voice, screenSlots, onScreenSlot, onRemoveGuest, friendSlots, friends, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, watchFirst, onControl, voice, screenSlots, onScreenSlot, onRemoveGuest, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   useEffect(() => {
     if (copyState === null || copyState === "failed") return;
@@ -251,7 +250,6 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
                         <b className="inline-flex flex-wrap items-center gap-1.5">
                           <span>{name}</span>
                           {matchedFriend?.badge?.vip && <VipCrown badge={matchedFriend.badge} />}
-                          {friendSlots[guest.slot] && <span className="vmax-chip">Friend</span>}
                           {exclusiveInput && turn === guest.slot && <span className="vmax-chip vmax-chip-accent">In control</span>}
                         </b>
                         <small>{controls ? "Can control" : "View only"} · Player {guest.slot + 1} · {guest.rtt_ms > 0 ? `${Math.round(guest.rtt_ms)} ms` : "—"}</small>
