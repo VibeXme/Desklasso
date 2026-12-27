@@ -55,6 +55,10 @@ struct Look {
     picture_height: u32,
 }
 
+/// The size the encoder makes. The shared area on Linux is only known as a part of the desktop.
+#[cfg(target_os = "linux")]
+pub static STREAM_SIZE: std::sync::Mutex<(u32, u32)> = std::sync::Mutex::new((0, 0));
+
 /// The shared screen right now: the length of some JSON in four bytes, that JSON, and the picture as
 /// RGBA. The page packs it, because it already knows how to make a JPEG.
 #[tauri::command]
@@ -63,13 +67,20 @@ pub async fn look_at_stream(state: State<'_, AppState>) -> Result<Response, Stri
     {
         let bounds = state.shared_bounds().ok_or("No screen is shared right now.")?;
         let packed = tauri::async_runtime::spawn_blocking(move || {
+            #[cfg(target_os = "windows")]
             let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+            #[cfg(target_os = "linux")]
+            let (width, height) = {
+                let _ = bounds;
+                let size = STREAM_SIZE.lock().map_or((0, 0), |size| *size);
+                (size.0 as i32, size.1 as i32)
+            };
             #[cfg(target_os = "windows")]
             let ((picture_width, picture_height, pixels), app) = (crate::capture::win::small_picture(bounds, 480, 270).unwrap_or_default(), front_program());
             // shortcut: Linux has no cheap look at the screen, so its previews have no picture; use the
             // stream's own frames once the Linux capture keeps the last one.
             #[cfg(target_os = "linux")]
-            let ((picture_width, picture_height, pixels), app) = ((0, 0, Vec::new()), None);
+            let ((picture_width, picture_height, pixels), app) = ((0, 0, Vec::<u8>::new()), None);
             let about = serde_json::to_vec(&Look { app, width, height, picture_width, picture_height }).unwrap_or_default();
             let mut bytes = Vec::with_capacity(4 + about.len() + pixels.len());
             bytes.extend((about.len() as u32).to_le_bytes());

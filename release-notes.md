@@ -1,3 +1,17 @@
+## Desklasso 8.5.0
+
+**A new layout for voice chats, previews of shared screens, right-click menus, and a stream that keeps playing in a corner.** Checked in automatic tests and with two copies of the app on one Windows PC, not yet between two homes, on a real phone or on a real Linux PC.
+- New layout: voice chat, friends and your own buttons (mute, deafen, share screen, settings, leave) in a side bar, and a panel on the right that you can close, with everyone's volume and connection.
+- Stream previews: a small picture of a screen shared in a voice chat, refreshed every 12 seconds. Point at the name to see the program, size, frame rate and who may control, and press "Watch stream". Nothing is streamed to you before that. The sharer can turn it off with "Disable stream previews" in the voice settings. A screen shared from Linux shows these facts without a picture.
+- Right-click almost anywhere for a menu: refresh, sound, sharing, more options, advanced and shortcut keys. Right-click a person for their volume. While you watch a stream, right-click opens its menu; while you control the other PC, hold Ctrl+Shift and right-click, because a normal right-click goes to that PC.
+- Mini-player: keep watching in a small window inside Desklasso that you can move and resize, with its own mute, full size and leave buttons. Not on Android, and not with Linux's built-in player.
+- Text chat in voice chats, with files, small pictures, replies, reactions, "is writing", mentions, links and coloured code. Everyone needs Desklasso 8.5.0 for it; the voice chat itself still works with 8.3 and 8.4.
+- Stream volume from 0 to 200%, separate from people's voices.
+- Shortcut keys: Ctrl+K jumps to anything, Ctrl+/ lists all keys, and Ctrl+Shift+F9 mutes your microphone, also from inside a game. The tray menu can mute too.
+- While you share, choose for each guest: voice only, viewer or controller. Your own PC enforces it.
+- New installations start with a plain dark gray look. Yours stays as it is.
+- The new texts are in English only for now.
+
 ## Desklasso 8.4.0
 
 **Joining from a browser is much easier, friends keep to the limits you set, and Desklasso is open source.** Checked in automatic tests and with Chrome's engine on one Windows PC, not yet on a real iPhone, in Firefox or Safari, or between two homes.

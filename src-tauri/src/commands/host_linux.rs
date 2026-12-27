@@ -973,6 +973,9 @@ impl Encoder {
         };
         encoder.set_bitrate(bitrate);
         play(&encoder.pipeline)?;
+        if let Ok(mut shown) = crate::stream_preview::STREAM_SIZE.lock() {
+            *shown = size;
+        }
         encoder.push(sample, 0)?;
         let first = encoder
             .sink
