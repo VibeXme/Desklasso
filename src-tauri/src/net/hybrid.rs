@@ -46,6 +46,11 @@ const BANDWIDTH_CODE: u32 = 429;
 /// The host ended a viewer's session because something failed; the reason text says what.
 const CLOSED_CODE: u32 = 400;
 
+fn all_full(slots: &[Option<Player>; MAX_PLAYERS]) -> bool {
+    let mut watching = slots.iter().flatten().filter(|player| player.active).peekable();
+    watching.peek().is_some() && watching.all(|player| player.full)
+}
+
 /// When one guest last got to ask for a keyframe, and how long until it may ask again.
 #[derive(Default)]
 struct KeyframeAsks {
@@ -264,6 +269,8 @@ struct Player {
     received_at: Option<Instant>,
     /// This viewer's link at the last tick, for the room's rate decision.
     report: Option<LinkReport>,
+    /// Takes no picture now: its send queue is full, or video is paused while the link empties.
+    full: bool,
     /// Video waiting on the way to this viewer, worked out from its reports.
     queue: Option<Duration>,
     estimate: QueueEstimate,
@@ -308,6 +315,7 @@ impl Player {
             received_bps: None,
             received_at: None,
             report: None,
+            full: false,
             queue: None,
             estimate: QueueEstimate::default(),
             drain: DrainGate::default(),
@@ -406,7 +414,9 @@ struct Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         let mut slots = self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner());
-        if slots[self.index].take().is_some_and(|player| player.active) {
+        let left = slots[self.index].take();
+        self.state.0.backlog.set_guests_full(all_full(&slots));
+        if left.is_some_and(|player| player.active) {
             let _ = self
                 .events
                 .send(NetworkEvent::PlayerPresence(PlayerPresence {
@@ -647,6 +657,15 @@ impl HostControl {
             .strict
             .load(Ordering::Relaxed)
             .then(|| self.0.upload.load(Ordering::Relaxed))
+    }
+
+    /// Lets the encoder skip pictures nobody can take. One guest with room is enough to go on.
+    fn set_full(&self, slot: usize, full: bool) {
+        let mut slots = self.0.slots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(player) = &mut slots[slot] {
+            player.full = full;
+        }
+        self.0.backlog.set_guests_full(all_full(&slots));
     }
 
     pub(crate) fn backlog(&self) -> VideoBacklog {
@@ -892,10 +911,15 @@ impl Room {
         // Video held back while seconds of it wait in a router on the way.
         let mut draining = false;
         let mut last_pause: Option<Instant> = None;
+        let mut told_full = None;
         if let Some(player) = &mut self.state.0.slots.lock().unwrap_or_else(|e| e.into_inner())[index] {
             seed_base_rtt(player, link.path().rtt);
         }
         loop {
+            let full = draining || !link.can_accept_video();
+            if told_full.replace(full) != Some(full) {
+                self.state.set_full(index, full);
+            }
             tokio::select! {
                 incoming = link.next() => {
                     match incoming? {
@@ -1938,6 +1962,33 @@ mod tests {
         for ms in [6000, 6200] {
             assert!(asks.allowed(start + Duration::from_millis(ms), true));
         }
+    }
+
+    #[test]
+    fn the_encoder_skips_pictures_only_when_nobody_can_take_them() {
+        let host = HostControl::new(&config(false));
+        let join = |slot: usize| {
+            let mut guest = Player::new(iroh::SecretKey::generate().public(), mpsc::channel(1).0, mpsc::channel(1).0, watch::channel(Default::default()).0, vec![]);
+            guest.active = true;
+            host.0.slots.lock().unwrap()[slot] = Some(guest);
+            host.set_full(slot, false);
+        };
+        assert!(!host.backlog().saturated());
+        join(0);
+        join(2);
+        host.set_full(0, true);
+        assert!(!host.backlog().saturated(), "one slow guest must not stop the others");
+        host.set_full(2, true);
+        assert!(host.backlog().saturated());
+        join(1);
+        assert!(!host.backlog().saturated(), "a new guest has room");
+        host.set_full(1, true);
+        host.set_full(0, false);
+        assert!(!host.backlog().saturated());
+        // Everyone left: the next guest starts fresh.
+        host.0.slots.lock().unwrap().fill_with(|| None);
+        host.set_full(0, true);
+        assert!(!host.backlog().saturated());
     }
 
     #[test]

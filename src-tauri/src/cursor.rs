@@ -68,6 +68,26 @@ impl PointerShape {
             )
     }
 
+    /// The cursor as a plain picture (tightly packed BGRA with alpha), or `None` when some of
+    /// its pixels invert what is below them.
+    pub fn without_inverting(&self) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(self.width as usize * self.visible_height() as usize * 4);
+        for y in 0..self.visible_height() {
+            for x in 0..self.width {
+                out.extend(match (self.pixel(x, y), self.kind) {
+                    (None, _) => [0; 4],
+                    (Some([_, _, _, 0]), SHAPE_MONOCHROME) => return None,
+                    (Some([b, g, r, 0]), SHAPE_MASKED_COLOR) => [b, g, r, 0xFF],
+                    // Inverting with black changes nothing.
+                    (Some([0, 0, 0, _]), SHAPE_MASKED_COLOR) => [0; 4],
+                    (Some(_), SHAPE_MASKED_COLOR) => return None,
+                    (Some(pixel), _) => pixel,
+                });
+            }
+        }
+        Some(out)
+    }
+
     /// The BGRA colour and alpha of one cursor pixel, or `None` when the pixel
     /// is transparent.
     fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {

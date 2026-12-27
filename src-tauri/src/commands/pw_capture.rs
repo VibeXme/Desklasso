@@ -91,13 +91,13 @@ fn layout(format: u32) -> Option<Layout> {
 }
 
 /// Copies one picture out of a PipeWire buffer into tightly packed rows, as GStreamer expects.
-/// 10-bit pictures come out as BGRx.
-pub fn convert(layout: Layout, src: &[u8], stride: usize, width: usize, height: usize) -> Option<Vec<u8>> {
+/// 10-bit pictures come out as BGRx. `out` is an earlier picture whose memory is used again.
+pub fn convert(layout: Layout, src: &[u8], stride: usize, width: usize, height: usize, mut out: Vec<u8>) -> Option<Vec<u8>> {
     let row = width * 4;
     if stride < row || src.len() < stride * (height - 1) + row {
         return None;
     }
-    let mut out = vec![0u8; row * height];
+    out.resize(row * height, 0);
     for (y, line) in out.chunks_exact_mut(row).enumerate() {
         let from = &src[y * stride..y * stride + row];
         match layout {
@@ -115,6 +115,41 @@ pub fn convert(layout: Layout, src: &[u8], stride: usize, width: usize, height: 
         }
     }
     Some(out)
+}
+
+/// Pictures the encoder is done with. A new 4K picture needs 33 MB, which the system hands over
+/// slowly because it clears it first.
+#[derive(Clone, Default)]
+struct Used(Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl Used {
+    fn take(&self) -> Vec<u8> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default()
+    }
+}
+
+/// A picture that goes back to `Used` once nobody reads it any more.
+struct Picture(Vec<u8>, Used);
+
+impl AsRef<[u8]> for Picture {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsMut<[u8]> for Picture {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        let mut used = self.1.0.lock().unwrap_or_else(|e| e.into_inner());
+        if used.len() < 3 {
+            used.push(std::mem::take(&mut self.0));
+        }
+    }
 }
 
 /// Writes SPA pods: a 32-bit size and type, the body, padded to 8 bytes.
@@ -408,6 +443,7 @@ struct Shared {
     agreed: Mutex<Agreed>,
     mailbox: Mailbox,
     ready: (Mutex<bool>, Condvar),
+    used: Used,
 }
 
 impl Shared {
@@ -540,15 +576,15 @@ unsafe fn picture(shared: &Shared, buffer: &PwBuffer) -> Option<gst::Sample> {
     if mapped && !plane.data.is_null() {
         let size = (maxsize as usize).saturating_sub(chunk.offset as usize);
         let src = unsafe { std::slice::from_raw_parts((plane.data as *const u8).add(chunk.offset as usize), size) };
-        pixels = convert(layout, src, stride, width, height);
+        pixels = convert(layout, src, stride, width, height, shared.used.take());
     } else if mapped && dma {
         unsafe {
             read_dma_buf(plane.fd as c_int, plane.mapoffset + chunk.offset, maxsize.saturating_sub(chunk.offset), |src| {
-                pixels = convert(layout, src, stride, width, height);
+                pixels = convert(layout, src, stride, width, height, shared.used.take());
             })
         };
     }
-    let buffer = gst::Buffer::from_mut_slice(pixels?);
+    let buffer = gst::Buffer::from_mut_slice(Picture(pixels?, shared.used.clone()));
     Some(gst::Sample::builder().buffer(&buffer).caps(&caps).build())
 }
 
@@ -605,6 +641,7 @@ impl PwCapture {
                     agreed: Mutex::default(),
                     mailbox: mailbox.clone(),
                     ready: Default::default(),
+                    used: Used::default(),
                 }),
                 _hook: Box::new(Hook { _space: [0; 6] }),
                 mailbox,
@@ -803,7 +840,7 @@ mod tests {
         for (id, layout) in FORMATS {
             let Layout::Ten { red, green, blue } = layout else { continue };
             let word = (r << red) | (g << green) | (b << blue);
-            let out = convert(layout, &word.to_le_bytes(), 4, 1, 1).unwrap();
+            let out = convert(layout, &word.to_le_bytes(), 4, 1, 1, vec![]).unwrap();
             assert_eq!(out, [1, 128, 255, 255], "format {id}");
         }
     }
@@ -812,10 +849,19 @@ mod tests {
     fn padded_rows_are_packed() {
         // 2x2 BGRx with 4 spare bytes at the end of each row.
         let src: Vec<u8> = (0..24).collect();
-        let out = convert(Layout::Eight("BGRx"), &src, 12, 2, 2).unwrap();
+        let out = convert(Layout::Eight("BGRx"), &src, 12, 2, 2, vec![1; 99]).unwrap();
         assert_eq!(out, [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]);
-        assert!(convert(Layout::Eight("BGRx"), &src[..20], 12, 2, 2).is_some(), "the last row needs no padding");
-        assert_eq!(convert(Layout::Eight("BGRx"), &src[..19], 12, 2, 2), None, "a short buffer is refused");
+        assert!(convert(Layout::Eight("BGRx"), &src[..20], 12, 2, 2, vec![]).is_some(), "the last row needs no padding");
+        // The memory comes back when the last reader lets go, and is used again.
+        gst::init().unwrap();
+        let used = Used::default();
+        let picture = gst::Buffer::from_mut_slice(Picture(out, used.clone()));
+        let reader = picture.copy();
+        drop(picture);
+        assert!(used.take().is_empty());
+        drop(reader);
+        assert_eq!(used.take().len(), 16);
+        assert_eq!(convert(Layout::Eight("BGRx"), &src[..19], 12, 2, 2, vec![]), None, "a short buffer is refused");
     }
 
     /// A screen share stand-in: a PipeWire video source that offers only `format`.
@@ -946,6 +992,7 @@ mod tests {
                     agreed: Mutex::default(),
                     mailbox: Arc::default(),
                     ready: Default::default(),
+                    used: Used::default(),
                 }),
                 _hook: Box::new(Hook { _space: [0; 6] }),
                 mailbox: Arc::default(),

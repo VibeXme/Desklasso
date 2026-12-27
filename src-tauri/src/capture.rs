@@ -306,6 +306,7 @@ pub mod win {
     pub use worker::CaptureWorker;
     mod display_mode { include!("capture/display_mode.rs"); }
     mod hdr { include!("capture/hdr.rs"); }
+    mod pointer { include!("capture/pointer.rs"); }
     mod gdi { include!("capture/gdi.rs"); }
     mod combined { include!("capture/combined.rs"); }
     use crate::commands::ALL_SCREENS;
@@ -668,6 +669,8 @@ pub mod win {
         pointer_overlay: bool,
         /// CPU-readable copy of the pointer area, grown to the largest pointer seen.
         pointer_staging: Option<(ID3D11Texture2D, u32, u32)>,
+        /// Made on the first draw. An error stays: every pointer is then drawn the slow way.
+        pointer_pass: Option<Result<pointer::PointerPass, String>>,
         /// The display's GDI name, to read its HDR state.
         gdi_name: [u16; 32],
         /// Desktop Duplication hands back the desktop in its own format
@@ -802,6 +805,21 @@ pub mod win {
             && code != E_INVALIDARG
             && code != DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
             && code != DXGI_ERROR_SESSION_DISCONNECTED
+    }
+
+    #[cfg(test)]
+    pub fn keep_busy_for_test(context: &ID3D11DeviceContext, a: &ID3D11Texture2D, b: &ID3D11Texture2D, small: &ID3D11Texture2D) {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        let area = D3D11_BOX { left: 0, top: 0, front: 0, right: 16, bottom: 16, back: 1 };
+        unsafe {
+            for _ in 0..10 {
+                context.CopyResource(b, a);
+                context.CopyResource(a, b);
+            }
+            context.CopySubresourceRegion(small, 0, 0, 0, 0, a, 0, Some(&area));
+            context.Map(small, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+            context.Unmap(small, 0);
+        }
     }
 
     pub fn create_bgra_texture(
@@ -1331,6 +1349,7 @@ pub mod win {
                 pointer_visible: false,
                 pointer_overlay: true,
                 pointer_staging: None,
+                pointer_pass: None,
                 gdi_name,
                 full_depth,
                 picture: hdr::Picture::Bgra,
@@ -1398,6 +1417,7 @@ pub mod win {
                 pointer_visible: false,
                 pointer_overlay: true,
                 pointer_staging: None,
+                pointer_pass: None,
                 gdi_name,
                 full_depth: false,
                 picture: hdr::Picture::Bgra,
@@ -1463,6 +1483,7 @@ pub mod win {
                 pointer_visible: false,
                 pointer_overlay: true,
                 pointer_staging: None,
+                pointer_pass: None,
                 gdi_name,
                 full_depth: false,
                 picture: hdr::Picture::Bgra,
@@ -1535,6 +1556,7 @@ pub mod win {
                 pointer_visible: false,
                 pointer_overlay: true,
                 pointer_staging: None,
+                pointer_pass: None,
                 gdi_name: source.gdi_name,
                 full_depth: source.full_depth,
                 picture: source.picture,
@@ -1934,6 +1956,35 @@ pub mod win {
             }
         }
 
+        /// The picture with `shape` drawn on the card and on the processor, and whether the card really did.
+        #[cfg(test)]
+        pub fn pointer_both_ways_for_test(&mut self, shape: crate::cursor::PointerShape, position: (i32, i32)) -> (Vec<u8>, Vec<u8>, bool) {
+            let shape = std::sync::Arc::new(shape);
+            let (width, height) = (self.encode_width, self.encode_height);
+            let desktop: Vec<u8> = (0..width * height).flat_map(|i| [i as u8, (i / 640) as u8, (i / 7) as u8, 255]).collect();
+            (self.pointer_visible, self.pointer_overlay, self.pointer_position) = (true, true, position);
+            self.pointer_shape = Some(shape.clone());
+            let mut card = Vec::new();
+            unsafe { self.context.UpdateSubresource(&self.work_tex, 0, None, desktop.as_ptr().cast(), width * 4, 0) };
+            assert!(self.draw_pointer().unwrap());
+            self.read_bgra_into(&mut card).unwrap();
+            let rect = crate::cursor::pointer_rect(width, height, position.0, position.1, self.native_width, self.native_height, &shape).unwrap();
+            let Some(Ok(pass)) = &mut self.pointer_pass else { panic!("no pointer pass") };
+            let on_card = pass.draw(&self.device, &self.context, &shape, rect, position, (width, height), (self.native_width, self.native_height)).unwrap();
+            let mut processor = desktop;
+            crate::cursor::composite(&mut processor, width, height, position.0, position.1, self.native_width, self.native_height, &shape);
+            (card, processor, on_card)
+        }
+
+        #[cfg(test)]
+        pub fn pointer_for_test(&mut self) {
+            let pixels = (0..32 * 32).flat_map(|i| [255, i as u8, 0, if i % 32 < 16 { 255 } else { 90 }]).collect();
+            self.pointer_shape = Some(std::sync::Arc::new(crate::cursor::PointerShape {
+                kind: crate::cursor::SHAPE_COLOR, width: 32, height: 32, pitch: 128, hotspot_x: 0, hotspot_y: 0, pixels,
+            }));
+            (self.pointer_visible, self.pointer_overlay, self.pointer_position) = (true, true, (300, 300));
+        }
+
         /// Draw the pointer into the encode texture, so every encoder streams it.
         ///
         /// Desktop Duplication leaves the pointer out of the desktop image. The
@@ -1954,6 +2005,15 @@ pub mod win {
             else {
                 return Ok(false);
             };
+            if self.pointer_pass.is_none() {
+                let pass = pointer::PointerPass::new(&self.device, &self.work_tex);
+                self.pointer_pass = Some(pass.inspect_err(|error| tracing::warn!(%error, "drawing the pointer on the processor")));
+            }
+            if let Some(Ok(pass)) = &mut self.pointer_pass
+                && pass.draw(&self.device, &self.context, &shape, rect, (x, y), (frame_w, frame_h), (native_w, native_h))?
+            {
+                return Ok(true);
+            }
             let (w, h) = (rect.2 - rect.0, rect.3 - rect.1);
             let grow = match &self.pointer_staging {
                 Some((_, sw, sh)) => (*sw < w || *sh < h).then(|| ((*sw).max(w), (*sh).max(h))),
@@ -2070,6 +2130,72 @@ pub mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card draws every kind of pointer exactly as the processor does, scaled and at the edges too.
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_graphics_card_draws_the_pointer_like_the_processor() {
+        use super::win::*;
+        use crate::cursor::*;
+        let mut source = DxgiCapturer::new(1280, 720, None).unwrap();
+        let mut shape = |kind, width: u32, height: u32, pitch: u32, pixels: Vec<u8>| {
+            for position in [(300, 301), (-7, -3), (source.native_width as i32 - 9, source.native_height as i32 - 5)] {
+                let shape = PointerShape { kind, width, height, pitch, hotspot_x: 3, hotspot_y: 1, pixels: pixels.clone() };
+                let (card, processor, on_card) = source.pointer_both_ways_for_test(shape.clone(), position);
+                let worst = card.iter().zip(&processor).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                println!("kind {kind} at {position:?}: worst difference {worst}, on the card: {on_card}");
+                assert!(card != vec![0; card.len()] && worst <= 1);
+                assert_eq!(on_card, shape.without_inverting().is_some());
+            }
+        };
+        let noise = |i: usize| (i * 7919 >> 3) as u8;
+        shape(SHAPE_COLOR, 32, 40, 136, (0..136 * 40).map(noise).collect());
+        shape(SHAPE_MASKED_COLOR, 32, 32, 128, (0..32 * 32).flat_map(|i| if i % 3 == 0 { [0, 0, 0, 255] } else { [9, 200, i as u8, 0] }).collect());
+        shape(SHAPE_MASKED_COLOR, 32, 32, 128, (0..32 * 32).flat_map(|i| [9, 200, i as u8, if i % 3 == 0 { 255 } else { 0 }]).collect());
+        // Nothing inverted: wherever the first mask lets the desktop through, the second is 0.
+        shape(SHAPE_MONOCHROME, 32, 64, 4, [vec![0b1010_1010; 128], vec![0b0100_0101; 128]].concat());
+        shape(SHAPE_MONOCHROME, 32, 64, 4, [vec![0b1010_1010; 128], vec![0b0110_0101; 128]].concat());
+    }
+
+    /// How long the encoder waits for the pointer, on an idle graphics card and a busy one.
+    /// Run alone: `cargo test --release --lib pointer_drawing_cost -- --ignored --nocapture`.
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "reads the screen and loads the graphics card for a few seconds"]
+    fn pointer_drawing_cost() {
+        use super::win::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        let mut source = DxgiCapturer::new(1920, 1080, None).unwrap();
+        source.pointer_for_test();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        for busy in [false, true] {
+            let load = busy.then(|| {
+                let stop = stop.clone();
+                let (device, context, _) = open_nvidia_d3d11_device().unwrap();
+                std::thread::spawn(move || {
+                    let make = |staging| create_bgra_texture(&device, 7680, 4320, staging).unwrap();
+                    let (a, b) = (make(false), make(false));
+                    let small = create_bgra_texture(&device, 16, 16, true).unwrap();
+                    while !stop.load(Ordering::Relaxed) {
+                        keep_busy_for_test(&context, &a, &b, &small);
+                    }
+                })
+            });
+            std::thread::sleep(Duration::from_millis(500));
+            let mut times: Vec<_> = (0..240).map(|_| {
+                std::thread::sleep(Duration::from_millis(8));
+                let start = Instant::now();
+                assert!(source.draw_pointer().unwrap());
+                start.elapsed()
+            }).collect();
+            times.sort();
+            println!("busy {busy}: median {:?}, 95% {:?}, slowest {:?}", times[120], times[228], times[239]);
+            stop.store(true, Ordering::Relaxed);
+            if let Some(load) = load { load.join().unwrap(); }
+        }
+    }
 
     #[test]
     fn fit_resolution_preserves_aspect_without_upscaling() {

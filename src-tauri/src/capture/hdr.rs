@@ -228,8 +228,8 @@ pub(crate) struct ToSdr {
 
 impl ToSdr {
     pub(crate) fn new(device: &ID3D11Device, width: u32, height: u32) -> Result<Self, String> {
-        let vertex = compile(s!("fullscreen"), s!("vs_5_0"))?;
-        let pixel = compile(s!("to_sdr"), s!("ps_5_0"))?;
+        let vertex = compile(SOURCE, s!("fullscreen"), s!("vs_5_0"))?;
+        let pixel = compile(SOURCE, s!("to_sdr"), s!("ps_5_0"))?;
         let (mut vs, mut ps, mut params, mut output, mut target) = (None, None, None, None, None);
         unsafe {
             device
@@ -333,6 +333,7 @@ impl ToSdr {
         unsafe { device.CreateShaderResourceView(&readable, None, Some(&mut view)) }
             .map_err(|e| format!("HDR shader view: {e}"))?;
         let params = picture.params();
+        let _alone = super::pointer::Alone::with(context);
         unsafe {
             if params != self.params_now {
                 if let Some(buffer) = &self.params {
@@ -366,14 +367,14 @@ impl ToSdr {
     }
 }
 
-fn compile(entry: PCSTR, profile: PCSTR) -> Result<ID3DBlob, String> {
+pub(super) fn compile(source: &str, entry: PCSTR, profile: PCSTR) -> Result<ID3DBlob, String> {
     let mut code = None;
     let mut errors = None;
     let result = unsafe {
         D3DCompile(
-            SOURCE.as_ptr().cast(),
-            SOURCE.len(),
-            s!("desktop_to_sdr.hlsl"),
+            source.as_ptr().cast(),
+            source.len(),
+            None,
             None,
             None::<&ID3DInclude>,
             entry,
@@ -388,12 +389,12 @@ fn compile(entry: PCSTR, profile: PCSTR) -> Result<ID3DBlob, String> {
         let detail = errors
             .map(|blob| String::from_utf8_lossy(bytecode(&blob)).into_owned())
             .unwrap_or_default();
-        return Err(format!("HDR shader compilation: {error} {detail}"));
+        return Err(format!("Shader compilation: {error} {detail}"));
     }
-    code.ok_or_else(|| "No HDR shader bytecode".into())
+    code.ok_or_else(|| "No shader bytecode".into())
 }
 
-fn bytecode(blob: &ID3DBlob) -> &[u8] {
+pub(super) fn bytecode(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 

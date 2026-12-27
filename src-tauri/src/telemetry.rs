@@ -217,7 +217,7 @@ impl BitrateCounter {
     }
 }
 
-/// Everything the telemetry bar renders, emitted at 4-10 Hz.
+/// Everything the telemetry bar renders.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetryTick {
@@ -232,8 +232,6 @@ pub struct TelemetryTick {
     pub chroma: String,
     pub range: String,
     pub audio: String,
-    /// True while the host is in idle heartbeat mode (no frame traffic).
-    pub idle: bool,
 }
 
 /// Aggregates the EMA-smoothed values. One instance per client session.
@@ -245,7 +243,6 @@ pub struct TelemetryCore {
     pub bitrate: BitrateCounter,
     pub probe: DecodeProbe,
     last_frame: Option<FrameTelemetry>,
-    pub idle: bool,
     audio_label: String,
 }
 
@@ -262,7 +259,6 @@ impl TelemetryCore {
             bitrate: BitrateCounter::new(Duration::from_secs(1)),
             probe: DecodeProbe::new(120),
             last_frame: None,
-            idle: false,
             audio_label: "Opus Audio".to_string(),
         }
     }
@@ -314,7 +310,6 @@ impl TelemetryCore {
                 "Limited".to_string()
             },
             audio: self.audio_label.clone(),
-            idle: self.idle,
         }
     }
 }

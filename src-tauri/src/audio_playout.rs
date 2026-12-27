@@ -62,10 +62,27 @@ impl Lateness {
     /// less than twenty seconds of delay.
     fn usual(&self) -> Duration {
         let least = self.seconds.iter().map(|(_, least, _)| *least).min().unwrap_or(0);
-        let mut most: Vec<i64> = self.seconds.iter().map(|(.., most)| most.saturating_sub(least)).collect();
-        most.sort_unstable_by(|a, b| b.cmp(a));
-        Duration::from_micros(most.get(1).or(most.first()).copied().unwrap_or(0).max(0) as u64)
+        let (mut most, mut second) = (0, if self.seconds.len() > 1 { Some(0) } else { None });
+        for (.., late) in &self.seconds {
+            let late = late.saturating_sub(least);
+            if late > most {
+                second = second.map(|_| most);
+                most = late;
+            } else {
+                second = second.map(|second| second.max(late));
+            }
+        }
+        Duration::from_micros(second.unwrap_or(most) as u64)
     }
+}
+
+struct Spare {
+    block: Vec<f32>,
+    pcm: Vec<f32>,
+    remixed: Vec<f32>,
+    next: Vec<f32>,
+    made: Vec<f32>,
+    mono: Vec<f32>,
 }
 
 pub(super) struct Playout {
@@ -83,19 +100,24 @@ pub(super) struct Playout {
     /// Nothing real is left, so the last wave repeats and fades until enough has arrived.
     dry: bool,
     /// That wave, and how much of it has been repeated.
-    repeat: Option<(Vec<f32>, usize)>,
+    wave: Vec<f32>,
+    repeated: Option<usize>,
     /// Waits this many frames more after short gaps: a busy device asks for sound unevenly.
     extra: f32,
     /// The most that waited since the last look, and the frames played since.
     peak: usize,
     since: usize,
     pub(super) arrivals: Arc<Arrivals>,
+    /// Memory that is used again, so that the sound card's thread never waits for more.
+    spare: Spare,
     /// Only for sound that steps back for a voice.
     pub(super) duck: Option<crate::voice_dsp::Ducker>,
 }
 
 impl Playout {
     pub(super) fn new(rate: u32, channels: u16) -> Self {
+        // Room for the longest gap that is filled in, so that growing is over before the first one.
+        let room = || Vec::with_capacity((rate as usize).max(RATE) / 2);
         Self {
             rate: (rate as usize).max(8_000),
             channels: usize::from(channels).max(1),
@@ -107,11 +129,13 @@ impl Playout {
             samples: VecDeque::with_capacity(32_768),
             played: 0,
             dry: true,
-            repeat: None,
+            wave: room(),
+            repeated: None,
             extra: 0.0,
             peak: 0,
             since: 0,
             arrivals: Arc::default(),
+            spare: Spare { block: room(), pcm: room(), remixed: room(), next: room(), made: room(), mono: room() },
             duck: None,
         }
     }
@@ -177,8 +201,8 @@ impl Playout {
         let missing = need.saturating_sub(self.queued());
         if missing > 0 {
             self.dry = true;
-            let more = self.continued(missing);
-            self.samples.extend(more);
+            self.continue_sound(missing);
+            self.samples.extend(&self.spare.made);
         }
         let start = self.played * self.channels;
         let mut power = 0.0;
@@ -225,7 +249,7 @@ impl Playout {
 
     fn append(&mut self, packet: &AudioPacket, frames: usize, lost: u32, skipped: bool) {
         // Longer, it was a pause and not a gap.
-        if self.dry && self.repeat.as_ref().is_some_and(|(_, played)| *played < self.frames(200)) {
+        if self.dry && self.repeated.is_some_and(|played| played < self.frames(200)) {
             self.extra = (self.extra + self.frames(5) as f32).min(self.frames(30) as f32);
         }
         let bytes = &packet.payload;
@@ -233,61 +257,78 @@ impl Playout {
         // Sound that broke off, or skips too much to fill in, goes over softly.
         let filled = std::mem::take(&mut self.dry);
         let mut blend = filled || skipped;
-        let mut pcm = Vec::with_capacity((lost as usize + 1) * frames * 2);
+        let mut pcm = std::mem::take(&mut self.spare.pcm);
+        pcm.clear();
         let sent = if packet.header.codec == AudioCodec::Opus as u8 {
             let Some(decoder) = self.decoder.as_mut() else { return };
-            let mut block = vec![0.0; frames * 2];
+            let block = &mut self.spare.block;
+            block.clear();
+            block.resize(frames * 2, 0.0);
             for left in (0..lost).rev() {
                 // Voices carry a rough copy of the packet before.
-                let made = if left == 0 { decoder.decode_fec(bytes, frames, &mut block) } else { decoder.decode(&[], frames, &mut block) };
+                let made = if left == 0 { decoder.decode_fec(bytes, frames, block) } else { decoder.decode(&[], frames, block) };
                 // Repeating has filled the gap already; the decoder still has to go through it, or
                 // what follows starts out far too quiet.
                 if !filled {
                     pcm.extend_from_slice(&block[..made.unwrap_or(0).min(frames) * 2]);
                 }
             }
-            let made = decoder.decode(bytes, frames, &mut block).or_else(|_| decoder.decode(&[], frames, &mut block));
+            let made = decoder.decode(bytes, frames, block).or_else(|_| decoder.decode(&[], frames, block));
             pcm.extend_from_slice(&block[..made.unwrap_or(0).min(frames) * 2]);
             2
         } else {
             if lost > 0 && !filled {
-                let made = self.continued(lost as usize * frames * self.rate / RATE);
-                self.samples.extend(made);
+                self.continue_sound(lost as usize * frames * self.rate / RATE);
+                self.samples.extend(&self.spare.made);
                 blend = true;
             }
-            pcm = if packet.header.codec == AudioCodec::PcmF32 as u8 { bytes_to_f32_vec(bytes) } else { bytes_i16_to_f32_vec(bytes) };
+            if packet.header.codec == AudioCodec::PcmF32 as u8 {
+                pcm.extend(samples_f32(bytes));
+            } else {
+                pcm.extend(samples_i16(bytes));
+            }
             sent
         };
-        let remixed = remix_channels(&pcm, sent, self.channels);
-        let mut next = self.resampler.process(&remixed, RNNOISE_SAMPLE_RATE, self.rate as u32, self.channels);
+        remix_channels(&pcm, sent, self.channels, &mut self.spare.remixed);
+        self.spare.pcm = pcm;
+        self.resampler.process(&self.spare.remixed, RNNOISE_SAMPLE_RATE, self.rate as u32, self.channels, &mut self.spare.next);
         if blend {
-            let length = self.frames(BLEND_MS).min(next.len() / self.channels);
-            let before = self.continued(length);
-            crossfade(&before, &mut next, self.channels);
+            self.continue_sound(self.frames(BLEND_MS).min(self.spare.next.len() / self.channels));
+            crossfade(&self.spare.made, &mut self.spare.next, self.channels);
         }
-        self.samples.extend(next);
-        self.repeat = None;
+        self.samples.extend(&self.spare.next);
+        self.repeated = None;
     }
 
-    /// The sound's last wave again and again, fading: what a short gap sounds least wrong with.
-    fn continued(&mut self, frames: usize) -> Vec<f32> {
-        let (wave, from) = self.repeat.take().unwrap_or_else(|| (self.last_wave(), 0));
-        let slowly = self.frames(40) as f32;
-        let out = (from * self.channels..(from + frames) * self.channels)
-            .map(|at| wave[at % wave.len()] * (-((at / self.channels) as f32) / slowly).exp())
-            .collect();
-        self.repeat = Some((wave, from + frames));
-        out
+    /// Puts the sound's last wave in `spare.made`, again and again and fading: what a short gap
+    /// sounds least wrong with.
+    fn continue_sound(&mut self, frames: usize) {
+        let from = self.repeated.unwrap_or_else(|| {
+            self.find_last_wave();
+            0
+        });
+        let (slowly, channels, wave) = (self.frames(40) as f32, self.channels, &self.wave);
+        self.spare.made.clear();
+        self.spare.made.extend(
+            (from * channels..(from + frames) * channels)
+                .map(|at| wave[at % wave.len()] * (-((at / channels) as f32) / slowly).exp()),
+        );
+        self.repeated = Some(from + frames);
     }
 
-    fn last_wave(&self) -> Vec<f32> {
+    fn find_last_wave(&mut self) {
         let longest = self.frames(WAVE_MS.end + BLEND_MS);
+        self.wave.clear();
         let Some(end) = self.samples.len().checked_sub(longest * self.channels) else {
-            return vec![0.0; self.channels];
+            self.wave.resize(self.channels, 0.0);
+            return;
         };
-        let tail: Vec<f32> = (0..longest).rev().map(|frame| self.loudness(end + frame * self.channels)).collect();
-        let (wave, _) = self.wave(&tail);
-        self.samples.range(self.samples.len() - wave * self.channels..).copied().collect()
+        let mut tail = std::mem::take(&mut self.spare.mono);
+        tail.clear();
+        tail.extend((0..longest).rev().map(|frame| self.loudness(end + frame * self.channels)));
+        let (wave, _) = self.best_wave(&tail);
+        self.spare.mono = tail;
+        self.wave.extend(self.samples.range(self.samples.len() - wave * self.channels..));
     }
 
     /// Left and right together at one place in `samples`.
@@ -296,7 +337,7 @@ impl Playout {
     }
 
     /// The step after which `sound` looks most like its beginning, and how much (1 is the same).
-    fn wave(&self, sound: &[f32]) -> (usize, f32) {
+    fn best_wave(&self, sound: &[f32]) -> (usize, f32) {
         let width = self.frames(BLEND_MS);
         let head = &sound[..width];
         let mut best = (self.frames(WAVE_MS.start), -1.0);
@@ -337,8 +378,11 @@ impl Playout {
             return;
         }
         let start = self.played * channels;
-        let head: Vec<f32> = (0..longest).map(|frame| self.loudness(start + frame * channels)).collect();
-        let (mut wave, alike) = self.wave(&head);
+        let mut head = std::mem::take(&mut self.spare.mono);
+        head.clear();
+        head.extend((0..longest).map(|frame| self.loudness(start + frame * channels)));
+        let (mut wave, alike) = self.best_wave(&head);
+        self.spare.mono = head;
         if alike < 0.5 && !urgent {
             return;
         }
@@ -346,16 +390,20 @@ impl Playout {
         if level > wanted + self.frames(150) {
             wave = (level - wanted).min(self.queued() - width);
         }
-        let mut next: Vec<f32> = self.samples.split_off(start).into();
-        let (now, later) = (next[..width * channels].to_vec(), next[wave * channels..(wave + width) * channels].to_vec());
+        let next = &mut self.spare.next;
+        next.clear();
+        next.extend(self.samples.drain(start..));
+        let (step, blend) = (wave * channels, width * channels);
         if longer {
-            self.samples.extend(&next[..wave * channels]);
-            crossfade(&later, &mut next[..width * channels], channels);
-        } else {
-            next.drain(..wave * channels);
-            crossfade(&now, &mut next[..width * channels], channels);
+            self.samples.extend(&next[..step]);
         }
-        self.samples.extend(next);
+        for at in 0..blend {
+            let share = (at / channels) as f32 / width as f32;
+            let (now, later) = (next[at], next[at + step]);
+            next[at] = if longer { later + (now - later) * share } else { now + (later - now) * share };
+        }
+        self.samples.extend(&next[..blend]);
+        self.samples.extend(&next[if longer { blend } else { step + blend }..]);
     }
 }
 
@@ -444,6 +492,60 @@ mod tests {
             !(0.28..0.43).contains(&loud)
         });
         (clicks, wrong.count(), waited / f64::from(blocks))
+    }
+
+    /// Counts what one thread asks memory for.
+    struct Counting;
+    thread_local!(static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+    // SAFETY: everything goes to the system's own allocator unchanged.
+    unsafe impl std::alloc::GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            let _ = ASKED.try_with(|asked| asked.set(asked.get() + 1));
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+            unsafe { std::alloc::System.dealloc(at, layout) }
+        }
+        unsafe fn realloc(&self, at: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+            let _ = ASKED.try_with(|asked| asked.set(asked.get() + 1));
+            unsafe { std::alloc::System.realloc(at, layout, size) }
+        }
+    }
+
+    /// The sound card's thread may not wait for memory, however bad the network is.
+    #[test]
+    fn playing_asks_for_no_memory_once_it_runs() {
+        for (codec, rate) in [(AudioCodec::PcmI16, 48_000), (AudioCodec::PcmF32, 44_100), (AudioCodec::Opus, 48_000), (AudioCodec::Opus, 44_100)] {
+            let (mut playout, mut compressor, start) = (Playout::new(rate, 2), Compressor::default(), Instant::now());
+            let (mut block, mut asked, mut seed) = (vec![0f32; rate as usize / 100 * 2], 0, 77);
+            for tick in 0..3_000u32 {
+                for seq in [tick * 2, tick * 2 + 1] {
+                    let samples: Vec<f32> = (0..480).map(|i| (i as f32 / 19.0).sin() * 0.3).collect();
+                    let header = AudioPacketHeader { codec: AudioCodec::PcmI16 as u8, flags: 0, channels: 2, seq, timestamp_us: u64::from(seq) * 5_000 };
+                    let mut packet = AudioPacket { header, payload: f32_slice_to_i16_bytes(&samples) };
+                    if codec == AudioCodec::PcmF32 {
+                        packet.header.codec = codec as u8;
+                        packet.payload = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect::<Vec<u8>>().into();
+                    } else if codec == AudioCodec::Opus {
+                        let Some(small) = compressor.add(&packet, 128) else { continue };
+                        packet = small;
+                    }
+                    // Every now and then a packet is lost, and every five seconds nothing comes for a while.
+                    if random(&mut seed) > 0.05 && tick % 500 > 15 {
+                        playout.push(packet, start + Duration::from_millis(u64::from(tick) * 10));
+                    }
+                }
+                let before = ASKED.get();
+                playout.render(&mut block, 1.0);
+                if tick > 1_000 {
+                    asked += ASKED.get() - before;
+                }
+            }
+            println!("{codec:?} at {rate} Hz: {asked} times in 20 s");
+            assert_eq!(asked, 0, "{codec:?} at {rate} Hz");
+        }
     }
 
     #[test]

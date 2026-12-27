@@ -1208,7 +1208,7 @@ fn run(
     let mut encoder_lost = false;
     let mut hardware_retry = HardwareRetry::default();
     let mut hardware_try: Option<std::thread::JoinHandle<Result<Encoder, String>>> = None;
-    let mut telemetry = crate::telemetry::TelemetryCore::new();
+    let mut sent_bits = crate::telemetry::BitrateCounter::new(Duration::from_secs(1));
     let mut encode_ms = 0.0f32;
     let mut next_due = started;
     let mut last_sent: Option<Instant> = None;
@@ -1316,7 +1316,7 @@ fn run(
                 });
             }
         }
-        if tick.elapsed() >= Duration::from_millis(200) {
+        if tick.elapsed() >= STATS_EVERY {
             let fps_now =
                 (std::mem::take(&mut shown) as f32 / tick.elapsed().as_secs_f32()).round() as u32;
             tick = Instant::now();
@@ -1334,7 +1334,7 @@ fn run(
                 },
             );
             if live {
-                telemetry.bitrate.add(0, Instant::now());
+                sent_bits.add(0, Instant::now());
                 let network_ms = crate::capture::latest_network_latency_ms();
                 let _ = app.emit(
                     "vmax://parsec-telemetry",
@@ -1342,14 +1342,10 @@ fn run(
                         decode_ms: round_2dp(decode_ms),
                         encode_ms: round_2dp(encode_ms),
                         network_ms: round_2dp(network_ms),
-                        bitrate_mbps: round_2dp(telemetry.bitrate.mbps()),
+                        bitrate_mbps: round_2dp(sent_bits.mbps()),
                         pipeline_label: label,
                     },
                 );
-                telemetry.on_decode((decode_ms * 1000.0) as u32);
-                telemetry.on_rtt(network_ms * 2.0);
-                telemetry.idle = fps_now == 0;
-                let _ = app.emit("vmax://telemetry-tick", telemetry.tick());
             }
         }
         if !live {
@@ -1531,8 +1527,7 @@ fn run(
                 }
                 meta.host_encode_us = took.as_micros() as u32;
                 meta.capture_to_send_us = meta.host_encode_us;
-                telemetry.on_frame_meta(meta);
-                telemetry.bitrate.add(unit.payload.len(), Instant::now());
+                sent_bits.add(unit.payload.len(), Instant::now());
                 if unit.keyframe {
                     let rtt_ms = crate::capture::latest_network_latency_ms() * 2.0;
                     let window = idr_arrival_window(rtt_ms, unit.payload.len(), target_bps);

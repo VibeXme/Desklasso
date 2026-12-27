@@ -487,7 +487,7 @@ export function StreamViewer({
     }
     const prev = prevPingMs.current;
     prevPingMs.current = pingMs;
-    if (prev !== null) setJitterMs((j) => j + (Math.abs(pingMs - prev) - j) / 16);
+    if (prev !== null) setJitterMs((j) => j + (Math.abs(pingMs - prev) - j) / 8);
   }, [pingMs]);
   const droppedFramesRef = useRef(droppedFrames);
   droppedFramesRef.current = droppedFrames;

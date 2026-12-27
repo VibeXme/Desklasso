@@ -132,20 +132,16 @@ fn now_unix_us() -> u64 {
         .as_micros() as u64
 }
 
-fn bytes_to_f32_vec(bytes: &[u8]) -> Vec<f32> {
-    let (chunks, _) = bytes.as_chunks::<4>();
-    chunks
-        .iter()
-        .map(|chunk| f32::from_le_bytes(*chunk))
-        .collect()
+fn samples_f32(bytes: &[u8]) -> impl Iterator<Item = f32> {
+    bytes.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk))
 }
 
-fn bytes_i16_to_f32_vec(bytes: &[u8]) -> Vec<f32> {
-    let (chunks, _) = bytes.as_chunks::<2>();
-    chunks
-        .iter()
-        .map(|chunk| f32::from(i16::from_le_bytes(*chunk)) / 32768.0)
-        .collect()
+fn samples_i16(bytes: &[u8]) -> impl Iterator<Item = f32> {
+    bytes.as_chunks::<2>().0.iter().map(|chunk| f32::from(i16::from_le_bytes(*chunk)) / 32768.0)
+}
+
+fn bytes_to_f32_vec(bytes: &[u8]) -> Vec<f32> {
+    samples_f32(bytes).collect()
 }
 
 fn f32_slice_to_i16_bytes(samples: &[f32]) -> Bytes {
@@ -157,12 +153,14 @@ fn f32_slice_to_i16_bytes(samples: &[f32]) -> Bytes {
     Bytes::from(buf)
 }
 
-fn remix_channels(input: &[f32], src_ch: usize, dst_ch: usize) -> Vec<f32> {
+/// Replaces what is in `out`, whose memory is used again: this runs on the sound card's thread.
+fn remix_channels(input: &[f32], src_ch: usize, dst_ch: usize, out: &mut Vec<f32>) {
+    out.clear();
     if src_ch == dst_ch {
-        return input.to_vec();
+        out.extend_from_slice(input);
+        return;
     }
     let frames = input.len() / src_ch.max(1);
-    let mut out = Vec::with_capacity(frames * dst_ch);
     for f in 0..frames {
         let base = f * src_ch;
         if dst_ch == 1 {
@@ -180,7 +178,6 @@ fn remix_channels(input: &[f32], src_ch: usize, dst_ch: usize) -> Vec<f32> {
             }
         }
     }
-    out
 }
 
 /// 4-point Catmull-Rom cubic interpolator: avoids the metallic aliasing distortion
@@ -194,14 +191,16 @@ struct CubicResampler {
 }
 
 impl CubicResampler {
-    fn process(&mut self, input: &[f32], src_rate: u32, dst_rate: u32, channels: usize) -> Vec<f32> {
+    /// Replaces what is in `out`.
+    fn process(&mut self, input: &[f32], src_rate: u32, dst_rate: u32, channels: usize, out: &mut Vec<f32>) {
+        out.clear();
         if src_rate == dst_rate || dst_rate == 0 || channels == 0 {
-            return input.to_vec();
+            out.extend_from_slice(input);
+            return;
         }
         self.tail.extend_from_slice(input);
         let frames = self.tail.len() / channels;
         let step = f64::from(src_rate) / f64::from(dst_rate);
-        let mut out = Vec::with_capacity((input.len() as f64 / step) as usize + 2 * channels);
         let mut pos = self.pos;
         while (pos as usize) + 2 < frames {
             let idx = pos as usize;
@@ -228,7 +227,6 @@ impl CubicResampler {
         let consumed = (pos as usize).saturating_sub(1).min(frames);
         self.tail.drain(..consumed * channels);
         self.pos = pos - consumed as f64;
-        out
     }
 }
 
@@ -972,6 +970,8 @@ struct HostAudioProcessor {
     in_scratch: Vec<f32>,
     out_scratch: Vec<f32>,
     resampler: CubicResampler,
+    remixed: Vec<f32>,
+    at_48k: Vec<f32>,
 }
 
 impl HostAudioProcessor {
@@ -993,6 +993,8 @@ impl HostAudioProcessor {
             in_scratch: vec![0.0; RNNOISE_FRAME_LEN],
             out_scratch: vec![0.0; RNNOISE_FRAME_LEN],
             resampler: CubicResampler::default(),
+            remixed: Vec::new(),
+            at_48k: Vec::new(),
         }
     }
 
@@ -1005,17 +1007,11 @@ impl HostAudioProcessor {
     ) {
         let power = interleaved.iter().map(|sample| sample * sample).sum();
         note_level(if self.source_is_loopback { &PLAYED } else { &HEARD }, power, interleaved.len());
-        let remixed = remix_channels(interleaved, self.src_channels, self.dst_channels);
-        let at_48k = self.resampler.process(
-            &remixed,
-            self.src_rate,
-            RNNOISE_SAMPLE_RATE,
-            self.dst_channels,
-        );
-        let frames = at_48k.len() / self.dst_channels;
-        for f in 0..frames {
-            for ch in 0..self.dst_channels {
-                self.channel_queues[ch].push_back(at_48k[f * self.dst_channels + ch]);
+        remix_channels(interleaved, self.src_channels, self.dst_channels, &mut self.remixed);
+        self.resampler.process(&self.remixed, self.src_rate, RNNOISE_SAMPLE_RATE, self.dst_channels, &mut self.at_48k);
+        for frame in self.at_48k.chunks_exact(self.dst_channels) {
+            for (queue, sample) in self.channel_queues.iter_mut().zip(frame) {
+                queue.push_back(*sample);
             }
         }
 
@@ -1108,7 +1104,9 @@ mod tests {
             let input: Vec<f32> = (0..240)
                 .flat_map(|i| [tone((packet * 240 + i) as f64); 2])
                 .collect();
-            out.extend(resampler.process(&input, 48_000, 44_100, 2));
+            let mut made = Vec::new();
+            resampler.process(&input, 48_000, 44_100, 2, &mut made);
+            out.extend(made);
         }
         let frames = out.len() / 2;
         // 1 s of input is 44_100 output frames, minus the two held back for the next call.

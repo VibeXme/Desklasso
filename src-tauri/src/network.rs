@@ -586,6 +586,8 @@ pub struct VideoBacklog {
     quic_bytes: Arc<AtomicU64>,
     cap_bytes: Arc<AtomicU64>,
     raw_video_packets: Arc<AtomicU64>,
+    /// Every guest's own queue is full; see `net::hybrid`.
+    guests_full: Arc<AtomicBool>,
 }
 
 impl VideoBacklog {
@@ -620,7 +622,11 @@ impl VideoBacklog {
     /// True when another encoded frame would not fit.
     pub fn saturated(&self) -> bool {
         let cap = self.cap_bytes();
-        cap > 0 && self.queued_bytes() >= cap
+        self.guests_full.load(Ordering::Relaxed) || cap > 0 && self.queued_bytes() >= cap
+    }
+
+    pub(crate) fn set_guests_full(&self, full: bool) {
+        self.guests_full.store(full, Ordering::Relaxed);
     }
 
     fn note_quic_bytes(&self, bytes: u64) {

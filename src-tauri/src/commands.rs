@@ -543,6 +543,9 @@ pub struct PacketLogEntry {
     pub summary: String,
 }
 
+/// How often the interface hears new numbers. Each time it draws itself again.
+const STATS_EVERY: Duration = Duration::from_millis(300);
+
 /// Parsec-exact top bar telemetry payload emitted on `vmax://parsec-telemetry`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1653,8 +1656,7 @@ async fn spawn_host_capture_thread(
             let mut capture_sample_at = Instant::now();
             let mut ema_encode_ms: f32 = 0.0;
             let mut last_telemetry = Instant::now();
-            // EMA-smoothed values behind `vmax://telemetry-tick`.
-            let mut telemetry = crate::telemetry::TelemetryCore::new();
+            let mut sent_bits = crate::telemetry::BitrateCounter::new(Duration::from_secs(1));
             let mut pacing = crate::pacing::FrameCadence::new(Instant::now(), target_fps);
             let mut cadence = CaptureCadence::default();
             let mut adaptive_resolution = crate::bitrate::CaptureResolution::default();
@@ -2087,7 +2089,7 @@ async fn spawn_host_capture_thread(
                     capture_waiting_since = None;
                     encoder_waiting_since = None;
                     std::thread::sleep(Duration::from_millis(50));
-                    if last_telemetry.elapsed() >= Duration::from_millis(200) {
+                    if last_telemetry.elapsed() >= STATS_EVERY {
                         let cpu = sample_cpu_load_pct(&mut cpu_sample);
                         let _ = app_thread.emit(
                             "vmax://hardware-telemetry",
@@ -2114,6 +2116,7 @@ async fn spawn_host_capture_thread(
                 // the encoder's reference chain and avoids another IDR.
                 if controls.send_backlog.saturated() {
                     backlog_skips += 1;
+                    (capture_waiting_since, encoder_waiting_since) = (None, None);
                     pacing.set_fps(pace_fps);
                     pacing.wait_next_frame();
                     continue;
@@ -2255,8 +2258,7 @@ async fn spawn_host_capture_thread(
                                     enc_started.elapsed().as_micros() as u32;
                                 meta
                             };
-                            telemetry.on_frame_meta(meta);
-                            telemetry.bitrate.add(au.payload.len(), Instant::now());
+                            sent_bits.add(au.payload.len(), Instant::now());
                             if au.is_keyframe {
                                 recent_encoded.clear();
                                 last_idr = Some((Instant::now(), idr_arrival_window(
@@ -2325,7 +2327,7 @@ async fn spawn_host_capture_thread(
                     }
                 }
 
-                if last_telemetry.elapsed() >= Duration::from_millis(200) {
+                if last_telemetry.elapsed() >= STATS_EVERY {
                     let elapsed_s = last_telemetry.elapsed().as_secs_f32().max(0.001);
                     let fps_now = (encoded_frames as f32 / elapsed_s).round() as u32;
                     encoded_frames = 0;
@@ -2350,21 +2352,17 @@ async fn spawn_host_capture_thread(
                             pipeline_label: label.clone(),
                         },
                     );
-                    telemetry.bitrate.add(0, Instant::now());
+                    sent_bits.add(0, Instant::now());
                     let _ = app_thread.emit(
                         "vmax://parsec-telemetry",
                         ParsecTelemetryPayload {
                             decode_ms: round_2dp(latest_decode_latency_ms()),
                             encode_ms: round_2dp(ema_encode_ms),
                             network_ms: round_2dp(crate::capture::latest_network_latency_ms()),
-                            bitrate_mbps: round_2dp(telemetry.bitrate.mbps()),
+                            bitrate_mbps: round_2dp(sent_bits.mbps()),
                             pipeline_label: label,
                         },
                     );
-                    telemetry.on_decode((latest_decode_latency_ms() * 1000.0) as u32);
-                    telemetry.on_rtt(crate::capture::latest_network_latency_ms() * 2.0);
-                    telemetry.idle = cap.is_static_screen() && !constant_fps;
-                    let _ = app_thread.emit("vmax://telemetry-tick", telemetry.tick());
                     last_telemetry = Instant::now();
                 }
 
@@ -2588,6 +2586,8 @@ fn register_session<'a>(
             let mut client_gamepad: Option<ClientGamepad> = None;
             let mut client_fps_frames: u32 = 0;
             let mut last_client_telemetry = Instant::now();
+            // The last snapshot the interface got.
+            let mut told = (Instant::now(), ConnectionPhase::Idle);
             let mut client_cpu_sample = None;
             let mut client_metrics = crate::telemetry::TelemetryCore::new();
             if ctx.role == SessionRole::Client {
@@ -2598,6 +2598,8 @@ fn register_session<'a>(
             let mut last_native_playback = native_client::Playback::default();
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let mut native_sample = (Instant::now(), 0u64, last_native_playback, 0u64);
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let mut last_presented = 0;
             #[cfg(target_os = "android")]
             let mut native_video_route: Option<bool> = None;
             #[cfg(target_os = "android")]
@@ -2796,6 +2798,7 @@ fn register_session<'a>(
                         }
                         if ctx.role == SessionRole::Client && client_has_video {
                             client_metrics.on_rtt(snapshot.rtt_ms as f32);
+                            let due = last_client_telemetry.elapsed() >= STATS_EVERY;
                             let mut tick = client_metrics.tick();
                             tick.decode_ms = latest_decode_latency_ms();
                             tick.bitrate_mbps = snapshot.media_bitrate_mbps;
@@ -2816,16 +2819,18 @@ fn register_session<'a>(
                                 tick.range,
                                 tick.audio,
                             );
-                            let _ = ctx.app.emit(
-                                "vmax://parsec-telemetry",
-                                ParsecTelemetryPayload {
-                                    decode_ms: tick.decode_ms,
-                                    encode_ms: tick.encode_ms,
-                                    network_ms: tick.network_ms,
-                                    bitrate_mbps: tick.bitrate_mbps,
-                                    pipeline_label: label.clone(),
-                                },
-                            );
+                            if due {
+                                let _ = ctx.app.emit(
+                                    "vmax://parsec-telemetry",
+                                    ParsecTelemetryPayload {
+                                        decode_ms: tick.decode_ms,
+                                        encode_ms: tick.encode_ms,
+                                        network_ms: tick.network_ms,
+                                        bitrate_mbps: tick.bitrate_mbps,
+                                        pipeline_label: label.clone(),
+                                    },
+                                );
+                            }
                             let bridge_drops = ctx.video_channel.lock().ok()
                                 .and_then(|delivery| delivery.as_ref().map(|delivery| delivery.superseded))
                                 .unwrap_or(0);
@@ -2835,7 +2840,9 @@ fn register_session<'a>(
                             let decoder_drops = bridge_drops.saturating_add(native_playback(&ctx.app.state::<AppState>()).dropped);
                             #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
                             let decoder_drops = bridge_drops;
-                            let _ = ctx.app.emit("vmax://decoder-queue-drops", decoder_drops);
+                            if due {
+                                let _ = ctx.app.emit("vmax://decoder-queue-drops", decoder_drops);
+                            }
                             let elapsed = last_client_telemetry.elapsed().as_secs_f32().max(0.001);
                             #[allow(unused_mut)]
                             let mut displayed_frames = client_fps_frames;
@@ -2856,7 +2863,7 @@ fn register_session<'a>(
                                     send_viewer_codecs(&ctx.app.state::<AppState>(), &session_tx);
                                 }
                                 if native.active {
-                                    displayed_frames = playback.presented.saturating_sub(last_native_playback.presented) as u32;
+                                    displayed_frames = playback.presented.saturating_sub(last_presented) as u32;
                                     let seconds = native_sample.0.elapsed().as_secs_f64();
                                     if seconds >= 1.0 {
                                         let decoded = playback.decoded.saturating_sub(native_sample.2.decoded);
@@ -2875,6 +2882,9 @@ fn register_session<'a>(
                                     native_sample = (Instant::now(), snapshot.video_packets_rx, playback, snapshot.video_frames_rx);
                                 }
                                 last_native_playback = playback;
+                                if due {
+                                    last_presented = playback.presented;
+                                }
                             }
                             #[cfg(target_os = "android")]
                             {
@@ -2930,24 +2940,30 @@ fn register_session<'a>(
                                         .min(u64::from(u32::MAX))
                                         as u32;
                                 }
-                                last_native_render_count = count;
+                                if due {
+                                    last_native_render_count = count;
+                                }
                             }
-                            let _ = ctx.app.emit(
-                                "vmax://hardware-telemetry",
-                                HardwareTelemetryPayload {
-                                    cpu_load_pct: sample_cpu_load_pct(&mut client_cpu_sample),
-                                    fps: (displayed_frames as f32 / elapsed).round() as u32,
-                                    decode_latency_ms: tick.decode_ms,
-                                    encode_latency_ms: tick.encode_ms,
-                                    pipeline_label: label,
-                                    ..Default::default()
-                                },
-                            );
-                            client_fps_frames = 0;
-                            last_client_telemetry = Instant::now();
-                            let _ = ctx.app.emit("vmax://telemetry-tick", tick);
+                            if due {
+                                let _ = ctx.app.emit(
+                                    "vmax://hardware-telemetry",
+                                    HardwareTelemetryPayload {
+                                        cpu_load_pct: sample_cpu_load_pct(&mut client_cpu_sample),
+                                        fps: (displayed_frames as f32 / elapsed).round() as u32,
+                                        decode_latency_ms: tick.decode_ms,
+                                        encode_latency_ms: tick.encode_ms,
+                                        pipeline_label: label,
+                                        ..Default::default()
+                                    },
+                                );
+                                client_fps_frames = 0;
+                                last_client_telemetry = Instant::now();
+                            }
                         }
-                        let _ = ctx.app.emit("vmax://telemetry", *snapshot);
+                        if snapshot.phase != told.1 || snapshot.phase != ConnectionPhase::Connected || told.0.elapsed() >= STATS_EVERY {
+                            told = (Instant::now(), snapshot.phase);
+                            let _ = ctx.app.emit("vmax://telemetry", *snapshot);
+                        }
                     }
                     NetworkEvent::InviteReady { .. } => {
                         emit_packet_log(&ctx.app, "SIGNAL", "LOCAL", "Invite ready".into());

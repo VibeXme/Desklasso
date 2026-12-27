@@ -21,8 +21,8 @@ const RANK = { good: 0, fair: 1, poor: 2 };
 /** Checks the stream once a second. `active`: a picture is on screen and should be moving. */
 export function useStreamHealth(active: boolean, reading: StreamReading) {
   const latest = useRef(reading);
-  // The frame count comes in reports every 200 ms. Timed by this page's clock, a second that
-  // caught 4 reports instead of 5 read 20% short and showed up as late frames, so the count is
+  // The frame count comes in reports every 400 ms. Timed by this page's clock, a second that
+  // caught 2 reports instead of 3 would read short and show up as late frames, so the count is
   // timed by when its reports arrived.
   const counted = useRef({ frames: reading.framesReceived, at: performance.now() });
   if (reading.framesReceived !== latest.current.framesReceived) {
@@ -37,7 +37,7 @@ export function useStreamHealth(active: boolean, reading: StreamReading) {
 
   useEffect(() => {
     if (!active) return;
-    // Native FPS arrives every 200 ms, too short a window to judge on its own.
+    // Native FPS arrives every 400 ms, too short a window to judge on its own.
     let drawn: number[] = [];
     const hardware = listen<{ fps: number }>("vmax://hardware-telemetry", ({ payload }) => { drawn.push(payload.fps); });
     let previous = { at: performance.now(), lost: latest.current.framesLost };

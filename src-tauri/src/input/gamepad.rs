@@ -10,9 +10,14 @@ use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
 
 const REPORT_TIMEOUT: Duration = Duration::from_secs(1);
 
+type Pad = Xbox360Wired<Client>;
+
 #[derive(Default)]
 pub struct HostGamepad {
-    target: Option<Xbox360Wired<Client>>,
+    target: Option<Pad>,
+    /// Windows takes up to seconds to plug a new controller in. Nothing waits for it: the
+    /// loop that feeds this one also types and moves the mouse. Dropped, it unplugs itself.
+    plugging: Option<tokio::task::JoinHandle<Result<Pad, vigem_client::Error>>>,
     retry_after: Option<Instant>,
     last_seq: Option<u64>,
     last_report_at: Option<Instant>,
@@ -58,16 +63,19 @@ impl HostGamepad {
             return Ok(());
         }
         if self.target.is_none() {
-            let result = tokio::task::spawn_blocking(|| {
+            let plugging = self.plugging.get_or_insert_with(|| tokio::task::spawn_blocking(|| {
                 let client = Client::connect()?;
                 let mut target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
                 target.plugin()?;
                 target.wait_ready()?;
-                Ok::<_, vigem_client::Error>(target)
-            })
-            .await
-            .map_err(|err| err.to_string())
-            .and_then(|result| result.map_err(|err| err.to_string()));
+                Ok(target)
+            }));
+            if !plugging.is_finished() {
+                // The next report comes within milliseconds.
+                return Ok(());
+            }
+            let result = plugging.await.map_err(|err| err.to_string()).and_then(|result| result.map_err(|err| err.to_string()));
+            self.plugging = None;
 
             match result {
                 Ok(target) => {
@@ -173,4 +181,28 @@ impl Drop for HostGamepad {
             let _ = target.unplug();
         }
     }
+}
+
+/// Plugs a virtual controller in for a moment: reports that come meanwhile never wait for it.
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "needs ViGEmBus"]
+async fn reports_never_wait_for_the_controller_to_be_plugged_in() {
+    let mut pad = HostGamepad::default();
+    let (start, mut slowest) = (Instant::now(), Duration::ZERO);
+    for seq in 1.. {
+        let event = InputEvent::GamepadState {
+            index: 0, buttons: 0x1000, left_trigger: 0, right_trigger: 0, left_x: 0, left_y: 0, right_x: 0, right_y: 0,
+        };
+        let began = Instant::now();
+        pad.receive(&InputPacket { seq, client_ts_us: 0, event }).await.unwrap();
+        slowest = slowest.max(began.elapsed());
+        if pad.report.buttons.raw == 0x1000 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "no controller came");
+        tokio::time::sleep(Duration::from_millis(4)).await;
+    }
+    println!("the controller took {:?}; the slowest report {slowest:?}", start.elapsed());
+    assert!(slowest < Duration::from_millis(5));
 }
