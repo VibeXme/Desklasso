@@ -3,14 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { askForMicrophone } from "./useSocial";
 import { useSaved } from "./saved";
-import { playTone } from "./voiceTone";
-import { readVoiceOptions, roomName, roomNews, type RoomView, type VoiceOptions } from "./voiceRoom";
+import { playSound } from "./callSounds";
+import { mySound, readVoiceOptions, roomName, roomNews, roomSound, type RoomView, type VoiceOptions } from "./voiceRoom";
 
 const HERE = "__TAURI_INTERNALS__" in window;
 /** Someone counts as talking until this long after their last sound. */
 const SPEAKING_MS = 450;
 /** How long someone has to send the link to their stream. */
 const WATCH_MS = 12_000;
+/** Whoever is there already is met one by one within this time, without a sound for each. */
+const MEETING_MS = 3_000;
 
 interface Options {
   name: string | null;
@@ -30,11 +32,12 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Kept for the next voice chat: whoever left muted does not want to be heard by surprise.
-  const [me, setMe] = useSaved("vmax.voiceMe", { muted: false, deafened: false });
+  const [me, saveMe] = useSaved("vmax.voiceMe", { muted: false, deafened: false });
   /** This device opened the voice chat, so it may show it to friends. */
   const [mine, setMine] = useState(false);
   /** When this device came in. */
   const [since, setSince] = useState(0);
+  const cameIn = useRef(0);
   /** Who is talking; null is this device. */
   const [speaking, setSpeaking] = useState<ReadonlySet<number | null>>(new Set());
   const [volumes, setVolumes] = useState<Record<number, number>>({});
@@ -54,9 +57,9 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
   const show = useCallback((next: RoomView | null) => {
     const before = now.current.room;
     if (before && next) roomNews(before.people, next.people).forEach((text) => now.current.onNotice(text));
-    if (!before && next) setSince(Date.now());
-    const count = (room: RoomView | null) => room ? 1 + room.people.filter((person) => person.name).length : 0;
-    if (now.current.tones && !now.current.me.deafened && count(before) !== count(next)) playTone(count(next) > count(before));
+    const sound = roomSound(before, next, now.current.me.deafened);
+    if (sound && now.current.tones && !(before && next && Date.now() - cameIn.current < MEETING_MS)) playSound(sound);
+    if (!before && next) setSince(cameIn.current = Date.now());
     now.current.room = next;
     setRoom(next);
     if (next) return;
@@ -71,7 +74,7 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
     // The page was loaded again while the voice chat went on.
     void invoke<RoomView | null>("voice_room").then((room) => {
       if (!room || now.current.room) return;
-      setMe({ muted: room.me.muted, deafened: room.me.deafened });
+      saveMe({ muted: room.me.muted, deafened: room.me.deafened });
       show(room);
     }).catch(() => {});
     const timers = new Map<number | null, number>();
@@ -97,6 +100,18 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
     };
   }, [show]);
 
+  const setMe = (next: typeof me) => {
+    const sound = mySound(me, next);
+    if (sound && options.tones) playSound(sound);
+    saveMe(next);
+  };
+
+  const wasStreaming = useRef(streaming);
+  useEffect(() => {
+    if (wasStreaming.current !== streaming && now.current.room && now.current.tones) playSound(streaming ? "live" : "live-off");
+    wasStreaming.current = streaming;
+  }, [streaming]);
+
   // The others see every change of name, picture, microphone and sharing.
   const inRoom = room !== null;
   useEffect(() => {
@@ -115,10 +130,10 @@ export function useVoiceRoom({ name, avatar, streaming, onNotice, beforeJoin, on
       show(joined.room);
       setMine(!link);
       if (joined.problem) setError(`${joined.problem} You can still listen.`);
-      return true;
+      return joined.room;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }

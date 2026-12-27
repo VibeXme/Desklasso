@@ -235,6 +235,8 @@ export const TEXTS: Record<string, readonly [string, string, string, string, str
   "Voice chat": ["Chat de voz", "Chat de voz", "Salon vocal", "Sprachchat", "वॉइस चैट"],
   "Start a voice chat": ["Iniciar un chat de voz", "Iniciar um chat de voz", "Démarrer un salon vocal", "Sprachchat starten", "वॉइस चैट शुरू करें"],
   "Voice chat link": ["Enlace del chat de voz", "Link do chat de voz", "Lien du salon vocal", "Link zum Sprachchat", "वॉइस चैट का लिंक"],
+  "Invite to my PC": ["Invitar a mi PC", "Convidar para o meu PC", "Inviter sur mon PC", "Zu meinem PC einladen", "मेरे PC पर बुलाएँ"],
+  "Call sounds": ["Sonidos de llamada", "Sons de chamada", "Sons d’appel", "Anruftöne", "कॉल की आवाज़ें"],
   "Share screen": ["Compartir pantalla", "Compartilhar tela", "Partager l’écran", "Bildschirm teilen", "स्क्रीन दिखाएँ"],
   "Start talking": ["Empezar a hablar", "Começar a falar", "Commencer à parler", "Jetzt sprechen", "बात शुरू करें"],
   "Join with a link": ["Entrar con un enlace", "Entrar com um link", "Rejoindre avec un lien", "Mit einem Link beitreten", "लिंक से जुड़ें"],

@@ -4921,10 +4921,10 @@ pub fn notify_if_away(app: AppHandle, title: String, body: String) {
     #[cfg(desktop)]
     {
         use tauri_plugin_notification::NotificationExt;
-        let window = app.get_webview_window("main");
-        if window.as_ref().is_some_and(|window| window.is_focused().unwrap_or(false)) {
+        if app.webview_windows().values().any(|window| window.is_focused().unwrap_or(false)) {
             return;
         }
+        let window = app.get_webview_window("main");
         let _ = app.notification().builder().title(title).body(body).show();
         if let Some(window) = window {
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));

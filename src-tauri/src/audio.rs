@@ -763,6 +763,42 @@ fn start_listening(speaker: bool, audio_tx: mpsc::Sender<AudioPacket>) -> Result
     }
 }
 
+/// Plays one short sound, made for the speaker's rate, and returns when it is over.
+pub fn play_once(make: impl FnOnce(u32) -> Vec<f32>) -> Result<(), String> {
+    fn open<T: cpal::SizedSample + cpal::FromSample<f32>>(device: &cpal::Device, config: StreamConfig, sound: Vec<f32>) -> Result<Stream, cpal::Error> {
+        let channels = usize::from(config.channels).max(1);
+        let mut sound = sound.into_iter();
+        device.build_output_stream(
+            config,
+            move |out: &mut [T], _| {
+                for frame in out.chunks_mut(channels) {
+                    frame.fill(T::from_sample(sound.next().unwrap_or(0.0)));
+                }
+            },
+            |error| debug!(%error, "short sound stopped"),
+            None,
+        )
+    }
+    let device = chosen_output().ok_or("no audio output device found")?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    let sound = make(config.sample_rate());
+    let length = std::time::Duration::from_secs_f64(sound.len() as f64 / f64::from(config.sample_rate()));
+    let format = config.sample_format();
+    let config: StreamConfig = config.into();
+    let stream = match format {
+        SampleFormat::F32 => open::<f32>(&device, config, sound),
+        SampleFormat::I16 => open::<i16>(&device, config, sound),
+        SampleFormat::U16 => open::<u16>(&device, config, sound),
+        SampleFormat::I32 => open::<i32>(&device, config, sound),
+        other => return Err(format!("unsupported playback sample format: {other:?}")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    // The speaker is a moment behind.
+    std::thread::sleep(length + std::time::Duration::from_millis(250));
+    Ok(())
+}
+
 /// How one person's voice arrives, counted since it was last asked for.
 #[derive(Default)]
 pub struct Arrivals {

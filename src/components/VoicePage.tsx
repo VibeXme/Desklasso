@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AudioLines, ChevronDown, Copy, Mic, PhoneCall, ScanLine } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { inviteToVoice, type Friend, type Profile } from "../lib/friends";
+import { inviteFriend, type Friend, type Profile } from "../lib/friends";
 import { readInvite, webInvite } from "../lib/inviteLink";
 import { MAX_ROOM, isRoomLink, roomName, sameRoom } from "../lib/voiceRoom";
 import type { StreamTools } from "../lib/useStreamTools";
@@ -94,7 +94,7 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
           <div className="vmax-glass-card vmax-lounge-start">
             <span className="vmax-lounge-mark" aria-hidden="true"><AudioLines size={30} /></span>
             <h2>Start a voice chat</h2>
-            <p>Send the link to whoever should come. You can share your screen at any time.</p>
+            <p>Send the link to whoever should come. {sharing ? "You can share your screen at any time." : "You can watch when someone shares a screen."}</p>
             {!profile && <input aria-label="Your name" value={guestName} maxLength={32} placeholder="Your name" onChange={(event) => onGuestName(event.target.value)} />}
             <button type="button" className="vmax-primary" disabled={busy} onClick={() => void voice.join()}><Mic size={16} /> {busy ? "Connecting…" : "Start talking"}</button>
           </div>
@@ -131,7 +131,7 @@ export function VoicePage({ voice, tools, profile, friends, guestName, onGuestNa
               <div><strong translate="no">{friend.name}</strong><small>Online</small></div>
               <button type="button" className="vmax-secondary" disabled={called[friend.uid]} onClick={() => {
                 setCalled((all) => ({ ...all, [friend.uid]: true }));
-                void inviteToVoice(profile, friend.uid, room.link).catch((reason) => {
+                void inviteFriend(profile, friend.uid, room.link).catch((reason) => {
                   setNote(`Could not call ${friend.name}: ${reason instanceof Error ? reason.message : String(reason)}`);
                   setCalled(({ [friend.uid]: _, ...rest }) => rest);
                 });

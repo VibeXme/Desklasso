@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Camera, Check, ChevronDown, Copy, Gamepad2, Keyboard, Monitor, MousePointer2, Pencil, RefreshCw, Search, ShieldAlert, Star, UserMinus, UserPlus, X } from "lucide-react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowRight, Camera, Check, ChevronDown, Copy, Gamepad2, Keyboard, Monitor, MonitorUp, MousePointer2, Pencil, PhoneCall, RefreshCw, Search, ShieldAlert, Star, UserMinus, UserPlus, X } from "lucide-react";
 import { resizeAvatarFile } from "../lib/avatar";
 import {
   FriendsError,
@@ -18,6 +18,7 @@ import {
   type FriendPermissions,
   type Profile,
 } from "../lib/friends";
+import { personHue } from "../lib/voiceRoom";
 import { UserAvatar } from "./UserAvatar";
 import { VipCrown } from "./VipCrown";
 
@@ -35,6 +36,10 @@ interface FriendsPageProps {
   onRefresh: () => Promise<void>;
   canConnect: boolean;
   onSignIn: () => void;
+  /** Asks a friend to come to this PC. Null where this device can't host now. */
+  onInvite: ((friend: Friend) => void) | null;
+  /** Calls a friend to a voice chat. */
+  onCall: ((friend: Friend) => void) | null;
   /** Joins with an invite (wake links included), showing my friend name to the host. */
   onConnect: (invite: string, friend: Friend, computer: FriendComputer) => Promise<void>;
   /** Computers saved from earlier invite joins. */
@@ -264,7 +269,7 @@ export function FriendsPage(props: FriendsPageProps) {
         {accepted.length > 0 && shown.length === 0 && <p className="vmax-status">No friend matches.</p>}
         <div className="vmax-friend-list">
           {shown.map((friend) => (
-            <div className="vmax-friend" key={friend.uid} data-online={friend.online}>
+            <div className="vmax-friend" key={friend.uid} data-online={friend.online} style={{ "--hue": personHue(friend.name) } as CSSProperties}>
               <div className="vmax-friend-head">
                 <span className="vmax-avatar-wrap">
                   <UserAvatar name={friend.name} avatar={friend.avatar} />
@@ -285,6 +290,12 @@ export function FriendsPage(props: FriendsPageProps) {
                   onClick={() => setExpanded(expanded === friend.uid ? null : friend.uid)}><ChevronDown size={16} /></button>
               </div>
 
+              {friend.online && friend.canVoice && (
+                <div className="vmax-chip-row vmax-friend-actions">
+                  <button type="button" className="vmax-secondary" disabled={!props.onCall} onClick={() => props.onCall?.(friend)}><PhoneCall size={15} /> Call</button>
+                  {props.onInvite && <button type="button" className="vmax-secondary" title={`${friend.name} gets a notification and can join your PC`} onClick={() => props.onInvite?.(friend)}><MonitorUp size={15} /> Invite to my PC</button>}
+                </div>
+              )}
               {friend.computers.length > 0 && (
                 <div className="vmax-friend-computers">
                   {friend.computers.map((computer) => {

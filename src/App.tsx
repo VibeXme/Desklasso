@@ -59,7 +59,7 @@ import {
   saveWallpaper,
   type Appearance,
 } from "./lib/appearance";
-import { declineKnock, grantKnock, type Knock, type MyComputer } from "./lib/friends";
+import { declineKnock, grantKnock, inviteFriend, type Friend, type Knock, type MyComputer } from "./lib/friends";
 import { updateProfileAvatar } from "./lib/friends";
 import { useFriends, type SlotPermissions } from "./lib/useFriends";
 import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
@@ -67,6 +67,7 @@ import { useSocial } from "./lib/useSocial";
 import { useGameOverlay } from "./lib/gameOverlay";
 import { useStreamTools } from "./lib/useStreamTools";
 import { useSaved } from "./lib/saved";
+import { playSound } from "./lib/callSounds";
 import { useVoiceRoom } from "./lib/useVoiceRoom";
 import { isRoomLink, sameRoom } from "./lib/voiceRoom";
 import { readInvite } from "./lib/inviteLink";
@@ -152,6 +153,9 @@ function deviceAsleep(device: AccountDevice): boolean {
 function cloudSettingsJson(config: VmaXConfig): string {
   return JSON.stringify({ ...config, network: { ...config.network, turnServer: "", turnUsername: "", turnPassword: "" } });
 }
+
+/** What a friend who wants this person to come is asking. */
+const COMES = { voice: "calls you to a voice chat", invite: "invites you to their PC" };
 
 function storedFlag(key: string): boolean {
   try { return localStorage.getItem(key) === "1"; } catch { return false; }
@@ -610,6 +614,7 @@ export function App() {
     }
 
     const unlistenPresence = listen<{ slot: number; joined: boolean }>("vmax://player-presence", ({ payload }) => {
+      if (payload.joined) guestCame.current(payload.slot);
       notify(`Player ${payload.slot + 1} ${payload.joined ? "joined" : "left"}`);
       if (!payload.joined && payload.slot === 0) setViewerRequest(null);
       setScreenRequests((waiting) => waiting.filter((slot) => slot !== payload.slot));
@@ -1009,6 +1014,8 @@ export function App() {
   }, []);
   const signedIn = !!account?.signed_in;
   const otherDevices = accountDevices.filter((device) => device.id !== thisDevice.current);
+  const guestCame = useRef<(slot: number) => void>(() => {});
+  const guestNow = useRef<(slot: number) => string>(String);
   const hostInvite = telemetry.role === "host" ? telemetry.invite_uri : null;
 
   // Friends (Parsec-style): this PC as friends see it, their computers, and knocks.
@@ -1016,6 +1023,8 @@ export function App() {
   const thisComputerName = accountDevices.find((device) => device.id === thisDevice.current)?.name
     ?? (/Windows/i.test(navigator.userAgent) ? "Windows PC" : "Linux PC");
   const hostingNow = telemetry.role === "host" && isSessionActive;
+  /** Hosting was started, and its first report takes a few seconds. */
+  const hostStarting = view === "hosting" && telemetry.phase === "idle";
   const activePlayers = telemetry.active_players ?? telemetry.guests?.length ?? 0;
   const myComputer = useMemo<MyComputer | null>(() => canHost ? {
     id: thisDevice.current,
@@ -1070,7 +1079,7 @@ export function App() {
     await handleJoin({ code: link });
   }
   // Ends with the stream or the voice chat, so the next stream is private again.
-  useEffect(() => { if (sharedInVoice && (!voice.room || (!hostingNow && !busy))) setSharedInVoice(false); }, [sharedInVoice, voice.room, hostingNow, busy]);
+  useEffect(() => { if (sharedInVoice && (!voice.room || (!hostingNow && !busy && !hostStarting))) setSharedInVoice(false); }, [sharedInVoice, voice.room, hostingNow, busy, hostStarting]);
   function shareInVoice() {
     if (hostingNow ? !hostInvite?.startsWith("vmax://join/auto?") : config.network.protocol !== "auto") {
       setUiError("Sharing in a voice chat needs the Auto connection. You can change it in Settings.");
@@ -1082,12 +1091,16 @@ export function App() {
   // Only a voice chat this person opened: the others' chats are not theirs to show.
   const voiceForFriends = voice.mine && voiceOpen ? voice.room?.link ?? null : null;
   useEffect(() => setSharedVoice(voiceForFriends), [voiceForFriends]);
-  const calls = friendsState.knocks.filter((request) => request.kind === "voice" && !sameRoom(request.link, voice.room?.link));
-  const knocks = canHost ? friendsState.knocks.filter((request) => request.kind !== "voice") : [];
+  const calls = friendsState.knocks.filter((request) => request.kind === "invite" || (request.kind === "voice" && !sameRoom(request.link, voice.room?.link)));
+  const knocks = canHost ? friendsState.knocks.filter((request) => request.kind === "connect" || request.kind === "host") : [];
   function answerCall(request: Knock, join: boolean) {
     friendsState.setKnocks((previous) => previous.filter((item) => item.friendUid !== request.friendUid));
     if (friendsState.profile) void declineKnock(friendsState.profile, request.friendUid).catch(() => {});
     if (!join || !request.link) return;
+    if (request.kind === "invite") {
+      void connectToFriend(request.link);
+      return;
+    }
     setPage("voice");
     void voice.join(request.link);
   }
@@ -1135,26 +1148,37 @@ export function App() {
       setPage("home");
     }
   }, [page, signedIn, friendsState.isAdmin]);
-  const pendingGrant = useRef<Knock | null>(null);
-  async function allowKnock(request: Knock) {
+  /** Waits for the invite of a stream that is just starting. */
+  const onceHosting = useRef<{ since: number; send: (invite: string) => void }[]>([]);
+  function withInvite(send: (invite: string) => void) {
+    if (hostInvite) return send(hostInvite);
+    onceHosting.current.push({ since: Date.now(), send });
+    if (!hostingNow) void handleStartHost();
+  }
+  function inviteToPc(friend: Friend) {
+    const me = friendsState.profile;
+    if (!me) return;
+    withInvite((invite) => void inviteFriend(me, friend.uid, invite).then(() => notify(`${friend.name} is invited to this PC`),
+      (error) => setUiError(`Could not invite ${friend.name}: ${String(error)}`)));
+  }
+  async function callFriend(friend: Friend) {
+    const me = friendsState.profile;
+    const room = voice.room ?? await voice.join();
+    setPage("voice");
+    if (!me || !room) return;
+    await inviteFriend(me, friend.uid, room.link).then(() => notify(`Calling ${friend.name}`), (error) => setUiError(`Could not call ${friend.name}: ${String(error)}`));
+  }
+  function allowKnock(request: Knock) {
     const me = friendsState.profile;
     if (!me) return;
     friendsState.setKnocks((previous) => previous.filter((item) => item.friendUid !== request.friendUid));
-    if (hostInvite) {
-      await grantKnock(me, request, hostInvite).catch((error) => setUiError(`Could not let ${request.name} in: ${String(error)}`));
-      return;
-    }
-    // Not hosting yet: start, then hand the invite over once it exists.
-    pendingGrant.current = request;
-    await handleStartHost();
+    withInvite((invite) => void grantKnock(me, request, invite).catch((error) => setUiError(`Could not let ${request.name} in: ${String(error)}`)));
   }
   useEffect(() => {
-    const request = pendingGrant.current;
-    const me = friendsState.profile;
-    if (!request || !me || !hostInvite) return;
-    pendingGrant.current = null;
-    void grantKnock(me, request, hostInvite).catch((error) => setUiError(`Could not let ${request.name} in: ${String(error)}`));
-  }, [hostInvite, friendsState.profile]);
+    if (!hostInvite) return;
+    // A start that failed must not send its invites with a much later one.
+    onceHosting.current.splice(0).forEach(({ since, send }) => { if (Date.now() - since < 60_000) send(hostInvite); });
+  }, [hostInvite]);
   async function connectToFriend(invite: string) {
     if (hasTauriRuntime() && friendsState.profile) {
       await invoke("set_viewer_label", { label: friendsState.profile.name }).catch(() => {});
@@ -1387,13 +1411,44 @@ export function App() {
   const guestLabel = (slot: number) => telemetry.guests?.find((guest) => guest.slot === slot)?.name ?? `Player ${slot + 1}`;
   const asking = !!viewerRequest || (isConnected && view === "hosting" && screenRequests.length > 0) || knocks.length > 0 || calls.length > 0 || wants.length > 0 || !!voiceAsk;
   // Someone waits for a yes: say so outside the window too, once for each of them.
-  const waitingFor = viewerRequest ? "Someone wants to connect" : calls.length > 0 ? `${calls[calls.length - 1].name} calls you to a voice chat`
+  const waitingFor = viewerRequest ? "Someone wants to connect" : calls.length > 0 ? `${calls[calls.length - 1].name} ${COMES[calls[calls.length - 1].kind === "invite" ? "invite" : "voice"]}`
     : knocks.length > 0 ? `${knocks[knocks.length - 1].name} wants to connect`
     : wants.length > 0 ? `${guestLabel(wants[0])} asks for control`
     : view === "hosting" && screenRequests.length > 0 ? "A guest wants to change the screen" : null;
   useEffect(() => {
     if (waitingFor && hasTauriRuntime()) void invoke("notify_if_away", { title: waitingFor, body: "Open Desklasso to answer." }).catch(() => {});
   }, [waitingFor, viewerRequest]);
+
+  // Whoever comes to this PC, and every new friend request, is said once.
+  const tellIfAway = (title: string, body: string) => { if (hasTauriRuntime()) void invoke("notify_if_away", { title, body }).catch(() => {}); };
+  const guestsTold = useRef(new Map<number, number>());
+  guestCame.current = (slot) => {
+    // A connection that breaks and comes back is not a new guest.
+    if (telemetry.role !== "host" || Date.now() - (guestsTold.current.get(slot) ?? 0) < 60_000) return;
+    guestsTold.current.set(slot, Date.now());
+    // Their name arrives a moment later.
+    window.setTimeout(() => tellIfAway(`${guestNow.current(slot)} is connected to this PC`, "Open Desklasso to see or change what they can control."), 2_000);
+  };
+  guestNow.current = guestLabel;
+  const [requestsTold, setRequestsTold] = useSaved<string[]>("vmax.requestsTold", []);
+  const requests = friendsState.friends.filter((friend) => friend.status === "incoming");
+  const requestKey = requests.map((friend) => friend.uid).join();
+  useEffect(() => {
+    const fresh = requests.filter((friend) => !requestsTold.includes(friend.uid));
+    if (fresh.length === 0) return;
+    tellIfAway(fresh.length === 1 ? `${fresh[0].name} wants to be friends` : `${fresh.length} people want to be friends`, "Open Desklasso to answer.");
+    setRequestsTold(requests.map((friend) => friend.uid));
+  }, [requestKey]);
+
+  // Rings until someone answers, for half a minute at most.
+  const ringing = voice.options.tones && calls.length > 0 ? `${calls[calls.length - 1].friendUid}:${calls[calls.length - 1].at}` : null;
+  useEffect(() => {
+    if (ringing === null) return;
+    let rings = 1;
+    playSound("call");
+    const timer = window.setInterval(() => { if (rings++ < 10) playSound("call"); else window.clearInterval(timer); }, 3_000);
+    return () => window.clearInterval(timer);
+  }, [ringing]);
 
   const titleBar = (
     <TitleBar
@@ -1503,12 +1558,12 @@ export function App() {
         </aside>
       )}
       {calls.length > 0 && (
-        <aside aria-label="Voice calls" className="vmax-knocks vmax-glass-card space-y-3 p-4 text-sm">
+        <aside aria-label="Calls and invites" className="vmax-knocks vmax-glass-card space-y-3 p-4 text-sm">
           {calls.map((request) => (
             <div key={request.friendUid} className="space-y-2">
-              <p><strong>{request.name}</strong> calls you to a voice chat.</p>
+              <p><strong>{request.name}</strong> {COMES[request.kind === "invite" ? "invite" : "voice"]}.</p>
               <div className="vmax-chip-row">
-                <button type="button" className="vmax-primary" disabled={voice.busy} onClick={() => answerCall(request, true)}>Join</button>
+                <button type="button" className="vmax-primary" disabled={request.kind === "invite" ? busy || isSessionActive : voice.busy} onClick={() => answerCall(request, true)}>Join</button>
                 <button type="button" className="vmax-secondary" onClick={() => answerCall(request, false)}>Decline</button>
               </div>
             </div>
@@ -1693,7 +1748,7 @@ export function App() {
               {page === "voice" && (
                 <VoicePage voice={voice} tools={tools} profile={friendsState.profile} friends={friendsState.friends}
                   guestName={guestName} onGuestName={setGuestName} open={voiceOpen} onOpen={setVoiceOpen}
-                  sharing={canShare ? { on: hostingNow && sharedInVoice, busy, start: shareInVoice, stop: () => void handleStop() } : null}
+                  sharing={canShare ? { on: hostingNow && sharedInVoice, busy: busy || hostStarting, start: shareInVoice, stop: () => void handleStop() } : null}
                   canWatch={!busy && !isSessionActive} onScan={() => setQrOpen(true)} />
               )}
               {page === "friends" && (
@@ -1716,6 +1771,8 @@ export function App() {
                     onRefresh={friendsState.refresh}
                     canConnect={!busy && !isSessionActive && view === "lobby"}
                     onSignIn={() => openSettings("account")}
+                    onInvite={canHost && !busy ? inviteToPc : null}
+                    onCall={voice.busy ? null : (friend) => void callFriend(friend)}
                     onConnect={(invite) => connectToFriend(invite)}
                     invites={<>
                       <h2 className="vmax-section-title">Invites</h2>
@@ -1829,7 +1886,7 @@ export function App() {
                         <button type="button" className="vmax-secondary" aria-label="Scan QR" title="Scan QR" disabled={busy || isSessionActive} onClick={() => setQrOpen(true)}><ScanLine size={17} /></button>
                       </div>
                       {canChangeStreamWindow && (
-                        <label className="vmax-inline">Viewer mode
+                        <label className="vmax-inline vmax-viewer-mode">Viewer mode
                           <select aria-label="Viewer mode" value={windowPreference.fullscreen ? "fullscreen" : "windowed"} onChange={(event) => setWindowPreference({ fullscreen: event.target.value === "fullscreen" })}>
                             <option value="windowed">Windowed</option>
                             <option value="fullscreen">Fullscreen</option>

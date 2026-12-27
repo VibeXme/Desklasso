@@ -1,9 +1,9 @@
-## Desklasso 8.3.0
+## Desklasso 8.3.1
 
-**Voice chat any time, with or without a stream.** Checked in automatic tests and with two copies on one Windows PC, not yet on real phones, on Linux or between two homes.
-- New Voice page: start a voice chat and send the link, or join one. Up to 8 people talk directly to each other. Everyone needs Desklasso 8.3.0.
+**Voice chat any time, with or without a stream, one-click invites for friends, and notifications while Desklasso is in the background.** Checked in automatic tests and on one Windows PC, not yet between two homes or on a real phone.
+- New Voice page: start a voice chat and send the link, or join one. Up to 8 people talk directly to each other. Everyone needs Desklasso 8.3.1.
 - A proper call screen: a tile for each person in their own colour, a ring around whoever is speaking, connection bars, and one row of buttons for mute, deafen, sharing, settings and leaving. It fits phones and every theme.
-- A volume from 0 to 200% for each person, push to talk or automatic, and a soft tone when someone comes or leaves. If someone's connection breaks, they come back by themselves. Your mute is remembered for the next voice chat.
+- A volume from 0 to 200% for each person, push to talk or automatic. If someone's connection breaks, they come back by themselves. Your mute is remembered for the next voice chat.
 - Friends can see and join a voice chat you started, and you can call a friend who is online. You can turn this off under the invite.
 - "Share screen" in a voice chat: the others click Watch. Hosting for someone else stays private until you press it.
 - Clearer voices: background noise and echo removed, volume evened out. Each can be turned off. Four quality levels up to 128 kbps; the normal one is now 96.
@@ -12,6 +12,11 @@
 - Whoever watches from a voice chat can only watch until you allow more. They see "View only" and can ask for control; you allow it, refuse it or take it back with one click. Ctrl+Shift+Backspace takes it back from everyone.
 - "New guests watch first" on the Host page does the same for normal invites and friends. It is off, so those work as before.
 - The stream's Performance tab shows the voice chat's delay, lost sound and data use.
+- Friends page: "Invite to my PC" starts hosting and asks your friend to join. "Call" asks them to a voice chat. Your friend needs 8.3.1 to see an invite to a PC.
+- Notifications on Windows and Linux when Desklasso is not in front of you: a friend invites or calls you, someone wants to be friends, and someone is connected to this PC. Phones do not get them while Desklasso is closed.
+- Voice chats have sounds of their own for joining, leaving, muting, deafening, sharing and being called. They play on the speaker you picked, and one switch turns them off.
+- One kind of switch on every page, calmer texts, and friends in their own colour.
+- A new installation starts with the original dark look, which is now also marked in Appearance.
 
 ## Desklasso 8.2.0
 

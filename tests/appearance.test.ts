@@ -9,6 +9,7 @@ import {
   contrastRatio,
   countDeclarations,
   lookCode,
+  loadAppearance,
   lookFromCode,
   overrideTokens,
   paletteFromPixels,
@@ -130,4 +131,10 @@ test("custom CSS colours win over the look, and other rules stay as written", ()
   assert.equal(overrideTokens(":root { --vmax-accent: #f00; color: red }"), ":root { --vmax-accent: #f00 !important; color: red }");
   assert.equal(overrideTokens(":root{--vmax-radius:8px}"), ":root{--vmax-radius:8px !important}");
   assert.equal(overrideTokens("a{--vmax-line:#000 !important;}"), "a{--vmax-line:#000 !important;}");
+});
+
+test("a new installation starts with the original dark look, marked as chosen", () => {
+  Object.assign(globalThis, { localStorage: { getItem: () => null } });
+  assert.equal(loadAppearance().preset, PRESETS[0].id);
+  assert.equal(PRESETS[0].name, "Frosted Obsidian");
 });
