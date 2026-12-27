@@ -22,6 +22,15 @@
 
 <p align="center">The website has a demo you can play in your browser: aim from your phone, set the ping yourself, and feel what 40 ms is like.</p>
 
+## What people use it for
+
+- **Play PC games on a phone or Chromebook.** The game runs on your PC, the phone shows it and sends your controls. [How](https://vibexme.github.io/Desklasso/play-pc-games-on-phone.html)
+- **Play local co-op games online.** Up to 4 friends join your PC with a link, each with their own controller. Only you need the game. [How](https://vibexme.github.io/Desklasso/play-local-co-op-online.html)
+- **Talk and share your screen.** Voice chat for up to 8 people, with or without a game running. [How](https://vibexme.github.io/Desklasso/voice-chat.html)
+- **Host from Linux.** Works on X11 and Wayland, with packages for Arch, Ubuntu, Debian and Fedora. [How](https://vibexme.github.io/Desklasso/linux.html)
+
+<img src="docs/screenshots/voice.webp" alt="A Desklasso voice chat with four people, one of them sharing their screen" width="100%">
+
 ## Download
 
 Install Desklasso on both devices: the PC you share, and the phone or computer you watch on. Both should run the same version.
