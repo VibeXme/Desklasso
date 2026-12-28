@@ -6,6 +6,23 @@ Desklasso is licensed under [GPL-3.0](LICENSE). By sending a contribution you co
 
 ## Set up
 
+### Only the interface or translations
+
+You need just Node.js 22, not Rust:
+
+```sh
+git clone https://github.com/VibeXme/Desklasso.git
+cd Desklasso
+npm ci
+npm run dev
+```
+
+Open <http://localhost:1420> in a browser. Hosting, connecting and everything else done by the Rust side only work in the full app.
+
+To translate, add texts to `TEXTS` in `src/lib/languages.ts`, written exactly as the app shows them in English. One language is enough: leave `""` for the others, and they stay English.
+
+### The full app
+
 Follow [Build from source](README.md#build-from-source), then:
 
 ```sh
