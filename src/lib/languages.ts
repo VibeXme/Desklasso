@@ -16,7 +16,7 @@ export type Language = keyof typeof LANGUAGES;
 const has = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
 const ORDER = ["es", "pt", "fr", "de", "hi"] as const;
 
-/** English, then Spanish, Portuguese, French, German and Hindi. */
+/** English, then Spanish, Portuguese, French, German and Hindi. Leave "" where nobody has translated a text yet: it stays English. */
 export const TEXTS: Record<string, readonly [string, string, string, string, string]> = {
   // Navigation
   "Connect": ["Conectar", "Conectar", "Connexion", "Verbinden", "कनेक्ट"],
@@ -279,7 +279,8 @@ export const TEXTS: Record<string, readonly [string, string, string, string, str
 /** The text in `language`, keeping the spaces around it. */
 export function translate(text: string, language: Language): string {
   const row = language !== "en" && has(TEXTS, text.trim()) ? TEXTS[text.trim()] : null;
-  return row ? text.replace(text.trim(), () => row[ORDER.indexOf(language as (typeof ORDER)[number])]) : text;
+  const translated = row?.[ORDER.indexOf(language as (typeof ORDER)[number])];
+  return translated ? text.replace(text.trim(), () => translated) : text;
 }
 
 const STORAGE_KEY = "vmax.language";
