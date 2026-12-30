@@ -412,8 +412,9 @@ To remove Windows' "Unknown publisher" warning, configure a code-signing certifi
 
 Requirements:
 
-- Android SDK (platform 34, build-tools 34+) and NDK
-- JDK 17+
+- Android SDK with platform `android-37.0` and build-tools `37.0.0`
+- NDK `29.0.14206865`
+- JDK 21
 - Rust target `aarch64-linux-android`
 
 ```powershell
