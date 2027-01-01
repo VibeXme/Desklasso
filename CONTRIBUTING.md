@@ -52,7 +52,7 @@ Without IPv6, some network tests skip what needs it and say so. Some need a fire
 3. Say what you changed, why, and on which devices you tried it. Say what you couldn't try.
 4. Add a screenshot for anything visible.
 
-A pull request runs the checks for Windows, Android and the interface. A push to `main` publishes a release, so only maintainers merge.
+A pull request runs the checks for Windows, Android, the interface, the relay server and the database rules. A push to `main` publishes a release, so only maintainers merge.
 
 ## Rules that keep people safe
 
