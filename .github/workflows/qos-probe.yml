@@ -18,7 +18,8 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --lib --locked --no-run
       - name: Without the feature
         shell: pwsh
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- qos:: --test-threads=1 --nocapture
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --locked -- qos:: --test-threads=1 --nocapture
       - name: With the feature
         shell: pwsh
         run: |
