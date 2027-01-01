@@ -3858,9 +3858,9 @@ mod tests {
         }
         let mut client = start_client_session(client_cfg, invite_uri).await.unwrap();
 
-        async fn wait_connected(rx: &mut SessionEvents, route: TestRoute) {
+        async fn wait_connected(session: &mut SessionHandle, route: TestRoute) {
             loop {
-                match timeout(Duration::from_secs(6), rx.recv())
+                match timeout(Duration::from_secs(6), session.event_rx.recv())
                     .await
                     .unwrap()
                     .unwrap()
@@ -3872,7 +3872,7 @@ mod tests {
                         panic!("relay-only session tried direct UDP")
                     }
                     NetworkEvent::PhaseChanged(ConnectionPhase::Failed) => {
-                        panic!("session entered Failed phase")
+                        panic!("session entered Failed phase: {:?}", session.telemetry.lock().await.last_error)
                     }
                     _ => continue,
                 }
@@ -3880,8 +3880,8 @@ mod tests {
         }
 
         tokio::join!(
-            wait_connected(&mut host.event_rx, route),
-            wait_connected(&mut client.event_rx, route)
+            wait_connected(&mut host, route),
+            wait_connected(&mut client, route)
         );
         if route == TestRoute::StrictBandwidth {
             // HEVC would fit in this budget, but the negotiated H.264 fallback cannot.
@@ -3922,7 +3922,8 @@ mod tests {
             route,
             TestRoute::DirectIpv6 | TestRoute::DirectIpv4FromDualStack
         ) {
-            assert!(client_snapshot.local_udp_addr.unwrap().is_ipv6());
+            let dual_stack = !crate::stun::no_ipv6("[::]:0", "the client connects from an IPv4 socket");
+            assert_eq!(client_snapshot.local_udp_addr.unwrap().is_ipv6(), dual_stack);
             assert_eq!(
                 client_snapshot.active_peer_addr.unwrap().is_ipv6(),
                 route == TestRoute::DirectIpv6
@@ -4402,6 +4403,9 @@ mod tests {
 
     #[tokio::test]
     async fn dual_stack_client_connects_to_ipv6_host() {
+        if crate::stun::no_ipv6("[::1]:0", "skipping dual_stack_client_connects_to_ipv6_host") {
+            return;
+        }
         assert_multiplexed_loopback(TransportProtocol::Quic, TestRoute::DirectIpv6).await;
     }
 
@@ -4418,6 +4422,10 @@ mod tests {
 
     #[tokio::test]
     async fn quic_falls_back_to_websocket_when_peer_udp_is_unreachable() {
+        // Only an IPv6 loopback client can't reach the IPv4 loopback host.
+        if crate::stun::no_ipv6("[::1]:0", "skipping quic_falls_back_to_websocket_when_peer_udp_is_unreachable") {
+            return;
+        }
         assert_multiplexed_loopback(TransportProtocol::Quic, TestRoute::UnreachableUdp).await;
     }
 

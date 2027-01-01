@@ -1101,6 +1101,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_link_that_loses_packets_does_not_hold_voices_back() {
+        // Over IPv4 alone the two ends would find a way around the bad link.
+        if crate::stun::no_ipv6("[::1]:0", "skipping a_link_that_loses_packets_does_not_hold_voices_back") {
+            return;
+        }
         let links = [(100, 10), (100, 25), (300, 10)];
         let runs = links.map(|(late, loss)| (late, loss, tokio::spawn(talk_over(Duration::from_millis(late), loss))));
         for (late, loss, run) in runs {

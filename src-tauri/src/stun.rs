@@ -606,6 +606,17 @@ fn discover_routed_ip(target: &str) -> Option<IpAddr> {
     if ip.is_unspecified() { None } else { Some(ip) }
 }
 
+/// For tests: true where no IPv6 socket opens at `address`, after saying what the test does instead.
+#[cfg(test)]
+pub(crate) fn no_ipv6(address: &str, instead: &str) -> bool {
+    use std::io::Write;
+    // Not through the code under test, so a bug there still fails where IPv6 works.
+    let Err(error) = StdUdpSocket::bind(address) else { return false };
+    // Written directly, because the test runner hides what a passing test prints.
+    let _ = writeln!(std::io::stderr(), "No IPv6 on this computer ({error}): {instead}");
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,6 +785,9 @@ mod tests {
 
     #[tokio::test]
     async fn dual_stack_stun_advertises_both_families_from_one_media_socket() {
+        if no_ipv6("[::1]:0", "skipping dual_stack_stun_advertises_both_families_from_one_media_socket") {
+            return;
+        }
         let client = socket2::Socket::new(
             socket2::Domain::IPV6,
             socket2::Type::DGRAM,
