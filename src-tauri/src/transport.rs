@@ -72,8 +72,7 @@ pub fn safe_datagram_size(quinn_max: Option<usize>) -> usize {
         .min(MAX_APP_DATAGRAM_BYTES)
 }
 
-/// Best-effort socket tuning.  Buffer sizing is mandatory; DSCP is optional
-/// because Windows and some Android vendor kernels reject `IP_TOS`.
+/// Sizes the socket's buffers, which the pacer needs.
 pub fn tune_udp_socket(socket: &StdUdpSocket) -> io::Result<()> {
     crate::wan_transport::tune_wan_socket(&socket2::SockRef::from(socket))
 }

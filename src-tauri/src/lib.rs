@@ -61,6 +61,7 @@ pub mod presence;
 #[cfg(target_os = "linux")]
 mod priority_linux;
 pub mod protocol;
+pub mod qos;
 pub mod quality;
 pub mod recovery_jitter;
 mod relay_probe;
@@ -950,6 +951,8 @@ pub fn run() {
             call_sounds::play_call_sound,
             call_sounds::ring_call,
             social::set_sound_devices,
+            qos::set_qos,
+            qos::qos_status,
             commands::set_guest_slot_permissions,
             commands::set_guest_control,
             commands::remove_guest,

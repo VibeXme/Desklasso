@@ -88,6 +88,8 @@ export const DEFAULT_VMAX_CONFIG: VmaXConfig = {
     congestionSensitivity: "low_latency",
     customRelayUrl: "",
     pauseCloudflareAtLimit: true,
+    qosEnabled: false,
+    qosAutoFallback: false,
   },
   customization: {
     statsOverlay: true,
@@ -413,6 +415,8 @@ export function parseConfig(raw: string | null): VmaXConfig {
         turnPassword: typeof n.turnPassword === "string" ? n.turnPassword : "",
         customRelayUrl: typeof n.customRelayUrl === "string" ? n.customRelayUrl : "",
         pauseCloudflareAtLimit: asBoolean(n.pauseCloudflareAtLimit, true),
+        qosEnabled: asBoolean(n.qosEnabled, DEFAULT_VMAX_CONFIG.network.qosEnabled),
+        qosAutoFallback: asBoolean(n.qosAutoFallback, DEFAULT_VMAX_CONFIG.network.qosAutoFallback),
       },
       customization: {
         statsOverlay: asBoolean(c.statsOverlay, DEFAULT_VMAX_CONFIG.customization.statsOverlay),

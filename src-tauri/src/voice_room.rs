@@ -732,7 +732,9 @@ async fn watch_loss(room: Weak<Room>) {
         let links: Vec<_> = room.state().peers.iter().filter_map(|(id, peer)| Some((*id, peer.link.as_ref()?.connection.clone()))).collect();
         before.retain(|id, _| links.iter().any(|(here, _)| here == id));
         for (id, connection) in links {
-            let (sent, lost) = connection.paths().iter().find(|path| path.is_selected()).map_or((0, 0), |path| {
+            let paths = connection.paths();
+            let path = paths.iter().find(|path| path.is_selected());
+            let (sent, lost) = path.as_ref().map_or((0, 0), |path| {
                 let stats = path.stats();
                 // Probes for bigger packets are meant to get lost.
                 (stats.sent_packets - stats.sent_plpmtud_probes, stats.lost_packets.saturating_sub(stats.lost_plpmtud_probes))
@@ -744,6 +746,9 @@ async fn watch_loss(room: Weak<Room>) {
             } else if sent - *was_sent >= ENOUGH {
                 *percent = ((lost - *was_lost) * 100 / (sent - *was_sent)).min(100) as u8;
                 (*was_sent, *was_lost) = (sent, lost);
+            }
+            if let Some(path) = path {
+                crate::qos::observe(&format!("voice {id}"), (!path.is_relay()).then(|| (path.rtt().as_secs_f64() * 1_000.0, f64::from(*percent))));
             }
         }
         crate::voice::set_loss(before.values().map(|(.., percent)| *percent).max());

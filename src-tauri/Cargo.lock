@@ -4293,8 +4293,6 @@ dependencies = [
 [[package]]
 name = "noq-udp"
 version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "716df6621d528211d75608903c0dd54bee78745444cdcbb791bcfbc55717a29f"
 dependencies = [
  "cfg_aliases",
  "libc",
@@ -5470,8 +5468,6 @@ dependencies = [
 [[package]]
 name = "quinn-udp"
 version = "0.5.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016"
 dependencies = [
  "cfg_aliases",
  "libc",
@@ -8050,9 +8046,11 @@ dependencies = [
  "netdev",
  "nnnoiseless",
  "noq-proto",
+ "noq-udp",
  "opus1",
  "png",
  "quinn",
+ "quinn-udp",
  "rand 0.9.5",
  "rcgen",
  "reed-solomon-erasure",

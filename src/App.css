@@ -380,6 +380,7 @@ label.vmax-row:has(input:disabled) { cursor: default; opacity: .6; }
   border: 1px solid var(--vmax-danger); border-radius: var(--vmax-radius-lg); background: var(--vmax-surface); color: var(--vmax-text);
   box-shadow: 0 10px 30px rgb(0 0 0 / 35%); font-size: 13px; overflow-wrap: anywhere;
 }
+.vmax-toast[data-kind="warning"] { border-color: var(--vmax-warm); }
 .vmax-toast span { min-width: 0; }
 .vmax-toast button { flex: none; }
 /* Everyone who waits for an answer, one card under the other. */
