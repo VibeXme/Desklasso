@@ -2419,9 +2419,10 @@ mod tests {
             let mut host = start_host_session(cfg.clone()).await.unwrap();
             let code = invite(&mut host).await;
             let mut viewers = Vec::new();
+            let ipv6 = !crate::stun::no_ipv6("[::1]:0", "the fourth viewer connects directly, not over WebRTC");
             for index in 0..4 {
                 let mut viewer_config = cfg.clone();
-                if index == 3 {
+                if index == 3 && ipv6 {
                     viewer_config.bind_addr = "[::1]:0".parse().unwrap();
                 }
                 let mut viewer = start_client_session(viewer_config, code.clone())
@@ -2432,7 +2433,7 @@ mod tests {
                 assert_eq!(snapshot.player_slot, Some(index));
                 assert_eq!(
                     matches!(snapshot.connection_path, Some(ConnectionPath::LanRawUdp)),
-                    index < 3
+                    index < 3 || !ipv6
                 );
                 drop(snapshot);
                 viewers.push(viewer);
@@ -2569,6 +2570,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn auto_room_falls_back_to_encrypted_webrtc_and_delivers_an_access_unit() {
+        // Only an IPv6 loopback viewer can't reach the host's IPv4 loopback socket directly.
+        if crate::stun::no_ipv6("[::1]:0", "skipping auto_room_falls_back_to_encrypted_webrtc_and_delivers_an_access_unit") {
+            return;
+        }
         tokio::time::timeout(Duration::from_secs(30), async {
             let cfg = config(false);
             let mut host = start_host_session(cfg.clone()).await.unwrap();

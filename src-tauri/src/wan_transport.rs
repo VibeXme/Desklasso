@@ -700,9 +700,27 @@ impl WanSessionPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stun::no_ipv6;
+
+    /// A dual-stack socket and its loopback address, or IPv4 ones where there is no IPv6.
+    fn loopback_socket() -> (Arc<UdpSocket>, SocketAddr) {
+        let socket = if no_ipv6("[::1]:0", "testing hole punching over IPv4") {
+            let socket = UdpSocket::bind("127.0.0.1:0").expect("IPv4 bind");
+            socket.set_nonblocking(true).expect("nonblocking");
+            socket
+        } else {
+            bind_dual_stack(0).expect("dual stack bind")
+        };
+        let bound = socket.local_addr().expect("addr");
+        let ip = if bound.is_ipv6() { Ipv6Addr::LOCALHOST.into() } else { bound.ip() };
+        (Arc::new(socket), SocketAddr::new(ip, bound.port()))
+    }
 
     #[test]
     fn dual_stack_socket_binds_with_buffers() {
+        if no_ipv6("[::]:0", "skipping dual_stack_socket_binds_with_buffers") {
+            return;
+        }
         let socket = bind_dual_stack(0).expect("dual stack bind");
         assert_ne!(socket.local_addr().expect("addr").port(), 0);
         // Buffers are advisory on some hosts; the call itself must succeed.
@@ -712,10 +730,13 @@ mod tests {
 
     #[test]
     fn a_port_in_use_is_refused_so_callers_can_fall_back() {
-        let first = bind_dual_stack(0).expect("first");
-        assert!(bind_dual_stack(first.local_addr().expect("addr").port()).is_err());
         assert!(crate::stun::DEFAULT_STUN_SERVERS.iter().all(|server| server.ends_with(&format!(":{DIRECT_PORT}"))));
         assert!(crate::network::NetworkConfig::default().stun_servers.iter().all(|server| server.ends_with(&format!(":{DIRECT_PORT}"))));
+        if no_ipv6("[::]:0", "skipping the port check of a_port_in_use_is_refused_so_callers_can_fall_back") {
+            return;
+        }
+        let first = bind_dual_stack(0).expect("first");
+        assert!(bind_dual_stack(first.local_addr().expect("addr").port()).is_err());
     }
 
     #[test]
@@ -765,13 +786,8 @@ mod tests {
 
     #[test]
     fn punch_between_two_loopback_peers_confirms_directly() {
-        let host = Arc::new(bind_dual_stack(0).expect("host"));
-        let client = Arc::new(bind_dual_stack(0).expect("client"));
-        let host_addr = SocketAddr::from((
-            std::net::Ipv6Addr::LOCALHOST,
-            host.local_addr().expect("addr").port(),
-        ));
-        let client_addr = canonical(client.local_addr().expect("addr"));
+        let (host, host_addr) = loopback_socket();
+        let (client, _) = loopback_socket();
 
         let host_socket = Arc::clone(&host);
         let responder = std::thread::spawn(move || {
@@ -794,12 +810,11 @@ mod tests {
             .run(&[host_addr]);
         assert_eq!(path, WanPath::Direct(host_addr));
         assert!(responder.join().unwrap_or(false));
-        let _ = client_addr;
     }
 
     #[test]
     fn empty_peer_list_falls_back_to_relay() {
-        let socket = Arc::new(bind_dual_stack(0).expect("socket"));
+        let (socket, _) = loopback_socket();
         assert_eq!(HolePuncher::new(socket).run(&[]), WanPath::Relay);
     }
 

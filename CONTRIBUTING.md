@@ -43,7 +43,7 @@ You need no account or key. Accounts and friends stay off until you use [your ow
 | Relay server | `cargo test --manifest-path relay-server/Cargo.toml --locked` |
 | Database rules (needs Java) | `cd firebase && npx firebase-tools@13 emulators:exec --only firestore --project demo-vmax "node ../tools/firestore-rules.test.mjs"` |
 
-Some network tests need IPv6 or a firewall that lets the test program through. If one fails, check whether it also fails on `main` and say so in the pull request. Tests marked `#[ignore]` need real hardware.
+Without IPv6, some network tests skip what needs it and say so. Some need a firewall that lets the test program through. If one fails, check whether it also fails on `main` and say so in the pull request. Tests marked `#[ignore]` need real hardware.
 
 ## Send a pull request
 
