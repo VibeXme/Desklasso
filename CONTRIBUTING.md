@@ -1,6 +1,6 @@
 # Contributing to Desklasso
 
-Bug reports, fixes and ideas are welcome. For a large change, open an issue first so we can agree on it. Security problems go through [SECURITY.md](SECURITY.md).
+Bug reports, fixes and ideas are welcome. For a large change, open an issue first so we can agree on it. Security problems go through [SECURITY.md](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 Desklasso is licensed under [GPL-3.0](LICENSE). By sending a contribution you confirm that it is yours to give, and you license it under the same terms.
 
