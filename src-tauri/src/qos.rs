@@ -605,6 +605,38 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn probe() {
+        use std::net::UdpSocket;
+        let Ok(to) = std::env::var("QOS_PROBE") else { return };
+        let _turn = lock(&TURN);
+        let v4: SocketAddr = to.parse().unwrap();
+        let mapped: SocketAddr = format!("[::ffff:{}]:{}", v4.ip(), v4.port()).parse().unwrap();
+        let plain = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let (dual, dual_video) = (crate::wan_transport::bind_dual_stack(0).unwrap(), crate::wan_transport::bind_dual_stack(0).unwrap());
+        let (iroh, quinn) = (UdpSocket::bind("0.0.0.0:0").unwrap(), crate::wan_transport::bind_dual_stack(0).unwrap());
+        let iroh_state = noq_udp::UdpSocketState::new((&iroh).into()).unwrap();
+        let quinn_state = quinn_udp::UdpSocketState::new((&quinn).into()).unwrap();
+        let mut marks = [Mark::default(), Mark::default(), Mark::default()];
+        for (round, enabled) in [false, true, false, true, false].into_iter().enumerate() {
+            set_qos(enabled, false);
+            let on = if enabled { "on" } else { "off" };
+            for _ in 0..3 {
+                for (index, (socket, to, video, name)) in [(&plain, v4, false, "v4-voice"), (&dual, mapped, false, "dual-voice"), (&dual_video, mapped, true, "dual-video")].into_iter().enumerate() {
+                    let began = Instant::now();
+                    marks[index].set(socket.into(), to, video);
+                    println!("{name} set took {:?}", began.elapsed());
+                    socket.send_to(format!("{round}-{on}-{name}").as_bytes(), to).unwrap();
+                }
+                iroh_state.try_send((&iroh).into(), &noq_udp::Transmit { destination: v4, ecn: None, contents: format!("{round}-{on}-iroh").as_bytes(), segment_size: None, src_ip: None }).unwrap();
+                quinn_state.try_send((&quinn).into(), &quinn_udp::Transmit { destination: mapped, ecn: None, contents: format!("{round}-{on}-quinn").as_bytes(), segment_size: None, src_ip: None }).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            println!("{on}: {}", serde_json::to_string(&qos_status()).unwrap());
+        }
+    }
+
     /// Adding a flow connects an IPv6 socket to its IPv4 peer for a moment, which must leave no trace.
     #[cfg(windows)]
     #[test]
