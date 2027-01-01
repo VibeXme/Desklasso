@@ -251,6 +251,10 @@ export interface NetworkSettings {
   customRelayUrl: string;
   /** Stop using the Cloudflare TURN relay once this month's usage nears the free cap. */
   pauseCloudflareAtLimit: boolean;
+  /** Mark real-time packets as high priority. Belongs to this device's network, so it does not sync. */
+  qosEnabled: boolean;
+  /** Stop marking by itself when the connection gets worse. */
+  qosAutoFallback: boolean;
 }
 
 export interface CustomizationSettings {

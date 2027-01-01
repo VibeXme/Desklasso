@@ -29,7 +29,6 @@ use crate::{
     stun::{canonical_addr, socket_target},
     telemetry::{FrameTelemetry, TELEMETRY_LEN},
     turn_relay::TurnRelay,
-    wan_transport::{DSCP_AF41, DSCP_EF, mark_traffic_class},
 };
 
 const CONTROL: &str = "vmax-control";
@@ -78,7 +77,7 @@ pub(super) struct RtcLink {
     connected: bool,
     video_needs_sync: bool,
     video_payload_types: [bool; 128],
-    traffic_class: Option<u32>,
+    mark: crate::qos::Mark,
     /// Keep a copy of the data channel packets that `drain` sends.
     copy_input: bool,
     /// Copies of sent packets; DTLS and SCTP drop the ones that were not needed.
@@ -283,7 +282,7 @@ impl RtcLink {
             connected: false,
             video_needs_sync: true,
             video_payload_types: [false; 128],
-            traffic_class: None,
+            mark: Default::default(),
             copy_input: false,
             copies: Vec::new(),
         };
@@ -369,16 +368,13 @@ impl RtcLink {
                     && bytes[0] >> 6 == 2
                     && !(192..=223).contains(&bytes[1])
                     && self.video_payload_types[usize::from(bytes[1] & 0x7f)];
-                let class = if video { DSCP_AF41 } else { DSCP_EF };
-                if self.traffic_class != Some(class) {
-                    let socket = socket2::SockRef::from(&self.udp);
-                    mark_traffic_class(&socket, class);
-                    self.traffic_class = Some(class);
+                let peer = self.path.address.is_some_and(|peer| canonical_addr(peer) == canonical_addr(target));
+                let target = socket_target(target, self.udp.local_addr()?.is_ipv6());
+                // Not for every address tried on the way to a connection: each costs a flow on Windows.
+                if peer {
+                    self.mark.set((&self.udp).into(), target, video);
                 }
-                let _ = self.udp.try_send_to(
-                    bytes,
-                    socket_target(target, self.udp.local_addr()?.is_ipv6()),
-                );
+                let _ = self.udp.try_send_to(bytes, target);
             }
         }
         Ok(())

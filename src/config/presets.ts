@@ -290,6 +290,9 @@ export function applyPresetToConfig(config: VmaXConfig, preset: SettingsPreset):
       turnPassword: config.network.turnPassword,
       customRelayUrl: config.network.customRelayUrl,
       pauseCloudflareAtLimit: config.network.pauseCloudflareAtLimit,
+      // What this network's router puts up with.
+      qosEnabled: config.network.qosEnabled,
+      qosAutoFallback: config.network.qosAutoFallback,
     },
     audio: {
       ...preset.audio,

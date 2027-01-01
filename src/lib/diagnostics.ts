@@ -65,6 +65,8 @@ export interface StreamDiagnostics {
   transport?: string | null;
   /** Why the stream goes through a relay. */
   relayReason?: string | null;
+  /** Packet marking, see `qosLabel`; null while it is off. */
+  qos?: string | null;
   /** True when the Android MediaCodec surface feeds the screen instead of WebCodecs. */
   nativePath?: boolean;
   /** Why the Windows viewer plays through WebCodecs instead. */
@@ -176,6 +178,7 @@ export function buildDiagnosticsReport(
     line("path", text(snapshot.transport)),
     snapshot.relayReason ? line("why relay", snapshot.relayReason) : null,
     line("nat", text(snapshot.natType)),
+    snapshot.qos ? line("qos", snapshot.qos) : null,
     line("rtt", ms(snapshot.rttMs)),
     line("jitter", ms(snapshot.jitterMs)),
     line("one-way", ms(snapshot.networkMs)),
@@ -211,6 +214,7 @@ export interface HostDiagnostics {
   targetMbps: number;
   path: string;
   natType?: string | null;
+  qos?: string | null;
   /** Null for a hosted room without a guest. */
   rttMs: number | null;
   lossPct: number;
@@ -236,6 +240,7 @@ export function buildHostReport(host: HostDiagnostics): string {
     "[network]",
     line("path", text(host.path)),
     line("nat", text(host.natType)),
+    ...(host.qos ? [line("qos", host.qos)] : []),
     line("rtt", ms(host.rttMs)),
     line("loss", pct(host.lossPct)),
     line("guests", host.guestsMs.length ? host.guestsMs.map((rtt) => ms(rtt, 0)).join(", ") : "none"),

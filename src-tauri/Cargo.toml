@@ -36,6 +36,9 @@ iroh = "1.4"
 iroh-tickets = "1.0"
 # iroh's own QUIC, for the congestion control in net/steady.rs.
 noq-proto = "1.5"
+# What iroh and quinn send with, vendored so qos.rs can mark their packets; see vendor/*/VENDORED.md.
+noq-udp = "1.5"
+quinn-udp = "0.5"
 rusty_enet = "0.4.1"
 concurrent-queue = "2"
 str0m = { version = "0.25", default-features = false, features = ["aws-lc-rs"] }
@@ -158,6 +161,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[patch.crates-io]
+noq-udp = { path = "vendor/noq-udp" }
+quinn-udp = { path = "vendor/quinn-udp" }
 
 # Sound is decoded on the sound card's thread, which has no time for unoptimized code.
 [profile.dev.package.opus1]

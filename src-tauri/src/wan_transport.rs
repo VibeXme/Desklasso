@@ -53,10 +53,6 @@ pub const WAN_KEEPALIVE: Duration = Duration::from_millis(200);
 /// Wi-Fi -> LTE transition and short enough to release a dead peer.
 pub const WAN_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// DSCP Expedited Forwarding (46 << 2).  On Wi-Fi this maps to WMM AC_VO.
-pub const DSCP_EF: u32 = 0xB8;
-pub const DSCP_AF41: u32 = 34 << 2;
-
 pub const PUNCH_INTERVAL: Duration = Duration::from_millis(20);
 pub const PUNCH_ROUNDS: u32 = 25; // ~500 ms, matching ICE connectivity checks
 pub const PUNCH_MAGIC: &[u8; 8] = b"VMAXPNCH";
@@ -145,79 +141,9 @@ pub fn bind_dual_stack(port: u16) -> io::Result<UdpSocket> {
     Ok(socket.into())
 }
 
-/// Apply bounded socket buffers and DSCP EF. Buffer sizing is mandatory; QoS marking is
-/// best effort because some Windows Wi-Fi drivers and vendor Android kernels
-/// reject the socket option, and a failed mark must never fail a session.
+/// Apply bounded socket buffers. `qos.rs` marks the packets, if the user wants that.
 pub fn tune_wan_socket(socket: &Socket) -> io::Result<()> {
-    crate::stun::tune_media_buffers(socket)?;
-    mark_traffic_class(socket, DSCP_EF);
-    Ok(())
-}
-
-pub(crate) fn mark_traffic_class(socket: &Socket, class: u32) {
-    let _ = socket.set_tos_v4(class);
-    let _ = mark_ipv6_traffic_class(socket, class);
-}
-
-/// `IPV6_TCLASS` / `IP_TOS` for an `AF_INET6` socket.  `socket2` exposes the
-/// IPv4 TOS setter but not the IPv6 traffic-class one, so this is a two-line
-/// platform shim.
-#[cfg(windows)]
-fn mark_ipv6_traffic_class(socket: &Socket, value: u32) -> io::Result<()> {
-    use std::os::windows::io::AsRawSocket;
-    const IPPROTO_IPV6: i32 = 41;
-    const IPV6_TCLASS: i32 = 39;
-
-    unsafe extern "system" {
-        fn setsockopt(s: usize, level: i32, optname: i32, optval: *const i8, optlen: i32) -> i32;
-    }
-
-    let raw = socket.as_raw_socket() as usize;
-    let val = value as i32;
-    // SAFETY: `raw` is a live SOCKET and `val` is a 4-byte int, matching the
-    // option's documented size.
-    let rc = unsafe {
-        setsockopt(
-            raw,
-            IPPROTO_IPV6,
-            IPV6_TCLASS,
-            &val as *const i32 as *const i8,
-            core::mem::size_of::<i32>() as i32,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-#[cfg(any(target_os = "android", target_os = "linux"))]
-fn mark_ipv6_traffic_class(socket: &Socket, value: u32) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    const IPPROTO_IPV6: i32 = 41;
-    const IPV6_TCLASS: i32 = 67;
-    let val = value as libc::c_int;
-    // SAFETY: live fd and a correctly sized integer option value.
-    let rc = unsafe {
-        libc::setsockopt(
-            socket.as_raw_fd(),
-            IPPROTO_IPV6,
-            IPV6_TCLASS,
-            &val as *const libc::c_int as *const libc::c_void,
-            core::mem::size_of::<libc::c_int>() as libc::socklen_t,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
-fn mark_ipv6_traffic_class(_socket: &Socket, _value: u32) -> io::Result<()> {
-    Ok(())
+    crate::stun::tune_media_buffers(socket)
 }
 
 /// The primary routable local address for one family.  A connected UDP socket
@@ -776,30 +702,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dual_stack_socket_binds_and_marks_qos() {
+    fn dual_stack_socket_binds_with_buffers() {
         let socket = bind_dual_stack(0).expect("dual stack bind");
         assert_ne!(socket.local_addr().expect("addr").port(), 0);
         // Buffers are advisory on some hosts; the call itself must succeed.
         let sref = socket2::SockRef::from(&socket);
         assert!(sref.send_buffer_size().unwrap_or(0) > 0);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_marks_ipv6_traffic_like_windows() {
-        use std::os::fd::AsRawFd;
-        let socket = match bind_dual_stack(0) {
-            Err(error) if error.raw_os_error() == Some(libc::EAFNOSUPPORT) => return, // no IPv6 here
-            socket => socket.expect("dual stack bind"),
-        };
-        let mut class: libc::c_int = 0;
-        let mut size = core::mem::size_of::<libc::c_int>() as libc::socklen_t;
-        // SAFETY: live fd, and `class` is the size the option reports.
-        let rc = unsafe {
-            libc::getsockopt(socket.as_raw_fd(), libc::IPPROTO_IPV6, libc::IPV6_TCLASS, (&raw mut class).cast(), &mut size)
-        };
-        assert_eq!(rc, 0);
-        assert_eq!(class as u32, DSCP_EF);
     }
 
     #[test]
