@@ -51,7 +51,8 @@ const CHANNEL_BUFFER: usize = 512 * 1024;
 const DROPPABLE_BUFFER: usize = 256 * 1024;
 
 pub(super) struct RtcLink {
-    rtc: Rtc,
+    /// Boxed, as each async step that passes this on keeps its own copy of it on the stack.
+    rtc: Box<Rtc>,
     udp: UdpSocket,
     local: Vec<SocketAddr>,
     turn: Option<TurnRelay>,
@@ -251,7 +252,7 @@ impl RtcLink {
             .enable_bwe(Some(Bitrate::bps(u64::from(config.initial_bitrate_bps))))
             .build(Instant::now());
         let mut link = Self {
-            rtc,
+            rtc: Box::new(rtc),
             udp,
             local: candidates.lan_addrs.clone(),
             turn,
