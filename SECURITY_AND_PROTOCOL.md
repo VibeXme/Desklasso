@@ -59,6 +59,28 @@ A relay passes packets it cannot read. What it does see: both IP addresses, time
 
 `desklasso-relay` needs a shared secret unless it runs with `--open`. Tries per address are limited, and `--max-mbps` limits what one host may use. It never looks inside a packet (`relay-server/`). **Direct only, never relay** turns relays off.
 
+## Packet priority (QoS)
+
+Off unless you turn it on in Settings, Network. Routers and Wi-Fi can then see which packets are urgent, and nothing else about them. The code is in `src-tauri/src/qos.rs`.
+
+| | Voice, input, control | Picture |
+| --- | --- | --- |
+| Linux, Android | DSCP 46 (EF) | DSCP 34 (AF41) |
+| Windows, as administrator | 46 (EF) | 34 (AF41) |
+| Windows otherwise | 56 (CS7), fixed by qWave | 40 (CS5), fixed by qWave |
+
+- One iroh connection carries voices, a stream's sound, chat and files, so all of it counts as voice. So do the two legacy protocols. On Windows a mark belongs to a whole connection, so a host's own control packets go out with the picture's mark.
+- Relayed packets are not marked.
+- A new connection is measured for 5 seconds before its packets are marked. If it gets clearly worse in the 30 seconds after that, Desklasso offers to turn marking off, or does so itself if you chose that.
+
+To see the marks, capture on the sending computer's network card, or better on the receiving one, as routers may remove them:
+
+```bash
+sudo tcpdump -ni any -v 'udp and (ip[1] & 0xfc == 0xb8 or ip6[0:2] & 0x0fc0 == 0x0b80)'
+```
+
+That shows EF. For AF41 use `0x88` and `0x0880`. In Wireshark the display filter is `udp && (ip.dsfield.dscp == 46 || ipv6.tclass.dscp == 46)`, with 34, 56 or 40 for the others. Nothing of Desklasso's may match once QoS is off.
+
 ## What Desklasso connects to
 
 No analytics, no crash upload, no usage counters. These are all the outside services in the code:

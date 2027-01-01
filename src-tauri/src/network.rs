@@ -141,8 +141,7 @@ fn bind_media_socket(address: SocketAddr, public_signaling: bool) -> io::Result<
     } else {
         StdUdpSocket::bind(address)?
     };
-    // Bounded send/recv buffers + WMM/DSCP EF. DSCP is best-effort; the
-    // buffer sizes are required for the pacer on weak Wi-Fi.
+    // The pacer needs these buffer sizes on weak Wi-Fi.
     crate::transport::tune_udp_socket(&socket)?;
     Ok(socket)
 }
@@ -3287,7 +3286,11 @@ async fn run_raw_udp_loop(
         }
     });
 
+    // One socket for everything, so it all goes out as voice.
+    let peer = socket.peer_addr()?;
+    let mut mark = crate::qos::Mark::default();
     loop {
+        mark.set((&*socket).into(), peer, false);
         tokio::select! {
             _ = shutdown_rx.changed() => {
                 if *shutdown_rx.borrow() {

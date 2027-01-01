@@ -93,6 +93,7 @@ import { DEFAULT_FRIEND_PERMISSIONS, declineKnock, friendLimits, grantKnock, inv
 import { updateProfileAvatar } from "./lib/friends";
 import { useFriends, type SlotPermissions } from "./lib/useFriends";
 import { applySoundChoice, loadSoundChoice } from "./lib/soundDevices";
+import { qosLabel, useQos } from "./lib/qos";
 import { useSocial } from "./lib/useSocial";
 import { useGameOverlay } from "./lib/gameOverlay";
 import { useStreamTools } from "./lib/useStreamTools";
@@ -488,6 +489,11 @@ export function App() {
   useEffect(() => {
     if (hasTauriRuntime()) void applySoundChoice(loadSoundChoice()).catch(() => {});
   }, []);
+  const qosStatus = useQos(config.network.qosEnabled, config.network.qosAutoFallback);
+  const qos = qosLabel(qosStatus);
+  const qosWarning = qosStatus?.warning === true;
+  const [qosWarningSeen, setQosWarningSeen] = useState(false);
+  useEffect(() => { if (!qosWarning) setQosWarningSeen(false); }, [qosWarning]);
   const [uiError, setUiError] = useState<string | null>(null);
   // Kept for a report made after the message is gone.
   useEffect(() => { if (uiError) void invoke("note_page_problem", { text: uiError }).catch(() => undefined); }, [uiError]);
@@ -1441,7 +1447,7 @@ export function App() {
       if (cloud && cloud.updated > localUpdated) {
         const local = configRef.current.network;
         const next = parseConfig(cloud.settings);
-        const merged = { ...next, network: { ...next.network, turnServer: local.turnServer, turnUsername: local.turnUsername, turnPassword: local.turnPassword } };
+        const merged = { ...next, network: { ...next.network, turnServer: local.turnServer, turnUsername: local.turnUsername, turnPassword: local.turnPassword, qosEnabled: local.qosEnabled, qosAutoFallback: local.qosAutoFallback } };
         settingsSynced.current = cloudSettingsJson(merged);
         localStorage.setItem("vmax.settingsUpdated", String(cloud.updated));
         replaceConfig(merged);
@@ -1754,6 +1760,15 @@ export function App() {
           }}><X size={15} /></button>
         </div>
       )}
+      {qosWarning && !qosWarningSeen && !uiError && (
+        <div role="status" data-native-video-overlay data-stream-controls className="vmax-toast" data-kind="warning">
+          <span>{qosStatus?.state === "fallback"
+            ? "The connection got worse with high packet priority on, so Desklasso stopped marking packets."
+            : "The connection got worse after high packet priority came on. Your router or provider may be dropping marked packets."}</span>
+          <button type="button" className="vmax-secondary" onClick={() => updateNetwork({ qosEnabled: false })}>Disable QoS</button>
+          <button type="button" className="vmax-icon-button" aria-label="Dismiss" onClick={() => setQosWarningSeen(true)}><X size={15} /></button>
+        </div>
+      )}
       <div role="log" aria-label="Player activity" className="pointer-events-none fixed inset-x-4 top-14 z-[80] flex flex-col items-end gap-2">
         {playerNotices.map(({ id, text }) => (
           <div key={id} data-native-video-overlay className="max-w-sm break-words rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 shadow-lg">
@@ -1867,6 +1882,7 @@ export function App() {
             relayed={telemetry.relayed}
             connectionPath={telemetry.connection_path}
             relayReason={telemetry.relay_reason}
+            qos={qos}
             resolution={config.video.resolution}
             pingMs={livePingMs}
             activePeerAddr={telemetry?.active_peer_addr}
@@ -1937,6 +1953,7 @@ export function App() {
           {view === "hosting" && page === "sessions" ? (
               <HostingDashboard
                 telemetry={telemetry}
+                qos={qos}
                 hardware={hardware}
                 pingSamples={sparklineSamples}
                 config={config}
@@ -2348,6 +2365,7 @@ export function App() {
         if (room || (!busy && !isSessionActive)) void handleJoin({ code: invite });
       }} />}
       <SettingsModal
+        qos={qos}
         open={settingsOpen}
         initialTab={settingsTab}
         onClose={() => setSettingsOpen(false)}

@@ -104,6 +104,8 @@ interface StreamViewerProps {
   relayed: boolean;
   connectionPath?: ConnectionPath | null;
   relayReason?: string | null;
+  /** What becomes of marking packets; null while it is off. */
+  qos?: string | null;
   activePeerAddr?: string | null;
   resolution: ResolutionOption;
   pingMs: number;
@@ -421,6 +423,7 @@ export function StreamViewer({
   relayed,
   connectionPath,
   relayReason,
+  qos,
   activePeerAddr,
   resolution,
   pingMs,
@@ -2415,6 +2418,7 @@ export function StreamViewer({
         supersededFrames: playback?.superseded ?? null,
         transport: pathLabel,
         relayReason: pathLabel === "RELAY" ? relayReason ?? null : null,
+        qos,
         nativePath: nativeVideo,
         nativeProblem,
         sharpness: viewerSharpness,
@@ -2871,6 +2875,7 @@ export function StreamViewer({
                 {row("Picture", parsecFormatString)}
                 {!gaming && showTelemetryPill && row("Delay", ms(displayPipelineMs, 0), delayTitle)}
                 {row("Connection", pathLabel, pathWhy)}
+                {qos && row("Packet priority", qos)}
                 {row("Bitrate", `${displayBitrateMbps.toFixed(1)} Mbps`)}
                 {row("Ping variation", pingMs > 0 ? ms(jitterMs) : "—")}
                 {row("Frame pacing", playback && playback.intervalMs > 0 ? `${playback.intervalMs.toFixed(1)} ± ${playback.jitterMs.toFixed(1)} ms` : "—",
