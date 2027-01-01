@@ -638,7 +638,6 @@ impl HeldRemoteInputs {
 fn let_go(event: InputEvent) {
     #[cfg(test)]
     LET_GO.with_borrow_mut(|all| all.push(event));
-    #[cfg(not(test))]
     inject_native(&event, None);
 }
 
