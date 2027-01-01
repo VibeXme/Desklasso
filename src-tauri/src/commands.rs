@@ -2761,6 +2761,7 @@ fn register_session<'a>(
                     }
                     NetworkEvent::RumbleReceived(_) => {}
                     NetworkEvent::TelemetryUpdated(snapshot) => {
+                        crate::qos::observe_stream(&snapshot);
                         // Record one-way Network latency (RTT / 2) in microseconds for Parsec overlay
                         record_network_rtt_us((snapshot.rtt_ms.max(0.0) * 1000.0) as u32);
 

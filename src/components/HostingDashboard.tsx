@@ -26,6 +26,8 @@ import { VipCrown } from "./VipCrown";
 const CONTROLLER_DRIVER_URL = "https://github.com/nefarius/ViGEmBus/releases/latest";
 
 interface HostingDashboardProps {
+  /** What becomes of marking packets; null while it is off. */
+  qos: string | null;
   telemetry: NetworkTelemetry;
   hardware: HardwareTelemetry;
   pingSamples: number[];
@@ -91,7 +93,7 @@ const INPUTS = [
   ["mouse", "Mouse", MousePointer2],
 ] as const;
 
-export function HostingDashboard({ telemetry, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, watchFirst, onControl, voice, screenSlots, onScreenSlot, onRemoveGuest, friends, resolutionLabel }: HostingDashboardProps) {
+export function HostingDashboard({ telemetry, qos, hardware, pingSamples, config, logs, busy, onStopHosting, hostOnlyInput, onToggleHostOnly, watchOnly, guestControllerOnly, exclusiveInput, onExclusiveInput, privacy, onPrivacy, gameOverlay, tools, social, slotPermissions, onSlotPermissions, watchFirst, onControl, voice, screenSlots, onScreenSlot, onRemoveGuest, friends, resolutionLabel }: HostingDashboardProps) {
   const [copyState, setCopyState] = useState<"link" | "code" | "failed" | null>(null);
   useEffect(() => {
     if (copyState === null || copyState === "failed") return;
@@ -135,7 +137,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
   async function hostReport() {
     const [version, natType] = await Promise.all([getVersion().catch(() => null), invoke<string>("nat_type").catch(() => null)]);
     return buildHostReport({
-      version, natType,
+      version, natType, qos,
       pipeline: hardware.pipelineLabel, encodeMs: hardware.encodeLatencyMs, fps: hardware.fps,
       targetMbps: telemetry.target_bitrate_bps / 1_000_000,
       path: connectionPathLabel(telemetry.connection_path, telemetry.relayed),
@@ -306,6 +308,7 @@ export function HostingDashboard({ telemetry, hardware, pingSamples, config, log
             <dl className="vmax-metrics">
               <div><dt>Packet loss</dt><dd>{telemetry.packet_loss_pct.toFixed(1)}%</dd></div>
               <div><dt>Encoder</dt><dd>{hardware.encodeLatencyMs.toFixed(1)} ms</dd></div>
+              {qos && <div><dt>Packet priority</dt><dd>{qos}</dd></div>}
             </dl>
             <PingGraph samples={pingSamples} currentMs={telemetry.rtt_ms} minMs={telemetry.min_rtt_ms} />
             <HardwareStats stats={hardware} rnnoiseEnabled={config.audio.aiNoiseSuppression} />

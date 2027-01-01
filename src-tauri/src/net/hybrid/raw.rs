@@ -204,7 +204,7 @@ pub(super) struct RawLink {
     received_video_bytes: u64,
     sent_packets: u64,
     missing_packets: u64,
-    traffic_class: Option<u32>,
+    mark: crate::qos::Mark,
     last_completed: Option<u32>,
     loss: f64,
     remote_loss: Option<f64>,
@@ -303,7 +303,7 @@ impl RawLink {
             received_video_bytes: 0,
             sent_packets: 0,
             missing_packets: 0,
-            traffic_class: None,
+            mark: Default::default(),
             last_completed: None,
             loss: 0.0,
             remote_loss: None,
@@ -353,16 +353,8 @@ impl RawLink {
     }
 
     fn seal_packet(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
-        use crate::wan_transport::{DSCP_AF41, DSCP_EF, mark_traffic_class};
-        let class = if bytes.first() == Some(&(ChannelId::Video as u8)) {
-            DSCP_AF41
-        } else {
-            DSCP_EF
-        };
-        if self.traffic_class != Some(class) {
-            mark_traffic_class(&socket2::SockRef::from(&self.socket), class);
-            self.traffic_class = Some(class);
-        }
+        let video = bytes.first() == Some(&(ChannelId::Video as u8));
+        self.mark.set((&self.socket).into(), self.route, video);
         self.cipher.seal(bytes)
     }
 

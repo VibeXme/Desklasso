@@ -52,6 +52,8 @@ import { LatencyTest } from "./LatencyTest";
 import { SoundDevices } from "./SoundDevices";
 
 interface SettingsModalProps {
+  /** What becomes of marking packets; null while it is off. */
+  qos: string | null;
   initialTab: SettingsTab;
   open: boolean;
   onClose: () => void;
@@ -283,6 +285,7 @@ function NvencControls({ settings, onChange }: { settings: NvencSettings; onChan
 }
 
 export function SettingsModal({
+  qos,
   initialTab,
   open,
   onClose,
@@ -1140,6 +1143,33 @@ export function SettingsModal({
                       Manage relays
                     </button>
                   </SettingRow>
+                </SettingGroup>
+                <SettingGroup title="Packet priority">
+                  <SettingRow
+                    title="Quality of Service (High Packet Priority)"
+                    hint="Hints to your router and Wi-Fi queue that Desklasso's voice, input, and stream packets are high priority. Some routers or ISPs may drop or throttle marked packets."
+                  >
+                    <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                      {qos && <span role="status" className="rounded-full border border-[var(--vmax-control-border)] bg-[var(--vmax-base)] px-2.5 py-1 font-mono text-[10px] text-[var(--vmax-muted)]">{qos}</span>}
+                      <ToggleSwitch
+                        checked={config.network.qosEnabled}
+                        onToggle={() => onUpdateNetwork({ qosEnabled: !config.network.qosEnabled })}
+                        ariaLabel="Quality of Service (High Packet Priority)"
+                      />
+                    </div>
+                  </SettingRow>
+                  {config.network.qosEnabled && (
+                    <SettingRow
+                      title="Turn it off by itself if the connection gets worse"
+                      hint="Otherwise Desklasso asks you first."
+                    >
+                      <ToggleSwitch
+                        checked={config.network.qosAutoFallback}
+                        onToggle={() => onUpdateNetwork({ qosAutoFallback: !config.network.qosAutoFallback })}
+                        ariaLabel="Turn it off by itself if the connection gets worse"
+                      />
+                    </SettingRow>
+                  )}
                 </SettingGroup>
                 <SettingGroup title="Weak connections">
                   <div className="space-y-4 p-4">
