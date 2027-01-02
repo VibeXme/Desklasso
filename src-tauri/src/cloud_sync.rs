@@ -219,8 +219,16 @@ fn firebase_error(body: &Value) -> String {
         "WEAK_PASSWORD" => "Use a password of at least 6 characters.".into(),
         "TOO_MANY_ATTEMPTS_TRY_LATER" => "Too many attempts. Try again later.".into(),
         "PERMISSION_DENIED" => "Firestore refused access. Deploy firebase/firestore.rules.".into(),
+        "TOKEN_EXPIRED" | "INVALID_REFRESH_TOKEN" | "USER_NOT_FOUND" => "Your sign-in has expired. Sign in again.".into(),
+        "USER_DISABLED" => "This account has been disabled.".into(),
         other => format!("Firebase error: {other}"),
     }
+}
+
+/// Firebase will never accept this saved sign-in again; anything else may pass on a retry.
+fn sign_in_is_dead(body: &Value) -> bool {
+    let code = body.pointer("/error/message").and_then(Value::as_str).unwrap_or_default();
+    matches!(code.split(':').next().unwrap_or(code).trim(), "TOKEN_EXPIRED" | "INVALID_REFRESH_TOKEN" | "USER_NOT_FOUND")
 }
 
 async fn post_json(url: &str, body: Value) -> Result<Value, String> {
@@ -265,6 +273,10 @@ async fn id_token(config: &FirebaseConfig) -> Result<(String, String), String> {
     let ok = response.status().is_success();
     let body: Value = response.json().await.map_err(|e| e.to_string())?;
     if !ok {
+        // A new sign-in may have been saved while this request was under way: keep that one.
+        if sign_in_is_dead(&body) && store::get(store::SYNC_REFRESH_TOKEN).as_deref() == Some(refresh.as_str()) {
+            sign_out()?;
+        }
         return Err(firebase_error(&body));
     }
     let reply: RefreshReply = serde_json::from_value(body).map_err(|e| e.to_string())?;
@@ -842,6 +854,18 @@ mod tests {
     use super::*;
 
     const ROUNDS: u32 = 1_000; // Fast in tests; production uses PBKDF2_ROUNDS.
+
+    #[test]
+    fn only_a_refused_sign_in_is_forgotten() {
+        let reply = |code: &str| json!({ "error": { "message": code } });
+        for code in ["TOKEN_EXPIRED", "INVALID_REFRESH_TOKEN", "USER_NOT_FOUND : gone"] {
+            assert!(sign_in_is_dead(&reply(code)), "{code}");
+            assert_eq!(firebase_error(&reply(code)), "Your sign-in has expired. Sign in again.");
+        }
+        for body in [reply("QUOTA_EXCEEDED"), reply("USER_DISABLED"), reply("API key not valid."), json!({})] {
+            assert!(!sign_in_is_dead(&body), "{body}");
+        }
+    }
 
     #[test]
     fn sealed_settings_round_trip_with_the_right_pin() {

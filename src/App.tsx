@@ -1431,6 +1431,14 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [signedIn, page, view]);
 
+  // An expired sign-in is forgotten by the backend: show the sign-in form again instead of the same error.
+  useEffect(() => {
+    if (!signedIn || !(friendsState.error || accountDevicesError)) return;
+    void refreshAccount().then((status) => {
+      if (status?.configured && !status.signed_in) notify("Your sign-in has expired. Sign in again.");
+    });
+  }, [signedIn, friendsState.error, accountDevicesError]);
+
   // Account settings: on sign-in take the account's copy if it is newer, then upload every change.
   const settingsSynced = useRef<string | null>(null);
   const [settingsReady, setSettingsReady] = useState(false);

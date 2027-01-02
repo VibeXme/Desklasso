@@ -1,3 +1,10 @@
+## Desklasso 8.7.1
+
+- An account sign-in that is no longer valid no longer shows "Firebase error: TOKEN_EXPIRED" again and again. Desklasso tells you that it has expired and lets you sign in again. On 8.7.0, press Sign out in Settings > Account and sign in again.
+- New and off unless you turn it on: "Quality of Service (High Packet Priority)" in Settings > Network asks your router and Wi-Fi to send Desklasso's voice, input and stream packets first. Some routers and providers drop or slow down marked packets. Desklasso then warns you, or turns it off by itself if you choose that.
+
+Checked in automatic tests only. We have not seen the new sign-in message with a really expired sign-in, and packet priority has not been tried between two homes. Invite links did not change.
+
 ## Desklasso 8.7.0
 
 **Less waiting on the host's PC, and you can see where the delay comes from.** Checked in automatic tests on one Windows PC, not yet between two PCs, on a real Linux PC or on a phone. If something got worse, please report it.

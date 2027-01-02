@@ -2,7 +2,7 @@
   "name": "vmax",
   "private": true,
   "license": "GPL-3.0-only",
-  "version": "8.7.0",
+  "version": "8.7.1",
   "description": "Desklasso ultra-low-latency P2P remote desktop and game streaming client/host",
   "type": "module",
   "scripts": {
